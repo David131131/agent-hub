@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expandHome, hubHome } from '../../src/core/index.js';
 import type { PersistedWorkspace } from '../src/shared/types.js';
@@ -18,12 +18,14 @@ function sanitizeWorkspace(ws: PersistedWorkspace): PersistedWorkspace {
   // Keep file sizes bounded even after long runs.
   const messages = (ws.messages ?? []).slice(-120).map((m) => ({
     ...m,
+    planDecision: m.planDecision === 'running' ? 'executed' as const : m.planDecision,
     meetingLive: undefined, // Never persist transient "live speaking" state across restarts.
   }));
   const liveTasks = (ws.liveTasks ?? []).map((t) => ({
     ...t,
     output: t.output.length > 25_000 ? t.output.slice(-25_000) : t.output,
-    status: t.status === 'running' ? ('failed' as const) : t.status,
+    status: t.status === 'running' || t.status === 'queued' ? ('failed' as const) : t.status,
+    error: t.status === 'running' || t.status === 'queued' ? '上次运行中断，请查看项目历史并从检查点恢复。' : t.error,
   }));
   return {
     ...ws,
@@ -55,7 +57,9 @@ export function loadWorkspace(projectDir: string): PersistedWorkspace | null {
 export function saveWorkspace(projectDir: string, data: PersistedWorkspace): void {
   mkdirSync(workspacesDir(), { recursive: true });
   const clean = sanitizeWorkspace(data);
-  writeFileSync(fileFor(projectDir), JSON.stringify(clean, null, 2) + '\n', 'utf8');
+  const path = fileFor(projectDir);
+  writeFileSync(path + '.tmp', JSON.stringify(clean, null, 2) + '\n', 'utf8');
+  renameSync(path + '.tmp', path);
 }
 
 export function clearWorkspace(projectDir: string): void {

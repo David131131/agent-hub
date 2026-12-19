@@ -1,8 +1,8 @@
+import { DeliveryReport } from './DeliveryReport';
 import { useState } from 'react';
 import {
   AlertTriangle,
   Check,
-  CheckCircle2,
   Copy,
   FileCode2,
   GitBranch,
@@ -10,10 +10,9 @@ import {
   Layers,
   Loader2,
   MessageSquare,
-  Undo2,
 } from 'lucide-react';
 import { AGENT_META, formatDuration } from '../shared/routing';
-import type { AgentId, IsolationMode, LiveTaskRecord } from '../shared/types';
+import type { AgentId, Delivery, IsolationMode, LiveTaskRecord } from '../shared/types';
 import { AGENT_IDS } from '../shared/types';
 import { LogDrawer } from './LogDrawer';
 import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
@@ -28,6 +27,8 @@ interface BoardViewProps {
   runId: string | null;
   mode: IsolationMode | null;
   startSha?: string;
+  delivery?: Delivery;
+  phase?: string;
   planTitle?: string;
   warnings: string[];
   tasks: LiveTaskRecord[];
@@ -112,6 +113,8 @@ export function BoardView({
   runId,
   mode,
   startSha,
+  delivery,
+  phase,
   planTitle,
   warnings,
   tasks,
@@ -122,7 +125,7 @@ export function BoardView({
 }: BoardViewProps) {
   const [groupMode, setGroupMode] = useState<GroupMode>('waves');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [copiedUndo, setCopiedUndo] = useState(false);
+  const [copiedDiff, setCopiedDiff] = useState(false);
 
   const selectedRecord = tasks.find((t) => t.task.id === selectedId) ?? null;
 
@@ -145,14 +148,14 @@ export function BoardView({
   }
 
   const doneCount = tasks.filter((t) => t.status === 'done').length;
-  const failCount = tasks.filter((t) => t.status === 'failed' || t.status === 'merge-failed').length;
-  const pct = Math.round(((doneCount + failCount + tasks.filter((t) => t.status === 'skipped').length) / tasks.length) * 100);
+  const failCount = tasks.filter((t) => t.status === 'failed' || t.status === 'held' || t.status === 'merge-failed').length;
+  const pct = Math.round(((doneCount + failCount + tasks.filter((t) => (t.status === 'skipped' || t.status === 'cancelled')).length) / tasks.length) * 100);
 
-  const undoCmd = startSha ? `git reset --hard ${startSha.slice(0, 10)}` : '';
-  const copyUndo = () => {
-    void navigator.clipboard.writeText(undoCmd);
-    setCopiedUndo(true);
-    setTimeout(() => setCopiedUndo(false), 1600);
+  const diffCmd = startSha ? `git diff ${startSha.slice(0, 10)} ${delivery?.candidate ?? 'HEAD'}` : '';
+  const copyDiff = () => {
+    void navigator.clipboard.writeText(diffCmd);
+    setCopiedDiff(true);
+    setTimeout(() => setCopiedDiff(false), 1600);
   };
 
   const maxWave = Math.max(...tasks.map((t) => t.waveIndex), 0);
@@ -170,7 +173,7 @@ export function BoardView({
       key: 'finished',
       label: '已结束',
       sub: '完成 / 异常 / 跳过',
-      items: tasks.filter((t) => ['done', 'failed', 'skipped', 'merge-failed'].includes(t.status)),
+      items: tasks.filter((t) => ['done', 'failed', 'skipped', 'cancelled', 'held', 'merge-failed'].includes(t.status)),
     },
   ];
 
@@ -207,15 +210,15 @@ export function BoardView({
           </div>
 
           <div className="flex items-center gap-2">
-            {undoCmd ? (
+            {diffCmd ? (
               <button
-                onClick={copyUndo}
+                onClick={copyDiff}
                 className="inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg border border-line bg-surface hover:bg-hover text-[11.5px] font-mono text-ink-secondary cursor-pointer transition-colors"
-                title="复制撤销本次运行的 Git 命令"
+                title="复制对比起始版本的 Git 命令"
               >
-                <Undo2 className="w-3.5 h-3.5 text-ink-muted" />
-                <span>{undoCmd}</span>
-                {copiedUndo ? <Check className="w-3 h-3 text-ok" /> : <Copy className="w-3 h-3 text-ink-muted" />}
+                <GitBranch className="w-3.5 h-3.5 text-ink-muted" />
+                <span>{delivery?.candidate ? '对比候选版本' : diffCmd}</span>
+                {copiedDiff ? <Check className="w-3 h-3 text-ok" /> : <Copy className="w-3 h-3 text-ink-muted" />}
               </button>
             ) : null}
 
@@ -243,41 +246,9 @@ export function BoardView({
           </div>
         </div>
 
-        {/* Clear 4-step workflow guide */}
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-0.5">
-          {[
-            { label: '1. 需求讨论', state: 'done' as const },
-            { label: '2. 并行执行', state: isRunning ? ('active' as const) : ('done' as const) },
-            {
-              label: '3. 自动合并',
-              state: isRunning ? ('pending' as const) : ('done' as const),
-            },
-            {
-              label: `4. ${AGENT_META[reviewer].shortName} 总结`,
-              state: review ? ('done' as const) : isRunning ? ('pending' as const) : ('active' as const),
-            },
-          ].map((step, i) => (
-            <div key={step.label} className="inline-flex items-center gap-1.5">
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium ${
-                  step.state === 'done'
-                    ? 'bg-ok-soft text-ok'
-                    : step.state === 'active'
-                      ? 'bg-gemini-soft text-gemini'
-                      : 'bg-hover text-ink-muted'
-                }`}
-              >
-                {step.state === 'done' ? (
-                  <CheckCircle2 className="w-3 h-3" />
-                ) : step.state === 'active' ? (
-                  <Loader2 className="w-3 h-3 animate-spin" />
-                ) : null}
-                {step.label}
-              </span>
-              {i < 3 ? <span className="text-line-strong">→</span> : null}
-            </div>
-          ))}
-        </div>
+        {isRunning && <div className="flex items-center gap-2 text-[12px] text-ink-secondary">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />{phase || '准备执行'}
+        </div>}
 
         {/* Thin progress track */}
         <div className="h-1.5 w-full rounded-full bg-hover overflow-hidden">
@@ -285,7 +256,7 @@ export function BoardView({
             className="h-full rounded-full transition-all duration-300"
             style={{
               width: `${Math.max(pct, isRunning ? 6 : 0)}%`,
-              backgroundColor: failCount > 0 ? 'var(--status-warn)' : 'var(--status-ok)',
+              backgroundColor: failCount > 0 || (delivery && (delivery.outcome !== 'completed' || delivery.verification.status !== 'passed')) ? 'var(--status-warn)' : 'var(--status-ok)',
             }}
           />
         </div>
@@ -308,6 +279,7 @@ export function BoardView({
 
       {/* Board columns + post-run summary */}
       <div className="flex-1 overflow-auto p-6 space-y-6">
+        {delivery && <DeliveryReport delivery={delivery} />}
         {review ? (
           <div className="surface-card rounded-2xl p-4 border-l-2 space-y-2 animate-fade-up" style={{ borderLeftColor: `var(--agent-${reviewer})` }}>
             <div className="flex items-center gap-2">

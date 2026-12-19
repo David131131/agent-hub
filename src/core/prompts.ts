@@ -1,26 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { AdapterMap } from './adapters/index.js';
 import type { HubConfig } from './config.js';
 import { truncate } from './json.js';
 import { TASK_TYPES, type AgentId, type AgentStatus, type Plan, type PlannedTask } from './types.js';
 
-const CONTEXT_FILES = ['PROJECT.md', 'AGENTS.md', 'CLAUDE.md', 'README.md'];
-
-/** The project's own notes (first one found), given to every agent so they follow the same rules. */
-export function readProjectContext(cwd: string, maxChars = 6_000): string {
-  for (const name of CONTEXT_FILES) {
-    const p = join(cwd, name);
-    if (existsSync(p)) {
-      try {
-        return `（来自项目文件 ${name}）\n${truncate(readFileSync(p, 'utf8'), maxChars)}`;
-      } catch {
-        /* unreadable: try the next one */
-      }
-    }
-  }
-  return '';
-}
+import { readProjectContext } from './context.js';
+export { readProjectContext };
 
 export function leadSystemPrompt(opts: {
   cwd: string;
@@ -55,6 +39,9 @@ ${team}
 ${cwd}
 所有 agent 都在这个目录（或它的副本）里工作。你在这里是只读的：可以读文件来了解项目，但不要自己改文件。
 
+## 项目说明
+${readProjectContext(cwd)}
+
 ## 怎么回复
 每次回复都是 JSON：{"reply": "...", "plan": null 或 计划}。
 - 需求还不清楚、用户只是在聊天或问问题时：plan 为 null，在 reply 里回答或提问（最多问 1–3 个关键问题）。
@@ -66,7 +53,7 @@ ${cwd}
 - 每个任务的 instructions 必须能独立看懂：干活的 agent 看不到这段对话，只看得到项目文件、总目标、这个任务、以及它所依赖任务的结果。写清楚要创建/修改哪些文件、用什么技术、遵守什么约定。
 - 能并行的任务尽量改不同的文件，避免合并冲突；必须先后进行的用 dependsOn 串起来。
 - 前后端要对接时，先用一个任务定好接口约定（比如写一个 API 文档文件），其他任务依赖它。
-- 每个任务写 acceptance：怎样算完成。
+- 每个任务都要给出建议负责人 agent 和可核对的完成标准 acceptance。
 - 非代码项目（文章、调研、资料）也一样：让 agent 把成果写成工作目录里的文件（如 Markdown）。`;
 }
 
@@ -126,12 +113,13 @@ export function reviewPrompt(
         (r.handoffHistory?.length
           ? `中途交接：${r.handoffHistory.map((h) => `${h.fromAgent} → ${h.toAgent}（${truncate(h.reason, 100)}）`).join('；')}\n`
           : '') +
+        (r.task.acceptance ? `完成标准：${r.task.acceptance}\n` : '') +
         (r.filesChanged.length ? `改动文件：${r.filesChanged.slice(0, 30).join(', ')}\n` : '') +
         (r.error ? `错误：${truncate(r.error, 800)}\n` : '') +
         truncate(r.text || '（无汇报）', 2_000),
     )
     .join('\n\n');
-  return `一轮任务计划刚刚执行完毕。下面是每个 agent 的执行汇报；成功的改动已合并到工作目录，请以只读方式核对相关文件。
+  return `一轮任务计划刚刚执行完毕。下面是每个 agent 的执行汇报；请以只读方式核对相关文件。以系统实际交付和自动验收记录为准，逐项核对完成标准，标明未验证的内容。
 
 # 原目标
 ${plan.goal || plan.summary}

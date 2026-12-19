@@ -37,7 +37,7 @@ export interface HubClient {
   launchLogin(agent: AgentId): Promise<ActionFeedback>;
   chat(message: string, opts?: { meeting?: boolean }): Promise<LeadTurnResponse>;
   resetSession(): Promise<void>;
-  executePlan(plan: Plan, opts?: { review?: boolean }): Promise<ExecuteResponse>;
+  executePlan(plan: Plan, opts?: { review?: boolean; resumeRunId?: string }): Promise<ExecuteResponse>;
   abortExecution(): Promise<void>;
   listRuns(filterCwd?: string): Promise<HistoricalRun[]>;
   getRunDetail(runId: string): Promise<HistoricalRunDetail | null>;

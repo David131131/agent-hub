@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createAdapters, type AdapterMap } from './adapters/index.js';
 import { expandHome, loadConfig, type HubConfig } from './config.js';
+import { deliverySummary } from './delivery.js';
 import { executePlan, type HubEvent, type IsolationMode, type RunResult } from './executor.js';
+import { saveNote } from './context.js';
 import { commitAll, initRepo, isGitRepo } from './git.js';
 import { LeadSession, type LeadTurn, type SerializedLeadState } from './lead.js';
 import { runKickoffMeeting, type MeetingEvent, type MeetingResult } from './meeting.js';
@@ -118,7 +120,7 @@ export class Hub {
 
   async execute(
     plan: Plan,
-    opts: { onEvent?: (e: HubEvent) => void; signal?: AbortSignal; isolation?: 'auto' | IsolationMode; review?: boolean } = {},
+    opts: { onEvent?: (e: HubEvent) => void; signal?: AbortSignal; isolation?: 'auto' | IsolationMode; review?: boolean; resumeRunId?: string } = {},
   ): Promise<{ run: RunResult; review?: string; reviewer?: AgentId }> {
     const available = availableAgents(this.statuses);
     const run = await executePlan(plan, {
@@ -129,6 +131,7 @@ export class Hub {
       onEvent: opts.onEvent,
       signal: opts.signal,
       isolation: opts.isolation,
+      resumeRunId: opts.resumeRunId,
     });
     const wantReview = opts.review ?? this.config.review;
     if (!wantReview || opts.signal?.aborted) return { run };
@@ -138,7 +141,9 @@ export class Hub {
     let candidate: AgentId | undefined = available.has(preferred)
       ? preferred
       : pickNextAgent(tried, this.config, available);
-    const basePrompt = reviewPrompt(plan, run.results);
+    const basePrompt = reviewPrompt(plan, run.results) + (run.delivery
+      ? `\n\n系统交付结果：${deliverySummary(run.delivery)}。${run.delivery.error ?? ''}\n${run.delivery.verification.checks.map(c => c.name + ' · ' + c.state).join('\n')}`
+      : '');
     let lastError = '';
 
     while (candidate) {
@@ -177,9 +182,9 @@ export interface CreateProjectOptions {
   name: string;
   /** Optional existing local folder/repo to attach instead of creating under projectsDir. */
   existingDir?: string;
-  /** Optional project context written into PROJECT.md (shared with every agent). */
+  /** New project context, or a private Agent Hub note on import. */
   context?: string;
-  /** Initialize a git repo if the target folder is not one yet. Defaults to true. */
+  /** Initialize a git repo if the target folder is not one yet. Defaults to true only for new projects. */
   initGit?: boolean;
 }
 
@@ -187,7 +192,7 @@ export interface CreateProjectOptions {
 export async function createProject(nameOrOpts: string | CreateProjectOptions, config: HubConfig): Promise<string> {
   const opts: CreateProjectOptions = typeof nameOrOpts === 'string' ? { name: nameOrOpts } : nameOrOpts;
   const name = opts.name.trim();
-  if (!name) throw new Error('请输入项目名称');
+  if (!name || name === '.' || name === '..') throw new Error('请输入项目名称');
   if (!/^[\w.\- \u4e00-\u9fff]+$/.test(name)) throw new Error('项目名只能包含字母、数字、中文、空格和 . _ -');
 
   const initGit = opts.initGit !== false;
@@ -201,11 +206,8 @@ export async function createProject(nameOrOpts: string | CreateProjectOptions, c
   if (opts.existingDir && opts.existingDir.trim()) {
     const dir = resolve(expandHome(opts.existingDir.trim()));
     if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new Error(`本地仓库目录不存在：${dir}`);
-    const mdPath = join(dir, 'PROJECT.md');
-    if (hasContext || !existsSync(mdPath)) {
-      writeFileSync(mdPath, defaultProjectMd);
-    }
-    if (initGit && !(await isGitRepo(dir))) {
+    if (hasContext) saveNote(dir, opts.context!);
+    if (opts.initGit === true && !(await isGitRepo(dir))) {
       await initRepo(dir);
       await commitAll(dir, 'Initial commit (Agent Hub)');
     }

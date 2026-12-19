@@ -98,7 +98,7 @@ export function EditProjectModal({
           </label>
 
           <label className="block space-y-1.5">
-            <span className="text-[12.5px] font-medium text-ink">项目上下文（PROJECT.md）</span>
+            <span className="text-[12.5px] font-medium text-ink">本机备注（与仓库内规则共同使用）</span>
             <textarea
               rows={5}
               value={context}

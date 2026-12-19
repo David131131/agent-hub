@@ -32,9 +32,10 @@ export class CodexAdapter extends CliAdapter {
     const r = await runCommand(this.bin, ['login', 'status'], { timeoutMs: 20_000 });
     const out = `${r.stdout}\n${r.stderr}`.trim();
     if (r.spawnError) return { auth: 'unknown' };
+    if (/not logged in|login required|no credentials/i.test(out))
+      return { auth: 'missing', detail: out.split('\n')[0] };
     if (r.exitCode === 0 && /logged in/i.test(out)) return { auth: 'ok', detail: out.split('\n')[0] };
-    if (/not logged in|login required|no credentials/i.test(out)) return { auth: 'missing', detail: out.split('\n')[0] };
-    return { auth: r.exitCode === 0 ? 'ok' : 'unknown', detail: out.split('\n')[0] };
+    return { auth: 'unknown', detail: out.split('\n')[0] };
   }
 
   buildArgs(prompt: string, opts: AgentRunOptions, files: { lastMessage: string; schema?: string }): string[] {
@@ -75,16 +76,23 @@ export class CodexAdapter extends CliAdapter {
       } catch {
         text = exec.stdout.trim();
       }
-      const ok = exec.exitCode === 0 && !exec.timedOut && !exec.aborted;
+      const structured = opts.schema && text ? extractJson(text) : undefined;
+      const succeeded = exec.exitCode === 0 && !exec.timedOut && !exec.aborted;
+      const ok = succeeded && !!text && (!opts.schema || !!structured);
+      const error = succeeded ? 'Codex 返回格式异常或内容为空' : this.failure(exec, 'Codex 运行失败');
       return {
         ok,
         text,
-        structured: opts.schema && text ? extractJson(text) : undefined,
+        structured,
         exitCode: exec.exitCode,
         durationMs: exec.durationMs,
         stdout: exec.stdout,
         stderr: exec.stderr,
-        error: ok ? undefined : this.failure(exec, 'Codex 运行失败'),
+        error: ok
+          ? undefined
+          : /invalid_json_schema|invalid schema for response_format/i.test(error)
+            ? 'Codex 未接受计划格式，请检查结构化输出字段。'
+            : error,
       };
     } finally {
       rmSync(dir, { recursive: true, force: true });

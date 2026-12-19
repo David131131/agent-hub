@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { AGENT_META, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
+import { DeliveryReport } from './DeliveryReport';
 import { MeetingCard } from './MeetingCard';
 import { ModelPickerBar } from './ModelPickerBar';
 import { PlanCard } from './PlanCard';
@@ -116,7 +117,7 @@ export function ChatView({
               <p className="text-[14px] text-ink-muted max-w-[460px] mx-auto leading-relaxed mb-8">
                 你只需和 Claude 对话。它会先读项目说明、拆成可并行的计划卡片；
                 <br />
-                确认后三位 agent 同时在独立 worktree 里干活。
+                确认后按依赖执行，交付前检查项目改动。
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left max-w-[700px] mx-auto">
@@ -143,6 +144,7 @@ export function ChatView({
                 );
               }
 
+              if (msg.delivery) return <DeliveryReport key={msg.id} delivery={msg.delivery} />;
               if (msg.role === 'system') {
                 return (
                   <div key={msg.id} className="flex justify-center animate-fade-up">
@@ -282,7 +284,7 @@ export function ChatView({
               </div>
               <div className="flex items-center gap-1.5">
                 {messages.length > 0 ? (
-                  <Button variant="ghost" size="sm" onClick={onResetSession} title="开启新对话">
+                  <Button variant="ghost" size="sm" onClick={onResetSession} disabled={isThinking || isRunning} title="开启新对话">
                     <RotateCcw className="w-3.5 h-3.5" />
                     新对话
                   </Button>

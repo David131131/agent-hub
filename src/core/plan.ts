@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AGENT_IDS, TASK_TYPES, type Plan, type PlannedTask, type TaskType } from './types.js';
 
-/** JSON Schema the lead's every reply must follow (passed to `claude --json-schema`). */
+/** Shared lead output schema. Codex strict mode requires every object to list every property in required. */
 export const LEAD_REPLY_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
@@ -32,7 +32,7 @@ export const LEAD_REPLY_SCHEMA: Record<string, unknown> = {
                   dependsOn: { type: 'array', items: { type: 'string' } },
                   acceptance: { type: 'string' },
                 },
-                required: ['id', 'title', 'type', 'instructions', 'dependsOn'],
+                required: ['id', 'title', 'type', 'agent', 'instructions', 'dependsOn', 'acceptance'],
               },
             },
           },
@@ -45,7 +45,13 @@ export const LEAD_REPLY_SCHEMA: Record<string, unknown> = {
 };
 
 const TaskInput = z.object({
-  id: z.coerce.string().min(1),
+  id: z.coerce
+    .string()
+    .regex(/^[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,79}$/u, '任务 ID 只能包含字母、数字、点、下划线和短横线')
+    .refine(
+      (id) => id !== '_delivery' && !id.includes('..') && !id.endsWith('.') && !id.endsWith('.lock'),
+      '任务 ID 无效',
+    ),
   title: z.string().min(1),
   type: z.string().default('general'),
   agent: z.enum(AGENT_IDS).optional().catch(undefined),

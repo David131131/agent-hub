@@ -20,7 +20,7 @@ const program = new Command();
 program
   .name('agent-hub')
   .description('和 Claude 对话，由它把任务分给 Claude Code、Codex 和 Gemini（Antigravity）。')
-  .version('0.1.0');
+  .version('0.2.0');
 
 function asAgent(name: string): AgentId {
   if (!(AGENT_IDS as readonly string[]).includes(name)) {
@@ -32,6 +32,7 @@ function asAgent(name: string): AgentId {
 interface SessionFlags {
   dir: string;
   yes?: boolean;
+  inPlace?: boolean;
   verbose?: boolean;
   review?: boolean;
   ping?: boolean;
@@ -40,12 +41,13 @@ interface SessionFlags {
 const sessionFlags = (cmd: Command) =>
   cmd
     .option('-d, --dir <path>', '项目目录', process.cwd())
-    .option('-y, --yes', '不确认，直接执行计划')
+    .option('-y, --yes', '信任此项目并直接执行计划及本机验收命令')
+    .option('--in-place', '允许直接修改非 Git 或有未提交改动的目录')
     .option('-v, --verbose', '实时显示 agent 的原始输出')
-    .option('--no-review', '执行完不让 Claude 审查总结')
+    .option('--no-review', '跳过执行后的审查总结')
     .option('--ping', '启动时测试每个 agent 是否已登录（会消耗少量额度）');
 
-const sessionOpts = (f: SessionFlags) => ({ yes: !!f.yes, verbose: !!f.verbose, review: f.review !== false });
+const sessionOpts = (f: SessionFlags) => ({ inPlace: !!f.inPlace, yes: !!f.yes, verbose: !!f.verbose, review: f.review !== false });
 
 sessionFlags(program.command('chat', { isDefault: true }).description('进入对话（默认命令）'))
   .argument('[message...]', '第一句话（可选）')

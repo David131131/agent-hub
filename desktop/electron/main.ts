@@ -6,6 +6,8 @@ import {
   createAdapters,
   createProject as coreCreateProject,
   expandHome,
+  discoverChecks,
+  pickMode,
   Hub,
   hubHome,
   loadConfig,
@@ -149,20 +151,24 @@ function registerIpc() {
   });
 
   ipcMain.handle('hub:createProject', async (_e, input: string | CreateProjectInput) => {
+    if (runAbortController) throw new Error('等待当前运行结束后再创建项目。');
     const cfg = loadConfig();
     const dir = await coreCreateProject(input, cfg);
+    if (typeof input !== 'string' && input.existingDir) updateProjectMeta({ dir, name: input.name });
     recordRecentProject(dir);
     return inspectProject(dir, 'projectsDir', new Date().toISOString());
   });
 
   ipcMain.handle('hub:updateProject', async (_e, input: UpdateProjectInput) => {
     const dir = updateProjectMeta(input);
+    if (currentHub?.cwd === dir) currentHub.updateRuntime(currentHub.config, currentHub.adapters);
     const runs = listHistoricalRuns(dir);
     const runMap = new Map([[dir, { count: runs.length, lastRunAt: runs[0]?.startedAt }]]);
     return inspectProject(dir, 'recent', new Date().toISOString(), runMap);
   });
 
   ipcMain.handle('hub:deleteProject', async (_e, dir: string, moveToTrash?: boolean) => {
+    if (runAbortController && currentProjectDir === resolve(expandHome(dir))) throw new Error('项目仍在执行，无法移除。');
     const res = await removeProjectEntry(dir, !!moveToTrash, (target) => shell.trashItem(target));
     const resolved = resolve(expandHome(dir));
     if (moveToTrash) clearWorkspace(resolved);
@@ -174,6 +180,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('hub:openProject', async (_e, dir: string): Promise<OpenProjectResult> => {
+    if (runAbortController) throw new Error('项目仍在执行，请在结束后切换。');
     const resolved = resolve(expandHome(dir));
     if (!existsSync(resolved) || !statSync(resolved).isDirectory()) {
       throw new Error(`目录不存在：${resolved}`);
@@ -268,6 +275,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('hub:resetSession', async () => {
+    if (runAbortController) throw new Error('请等待当前运行结束。');
     if (currentProjectDir) {
       clearWorkspace(currentProjectDir);
       currentHub = await Hub.open(currentProjectDir);
@@ -276,7 +284,7 @@ function registerIpc() {
 
   ipcMain.handle(
     'hub:executePlan',
-    async (_e, plan: Plan, opts?: { review?: boolean }): Promise<ExecuteResponse> => {
+    async (_e, plan: Plan, opts?: { review?: boolean; resumeRunId?: string }): Promise<ExecuteResponse> => {
       if (!currentHub) {
         throw new Error('请先打开项目并确认 Lead（Claude Code）已就绪。');
       }
@@ -286,12 +294,36 @@ function registerIpc() {
       const ac = new AbortController();
       runAbortController = ac;
       try {
-        const { run, review, reviewer } = await currentHub.execute(plan, {
+        const hub = currentHub;
+        let reason = '';
+        const isolation = await pickMode(hub.cwd, 'auto', message => { reason = message; });
+        const settings = hub.config.verification;
+        const commands = discoverChecks(hub.cwd, settings);
+        if (opts?.resumeRunId && isolation !== 'worktree') throw new Error('恢复需要干净的 Git 工作区。');
+        if (reason || settings.enabled || opts?.resumeRunId) {
+          const warning = [
+            hub.cwd,
+            reason ? reason + ' 改动会直接写入当前目录，失败或取消不会自动回退。可返回并先自行提交改动。'
+              : '在独立副本中执行。验收失败会保留候选版本，不更新原项目。',
+            opts?.resumeRunId ? '恢复上一次成功提交并重新执行未完成的任务。' : '',
+            settings.enabled ? `在本机执行项目检查（含新生成的脚本），最多自动修复 ${settings.maxRepairRounds} 轮。请仅对可信项目继续。` : '自动验收已关闭。',
+            ...commands.map(c => '• ' + c.name),
+          ].filter(Boolean).join('\n\n');
+          const answer = await dialog.showMessageBox({
+            type: reason ? 'warning' : 'question', message: reason ? '直接在原目录执行？' : '确认执行与验收',
+            detail: warning, buttons: [reason ? '在原目录执行' : '执行并验收', '返回计划'], defaultId: 1, cancelId: 1,
+          });
+          if (answer.response !== 0) throw new Error('已返回计划，未运行任务。');
+        }
+        if (currentHub !== hub || ac.signal.aborted) throw new Error('当前项目已改变或运行已取消。');
+        const { run, review, reviewer } = await hub.execute(plan, {
+          isolation,
+          resumeRunId: opts?.resumeRunId,
           onEvent: sendEvent,
           signal: ac.signal,
           review: opts?.review,
         });
-        return { run, review, reviewer, totalCostUsd: currentHub.lead.totalCostUsd };
+        return { run, review, reviewer, totalCostUsd: hub.lead.totalCostUsd };
       } finally {
         runAbortController = null;
       }
@@ -334,11 +366,11 @@ function registerIpc() {
 
   ipcMain.handle('hub:loadWorkspace', (_e, projectDir: string) => loadWorkspace(projectDir));
   ipcMain.handle('hub:saveWorkspace', (_e, projectDir: string, data: PersistedWorkspace) => {
-    const merged: PersistedWorkspace =
-      currentHub && currentProjectDir === resolve(expandHome(projectDir))
-        ? { ...data, lead: currentHub.serializeLead() }
-        : data;
-    saveWorkspace(projectDir, merged);
+    // A late UI save or an unavailable CLI must not erase previously persisted Lead memory.
+    const lead = currentHub && currentProjectDir === resolve(expandHome(projectDir))
+      ? currentHub.serializeLead()
+      : loadWorkspace(projectDir)?.lead ?? data.lead;
+    saveWorkspace(projectDir, { ...data, lead });
   });
 
   ipcMain.handle('hub:openPath', async (_e, target: string) => {

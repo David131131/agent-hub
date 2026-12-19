@@ -59,6 +59,8 @@ export abstract class CliAdapter implements AgentAdapter {
     if (exec.timedOut) return '超时，已停止';
     if (exec.aborted) return '已取消';
     const tail = (exec.stderr.trim() || exec.stdout.trim()).split('\n').slice(-8).join('\n');
-    return tail || fallback;
+    if (/not logged in|login required|unauthorized|invalid.*token|authentication failed|\b401\b/i.test(tail)) return '登录已失效，请重新登录。' + tail;
+    if (/ENOTFOUND|ECONNRESET|connection refused|network error|fetch failed/i.test(tail)) return '网络连接失败。' + tail;
+    return tail || (exec.exitCode === null ? '进程意外退出' : fallback + ' (exit ' + exec.exitCode + ')');
   }
 }

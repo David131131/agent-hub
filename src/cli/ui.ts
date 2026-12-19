@@ -1,3 +1,4 @@
+import { deliverySummary } from '../core/delivery.js';
 import pc from 'picocolors';
 import type { AgentId, AgentStatus, HubEvent, Plan, RunResult, TaskResult } from '../core/index.js';
 import type { HubConfig } from '../core/index.js';
@@ -56,6 +57,9 @@ export function eventPrinter(verbose: boolean) {
         info(`运行 ${e.runId}（${e.mode === 'worktree' ? '并行，每个 agent 在独立副本里工作' : '在原目录依次执行'}）`);
         info(`日志：${e.logDir}`);
         break;
+      case 'progress':
+        info(e.message);
+        break;
       case 'warn':
         warn(e.message);
         break;
@@ -86,8 +90,9 @@ export function eventPrinter(verbose: boolean) {
 
 function printTaskDone(r: TaskResult) {
   const secs = (r.durationMs / 1000).toFixed(0);
+  if (r.status === 'cancelled') return warn(r.task.id + ' 已取消');
   if (r.status === 'done') {
-    console.log(`  ${tag(r.agent)} ${pc.green('完成')} ${r.task.id}  ${pc.dim(`${secs}s，改动 ${r.filesChanged.length} 个文件`)}`);
+    console.log(`  ${tag(r.agent)} ${pc.cyan('任务产物已记录')} ${r.task.id}  ${pc.dim(`${secs}s，改动 ${r.filesChanged.length} 个文件`)}`);
   } else if (r.status === 'skipped') {
     console.log(`  ${tag(r.agent)} ${pc.dim('跳过')} ${r.task.id}  ${pc.dim(r.error ?? '')}`);
   } else {
@@ -100,7 +105,19 @@ const firstLine = (s?: string) => (s ?? '').split('\n').find((l) => l.trim()) ??
 export function printRunSummary(run: RunResult) {
   const done = run.results.filter((r) => r.ok).length;
   console.log();
-  (run.ok ? ok : warn)(`${done}/${run.results.length} 个任务成功`);
+  (run.ok ? ok : warn)(`${done}/${run.results.length} 个任务完成`);
   for (const r of run.results.filter((r) => r.keptBranch)) info(`  ${r.task.id} 的改动保留在分支 ${r.keptBranch}`);
-  if (run.startSha) info(`撤销这次运行的全部改动：git reset --hard ${run.startSha.slice(0, 10)}`);
+  for (const r of run.results) if (r.keptWorktree) info('保留目录 · ' + r.keptWorktree);
+  if (run.delivery) {
+    const d = run.delivery;
+    (run.ok && d.verification.status === 'passed' ? ok : warn)(deliverySummary(d));
+    for (const c of d.verification.checks) {
+      info(`  ${c.name} · ${{ passed: '通过', failed: '失败', existing: '已有问题', skipped: '未验证' }[c.state]}`);
+      if (c.state !== 'passed' && c.detail) warn(c.detail);
+    }
+    if (d.error) warn(d.error);
+    if (d.candidateDir) info('候选目录 · ' + d.candidateDir);
+    info(`改动 ${d.verification.files.length} 个文件 · 修复 ${d.verification.repairs.length} 轮`);
+  }
+  if (run.startSha) info(`比较本次改动：git diff ${run.startSha.slice(0, 10)} ${run.delivery?.candidate ?? 'HEAD'}`);
 }

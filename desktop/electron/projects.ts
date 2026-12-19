@@ -1,3 +1,4 @@
+import { readNote, saveNote } from '../../src/core/context.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -61,12 +62,7 @@ export function updateProjectMeta(input: UpdateProjectInput): string {
   }
   writeState({ ...state, labels });
 
-  if (input.context !== undefined) {
-    const mdPath = join(normalized, 'PROJECT.md');
-    const title = labels[normalized] ?? basename(normalized);
-    const body = input.context.trim();
-    writeFileSync(mdPath, `# ${title}\n\n${body}\n`, 'utf8');
-  }
+  if (input.context !== undefined) saveNote(normalized, input.context);
   return normalized;
 }
 
@@ -113,18 +109,6 @@ export function removeProjectEntry(
   })();
 }
 
-function readProjectContextText(dir: string): string | undefined {
-  const mdPath = join(dir, 'PROJECT.md');
-  if (!existsSync(mdPath)) return undefined;
-  try {
-    const raw = readFileSync(mdPath, 'utf8');
-    // Strip leading `# Title` line so the edit form shows clean body context.
-    return raw.replace(/^#\s+[^\n]*\n+/, '').trim();
-  } catch {
-    return undefined;
-  }
-}
-
 export async function inspectProject(
   dir: string,
   source: 'projectsDir' | 'recent',
@@ -147,7 +131,7 @@ export async function inspectProject(
     runCount: runMeta?.count ?? 0,
     lastRunAt: runMeta?.lastRunAt,
     source,
-    context: readProjectContextText(resolved),
+    context: readNote(resolved),
   };
 }
 

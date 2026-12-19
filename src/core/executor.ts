@@ -1,16 +1,19 @@
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import type { AdapterMap } from './adapters/index.js';
 import { hubHome, type HubConfig } from './config.js';
 import * as G from './git.js';
-import { planWaves } from './plan.js';
+import { interrupted } from './recovery.js';
+import { baseline, emptyReport, validateCandidate, type Delivery } from './delivery.js';
+import { changes, snapshot, taskCheck, type Check } from './verification.js';
+import { normalizePlan, planWaves } from './plan.js';
 import { conflictPrompt, readProjectContext, taskPrompt } from './prompts.js';
 import { isQuotaOrRateLimitError, pickNextAgent, workerHandoffPrompt } from './quota.js';
 import { assignAgent } from './router.js';
 import type { AgentId, Plan, PlannedTask } from './types.js';
 
-export type TaskStatus = 'done' | 'failed' | 'skipped' | 'merge-failed';
+export type TaskStatus = 'done' | 'failed' | 'skipped' | 'merge-failed' | 'cancelled' | 'held';
 
 export interface TaskHandoff {
   fromAgent: AgentId;
@@ -31,6 +34,8 @@ export interface TaskResult {
   filesChanged: string[];
   /** Branch kept for manual inspection when its merge failed. */
   keptBranch?: string;
+  keptWorktree?: string;
+  check?: Check;
   /** Recorded when the task was handed off mid-run due to quota/rate limits. */
   handoffHistory?: TaskHandoff[];
 }
@@ -40,20 +45,29 @@ export type IsolationMode = 'worktree' | 'in-place';
 export interface RunResult {
   runId: string;
   mode: IsolationMode;
-  /** Commit before the run (worktree mode). `git reset --hard <startSha>` undoes the run. */
+  /** Commit before the run, for comparison and recovery. */
   startSha?: string;
   results: TaskResult[];
   logDir: string;
   ok: boolean;
+  delivery?: Delivery;
 }
 
 export type HubEvent =
   | { type: 'run-start'; runId: string; mode: IsolationMode; logDir: string; startSha?: string }
+  | { type: 'progress'; message: string }
   | { type: 'warn'; message: string }
   | { type: 'wave-start'; index: number; total: number; tasks: { id: string; title: string; agent: AgentId }[] }
   | { type: 'task-start'; taskId: string; title: string; agent: AgentId; reason: string }
   | { type: 'task-output'; taskId: string; agent: AgentId; chunk: string; stream: 'stdout' | 'stderr' }
-  | { type: 'task-handoff'; taskId: string; fromAgent: AgentId; toAgent: AgentId; reason: string; partialFiles: string[] }
+  | {
+      type: 'task-handoff';
+      taskId: string;
+      fromAgent: AgentId;
+      toAgent: AgentId;
+      reason: string;
+      partialFiles: string[];
+    }
   | { type: 'task-done'; result: TaskResult }
   | { type: 'merge'; taskId: string; ok: boolean; detail: string }
   | { type: 'run-done'; result: RunResult };
@@ -67,6 +81,7 @@ export interface ExecuteOptions {
   signal?: AbortSignal;
   /** "auto" picks worktrees when cwd is a clean git repo with at least one commit. */
   isolation?: 'auto' | IsolationMode;
+  resumeRunId?: string;
 }
 
 export function newRunId(): string {
@@ -77,18 +92,28 @@ export function newRunId(): string {
   )}-${randomBytes(2).toString('hex')}`;
 }
 
-async function pickMode(cwd: string, wanted: ExecuteOptions['isolation'], warn: (m: string) => void): Promise<IsolationMode> {
+export async function pickMode(
+  cwd: string,
+  wanted: ExecuteOptions['isolation'],
+  warn: (m: string) => void,
+): Promise<IsolationMode> {
   if (wanted === 'in-place') return 'in-place';
   const repo = await G.isGitRepo(cwd);
   const head = repo ? await G.headSha(cwd) : undefined;
-  const clean = head ? await G.isClean(cwd) : false;
+  const root = repo && (await G.atRepoRoot(cwd));
+  const clean = head && root && (await G.isClean(cwd));
   if (repo && head && clean) return 'worktree';
   const why = !repo
     ? '这个目录不是 git 仓库'
-    : !head
-      ? '这个 git 仓库还没有任何提交'
-      : '工作区有未提交的改动';
-  if (wanted === 'worktree') throw new Error(`无法使用 worktree 隔离：${why}。`);
+    : !root
+      ? '当前项目是 Git 仓库的子目录，请打开仓库根目录以启用隔离'
+      : !head
+        ? '这个 git 仓库还没有任何提交'
+        : '工作区有未提交的改动';
+  if (wanted === 'worktree')
+    throw new Error(
+      `无法使用 worktree 隔离：${why}。请先保存并提交改动，或明确选择在原目录执行（CLI 添加 --in-place）。`,
+    );
   warn(`${why}，任务将在原目录里依次执行（不并行）。用 \`agent-hub new\` 创建的项目自带 git，可以并行。`);
   return 'in-place';
 }
@@ -108,198 +133,387 @@ async function pool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>
 }
 
 export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<RunResult> {
+  const validation = normalizePlan(plan);
+  if (!validation.plan) throw new Error(validation.errors.join('；'));
+  plan = validation.plan;
   const { cwd, config, adapters, available, signal } = opts;
   const emit = (e: HubEvent) => opts.onEvent?.(e);
+  const recovering = opts.resumeRunId ? interrupted(opts.resumeRunId, cwd) : undefined;
+  if (opts.resumeRunId && (!recovering || JSON.stringify(recovering.plan) !== JSON.stringify(plan))) {
+    throw new Error('运行记录无效、仍在运行或计划已改变。');
+  }
   const runId = newRunId();
   const logDir = join(hubHome(), 'runs', runId);
+  let warning = '';
+  const mode = await pickMode(cwd, opts.isolation ?? 'auto', (message) => {
+    warning = message;
+  });
   mkdirSync(logDir, { recursive: true });
   writeFileSync(join(logDir, 'plan.json'), JSON.stringify({ cwd, plan }, null, 2));
-
-  const mode = await pickMode(cwd, opts.isolation ?? 'auto', (message) => emit({ type: 'warn', message }));
   const startSha = mode === 'worktree' ? await G.headSha(cwd) : undefined;
   const repoKey = `${basename(cwd)}-${createHash('sha1').update(cwd).digest('hex').slice(0, 8)}`;
   const worktreeRoot = join(hubHome(), 'worktrees', repoKey, runId);
   emit({ type: 'run-start', runId, mode, logDir, startSha });
 
+  if (warning) emit({ type: 'warn', message: warning });
+  const ref = await G.branchRef(cwd);
+  const candidate = `agent-hub/${runId}/_delivery`;
+  const target = mode === 'worktree' ? join(worktreeRoot, '_delivery') : cwd;
+  const delivery: Delivery = { outcome: 'failed', published: false, verification: emptyReport() };
+  const report = delivery.verification;
   const projectContext = readProjectContext(cwd);
   const timeoutMs = config.taskTimeoutMinutes * 60_000;
   const results = new Map<string, TaskResult>();
   const waves = planWaves(plan);
 
-  for (const [index, wave] of waves.entries()) {
-    // Every worktree in this wave starts from the project as it is now (earlier waves merged).
-    const waveBase = mode === 'worktree' ? await G.headSha(cwd) : undefined;
-    const jobs = wave.map((task) => {
-      const failedDep = task.dependsOn.find((d) => !results.get(d)?.ok);
-      const { agent, reason } = assignAgent(task, config, available);
-      return { task, agent, reason, failedDep };
-    });
-    emit({
-      type: 'wave-start',
-      index,
-      total: waves.length,
-      tasks: jobs.map((j) => ({ id: j.task.id, title: j.task.title, agent: j.agent })),
-    });
-
-    const runJob = async (job: (typeof jobs)[number]): Promise<TaskResult & { branch?: string; worktree?: string }> => {
-      const { task, agent, reason, failedDep } = job;
-      const base = { task, agent, assignReason: reason, filesChanged: [] as string[] };
-      if (failedDep || signal?.aborted) {
-        const r: TaskResult = {
-          ...base,
-          ok: false,
-          status: 'skipped',
-          text: '',
-          error: signal?.aborted ? '已取消' : `依赖的任务 ${failedDep} 没有成功，跳过`,
-          durationMs: 0,
-        };
-        emit({ type: 'task-done', result: r });
-        return r;
+  let resumeSha = startSha;
+  const checkpoint = (phase: string) => {
+    const file = join(logDir, 'checkpoint.json');
+    writeFileSync(
+      file + '.tmp',
+      JSON.stringify({
+        pid: process.pid,
+        phase,
+        worktreeRoot,
+        runId,
+        mode,
+        startSha,
+        logDir,
+        ref,
+        resumeSha,
+        delivery,
+        results: [...results.values()],
+        ok: false,
+      }),
+    );
+    renameSync(file + '.tmp', file);
+  };
+  const progress = (message: string) => {
+    checkpoint(message);
+    emit({ type: 'progress', message });
+  };
+  const cleanup = async (path: string, branch: string) => {
+    try {
+      await G.removeWorktree(cwd, path);
+      await G.deleteBranch(cwd, branch);
+    } catch (err) {
+      emit({ type: 'warn', message: (err as Error).message });
+    }
+  };
+  try {
+    const beforeRun = mode === 'in-place' ? snapshot(cwd) : undefined;
+    if (mode === 'worktree') {
+      if (!startSha) throw new Error('无法获取项目起始提交');
+      mkdirSync(worktreeRoot, { recursive: true });
+      if (recovering) {
+        const data = recovering.data;
+        if (
+          data.mode !== mode ||
+          data.startSha !== startSha ||
+          data.ref !== ref ||
+          !data.resumeSha ||
+          !/^[0-9a-f]{40,64}$/.test(data.resumeSha) ||
+          !(await G.isAncestor(cwd, startSha, data.resumeSha))
+        ) {
+          throw new Error('原项目或分支已改变，无法安全恢复。请在历史记录检查已保留的目录。');
+        }
+        resumeSha = data.resumeSha;
+        for (const result of data.results.filter((r) => r.ok)) {
+          results.set(result.task.id, result);
+          emit({ type: 'task-done', result });
+        }
       }
+      await G.addWorktree(cwd, target, candidate, resumeSha!);
+      delivery.candidate = candidate;
+      delivery.candidateDir = target;
+    }
+    if (recovering && !startSha) throw new Error('原目录运行无法安全恢复，请检查现场后重新执行。');
+    progress('检查执行环境');
+    const commands = await baseline(opts, recovering ? cwd : target, report, progress);
+    for (const [index, wave] of waves.entries()) {
+      // Every worktree in this wave starts from the project as it is now (earlier waves merged).
+      const waveBase = mode === 'worktree' ? await G.headSha(target) : undefined;
+      if (mode === 'worktree' && !waveBase) throw new Error('无法获取候选版本提交');
+      progress(`执行第 ${index + 1}/${waves.length} 批任务`);
+      const jobs = wave
+        .filter((task) => !results.has(task.id))
+        .map((task) => {
+          const failedDep = task.dependsOn.find((d) => !results.get(d)?.ok);
+          const { agent, reason } = assignAgent(task, config, available);
+          return { task, agent, reason, failedDep };
+        });
+      emit({
+        type: 'wave-start',
+        index,
+        total: waves.length,
+        tasks: jobs.map((j) => ({ id: j.task.id, title: j.task.title, agent: j.agent })),
+      });
 
-      let workDir = cwd;
-      let branch: string | undefined;
-      if (mode === 'worktree') {
-        branch = `agent-hub/${runId}/${task.id}`;
-        workDir = join(worktreeRoot, task.id);
-        mkdirSync(worktreeRoot, { recursive: true });
-        try {
-          await G.addWorktree(cwd, workDir, branch, waveBase!);
-        } catch (e) {
-          const r: TaskResult = { ...base, ok: false, status: 'failed', text: '', error: (e as Error).message, durationMs: 0 };
-          emit({ type: 'task-done', result: r });
+      const runJob = async (
+        job: (typeof jobs)[number],
+      ): Promise<TaskResult & { branch?: string; worktree?: string }> => {
+        const { task, agent, reason, failedDep } = job;
+        const base = { task, agent, assignReason: reason, filesChanged: [] as string[] };
+        if (failedDep || signal?.aborted) {
+          const r: TaskResult = {
+            ...base,
+            ok: false,
+            status: signal?.aborted ? 'cancelled' : 'skipped',
+            text: '',
+            error: signal?.aborted ? '已取消' : `依赖的任务 ${failedDep} 没有成功，跳过`,
+            durationMs: 0,
+          };
           return r;
         }
-      }
 
-      emit({ type: 'task-start', taskId: task.id, title: task.title, agent, reason });
-      const logFile = join(logDir, `${task.id}-${agent}.log`);
-      const deps = task.dependsOn.map((d) => {
-        const r = results.get(d)!;
-        return { task: r.task, agent: r.agent, text: r.text };
-      });
-      const originalPrompt = taskPrompt({ plan, task, agent, deps, projectContext });
-      writeFileSync(logFile, `# ${task.id} ${task.title} → ${agent}\n\n## Prompt\n${originalPrompt}\n\n## Output\n`);
-
-      const before = mode === 'in-place' ? await safeDirty(cwd) : [];
-      const tried = new Set<AgentId>();
-      const handoffHistory: TaskHandoff[] = [];
-      let currentAgent: AgentId = agent;
-      let currentPrompt = originalPrompt;
-      let totalDurationMs = 0;
-      let run!: Awaited<ReturnType<AdapterMap[AgentId]['run']>>;
-
-      for (;;) {
-        tried.add(currentAgent);
-        let streamedOut = '';
-        run = await adapters[currentAgent].run(currentPrompt, {
-          cwd: workDir,
-          mode: 'worker',
-          timeoutMs,
-          signal,
-          onOutput: (chunk, stream) => {
-            streamedOut += chunk;
-            appendFileSync(logFile, chunk);
-            emit({ type: 'task-output', taskId: task.id, agent: currentAgent, chunk, stream });
-          },
-        });
-        totalDurationMs += run.durationMs;
-        appendFileSync(
-          logFile,
-          `\n\n## Final message (${currentAgent})\n${run.text}\n${run.error ? `\n## Error\n${run.error}\n` : ''}`,
-        );
-
-        if (run.ok || signal?.aborted || !isQuotaOrRateLimitError(run.error, run.text)) break;
-        const next = pickNextAgent(tried, config, available);
-        if (!next) break;
-
-        const partialFiles = await safeDirty(workDir);
-        const handoffReason = run.error ?? '额度不足或达到速率限制';
-        handoffHistory.push({ fromAgent: currentAgent, toAgent: next, reason: handoffReason, partialFiles });
-        appendFileSync(
-          logFile,
-          `\n\n## Handoff: ${currentAgent} → ${next}\n原因：${handoffReason}\n已改动文件：${partialFiles.join(', ') || '无'}\n\n`,
-        );
-        emit({
-          type: 'task-handoff',
-          taskId: task.id,
-          fromAgent: currentAgent,
-          toAgent: next,
-          reason: handoffReason,
-          partialFiles,
-        });
-        currentPrompt = workerHandoffPrompt({
-          originalPrompt,
-          previousAgent: currentAgent,
-          reason: handoffReason,
-          partialOutput: run.text || streamedOut || run.stdout,
-          partialFiles,
-        });
-        currentAgent = next;
-      }
-
-      let filesChanged: string[] = [];
-      if (mode === 'worktree' && branch) {
-        try {
-          await G.commitAll(workDir, `agent-hub(${task.id}): ${task.title} [${currentAgent}]`);
-          filesChanged = await G.changedFiles(workDir, waveBase!, 'HEAD');
-        } catch (e) {
-          appendFileSync(logFile, `\n提交失败：${(e as Error).message}\n`);
-        }
-      } else {
-        const after = await safeDirty(cwd);
-        filesChanged = after.filter((f) => !before.includes(f));
-      }
-
-      const r = {
-        ...base,
-        agent: currentAgent,
-        assignReason: handoffHistory.length
-          ? `${handoffHistory.map((h) => h.fromAgent).join(' → ')} → ${currentAgent}（额度交接）`
-          : reason,
-        ok: run.ok,
-        status: (run.ok ? 'done' : 'failed') as TaskStatus,
-        text: run.text,
-        error: run.error,
-        durationMs: totalDurationMs,
-        filesChanged,
-        handoffHistory: handoffHistory.length ? handoffHistory : undefined,
-        branch,
-        worktree: mode === 'worktree' ? workDir : undefined,
-      };
-      emit({ type: 'task-done', result: r });
-      return r;
-    };
-
-    const limit = mode === 'worktree' ? config.concurrency : 1;
-    const waveResults = await pool(jobs, limit, runJob);
-
-    // Merge finished work back into the project, one branch at a time, in plan order.
-    for (const r of waveResults) {
-      if (r.worktree) await G.removeWorktree(cwd, r.worktree);
-      if (r.branch) {
-        if (r.ok) {
-          const merged = await mergeBranch(cwd, r.branch, r.task, adapters, available, timeoutMs, signal);
-          emit({ type: 'merge', taskId: r.task.id, ok: merged.ok, detail: merged.detail });
-          if (merged.ok) await G.deleteBranch(cwd, r.branch);
-          else {
-            r.ok = false;
-            r.status = 'merge-failed';
-            r.error = merged.detail;
-            r.keptBranch = r.branch;
+        let workDir = cwd;
+        let branch: string | undefined;
+        if (mode === 'worktree') {
+          branch = `agent-hub/${runId}/${task.id}`;
+          workDir = join(worktreeRoot, task.id);
+          mkdirSync(worktreeRoot, { recursive: true });
+          try {
+            await G.addWorktree(cwd, workDir, branch, waveBase!);
+          } catch (e) {
+            const r: TaskResult = {
+              ...base,
+              ok: false,
+              status: 'failed',
+              text: '',
+              error: (e as Error).message,
+              durationMs: 0,
+            };
+            return r;
           }
-        } else {
-          await G.deleteBranch(cwd, r.branch);
         }
-      }
-      const { branch: _b, worktree: _w, ...clean } = r;
-      results.set(r.task.id, clean);
-    }
-  }
 
-  const ordered = plan.tasks.map((t) => results.get(t.id)!);
-  const result: RunResult = { runId, mode, startSha, results: ordered, logDir, ok: ordered.every((r) => r.ok) };
-  writeFileSync(join(logDir, 'result.json'), JSON.stringify(result, null, 2));
+        try {
+          emit({ type: 'task-start', taskId: task.id, title: task.title, agent, reason });
+          const logFile = join(logDir, `${task.id}-${agent}.log`);
+          const deps = task.dependsOn.map((d) => {
+            const r = results.get(d)!;
+            return { task: r.task, agent: r.agent, text: r.text };
+          });
+          const originalPrompt = taskPrompt({ plan, task, agent, deps, projectContext });
+          writeFileSync(
+            logFile,
+            `# ${task.id} ${task.title} → ${agent}\n\n## Prompt\n${originalPrompt}\n\n## Output\n`,
+          );
+
+          const before = mode === 'in-place' ? snapshot(cwd) : undefined;
+          const tried = new Set<AgentId>();
+          const handoffHistory: TaskHandoff[] = [];
+          let currentAgent: AgentId = agent;
+          let currentPrompt = originalPrompt;
+          let totalDurationMs = 0;
+          let run!: Awaited<ReturnType<AdapterMap[AgentId]['run']>>;
+
+          for (;;) {
+            tried.add(currentAgent);
+            let streamedOut = '';
+            run = await adapters[currentAgent].run(currentPrompt, {
+              cwd: workDir,
+              mode: 'worker',
+              timeoutMs,
+              signal,
+              onOutput: (chunk, stream) => {
+                streamedOut = (streamedOut + chunk).slice(-5000);
+                appendFileSync(logFile, chunk);
+                emit({ type: 'task-output', taskId: task.id, agent: currentAgent, chunk, stream });
+              },
+            });
+            totalDurationMs += run.durationMs;
+            appendFileSync(
+              logFile,
+              `\n\n## Final message (${currentAgent})\n${run.text}\n${run.error ? `\n## Error\n${run.error}\n` : ''}`,
+            );
+
+            if (run.ok || signal?.aborted || !isQuotaOrRateLimitError(run.error, run.text)) break;
+            const next = pickNextAgent(tried, config, available);
+            if (!next) break;
+
+            const partialFiles = await safeDirty(workDir);
+            const handoffReason = run.error ?? '额度不足或达到速率限制';
+            handoffHistory.push({ fromAgent: currentAgent, toAgent: next, reason: handoffReason, partialFiles });
+            appendFileSync(
+              logFile,
+              `\n\n## Handoff: ${currentAgent} → ${next}\n原因：${handoffReason}\n已改动文件：${partialFiles.join(', ') || '无'}\n\n`,
+            );
+            emit({
+              type: 'task-handoff',
+              taskId: task.id,
+              fromAgent: currentAgent,
+              toAgent: next,
+              reason: handoffReason,
+              partialFiles,
+            });
+            currentPrompt = workerHandoffPrompt({
+              originalPrompt,
+              previousAgent: currentAgent,
+              reason: handoffReason,
+              partialOutput: run.text || streamedOut || run.stdout,
+              partialFiles,
+            });
+            currentAgent = next;
+          }
+
+          let filesChanged: string[] = [];
+          let error = signal?.aborted ? '已取消' : run.ok ? undefined : run.error || 'Agent 执行失败';
+          if (branch && !error) {
+            await G.commitAll(workDir, `agent-hub(${task.id}): ${task.title} [${currentAgent}]`);
+            filesChanged = await G.changedFiles(workDir, waveBase!, 'HEAD');
+          } else {
+            filesChanged = before ? changes(cwd, before) : await safeDirty(workDir);
+          }
+          const check = !error ? taskCheck(workDir, filesChanged) : undefined;
+          if (check?.state === 'failed' && (!filesChanged.length || !config.verification.enabled)) error = check.detail;
+          const r = {
+            ...base,
+            agent: currentAgent,
+            assignReason: handoffHistory.length
+              ? `${handoffHistory.map((h) => h.fromAgent).join(' → ')} → ${currentAgent}（额度交接）`
+              : reason,
+            ok: !error,
+            status: (signal?.aborted ? 'cancelled' : error ? 'failed' : 'done') as TaskStatus,
+            text: run.text,
+            error,
+            check,
+            durationMs: totalDurationMs,
+            filesChanged,
+            handoffHistory: handoffHistory.length ? handoffHistory : undefined,
+            branch,
+            worktree: branch ? workDir : undefined,
+          };
+          return r;
+        } catch (err) {
+          const error = (err as Error).message;
+          appendFileSync(join(logDir, `${task.id}-${agent}.log`), `\n${error}\n`);
+          return {
+            ...base,
+            ok: false,
+            status: signal?.aborted ? 'cancelled' : 'failed',
+            text: '',
+            error,
+            durationMs: 0,
+            branch,
+            worktree: branch ? workDir : undefined,
+            filesChanged: await safeDirty(workDir),
+          };
+        }
+      };
+
+      const limit = mode === 'worktree' ? config.concurrency : 1;
+      const waveResults = await pool(jobs, limit, runJob);
+      for (const r of waveResults) {
+        if (signal?.aborted && r.ok) Object.assign(r, { ok: false, status: 'cancelled', error: '已取消' });
+        if (r.branch && r.worktree) {
+          if (r.ok) {
+            const merged = await mergeBranch(target, r.branch, r.task, adapters, available, timeoutMs, signal);
+            emit({ type: 'merge', taskId: r.task.id, ok: merged.ok, detail: merged.detail });
+            if (!merged.ok) {
+              r.ok = false;
+              r.status = signal?.aborted ? 'cancelled' : 'merge-failed';
+              r.error = merged.detail;
+            }
+          }
+          if (r.ok) {
+            resumeSha = await G.headSha(target);
+            await cleanup(r.worktree, r.branch);
+          } else {
+            r.keptBranch = r.branch;
+            r.keptWorktree = r.worktree;
+          }
+        }
+        const { branch: _b, worktree: _w, ...clean } = r;
+        results.set(r.task.id, clean);
+        checkpoint('任务已记录');
+        emit({ type: 'task-done', result: clean });
+      }
+    }
+    const tasks = [...results.values()];
+    if (!signal?.aborted && tasks.some((t) => t.ok)) {
+      progress('核对候选版本');
+      await validateCandidate({
+        opts,
+        dir: target,
+        before: beforeRun,
+        base: startSha,
+        report,
+        commands,
+        tasks,
+        logDir,
+        progress,
+      });
+      if (report.status === 'failed')
+        delivery.error = startSha ? '验收未通过，已停止交付' : '原目录验收未通过，改动仍在原处';
+      else if (!signal?.aborted) {
+        if (startSha) {
+          progress('更新原项目');
+          const verified = await G.headSha(target);
+          if (!verified || !(await G.isClean(target))) throw new Error('候选版本仍有未提交内容，已暂停交付');
+          await G.publish(cwd, startSha, ref, verified);
+        }
+        delivery.published = true;
+        delivery.outcome = tasks.every((t) => t.ok) ? 'completed' : 'partial';
+      }
+    }
+    if (
+      delivery.candidate &&
+      (delivery.published ||
+        (!tasks.some((t) => t.ok) && (await G.isClean(target)) && (await G.headSha(target)) === startSha))
+    ) {
+      await cleanup(target, candidate);
+      delete delivery.candidate;
+      delete delivery.candidateDir;
+    }
+  } catch (err) {
+    delivery.error = (err as Error).message;
+  }
+  if (signal?.aborted && !delivery.published) {
+    delivery.outcome = 'cancelled';
+    report.status = 'cancelled';
+  }
+  const ordered = plan.tasks.map((task): TaskResult => {
+    const done = results.get(task.id);
+    if (done?.ok && !delivery.published) {
+      return {
+        ...done,
+        ok: false,
+        status: signal?.aborted ? 'cancelled' : 'held',
+        error: delivery.error || (signal?.aborted ? '已取消' : '尚未交付'),
+        keptBranch: delivery.candidate,
+        keptWorktree: delivery.candidateDir,
+      };
+    }
+    if (done) return done;
+    const path = join(worktreeRoot, task.id);
+    const keptWorktree = existsSync(path) ? path : undefined;
+    return {
+      task,
+      agent: task.agent ?? config.routing[task.type] ?? config.lead,
+      assignReason: '中断',
+      ok: false,
+      text: '',
+      durationMs: 0,
+      filesChanged: [],
+      status: signal?.aborted ? 'cancelled' : 'failed',
+      error: delivery.error || '未执行',
+      keptWorktree,
+      keptBranch: keptWorktree ? `agent-hub/${runId}/${task.id}` : undefined,
+    };
+  });
+  const result: RunResult = {
+    runId,
+    mode,
+    startSha,
+    results: ordered,
+    logDir,
+    ok: delivery.outcome === 'completed',
+    delivery,
+  };
+  const file = join(logDir, 'result.json');
+  writeFileSync(file + '.tmp', JSON.stringify(result, null, 2));
+  renameSync(file + '.tmp', file);
   emit({ type: 'run-done', result });
   return result;
 }
@@ -319,15 +533,20 @@ async function mergeBranch(
   signal?: AbortSignal,
 ): Promise<{ ok: boolean; detail: string }> {
   const m = await G.merge(cwd, branch, `agent-hub: merge ${task.id} ${task.title}`);
-  if (m.ok) return { ok: true, detail: '已合并' };
+  if (m.ok) return { ok: true, detail: '已合入候选版本' };
   if (!m.conflicts.length) {
     await G.abortMerge(cwd);
     return { ok: false, detail: `合并失败：${m.error}` };
   }
-  if (available.has('claude')) {
-    await adapters.claude.run(conflictPrompt(branch, m.conflicts), { cwd, mode: 'worker', timeoutMs, signal });
-    if (!(await G.unmergedFiles(cwd)).length && (await G.finishMerge(cwd))) {
-      return { ok: true, detail: `有冲突（${m.conflicts.join(', ')}），已由 Claude 解决并合并` };
+  if (available.has('claude') && !signal?.aborted) {
+    const resolution = await adapters.claude.run(conflictPrompt(branch, m.conflicts), {
+      cwd,
+      mode: 'worker',
+      timeoutMs,
+      signal,
+    });
+    if (resolution.ok && !signal?.aborted && !(await G.unmergedFiles(cwd)).length && (await G.finishMerge(cwd))) {
+      return { ok: true, detail: `有冲突（${m.conflicts.join(', ')}），已由 Claude 解决并合入候选版本` };
     }
   }
   await G.abortMerge(cwd);

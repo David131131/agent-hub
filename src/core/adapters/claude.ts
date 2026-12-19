@@ -84,11 +84,11 @@ export class ClaudeAdapter extends CliAdapter {
     const base = { exitCode: exec.exitCode, durationMs: exec.durationMs, stdout: exec.stdout, stderr: exec.stderr };
     const json = extractJson(exec.stdout) as ClaudeJson | undefined;
 
-    if (!json || typeof json !== 'object') {
-      return { ...base, ok: false, text: exec.stdout.trim(), error: this.failure(exec, 'Claude 没有返回结果') };
+    if (!json || typeof json !== 'object' || (typeof json.result !== 'string' && !json.structured_output)) {
+      return { ...base, ok: false, text: exec.stdout.trim(), error: exec.exitCode === 0 && !exec.aborted && !exec.timedOut ? 'Claude 返回格式异常' : this.failure(exec, 'Claude 没有返回结果') };
     }
-    const text = json.result ?? '';
-    const ok = exec.exitCode === 0 && !json.is_error && !exec.timedOut && !exec.aborted;
+    const text = typeof json.result === 'string' ? json.result : '';
+    const ok = exec.exitCode === 0 && Boolean(text.trim() || json.structured_output) && !json.is_error && !exec.timedOut && !exec.aborted;
     return {
       ...base,
       ok,
@@ -96,7 +96,7 @@ export class ClaudeAdapter extends CliAdapter {
       structured: json.structured_output,
       sessionId: json.session_id,
       costUsd: json.total_cost_usd,
-      error: ok ? undefined : text || this.failure(exec, 'Claude 运行失败'),
+      error: ok ? undefined : exec.timedOut || exec.aborted ? this.failure(exec, '') : text || this.failure(exec, 'Claude 运行失败'),
     };
   }
 }

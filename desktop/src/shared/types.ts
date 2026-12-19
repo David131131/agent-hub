@@ -1,3 +1,7 @@
+import type { Check, Delivery, TaskStatus } from '../../../src/core/index.js';
+export type { Check, Delivery, HubEvent, IsolationMode, RunResult, TaskHandoff, TaskResult, TaskStatus } from '../../../src/core/index.js';
+import type { IsolationMode, RunResult, TaskHandoff } from '../../../src/core/index.js';
+
 export const AGENT_IDS = ['claude', 'codex', 'gemini'] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
 
@@ -70,51 +74,6 @@ export interface AgentQuota {
   note?: string;
 }
 
-export type TaskStatus = 'done' | 'failed' | 'skipped' | 'merge-failed';
-
-export interface TaskHandoff {
-  fromAgent: AgentId;
-  toAgent: AgentId;
-  reason: string;
-  partialFiles: string[];
-}
-
-export interface TaskResult {
-  task: PlannedTask;
-  agent: AgentId;
-  assignReason: string;
-  ok: boolean;
-  status: TaskStatus;
-  text: string;
-  error?: string;
-  durationMs: number;
-  filesChanged: string[];
-  keptBranch?: string;
-  handoffHistory?: TaskHandoff[];
-}
-
-export type IsolationMode = 'worktree' | 'in-place';
-
-export interface RunResult {
-  runId: string;
-  mode: IsolationMode;
-  startSha?: string;
-  results: TaskResult[];
-  logDir: string;
-  ok: boolean;
-}
-
-export type HubEvent =
-  | { type: 'run-start'; runId: string; mode: IsolationMode; logDir: string; startSha?: string }
-  | { type: 'warn'; message: string }
-  | { type: 'wave-start'; index: number; total: number; tasks: { id: string; title: string; agent: AgentId }[] }
-  | { type: 'task-start'; taskId: string; title: string; agent: AgentId; reason: string }
-  | { type: 'task-output'; taskId: string; agent: AgentId; chunk: string; stream: 'stdout' | 'stderr' }
-  | { type: 'task-handoff'; taskId: string; fromAgent: AgentId; toAgent: AgentId; reason: string; partialFiles: string[] }
-  | { type: 'task-done'; result: TaskResult }
-  | { type: 'merge'; taskId: string; ok: boolean; detail: string }
-  | { type: 'run-done'; result: RunResult };
-
 export interface ClaudeAgentConfig {
   bin: string;
   model?: string;
@@ -143,12 +102,19 @@ export interface GeminiAgentConfig {
 export interface HubConfig {
   lead: 'claude';
   reviewer: AgentId;
-  routing: Record<TaskType, AgentId>;
+  routing: Partial<Record<TaskType, AgentId>>;
   trustLeadAgentChoice: boolean;
   fallbackOrder: AgentId[];
   concurrency: number;
   taskTimeoutMinutes: number;
   review: boolean;
+  verification: {
+    enabled: boolean;
+    maxRepairRounds: number;
+    repairAgent?: AgentId;
+    timeoutSeconds: number;
+    commands: string[][];
+  };
   projectsDir: string;
   agents: {
     claude: ClaudeAgentConfig;
@@ -234,6 +200,7 @@ export interface PersistedWorkspace {
   runTitle?: string;
   runWarnings: string[];
   liveTasks: LiveTaskRecord[];
+  delivery?: Delivery;
   lastReview?: string;
   lastReviewer?: AgentId;
   lead?: PersistedLeadState;
@@ -286,6 +253,8 @@ export interface HistoricalRun {
   summary: string;
   mode: IsolationMode;
   startSha?: string;
+  outcome?: Delivery['outcome'];
+  verification?: Delivery['verification']['status'];
   ok: boolean | null;
   totalTasks: number;
   doneTasks: number;
@@ -300,11 +269,13 @@ export interface HistoricalRunDetail {
   meta: HistoricalRun;
   plan: Plan;
   result?: RunResult;
+  recoveryPath?: string;
   review?: string;
   logs: Record<string, string>;
 }
 
 export interface ConfigSnapshot {
+  globalEffective: HubConfig;
   effective: HubConfig;
   globalRaw: Record<string, unknown>;
   projectRaw: Record<string, unknown> | null;
@@ -334,7 +305,7 @@ export interface ActionFeedback {
   message: string;
 }
 
-export type LiveTaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'skipped' | 'merge-failed';
+export type LiveTaskStatus = 'queued' | 'running' | TaskStatus;
 
 export interface LiveTaskRecord {
   task: PlannedTask;
@@ -347,6 +318,8 @@ export interface LiveTaskRecord {
   durationMs?: number;
   filesChanged: string[];
   keptBranch?: string;
+  keptWorktree?: string;
+  check?: Check;
   mergeDetail?: string;
   mergeOk?: boolean;
   startedAt?: number;
@@ -364,6 +337,7 @@ export interface ChatMessage {
   plan?: Plan;
   planErrors?: string[];
   planDecision?: PlanDecision;
+  delivery?: Delivery;
   costUsd?: number;
   runId?: string;
   reviewer?: AgentId;

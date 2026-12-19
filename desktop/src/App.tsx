@@ -9,6 +9,7 @@ import type {
   ChatMessage,
   ConfigSnapshot,
   DesktopMeta,
+  Delivery,
   HistoricalRun,
   HubEvent,
   IsolationMode,
@@ -40,6 +41,7 @@ interface WorkspaceSnapshot {
   runTitle?: string;
   runWarnings: string[];
   liveTasks: LiveTaskRecord[];
+  delivery?: Delivery;
   lastReview?: string;
   lastReviewer?: AgentId;
 }
@@ -88,6 +90,8 @@ export function App() {
 
   // Live board state
   const [isRunning, setIsRunning] = useState(false);
+  const [delivery, setDelivery] = useState<Delivery>();
+  const [phase, setPhase] = useState('');
   const [runId, setRunId] = useState<string | null>(null);
   const [runMode, setRunMode] = useState<IsolationMode | null>(null);
   const [runStartSha, setRunStartSha] = useState<string | undefined>();
@@ -97,6 +101,7 @@ export function App() {
   const [lastReview, setLastReview] = useState<string | undefined>();
   const [lastReviewer, setLastReviewer] = useState<AgentId | undefined>();
 
+  const pendingBoard = useRef<{ tasks: LiveTaskRecord[]; title: string } | null>(null);
   const initDone = useRef(false);
 
   // Apply theme to <html>
@@ -156,6 +161,10 @@ export function App() {
 
   const openProjectDir = useCallback(
     async (dir: string, switchToChat = false) => {
+      if (isRunning || isThinking) {
+        window.alert('当前任务尚未结束，请在完成或停止后切换项目。');
+        return;
+      }
       // Save outgoing project's conversation & board state so switching left sidebar projects never loses context.
       const prevPath = currentProjectPathRef.current;
       if (prevPath && prevPath !== dir) {
@@ -168,6 +177,7 @@ export function App() {
           runTitle,
           runWarnings,
           liveTasks,
+          delivery,
           lastReview,
           lastReviewer,
         };
@@ -197,6 +207,7 @@ export function App() {
         setRunTitle(saved?.runTitle);
         setRunWarnings(saved?.runWarnings ?? []);
         setLiveTasks(saved?.liveTasks ?? []);
+        setDelivery(saved?.delivery);
         setLastReview(saved?.lastReview);
         setLastReviewer(saved?.lastReviewer);
         activeMeetingIdRef.current = null;
@@ -208,6 +219,9 @@ export function App() {
     },
     [
       client,
+      delivery,
+      isRunning,
+      isThinking,
       lastReview,
       lastReviewer,
       liveTasks,
@@ -260,10 +274,23 @@ export function App() {
     const unsubscribe = client.onHubEvent((event: HubEvent) => {
       switch (event.type) {
         case 'run-start':
+          if (pendingBoard.current) {
+            setLiveTasks(pendingBoard.current.tasks);
+            setRunTitle(pendingBoard.current.title);
+            pendingBoard.current = null;
+          }
+          setDelivery(undefined);
+          setPhase('检查工作区');
+          setLastReview(undefined);
+          setLastReviewer(undefined);
+          setActiveTab('board');
           setRunId(event.runId);
           setRunMode(event.mode);
           setRunStartSha(event.startSha);
           setRunWarnings([]);
+          break;
+        case 'progress':
+          setPhase(event.message);
           break;
         case 'warn':
           setRunWarnings((prev) => [...prev, event.message]);
@@ -341,6 +368,8 @@ export function App() {
                     error: event.result.error,
                     text: event.result.text,
                     keptBranch: event.result.keptBranch,
+                    keptWorktree: event.result.keptWorktree,
+                    check: event.result.check,
                     handoffHistory: event.result.handoffHistory ?? rec.handoffHistory,
                   }
                 : rec,
@@ -357,7 +386,13 @@ export function App() {
           );
           break;
         case 'run-done':
-          setIsRunning(false);
+          setDelivery(event.result.delivery);
+          setPhase('正在整理总结');
+          setActiveJobKind('reviewing');
+          setLiveTasks(prev => prev.map(rec => {
+            const r = event.result.results.find(t => t.task.id === rec.task.id);
+            return r ? { ...rec, ...r } : rec;
+          }));
           break;
         default:
           break;
@@ -528,8 +563,8 @@ export function App() {
   );
 
   const handleExecutePlan = useCallback(
-    async (msgId: string, plan: Plan) => {
-      if (!configSnap || isRunning) return;
+    async (msgId: string, plan: Plan, resumeRunId?: string) => {
+      if (!configSnap || isRunning || isThinking) return;
       const waves = groupPlanWaves(plan);
       const avail = availableAgentSet(statuses);
       const initialTasks: LiveTaskRecord[] = waves.flatMap((wave, waveIndex) =>
@@ -547,21 +582,16 @@ export function App() {
         }),
       );
 
-      setRunTitle(plan.summary || plan.goal);
-      setRunWarnings([]);
-      setLastReview(undefined);
-      setLastReviewer(undefined);
-      setLiveTasks(initialTasks);
+      pendingBoard.current = { tasks: initialTasks, title: plan.summary || plan.goal };
       setIsRunning(true);
       setActiveJobPath(currentProjectPathRef.current);
       setActiveJobKind('running');
       setMessages((prev) =>
         prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'running' } : m)),
       );
-      setActiveTab('board');
-
       try {
-        const res = await client.executePlan(plan);
+        const res = await client.executePlan(plan, { resumeRunId });
+        setDelivery(res.run.delivery);
         setTotalCostUsd(res.totalCostUsd);
         const reviewerAgent = res.reviewer ?? configSnap.effective.reviewer ?? 'gemini';
         if (res.review) {
@@ -572,6 +602,10 @@ export function App() {
           const updated = prev.map((m) =>
             m.id === msgId ? { ...m, planDecision: 'executed' as const } : m,
           );
+          if (res.run.delivery) updated.push({
+            id: uid('verification'), role: 'system', content: '验收报告', timestamp: new Date().toISOString(),
+            runId: res.run.runId, delivery: res.run.delivery,
+          });
           if (res.review) {
             updated.push({
               id: uid('review'),
@@ -584,26 +618,27 @@ export function App() {
           }
           return updated;
         });
-        await refreshProjectsAndRuns();
+        void refreshProjectsAndRuns().catch(() => setRunWarnings(prev => [...prev, '未能刷新项目列表']));
         void refreshQuotas();
       } catch (e) {
-        setMessages((prev) => [
-          ...prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'pending' as const } : m)),
-          {
-            id: uid('err'),
-            role: 'system',
-            content: `执行失败：${(e as Error).message}`,
-            timestamp: new Date().toISOString(),
-            isError: true,
-          },
-        ]);
+        pendingBoard.current = null;
+        setActiveTab('chat');
+        const message = (e as Error).message;
+        setMessages((prev) => {
+          const updated = prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'pending' as const } : m));
+          if (!message.includes('已返回计划，未运行任务')) updated.push({
+            id: uid('err'), role: 'system', content: `执行失败：${message}`,
+            timestamp: new Date().toISOString(), isError: true,
+          });
+          return updated;
+        });
       } finally {
         setIsRunning(false);
         setActiveJobKind('idle');
         setActiveJobPath(null);
       }
     },
-    [client, configSnap, isRunning, refreshProjectsAndRuns, refreshQuotas, statuses],
+    [client, configSnap, isRunning, isThinking, refreshProjectsAndRuns, refreshQuotas, statuses],
   );
 
   const handleRevisePlan = useCallback(
@@ -635,6 +670,7 @@ export function App() {
       runTitle,
       runWarnings,
       liveTasks,
+      delivery,
       lastReview,
       lastReviewer,
     };
@@ -653,6 +689,7 @@ export function App() {
   }, [
     client,
     currentProject?.path,
+    delivery,
     lastReview,
     lastReviewer,
     liveTasks,
@@ -742,6 +779,7 @@ export function App() {
         setMessages([]);
         setLiveTasks([]);
         setRunId(null);
+        setDelivery(undefined);
         setRunMode(null);
         setRunStartSha(undefined);
         setRunTitle(undefined);
@@ -840,6 +878,8 @@ export function App() {
               startSha={runStartSha}
               planTitle={runTitle}
               warnings={runWarnings}
+              phase={phase}
+              delivery={delivery}
               tasks={liveTasks}
               isRunning={isRunning}
               review={lastReview}
@@ -864,6 +904,7 @@ export function App() {
               onEditProject={setEditingProject}
               onOpenProjectConfig={(p) => void handleOpenProjectConfig(p)}
               onRemoveProjectRequest={(project, mode) => setDeleteTarget({ project, mode })}
+              onRecover={detail => void handleExecutePlan('', detail.plan, detail.meta.runId)}
               onLoadRunDetail={(id) => client.getRunDetail(id)}
               onOpenPath={(target) => void client.openPath(target)}
               isElectron={isElectron}

@@ -1,12 +1,13 @@
 import { createInterface, type Interface } from 'node:readline/promises';
 import pc from 'picocolors';
-import { availableAgents, type Hub, type Plan } from '../core/index.js';
+import { availableAgents, discoverChecks, pickMode, type Hub, type Plan } from '../core/index.js';
 import * as ui from './ui.js';
 
 export interface SessionOptions {
   verbose: boolean;
   /** Execute plans without asking. */
   yes: boolean;
+  inPlace?: boolean;
   review: boolean;
 }
 
@@ -20,14 +21,15 @@ export async function executeWithUi(hub: Hub, plan: Plan, opts: SessionOptions) 
   };
   process.on('SIGINT', onSigint);
   try {
-    const { run, review } = await hub.execute(plan, {
+    const { run, review, reviewer } = await hub.execute(plan, {
+      isolation: opts.inPlace ? 'auto' : 'worktree',
       onEvent: ui.eventPrinter(opts.verbose),
       signal: ac.signal,
       review: opts.review,
     });
     ui.printRunSummary(run);
     if (review) {
-      console.log(pc.bold(`\n${pc.yellow('[claude]')} 审查总结：`));
+      console.log(pc.bold(`\n${pc.yellow('[' + (reviewer ?? hub.config.reviewer) + ']')} 审查总结：`));
       console.log(review);
     }
     return run;
@@ -36,10 +38,17 @@ export async function executeWithUi(hub: Hub, plan: Plan, opts: SessionOptions) 
   }
 }
 
-async function confirmPlan(rl: Interface, hub: Hub, plan: Plan): Promise<'run' | 'cancel' | { feedback: string }> {
+async function confirmPlan(rl: Interface, hub: Hub, plan: Plan): Promise<'run' | 'in-place' | 'cancel' | { feedback: string }> {
   ui.printPlan(plan, hub.config, availableAgents(hub.statuses));
+  const mode = await pickMode(hub.cwd, 'auto', ui.warn);
+  if (mode === 'in-place') ui.warn('将直接写入原目录，失败不会自动回退。可取消并先提交已有改动。');
+  const settings = hub.config.verification;
+  if (settings.enabled) {
+    ui.info(`将在本机运行项目验收命令（包含新生成的脚本），仅适用于可信项目。自动修复上限 ${settings.maxRepairRounds} 轮。`);
+    for (const command of discoverChecks(hub.cwd, settings)) ui.info('  · ' + command.name);
+  }
   const answer = (await rl.question(pc.bold('执行这个计划吗？[y 执行 / n 取消 / 或直接输入修改意见] '))).trim();
-  if (/^(y|yes|是|好|执行|ok)$/i.test(answer)) return 'run';
+  if (/^(y|yes|是|好|执行|ok)$/i.test(answer)) return mode === 'worktree' ? 'run' : 'in-place';
   if (!answer || /^(n|no|否|取消)$/i.test(answer)) return 'cancel';
   return { feedback: answer };
 }
@@ -76,9 +85,9 @@ async function handleTurn(rl: Interface, hub: Hub, message: string, opts: Sessio
       ui.info('已取消。可以继续聊，或者说说想怎么改。');
       return;
     }
-    if (decision === 'run') {
+    if (decision === 'run' || decision === 'in-place') {
       if (opts.yes) ui.printPlan(turn.plan, hub.config, availableAgents(hub.statuses));
-      await executeWithUi(hub, turn.plan, opts);
+      await executeWithUi(hub, turn.plan, { ...opts, inPlace: opts.inPlace || decision === 'in-place' });
       return;
     }
     next = `请根据我的意见修改计划：${decision.feedback}`;
@@ -130,7 +139,8 @@ export async function runOnce(hub: Hub, goal: string, opts: SessionOptions & { p
   const turn = await think(hub, prompt);
   console.log(`${pc.yellow('[claude]')} ${turn.reply}`);
   if (!turn.plan) {
-    if (turn.planErrors.length) ui.error(`计划无效：${turn.planErrors.join('；')}`);
+    ui.error(turn.planErrors.length ? `计划无效：${turn.planErrors.join('；')}` : '没有可执行的任务计划。');
+    process.exitCode = 1;
     return;
   }
   if (opts.planOnly) {
@@ -139,18 +149,19 @@ export async function runOnce(hub: Hub, goal: string, opts: SessionOptions & { p
   }
   if (opts.yes) {
     ui.printPlan(turn.plan, hub.config, availableAgents(hub.statuses));
-    await executeWithUi(hub, turn.plan, opts);
+    if (!(await executeWithUi(hub, turn.plan, opts)).ok) process.exitCode = 1;
     return;
   }
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const decision = await confirmPlan(rl, hub, turn.plan);
-    if (decision !== 'run') {
+    if (decision === 'in-place') opts.inPlace = true;
+    if (decision !== 'run' && decision !== 'in-place') {
       ui.info('已取消。想边聊边改计划，用 agent-hub chat。');
       return;
     }
   } finally {
     rl.close();
   }
-  await executeWithUi(hub, turn.plan, opts);
+  if (!(await executeWithUi(hub, turn.plan, opts)).ok) process.exitCode = 1;
 }

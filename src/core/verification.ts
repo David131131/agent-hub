@@ -1,0 +1,274 @@
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { cp, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { tmpdir } from 'node:os';
+import { smoke } from './smoke.js';
+import { runCommand } from './exec.js';
+import type { HubConfig } from './config.js';
+import type { AgentId } from './types.js';
+
+export type Check = {
+  name: string;
+  state: 'passed' | 'failed' | 'existing' | 'skipped';
+  detail?: string;
+  durationMs?: number;
+};
+export interface Verification {
+  status: 'passed' | 'failed' | 'unverified' | 'cancelled';
+  baseline: Check[];
+  checks: Check[];
+  repairs: { agent: AgentId; errors: string[]; error?: string }[];
+  files: string[];
+  added?: number;
+  removed?: number;
+}
+export interface CheckCommand {
+  name: string;
+  argv: string[];
+  smokeEntry?: string;
+}
+type Settings = HubConfig['verification'];
+const skippedDirs = new Set([
+  '.git',
+  'node_modules',
+  '.venv',
+  'venv',
+  'dist',
+  'target',
+  '.build',
+  '.next',
+  '__pycache__',
+  '.cache',
+  'coverage',
+]);
+
+function manifest(dir: string) {
+  try {
+    const json = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    return json?.scripts ?? {};
+  } catch {
+    return {};
+  }
+}
+
+export function discoverChecks(dir: string, settings: Settings): CheckCommand[] {
+  if (!settings.enabled) return [];
+  const commands: CheckCommand[] = [];
+  const has = (file: string) => existsSync(join(dir, file));
+  const add = (...argv: string[]) => commands.push({ argv, name: argv.join(' ') });
+  if (has('package.json')) {
+    const scripts = manifest(dir);
+    const pm = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : has('bun.lock') ? 'bun' : 'npm';
+    for (const key of ['typecheck', 'test', 'build']) {
+      if (typeof scripts[key] === 'string' && scripts[key].trim() && !/no test specified/i.test(scripts[key]))
+        add(pm, 'run', key);
+    }
+    if (typeof scripts['test:smoke'] === 'string') add(pm, 'run', 'test:smoke');
+    else if (typeof scripts.start === 'string') {
+      const entry = /^node\s+([\w./-]+\.[cm]?js)$/.exec(scripts.start.trim())?.[1];
+      if (entry && !entry.startsWith('/') && !entry.includes('..')) {
+        add('node', '--check', entry);
+        if (has(entry) && lstatSync(join(dir, entry)).isFile()) {
+          const source = readFileSync(join(dir, entry), 'utf8');
+          if (
+            source.includes('process.env.PORT') &&
+            source.includes('process.env.HOST') &&
+            /\.listen\s*\(/.test(source)
+          ) {
+            commands.push({ name: 'HTTP 启动检查 · node ' + entry, argv: ['node', entry], smokeEntry: entry });
+          }
+        }
+      }
+    }
+  }
+  const names = readdirSync(dir);
+  if (has('pyproject.toml') || has('requirements.txt') || has('setup.py') || names.some((n) => n.endsWith('.py'))) {
+    add('python3', '-m', 'compileall', '-q', '.');
+    if (has('tests') || has('pytest.ini') || names.some((n) => /^test_.*\.py$/.test(n)))
+      add('python3', '-m', 'pytest', '-q');
+  }
+  if (has('Cargo.toml')) {
+    add('cargo', 'check');
+    add('cargo', 'test');
+  }
+  if (has('Package.swift')) {
+    add('swift', 'build');
+    if (has('Tests')) add('swift', 'test');
+  }
+  for (const argv of settings.commands) add(...argv);
+  return commands;
+}
+
+function relativeFiles(dir: string, base = dir): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (skippedDirs.has(e.name)) return [];
+    const path = join(dir, e.name);
+    return e.isDirectory() ? relativeFiles(path, base) : e.isFile() ? [relative(base, path)] : [];
+  });
+}
+
+// In-place tasks can edit files which were dirty before the run, including outside git.
+export function snapshot(dir: string) {
+  return new Map(
+    relativeFiles(dir).map((file) => {
+      const st = statSync(join(dir, file), { bigint: true });
+      return [file, `${st.ctimeNs}:${st.size}`];
+    }),
+  );
+}
+export function changes(dir: string, before: Map<string, string>) {
+  const after = snapshot(dir);
+  return [...new Set([...before.keys(), ...after.keys()])].filter((f) => before.get(f) !== after.get(f));
+}
+
+function inspectFiles(dir: string, files: string[]): Check {
+  const problems: string[] = [];
+  for (const file of files) {
+    const path = join(dir, file);
+    if (!existsSync(path) || !lstatSync(path).isFile()) continue; // valid deletions
+    if (!/\.(?:md|txt|html?|json|[cm]?[jt]sx?|py|rs|swift|css)$/i.test(file)) continue;
+    if (statSync(path).size > 4_000_000) continue;
+    const text = readFileSync(path, 'utf8');
+    if (/^<<<<<<< .*\r?\n[\s\S]*^=======\r?\n[\s\S]*^>>>>>>> /m.test(text)) problems.push(file + ' 存在冲突标记');
+    if (/\.(?:md|txt|html?)$/i.test(file) && !text.trim()) problems.push(file + ' 内容为空');
+    if (file.endsWith('.json') && !/(?:tsconfig|jsconfig|\.vscode)/.test(file)) {
+      try {
+        JSON.parse(text);
+      } catch {
+        problems.push(file + ' JSON 格式无效');
+      }
+    }
+    if (/\.html?$/i.test(file) && !existsSync(join(dir, 'package.json'))) {
+      for (const m of text.matchAll(/<(?:script|img|link)\b[^>]*?\b(?:src|href)=["']([^"'?#]+)/gi)) {
+        const url = m[1];
+        if (/^([a-z]+:|\/\/)|[{}%]/i.test(url)) continue;
+        const asset = url.startsWith('/') ? join(dir, url) : resolve(dirname(path), url);
+        if (asset.startsWith(resolve(dir) + sep) && !existsSync(asset)) problems.push(file + ' 缺少资源 ' + url);
+      }
+    }
+  }
+  return {
+    name: '文件完整性',
+    state: problems.length ? 'failed' : 'passed',
+    detail: problems.slice(0, 8).join('\n') || `检查改动清单 · ${files.length} 个文件`,
+  };
+}
+
+export function taskCheck(dir: string, files: string[]): Check {
+  if (!files.length) return { name: '任务产物', state: 'failed', detail: '未检测到文件改动，无法确认任务已保存' };
+  return inspectFiles(dir, files);
+}
+
+// Run trusted project tools in a disposable copy. Never stage their build output.
+// The copy shares installed packages, not working files or Git metadata. This is not a sandbox.
+async function checkCopy(dir: string, original: string, target: string) {
+  const links: [string, string][] = [];
+  await cp(dir, target, {
+    recursive: true,
+    verbatimSymlinks: true,
+    filter: (path) => {
+      if (path === dir) return true;
+      if (skippedDirs.has(basename(path)) || /^\.env($|\.)/.test(basename(path)) || path === target) return false;
+      if (basename(path) === 'package.json') {
+        const rel = relative(dir, dirname(path));
+        const deps = join(original, rel, 'node_modules');
+        if (existsSync(deps)) links.push([deps, join(target, rel, 'node_modules')]);
+      }
+      return true;
+    },
+  });
+  for (const [src, dest] of links) await symlink(src, dest, 'dir');
+}
+
+async function runCheck(dir: string, command: CheckCommand, settings: Settings, signal?: AbortSignal): Promise<Check> {
+  if (command.smokeEntry)
+    return smoke(dir, command.smokeEntry, command.name, Math.min(settings.timeoutSeconds * 1000, 10000), signal);
+  const [bin, ...args] = command.argv;
+  const r = await runCommand(bin, args, {
+    cwd: dir,
+    signal,
+    timeoutMs: settings.timeoutSeconds * 1000,
+    maxOutputChars: 12000,
+    env: { ...process.env, CI: 'true', NO_COLOR: '1' },
+  });
+  const output = [r.stdout, r.stderr].join('\n').replaceAll(dir, '.').trim().slice(-3000);
+  const missing =
+    /(?:^|\n)(?:(?:sh|bash): [^\n]+: (?:command )?not found|[^\n]*python[^\n]*: No module named pytest)\b/i.test(
+      output,
+    );
+  const state =
+    r.aborted || r.spawnError
+      ? 'skipped'
+      : r.timedOut
+        ? 'failed'
+        : r.exitCode === 0
+          ? 'passed'
+          : missing
+            ? 'skipped'
+            : 'failed';
+  const detail = r.aborted ? '已取消' : r.timedOut ? '验收超时' : r.spawnError || output || 'exit ' + r.exitCode;
+  return {
+    name: command.name,
+    durationMs: r.durationMs,
+    state,
+    detail: state === 'passed' ? detail.slice(-220) : detail,
+  };
+}
+
+export async function verify(opts: {
+  dir: string;
+  original: string;
+  commands: CheckCommand[];
+  settings: Settings;
+  baseline?: Check[];
+  files?: string[];
+  signal?: AbortSignal;
+  progress: (message: string) => void;
+}): Promise<Check[]> {
+  const { dir, original, commands, settings, baseline, files, signal, progress } = opts;
+  if (!settings.enabled) return [{ name: '自动验收', state: 'skipped', detail: '已关闭' }];
+  const checks: Check[] = [];
+  if (files) {
+    checks.push(inspectFiles(dir, files));
+  }
+  if (existsSync(join(dir, 'index.html')) && !existsSync(join(dir, 'package.json'))) {
+    const entry = { ...inspectFiles(dir, ['index.html']), name: '静态入口与本地资源' };
+    if (entry.state === 'failed' && baseline?.some((b) => b.name === entry.name && b.detail === entry.detail))
+      entry.state = 'existing';
+    checks.push(entry);
+  }
+  if (commands.length && !signal?.aborted) {
+    const temp = await mkdtemp(join(tmpdir(), 'agent-hub-verify-'));
+    try {
+      await checkCopy(dir, original, temp);
+      for (const cmd of commands) {
+        if (signal?.aborted) break;
+        progress((baseline ? '验收 · ' : '基线 · ') + cmd.name);
+        const result = await runCheck(temp, cmd, settings, signal);
+        const prior = baseline?.find((b) => b.name === cmd.name);
+        if (prior?.state === 'passed' && result.state === 'skipped' && !signal?.aborted) result.state = 'failed';
+        if (
+          prior?.state === 'failed' &&
+          result.state === 'failed' &&
+          result.detail !== '验收超时' &&
+          prior.detail === result.detail &&
+          !!result.detail &&
+          !/^exit /.test(result.detail)
+        )
+          result.state = 'existing';
+        checks.push(result);
+      }
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  }
+  if (files && checks.length === 1)
+    checks.push({ name: '功能验收', state: 'skipped', detail: '没有可运行的项目检查，需人工核对完成标准' });
+  return checks;
+}
+
+export function checkStatus(checks: Check[]): Verification['status'] {
+  if (checks.some((c) => c.state === 'failed')) return 'failed';
+  if (!checks.length || checks.some((c) => c.state !== 'passed')) return 'unverified';
+  return 'passed';
+}

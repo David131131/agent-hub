@@ -1,3 +1,4 @@
+import { DeliveryReport } from './DeliveryReport';
 import { useEffect, useState } from 'react';
 import {
   Check,
@@ -33,6 +34,7 @@ interface ProjectsViewProps {
   projectActivities: Record<string, ProjectActivity>;
   runs: HistoricalRun[];
   onRefresh: () => void;
+  onRecover: (detail: HistoricalRunDetail) => void;
   onOpenProject: (dir: string) => Promise<void>;
   onPickFolder: () => Promise<void>;
   onOpenNewProject: () => void;
@@ -50,6 +52,7 @@ export function ProjectsView({
   projectActivities,
   runs,
   onRefresh,
+  onRecover,
   onOpenProject,
   onPickFolder,
   onOpenNewProject,
@@ -96,7 +99,7 @@ export function ProjectsView({
             <div>
               <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-ink">项目工作区</h2>
               <p className="text-[13px] text-ink-muted mt-0.5">
-                新建项目会自动初始化 Git 与 <code className="font-mono text-[12px]">PROJECT.md</code>，便于多个 agent 并行隔离。
+                导入已有项目默认保留目录原状，项目备注保存在本机。
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -255,7 +258,7 @@ export function ProjectsView({
                   onClick={() => void openRun(run.runId)}
                   className="w-full px-4 py-3.5 flex items-center gap-3 text-left hover:bg-hover transition-colors cursor-pointer"
                 >
-                  {run.ok === true ? (
+                  {run.verification === 'unverified' && run.ok ? <Clock className="w-4 h-4 text-warn shrink-0" /> : run.ok === true ? (
                     <CheckCircle2 className="w-4 h-4 text-ok shrink-0" />
                   ) : run.ok === false ? (
                     <XCircle className="w-4 h-4 text-err shrink-0" />
@@ -277,7 +280,10 @@ export function ProjectsView({
                       <span>{run.mode === 'worktree' ? 'worktree 并行' : '原目录串行'}</span>
                       <span>·</span>
                       <span className="tabular-nums">
-                        {run.doneTasks}/{run.totalTasks} 成功
+                        {run.doneTasks}/{run.totalTasks} 项完成
+                        {run.outcome === 'interrupted' ? ' · 运行中断' : run.outcome === 'cancelled' ? ' · 已取消'
+                          : run.outcome === 'partial' ? ' · 部分完成' : run.verification === 'failed' ? ' · 验收失败'
+                          : run.outcome === 'failed' ? ' · 执行失败' : run.verification === 'unverified' ? ' · 未完整验证' : ''}
                       </span>
                       {run.hasReview ? <span className="text-ok font-sans">含审查总结</span> : null}
                     </div>
@@ -327,6 +333,17 @@ export function ProjectsView({
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-5 space-y-5">
+                  {detail.result?.delivery && <DeliveryReport delivery={detail.result.delivery} />}
+                  {detail.recoveryPath && <section className="space-y-2 text-xs text-ink-secondary">
+                    <p>{detail.meta.mode === 'worktree'
+                      ? '中断时的现场已保留。打开原项目后可恢复已记录的提交，并在新副本里重新执行未完成的任务。'
+                      : '本次任务直接在原目录运行。请先检查已有改动，再决定是否重新执行。'}</p>
+                    <div className="flex gap-2">
+                      <Button variant="secondary" size="sm" onClick={() => onOpenPath(detail.recoveryPath!)}>查看现场</Button>
+                      {detail.meta.mode === 'worktree' && currentProject?.path === detail.meta.cwd &&
+                        <Button variant="primary" size="sm" onClick={() => onRecover(detail)}>从检查点恢复</Button>}
+                    </div>
+                  </section>}
                   {detail.review ? (
                     <div className="rounded-xl border border-line bg-canvas p-4">
                       <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-2">
@@ -359,6 +376,7 @@ export function ProjectsView({
                         </div>
                         <div className="text-[13px] font-medium text-ink">{r.task.title}</div>
                         {r.error ? <div className="text-[12px] text-err">{r.error}</div> : null}
+                        {r.keptWorktree && <button className="cursor-pointer text-ink-muted break-all" onClick={() => onOpenPath(r.keptWorktree!)}>打开保留目录 · {r.keptWorktree}</button>}
                         {r.filesChanged.length > 0 ? (
                           <div className="font-mono text-[11px] text-ink-muted">
                             改动：{r.filesChanged.join(', ')}

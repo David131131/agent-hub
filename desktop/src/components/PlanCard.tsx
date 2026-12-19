@@ -62,7 +62,7 @@ export function PlanCard({
               执行计划
             </span>
             <span className="text-[11px] text-ink-muted tabular-nums">
-              {plan.tasks.length} 个任务 · {waves.length} 批并行
+              {plan.tasks.length} 个任务 · {waves.length} 批
             </span>
           </div>
           <h4 className="text-[14px] font-semibold text-ink leading-snug">
@@ -72,10 +72,10 @@ export function PlanCard({
         {decision === 'executed' ? (
           <span
             className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium shrink-0"
-            style={{ color: 'var(--status-ok)', backgroundColor: 'var(--status-ok-soft)' }}
+            style={{ color: 'var(--text-muted)', backgroundColor: 'var(--bg-hover)' }}
           >
             <Check className="w-3 h-3" />
-            已执行
+            已结束
           </span>
         ) : decision === 'running' ? (
           <span
@@ -107,7 +107,7 @@ export function PlanCard({
               {wave.length > 1 ? (
                 <span className="inline-flex items-center gap-1 text-[10px] text-ink-muted">
                   <GitMerge className="w-3 h-3" />
-                  并行 {wave.length} 项
+                  可并行 {wave.length} 项
                 </span>
               ) : (
                 <span className="text-[10px] text-ink-muted">单独执行</span>
@@ -233,7 +233,7 @@ export function PlanCard({
       ) : decision === 'running' || decision === 'executed' ? (
         <div className="px-4 py-2.5 bg-canvas border-t border-line flex items-center justify-between">
           <span className="text-[12px] text-ink-muted">
-            {decision === 'running' ? '各 agent 正在独立副本中并行执行...' : '已合并执行结果，可前往看板查看详情'}
+            {decision === 'running' ? '执行中，进度和验收结果见看板…' : '运行已结束，交付情况见验收报告'}
           </span>
           <Button variant="ghost" size="sm" onClick={onOpenBoard}>
             查看看板

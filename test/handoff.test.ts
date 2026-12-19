@@ -3,13 +3,14 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   ConfigSchema,
+  CodexAdapter,
   Hub,
   executePlan,
   isQuotaOrRateLimitError,
   normalizePlan,
   type HubEvent,
 } from '../src/core/index.js';
-import { MockAdapter, makeRepo, tempDir } from './helpers.js';
+import { MockAdapter, fakeBin, makeRepo, tempDir } from './helpers.js';
 
 beforeAll(() => {
   process.env.AGENT_HUB_HOME = tempDir('agent-hub-handoff-home-');
@@ -97,6 +98,43 @@ describe('Automatic quota handoff', () => {
     expect(turn2.agent).toBe('codex');
     expect(turn2.handoff).toMatchObject({ fromAgent: 'claude', toAgent: 'codex' });
     expect(turn2.reply).toContain('已接手');
+  });
+
+  it('passes a strict schema to the Codex CLI on Lead handoff and accepts its plan', async () => {
+    const repo = makeRepo();
+    const bin = fakeBin(
+      tempDir(),
+      'codex',
+      `
+      const fs = require('node:fs');
+      const args = process.argv.slice(2);
+      if (args[0] === '--version') { console.log('codex 1'); process.exit(0); }
+      if (args[0] === 'login') { console.log('Logged in'); process.exit(0); }
+      function strict(schema) {
+        if (schema.type === 'object') {
+          if (schema.additionalProperties !== false) throw new Error('additional properties allowed');
+          for (const [key, field] of Object.entries(schema.properties)) {
+            if (!schema.required.includes(key)) throw new Error('invalid_json_schema: missing ' + key);
+            strict(field);
+          }
+        }
+        if (schema.items) strict(schema.items);
+        if (schema.anyOf) schema.anyOf.forEach(strict);
+      }
+      strict(JSON.parse(fs.readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8')));
+      const task = {id:'task1',title:'test',type:'backend',agent:'codex',instructions:'run it',dependsOn:[],acceptance:'ok'};
+      fs.writeFileSync(args[args.indexOf('-o') + 1], JSON.stringify({reply:'ready',plan:{goal:'demo',summary:'test',tasks:[task]}}));
+    `,
+    );
+    const config = ConfigSchema.parse({ agents: { codex: { bin } } });
+    const claude = new MockAdapter('claude', () => ({ ok: false, error: 'usage limit reached' }));
+    const codex = new CodexAdapter(config.agents.codex);
+    const gemini = new MockAdapter('gemini', () => ({}));
+    const hub = await Hub.open(repo, { config, adapters: { claude, codex, gemini } });
+    const turn = await hub.chat('make a plan');
+    expect(turn.agent).toBe('codex');
+    expect(turn.plan?.tasks[0]).toMatchObject({ agent: 'codex', acceptance: 'ok' });
+    expect(turn.planErrors).toEqual([]);
   });
 
   it('hands off post-run summary when the preferred reviewer runs out of quota', async () => {

@@ -65,13 +65,16 @@ describe('executePlan in a git repo (worktrees)', () => {
     expect(events.filter((e) => e.type === 'wave-start')).toHaveLength(2);
   });
 
-  it('skips tasks whose dependency failed and deletes the failed branch', async () => {
+  it('skips blocked tasks and preserves failed worktrees while delivering independent work', async () => {
     const repo = makeRepo();
     const adapters = writerAdapters({ codex: new MockAdapter('codex', () => ({ ok: false, error: 'boom' })) });
     const run = await executePlan(plan, { cwd: repo, config, adapters, available: all });
     const byId = Object.fromEntries(run.results.map((r) => [r.task.id, r.status]));
     expect(byId).toEqual({ api: 'failed', copy: 'done', ui: 'skipped' });
-    expect(git(repo, 'branch', '--list', 'agent-hub/*')).toBe('');
+    expect(git(repo, 'branch', '--list', 'agent-hub/*')).toContain(run.results[0].keptBranch);
+    expect(existsSync(run.results[0].keptWorktree!)).toBe(true);
+    expect(run.delivery?.outcome).toBe('partial');
+    expect(existsSync(join(repo, 'copy.txt'))).toBe(true);
   });
 
   it('asks Claude to resolve merge conflicts', async () => {

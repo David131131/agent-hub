@@ -150,8 +150,9 @@ export class LeadSession {
         let plan: Plan | null = null;
         let planErrors: string[] = [];
 
-        if (!data || typeof data !== 'object') {
-          reply = raw.text;
+        if (!data || typeof data !== 'object' || typeof data.reply !== 'string') {
+          reply = raw.text || '负责人未返回有效内容';
+          planErrors = ['负责人返回格式异常，请重新生成计划'];
         } else {
           reply = typeof data.reply === 'string' ? data.reply : raw.text;
           if (data.plan != null) {

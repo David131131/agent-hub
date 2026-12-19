@@ -27,16 +27,17 @@ function clone<T>(v: T): T {
 export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps) {
   const [scope, setScope] = useState<'global' | 'project'>('global');
   const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
-  const [draft, setDraft] = useState<HubConfig>(() => clone(snapshot.effective));
+  const scopedConfig = scope === 'global' ? snapshot.globalEffective : snapshot.effective;
+  const [draft, setDraft] = useState<HubConfig>(() => clone(scopedConfig));
   const [jsonText, setJsonText] = useState('');
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
-    setDraft(clone(snapshot.effective));
+    setDraft(clone(scopedConfig));
     const raw = scope === 'global' ? snapshot.globalRaw : snapshot.projectRaw ?? {};
-    setJsonText(JSON.stringify(Object.keys(raw).length ? raw : snapshot.effective, null, 2));
-  }, [snapshot, scope]);
+    setJsonText(JSON.stringify(Object.keys(raw).length ? raw : scopedConfig, null, 2));
+  }, [snapshot, scope, scopedConfig]);
 
   const updateRouting = (type: keyof HubConfig['routing'], agent: AgentId) => {
     setDraft((prev) => ({ ...prev, routing: { ...prev.routing, [type]: agent } }));
@@ -78,9 +79,9 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
   };
 
   const handleReset = () => {
-    setDraft(clone(snapshot.effective));
+    setDraft(clone(scopedConfig));
     const raw = scope === 'global' ? snapshot.globalRaw : snapshot.projectRaw ?? {};
-    setJsonText(JSON.stringify(Object.keys(raw).length ? raw : snapshot.effective, null, 2));
+    setJsonText(JSON.stringify(Object.keys(raw).length ? raw : scopedConfig, null, 2));
     setStatus(null);
   };
 
@@ -251,6 +252,32 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
                     />
                   </div>
 
+                  <fieldset className="border-t border-line pt-4 space-y-3 text-[12.5px]">
+                    <label className="flex justify-between gap-2 items-center font-medium">
+                      自动验收
+                      <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.verification.enabled}
+                        onChange={e => setDraft({ ...draft, verification: { ...draft.verification, enabled: e.target.checked } })} />
+                    </label>
+                    <p className="text-[11.5px] text-ink-muted">对比修改前后的构建与测试。验收命令在本机执行，仅用于可信项目。</p>
+                    <label className="flex justify-between items-center">
+                      自动修复上限
+                      <select className="rounded-lg border border-line px-2 py-1 bg-canvas" disabled={!draft.verification.enabled}
+                        value={draft.verification.maxRepairRounds}
+                        onChange={e => setDraft({ ...draft, verification: { ...draft.verification, maxRepairRounds: Number(e.target.value) } })}>
+                        {[0,1,2,3,4,5].map(n => <option key={n} value={n}>{n ? n + ' 轮' : '不修复'}</option>)}
+                      </select>
+                    </label>
+                    <label className="flex justify-between items-center">
+                      优先修复者
+                      <select className="rounded-lg border border-line px-2 py-1 bg-canvas" disabled={!draft.verification.enabled}
+                        value={draft.verification.repairAgent ?? ''}
+                        onChange={e => setDraft({ ...draft, verification: { ...draft.verification, repairAgent: (e.target.value || undefined) as AgentId | undefined } })}>
+                        <option value="">原任务负责人</option>
+                        {AGENT_IDS.map(id => <option key={id} value={id}>{AGENT_META[id].shortName}</option>)}
+                      </select>
+                    </label>
+                    <p className="text-[11px] text-ink-muted">自定义命令与超时可在 JSON 中设置 verification.commands 和 timeoutSeconds。</p>
+                  </fieldset>
                   <div className="space-y-2.5 pt-1">
                     <label className="flex items-center justify-between gap-3 cursor-pointer">
                       <div>

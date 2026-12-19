@@ -38,7 +38,7 @@ export class GeminiAdapter extends CliAdapter {
     if (r.spawnError) return { auth: 'unknown' };
     const json = extractJson(r.stdout) as AgyJson | undefined;
     if (json && typeof json === 'object') {
-      if (json.status && /success/i.test(json.status) && !json.error) {
+      if (json.status && /^success$/i.test(json.status) && !json.error) {
         return { auth: 'ok', detail: '已登录（可读取实时额度）' };
       }
       const msg = typeof json.error === 'string' ? json.error : `${r.stderr}\n${r.stdout}`;
@@ -83,9 +83,9 @@ export class GeminiAdapter extends CliAdapter {
     if (!json || typeof json !== 'object') {
       return { ...base, ok: false, text: exec.stdout.trim(), error: this.failure(exec, 'Antigravity 没有返回结果') };
     }
-    const text = json.response ?? '';
-    const statusOk = !json.status || /success/i.test(json.status);
-    const ok = exec.exitCode === 0 && statusOk && !json.error && !exec.timedOut && !exec.aborted;
+    const text = typeof json.response === 'string' ? json.response : '';
+    const statusOk = !json.status || /^success$/i.test(json.status);
+    const ok = exec.exitCode === 0 && Boolean(text.trim() || json.structured_output) && statusOk && !json.error && !exec.timedOut && !exec.aborted;
     const errText = typeof json.error === 'string' ? json.error : json.error ? JSON.stringify(json.error) : undefined;
     return {
       ...base,
@@ -93,7 +93,7 @@ export class GeminiAdapter extends CliAdapter {
       text,
       structured: json.structured_output ?? (opts.schema && text ? extractJson(text) : undefined),
       sessionId: json.conversation_id,
-      error: ok ? undefined : errText ?? this.failure(exec, 'Antigravity 运行失败'),
+      error: ok ? undefined : exec.timedOut || exec.aborted ? this.failure(exec, '') : errText ?? (exec.exitCode === 0 && !text ? 'Antigravity 返回格式异常' : this.failure(exec, 'Antigravity 运行失败')),
     };
   }
 }

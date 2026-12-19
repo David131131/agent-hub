@@ -47,6 +47,7 @@ const DEFAULT_CONFIG: HubConfig = {
   concurrency: 3,
   taskTimeoutMinutes: 30,
   review: true,
+  verification: { enabled: true, maxRepairRounds: 2, timeoutSeconds: 180, commands: [] },
   projectsDir: '~/AgentHub/projects',
   agents: {
     claude: {
@@ -458,6 +459,7 @@ export function createMockClient(): HubClient {
     const merged = deepMerge(deepMerge(clone(DEFAULT_CONFIG) as unknown as Record<string, unknown>, globalRaw), pRaw ?? {});
     return {
       effective: merged as unknown as HubConfig,
+      globalEffective: deepMerge(clone(DEFAULT_CONFIG) as unknown as Record<string, unknown>, globalRaw) as unknown as HubConfig,
       globalRaw: clone(globalRaw),
       projectRaw: pRaw,
       globalPath: '~/.agent-hub/config.json',
@@ -852,7 +854,7 @@ export function createMockClient(): HubClient {
                 agent,
                 assignReason: reason,
                 ok: false,
-                status: 'skipped',
+                status: 'cancelled',
                 text: '',
                 error: '已取消',
                 durationMs: 0,
@@ -901,7 +903,7 @@ export function createMockClient(): HubClient {
                   agent,
                   assignReason: reason,
                   ok: false,
-                  status: 'skipped',
+                  status: 'cancelled',
                   text: '',
                   error: '已取消',
                   durationMs: Date.now() - startedAt,
@@ -938,19 +940,28 @@ export function createMockClient(): HubClient {
         startSha,
         results: ordered,
         logDir,
-        ok: ordered.every((r) => r.ok),
+        ok: !signal.aborted && ordered.every((r) => r.ok),
+        delivery: {
+          outcome: signal.aborted ? 'cancelled' : 'completed',
+          published: false,
+          verification: {
+            status: signal.aborted ? 'cancelled' : 'unverified',
+            files: ordered.flatMap(r => r.filesChanged), baseline: [], repairs: [],
+            checks: [{ name: '演示模式', state: 'skipped', detail: '仅模拟任务，未写入文件或运行验收命令。' }],
+          },
+        },
       };
       emit({ type: 'run-done', result: run });
       abortController = null;
 
       let review: string | undefined;
       const reviewer: AgentId = cfg.reviewer ?? 'gemini';
-      if (opts.review !== false) {
+      if (opts.review !== false && !signal.aborted) {
         await sleep(320);
         totalCostUsd += 0.004;
         const doneItems = ordered.filter((r) => r.ok);
         const failItems = ordered.filter((r) => !r.ok);
-        review = `## 做了什么\n- 本轮已完成 ${doneItems.length}/${ordered.length} 项任务，结果已合并到当前项目目录。\n\n## 分工与改动\n${ordered.map((r) => `- **${r.agent}** 完成 \`${r.task.id}\`「${r.task.title}」${r.filesChanged.length ? `，改动：${r.filesChanged.join(', ')}` : ''}`).join('\n')}\n\n## 还没做什么 / 存在的问题\n${failItems.length ? failItems.map((r) => `- \`${r.task.id}\` 未完成（${r.error ?? r.status}）`).join('\n') : '- 无明显遗漏，本轮任务均已完成并合并。如需回退整次运行，可执行 `git reset --hard ' + startSha.slice(0, 10) + '`。'}\n\n## 建议下一步\n- 在本地检查页面与接口联调效果，如需继续迭代直接告诉我下一步目标。`;
+        review = `## 做了什么\n- 本轮已完成 ${doneItems.length}/${ordered.length} 项任务，演示模式未改动本地项目。\n\n## 分工与改动\n${ordered.map((r) => `- **${r.agent}** 完成 \`${r.task.id}\`「${r.task.title}」${r.filesChanged.length ? `，改动：${r.filesChanged.join(', ')}` : ''}`).join('\n')}\n\n## 还没做什么 / 存在的问题\n${failItems.length ? failItems.map((r) => `- \`${r.task.id}\` 未完成（${r.error ?? r.status}）`).join('\n') : '- 本轮演示任务均已完成。'}\n\n## 建议下一步\n- 在本地检查页面与接口联调效果，如需继续迭代直接告诉我下一步目标。`;
       }
 
       const projectName = currentDir.split('/').filter(Boolean).pop() ?? currentDir;

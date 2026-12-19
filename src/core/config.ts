@@ -70,6 +70,13 @@ export const ConfigSchema = z.object({
   taskTimeoutMinutes: z.number().positive().default(30),
   /** Ask Claude to review all results and write a final summary. */
   review: z.boolean().default(true),
+  verification: z.object({
+    enabled: z.boolean().default(true),
+    maxRepairRounds: z.number().int().min(0).max(5).default(2),
+    repairAgent: agentId.optional(),
+    timeoutSeconds: z.number().int().min(1).max(3600).default(180),
+    commands: z.array(z.array(z.string().min(1)).min(1)).max(12).default([]),
+  }).default({}),
   /** Where `agent-hub new` creates projects. */
   projectsDir: z.string().default('~/AgentHub/projects'),
   agents: z
