@@ -9,6 +9,8 @@ const agentId = z.enum(AGENT_IDS);
 const ClaudeConfig = z.object({
   bin: z.string().default('claude'),
   model: z.string().optional(),
+  /** Reasoning effort for Claude Code: low | medium | high | xhigh | max */
+  effort: z.string().optional(),
   /**
    * Permission mode for worker tasks. "acceptEdits" lets Claude write files but asks
    * (and so, unattended, denies) other shell commands. "auto" lets a classifier approve
@@ -23,6 +25,8 @@ const ClaudeConfig = z.object({
 const CodexConfig = z.object({
   bin: z.string().default('codex'),
   model: z.string().optional(),
+  /** Reasoning effort for Codex: low | medium | high | xhigh */
+  effort: z.string().optional(),
   /** Sandbox for worker tasks: read-only | workspace-write | danger-full-access */
   workerSandbox: z.string().default('workspace-write'),
   extraArgs: z.array(z.string()).default([]),
@@ -31,6 +35,8 @@ const CodexConfig = z.object({
 const GeminiConfig = z.object({
   bin: z.string().default('agy'),
   model: z.string().optional(),
+  /** Reasoning effort for Antigravity CLI: none | low | medium | high | xhigh | max */
+  effort: z.string().optional(),
   /** Flags added for worker tasks. Unattended runs need permissions auto-approved. */
   workerArgs: z.array(z.string()).default(['--sandbox', '--dangerously-skip-permissions']),
   extraArgs: z.array(z.string()).default([]),

@@ -5,6 +5,7 @@ import { expandHome, loadConfig, type HubConfig } from './config.js';
 import { executePlan, type HubEvent, type IsolationMode, type RunResult } from './executor.js';
 import { commitAll, initRepo } from './git.js';
 import { LeadSession, type LeadTurn } from './lead.js';
+import { runKickoffMeeting, type MeetingEvent, type MeetingResult } from './meeting.js';
 import { leadSystemPrompt } from './prompts.js';
 import { availableAgents } from './router.js';
 import { AGENT_IDS, type AgentStatus, type Plan } from './types.js';
@@ -57,6 +58,47 @@ export class Hub {
   /** Talk to the lead. The reply may carry a plan for you to approve. */
   chat(message: string, signal?: AbortSignal): Promise<LeadTurn> {
     return this.lead.send(message, signal);
+  }
+
+  /**
+   * Talk to the lead and, when a valid plan is drafted and `opts.meeting` is true,
+   * hold a read-only kickoff meeting with all other available agents before returning
+   * the final synthesized plan.
+   */
+  async chatWithMeeting(
+    message: string,
+    opts: { meeting?: boolean; onMeetingEvent?: (e: MeetingEvent) => void; signal?: AbortSignal } = {},
+  ): Promise<{ turn: LeadTurn; meeting: MeetingResult | null }> {
+    const initial = await this.lead.send(message, opts.signal);
+    if (!opts.meeting || !initial.plan || initial.planErrors.length) {
+      return { turn: initial, meeting: null };
+    }
+    const available = availableAgents(this.statuses);
+    const hasPeers = AGENT_IDS.some((id) => id !== this.config.lead && available.has(id));
+    if (!hasPeers) return { turn: initial, meeting: null };
+    return runKickoffMeeting({
+      goal: message,
+      initialTurn: initial,
+      leadAgent: this.config.lead,
+      lead: this.lead,
+      cwd: this.cwd,
+      adapters: this.adapters,
+      available,
+      onEvent: opts.onMeetingEvent,
+      signal: opts.signal,
+    });
+  }
+
+  /** Swap updated config/adapters without losing the ongoing lead conversation sessionId or cost. */
+  updateRuntime(config: HubConfig, adapters: AdapterMap): void {
+    const prevSession = this.lead.sessionId;
+    const prevCost = this.lead.totalCostUsd;
+    (this as { config: HubConfig }).config = config;
+    (this as { adapters: AdapterMap }).adapters = adapters;
+    const nextLead = new LeadSession(adapters[config.lead], this.cwd, this.systemPrompt());
+    nextLead.sessionId = prevSession;
+    nextLead.totalCostUsd = prevCost;
+    (this as { lead: LeadSession }).lead = nextLead;
   }
 
   async execute(

@@ -66,6 +66,7 @@ export class ClaudeAdapter extends CliAdapter {
       args.push('--permission-mode', 'dontAsk');
     }
     if (this.cfg.model) args.push('--model', this.cfg.model);
+    if (this.cfg.effort) args.push('--effort', this.cfg.effort);
     if (opts.schema) args.push('--json-schema', JSON.stringify(opts.schema));
     if (opts.systemPrompt) args.push('--append-system-prompt', opts.systemPrompt);
     if (opts.resumeId) args.push('--resume', opts.resumeId);

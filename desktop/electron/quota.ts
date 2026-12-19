@@ -2,6 +2,7 @@ import { loadConfig } from '../../src/core/index.js';
 import { runCommand } from '../../src/core/exec.js';
 import { extractJson } from '../../src/core/json.js';
 import type { AgentQuota, QuotaBucket } from '../src/shared/types.js';
+import { fetchCodexQuota } from './codexUsage.js';
 import { fetchClaudeQuota } from './claudeUsage.js';
 
 interface AgyUsageBucket {
@@ -32,7 +33,13 @@ function normalizeWindow(w?: string, id?: string): QuotaBucket['window'] {
   return 'other';
 }
 
-async function fetchGeminiQuota(bin: string): Promise<AgentQuota> {
+const GEMINI_CACHE_MS = 45_000;
+let geminiCache: { key: string; at: number; value: AgentQuota } | undefined;
+
+async function fetchGeminiQuota(bin: string, force = false): Promise<AgentQuota> {
+  if (!force && geminiCache && geminiCache.key === bin && Date.now() - geminiCache.at < GEMINI_CACHE_MS) {
+    return geminiCache.value;
+  }
   const r = await runCommand(bin, ['usage', '--json'], { timeoutMs: 20_000 });
   if (r.spawnError || r.exitCode !== 0) {
     return {
@@ -74,30 +81,22 @@ async function fetchGeminiQuota(bin: string): Promise<AgentQuota> {
   const order: Record<QuotaBucket['window'], number> = { '5h': 0, weekly: 1, other: 2 };
   buckets.sort((a, b) => order[a.window] - order[b.window]);
 
-  return {
+  const value: AgentQuota = {
     id: 'gemini',
     supported: true,
     available: buckets.length > 0,
     buckets,
     note: buckets.length ? undefined : '暂无额度数据',
   };
+  geminiCache = { key: bin, at: Date.now(), value };
+  return value;
 }
 
 export async function fetchAllQuotas(projectDir?: string, force = false): Promise<AgentQuota[]> {
   const cfg = loadConfig(projectDir);
-  const [claude, gemini] = await Promise.all([
+  return Promise.all([
     fetchClaudeQuota(force),
-    fetchGeminiQuota(cfg.agents.gemini.bin),
+    fetchCodexQuota(cfg.agents.codex.bin, force),
+    fetchGeminiQuota(cfg.agents.gemini.bin, force),
   ]);
-  return [
-    claude,
-    {
-      id: 'codex',
-      supported: false,
-      available: false,
-      buckets: [],
-      note: '官方 CLI 未开放额度查询',
-    },
-    gemini,
-  ];
 }

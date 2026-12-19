@@ -3,6 +3,7 @@ import { getHubClient, isElectronRuntime } from './services';
 import { assignAgentPreview, availableAgentSet, groupPlanWaves } from './shared/routing';
 import type {
   AgentId,
+  AgentModelCatalog,
   AgentQuota,
   AgentSnapshot,
   ChatMessage,
@@ -12,6 +13,7 @@ import type {
   HubEvent,
   IsolationMode,
   LiveTaskRecord,
+  MeetingEvent,
   NavTab,
   Plan,
   ProjectEntry,
@@ -43,6 +45,7 @@ export function App() {
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
   const [currentProject, setCurrentProject] = useState<ProjectEntry | null>(null);
   const [statuses, setStatuses] = useState<AgentSnapshot[]>([]);
+  const [catalogs, setCatalogs] = useState<AgentModelCatalog[]>([]);
   const [quotas, setQuotas] = useState<AgentQuota[]>([]);
   const [quotasLoading, setQuotasLoading] = useState(false);
   const [configSnap, setConfigSnap] = useState<ConfigSnapshot | null>(null);
@@ -54,6 +57,8 @@ export function App() {
   // Conversation state
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isThinking, setIsThinking] = useState(false);
+  const [meetingEnabled, setMeetingEnabled] = useState(true);
+  const activeMeetingIdRef = useRef<string | null>(null);
 
   // Live board state
   const [isRunning, setIsRunning] = useState(false);
@@ -101,9 +106,11 @@ export function App() {
     [client],
   );
 
-  // Keep the usage panel live: poll every 60s and whenever the window regains focus.
+  // Keep the usage panel live: poll every 60s when visible and whenever the window regains focus.
   useEffect(() => {
-    const timer = window.setInterval(() => void refreshQuotas(), 60_000);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refreshQuotas();
+    }, 60_000);
     const onFocus = () => void refreshQuotas();
     window.addEventListener('focus', onFocus);
     return () => {
@@ -139,16 +146,18 @@ export function App() {
     if (initDone.current) return;
     initDone.current = true;
     void (async () => {
-      const [m, projs, rns, cfg] = await Promise.all([
+      const [m, projs, rns, cfg, models] = await Promise.all([
         client.getMeta(),
         client.listProjects(),
         client.listRuns(),
         client.getConfig(),
+        client.listModels(),
       ]);
       setMeta(m);
       setProjects(projs);
       setRuns(rns);
       setConfigSnap(cfg);
+      setCatalogs(models);
       void refreshQuotas();
 
       if (projs.length > 0) {
@@ -239,8 +248,103 @@ export function App() {
     return unsubscribe;
   }, [client]);
 
+  // Subscribe to kickoff meeting stream
+  useEffect(() => {
+    const unsubscribe = client.onMeetingEvent((event: MeetingEvent) => {
+      switch (event.type) {
+        case 'meeting-start': {
+          const id = uid('meeting');
+          activeMeetingIdRef.current = id;
+          setMessages((prev) => [
+            ...prev,
+            {
+              id,
+              role: 'meeting',
+              content: '',
+              timestamp: new Date().toISOString(),
+              meetingLive: {
+                goal: event.goal,
+                participants: event.participants,
+                speaking: [],
+                synthesizing: false,
+                entries: [],
+              },
+            },
+          ]);
+          break;
+        }
+        case 'meeting-speaker-start': {
+          const mid = activeMeetingIdRef.current;
+          if (!mid) break;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === mid && m.meetingLive
+                ? {
+                    ...m,
+                    meetingLive: {
+                      ...m.meetingLive,
+                      speaking: [...new Set([...m.meetingLive.speaking, event.agent])],
+                    },
+                  }
+                : m,
+            ),
+          );
+          break;
+        }
+        case 'meeting-speaker-done': {
+          const mid = activeMeetingIdRef.current;
+          if (!mid) break;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === mid && m.meetingLive
+                ? {
+                    ...m,
+                    meetingLive: {
+                      ...m.meetingLive,
+                      speaking: m.meetingLive.speaking.filter((a) => a !== event.entry.agent),
+                      entries: [
+                        ...m.meetingLive.entries.filter((e) => e.agent !== event.entry.agent),
+                        event.entry,
+                      ],
+                    },
+                  }
+                : m,
+            ),
+          );
+          break;
+        }
+        case 'meeting-synthesizing': {
+          const mid = activeMeetingIdRef.current;
+          if (!mid) break;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === mid && m.meetingLive
+                ? { ...m, meetingLive: { ...m.meetingLive, synthesizing: true } }
+                : m,
+            ),
+          );
+          break;
+        }
+        case 'meeting-done': {
+          const mid = activeMeetingIdRef.current;
+          activeMeetingIdRef.current = null;
+          if (!mid) break;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === mid
+                ? { ...m, meeting: event.result, meetingLive: undefined }
+                : m,
+            ),
+          );
+          break;
+        }
+      }
+    });
+    return unsubscribe;
+  }, [client]);
+
   const handleSend = useCallback(
-    async (text: string) => {
+    async (text: string, opts?: { forceSkipMeeting?: boolean }) => {
       const userMsg: ChatMessage = {
         id: uid('user'),
         role: 'user',
@@ -249,9 +353,14 @@ export function App() {
       };
       setMessages((prev) => [...prev, userMsg]);
       setIsThinking(true);
+      const shouldMeet = meetingEnabled && !opts?.forceSkipMeeting;
       try {
-        const turn = await client.chat(text);
+        const turn = await client.chat(text, { meeting: shouldMeet });
         setTotalCostUsd(turn.totalCostUsd);
+        // After the kickoff meeting completes once, turn auto-meeting off so minor follow-ups stay fast.
+        if (turn.meeting) {
+          setMeetingEnabled(false);
+        }
         setMessages((prev) => [
           ...prev,
           {
@@ -266,6 +375,7 @@ export function App() {
           },
         ]);
       } catch (e) {
+        activeMeetingIdRef.current = null;
         setMessages((prev) => [
           ...prev,
           {
@@ -280,7 +390,7 @@ export function App() {
         setIsThinking(false);
       }
     },
-    [client],
+    [client, meetingEnabled],
   );
 
   const handleExecutePlan = useCallback(
@@ -355,7 +465,7 @@ export function App() {
       setMessages((prev) =>
         prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'revised' } : m)),
       );
-      await handleSend(`请根据我的意见修改计划：${feedback}`);
+      await handleSend(`请根据我的意见修改计划：${feedback}`, { forceSkipMeeting: true });
     },
     [handleSend],
   );
@@ -369,7 +479,33 @@ export function App() {
   const handleResetSession = useCallback(async () => {
     await client.resetSession();
     setMessages([]);
+    setMeetingEnabled(true);
+    activeMeetingIdRef.current = null;
   }, [client]);
+
+  const handleUpdateAgentModel = useCallback(
+    async (agent: AgentId, patch: { model?: string; effort?: string }) => {
+      if (!configSnap) return;
+      const projAgents = (configSnap.projectRaw?.agents as Record<string, Record<string, unknown>> | undefined)?.[agent];
+      const useProject = !!(configSnap.projectRaw && projAgents && ('model' in projAgents || 'effort' in projAgents));
+      const baseRaw = JSON.parse(
+        JSON.stringify(useProject ? configSnap.projectRaw : configSnap.globalRaw),
+      ) as Record<string, unknown>;
+      const agentsObj = ((baseRaw.agents as Record<string, Record<string, unknown>> | undefined) ?? {});
+      const prevAgent = agentsObj[agent] ?? {};
+      const nextAgent: Record<string, unknown> = { ...prevAgent };
+      if (patch.model) nextAgent.model = patch.model;
+      else delete nextAgent.model;
+      if (patch.effort) nextAgent.effort = patch.effort;
+      else delete nextAgent.effort;
+      agentsObj[agent] = nextAgent;
+      baseRaw.agents = agentsObj;
+
+      const next = await client.saveConfig(useProject ? 'project' : 'global', baseRaw, currentProject?.path);
+      setConfigSnap(next);
+    },
+    [client, configSnap, currentProject?.path],
+  );
 
   const handleDetectAgents = useCallback(
     async (ping: boolean) => {
@@ -427,11 +563,15 @@ export function App() {
             <ChatView
               messages={messages}
               config={configSnap.effective}
+              catalogs={catalogs}
               statuses={statuses}
               leadReady={leadReady}
               leadError={leadError}
               isThinking={isThinking}
               isRunning={isRunning}
+              meetingEnabled={meetingEnabled}
+              onToggleMeeting={() => setMeetingEnabled((v) => !v)}
+              onUpdateAgent={handleUpdateAgentModel}
               onSend={(t) => void handleSend(t)}
               onExecutePlan={(id, p) => void handleExecutePlan(id, p)}
               onRevisePlan={(id, fb) => void handleRevisePlan(id, fb)}

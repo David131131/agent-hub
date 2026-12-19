@@ -53,7 +53,18 @@ export class GeminiAdapter extends CliAdapter {
     const full = opts.systemPrompt ? `${opts.systemPrompt}\n\n---\n\n${prompt}` : prompt;
     const args = ['-p', full, '--output-format', 'json'];
     if (opts.mode === 'worker') args.push(...this.cfg.workerArgs);
-    if (this.cfg.model) args.push('--model', this.cfg.model);
+    if (this.cfg.model) {
+      // agy model IDs may encode effort (e.g. "gemini-helium-high"); avoid conflicting --effort flags.
+      const hasSuffix = /-(none|low|medium|high|xhigh|max)$/i.test(this.cfg.model);
+      if (hasSuffix && this.cfg.effort && /^(low|medium|high|xhigh)$/i.test(this.cfg.effort)) {
+        args.push('--model', this.cfg.model.replace(/-(none|low|medium|high|xhigh|max)$/i, `-${this.cfg.effort.toLowerCase()}`));
+      } else {
+        args.push('--model', this.cfg.model);
+        if (this.cfg.effort && !hasSuffix) args.push('--effort', this.cfg.effort);
+      }
+    } else if (this.cfg.effort) {
+      args.push('--effort', this.cfg.effort);
+    }
     if (opts.schema) args.push('--json-schema', JSON.stringify(opts.schema));
     if (opts.resumeId) args.push('--conversation', opts.resumeId);
     args.push(...this.cfg.extraArgs);

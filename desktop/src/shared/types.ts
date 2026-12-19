@@ -109,6 +109,7 @@ export type HubEvent =
 export interface ClaudeAgentConfig {
   bin: string;
   model?: string;
+  effort?: string;
   workerPermissionMode: string;
   allowedTools: string[];
   extraArgs: string[];
@@ -117,6 +118,7 @@ export interface ClaudeAgentConfig {
 export interface CodexAgentConfig {
   bin: string;
   model?: string;
+  effort?: string;
   workerSandbox: string;
   extraArgs: string[];
 }
@@ -124,6 +126,7 @@ export interface CodexAgentConfig {
 export interface GeminiAgentConfig {
   bin: string;
   model?: string;
+  effort?: string;
   workerArgs: string[];
   extraArgs: string[];
 }
@@ -144,6 +147,49 @@ export interface HubConfig {
   };
 }
 
+export interface ModelOption {
+  id: string;
+  label: string;
+}
+
+export interface EffortOption {
+  id: string;
+  label: string;
+}
+
+export interface AgentModelCatalog {
+  id: AgentId;
+  models: ModelOption[];
+  efforts: EffortOption[];
+  allowCustomModel: boolean;
+}
+
+export interface MeetingEntry {
+  agent: AgentId;
+  role: string;
+  status: 'ok' | 'failed' | 'skipped';
+  message: string;
+  durationMs: number;
+  error?: string;
+}
+
+export interface MeetingResult {
+  goal: string;
+  proposalSummary: string;
+  entries: MeetingEntry[];
+  summary: string;
+  plan: Plan | null;
+  planErrors: string[];
+  totalCostUsd?: number;
+}
+
+export type MeetingEvent =
+  | { type: 'meeting-start'; goal: string; participants: AgentId[]; proposal: string }
+  | { type: 'meeting-speaker-start'; agent: AgentId; role: string }
+  | { type: 'meeting-speaker-done'; entry: MeetingEntry }
+  | { type: 'meeting-synthesizing' }
+  | { type: 'meeting-done'; result: MeetingResult };
+
 export interface LeadTurnResponse {
   reply: string;
   plan: Plan | null;
@@ -151,6 +197,7 @@ export interface LeadTurnResponse {
   costUsd?: number;
   totalCostUsd: number;
   sessionId?: string;
+  meeting?: MeetingResult | null;
 }
 
 export interface ExecuteResponse {
@@ -250,7 +297,7 @@ export type PlanDecision = 'pending' | 'running' | 'executed' | 'revised' | 'can
 
 export interface ChatMessage {
   id: string;
-  role: 'user' | 'lead' | 'review' | 'system';
+  role: 'user' | 'lead' | 'review' | 'system' | 'meeting';
   content: string;
   timestamp: string;
   plan?: Plan;
@@ -259,6 +306,14 @@ export interface ChatMessage {
   costUsd?: number;
   runId?: string;
   isError?: boolean;
+  meeting?: MeetingResult;
+  meetingLive?: {
+    goal: string;
+    participants: AgentId[];
+    speaking: AgentId[];
+    synthesizing: boolean;
+    entries: MeetingEntry[];
+  };
 }
 
 export type NavTab = 'chat' | 'board' | 'projects' | 'accounts' | 'config';

@@ -3,6 +3,7 @@ import { availableAgentSet, assignAgentPreview, groupPlanWaves } from '../shared
 import type {
   ActionFeedback,
   AgentId,
+  AgentModelCatalog,
   AgentQuota,
   AgentSnapshot,
   ConfigSnapshot,
@@ -13,6 +14,9 @@ import type {
   HubConfig,
   HubEvent,
   LeadTurnResponse,
+  MeetingEntry,
+  MeetingEvent,
+  MeetingResult,
   OpenProjectResult,
   Plan,
   ProjectEntry,
@@ -354,7 +358,9 @@ function deepMerge(a: Record<string, unknown>, b: Record<string, unknown>): Reco
 
 export function createMockClient(): HubClient {
   const listeners = new Set<(e: HubEvent) => void>();
+  const meetingListeners = new Set<(e: MeetingEvent) => void>();
   const emit = (e: HubEvent) => listeners.forEach((cb) => cb(e));
+  const emitMeeting = (e: MeetingEvent) => meetingListeners.forEach((cb) => cb(e));
 
   let globalRaw: Record<string, unknown> = {};
   const projectRaws = new Map<string, Record<string, unknown>>();
@@ -559,10 +565,24 @@ export function createMockClient(): HubClient {
         },
         {
           id: 'codex',
-          supported: false,
-          available: false,
-          buckets: [],
-          note: '官方 CLI 未开放额度查询',
+          supported: true,
+          available: true,
+          buckets: [
+            {
+              id: 'codex-primary',
+              label: '5h',
+              window: '5h',
+              remainingFraction: 0.64,
+              resetTime: new Date(Date.now() + 2 * 60 * 60_000).toISOString(),
+            },
+            {
+              id: 'codex-secondary',
+              label: '周',
+              window: 'weekly',
+              remainingFraction: 0.43,
+              resetTime: new Date(Date.now() + 4 * 24 * 60 * 60_000).toISOString(),
+            },
+          ],
         },
         {
           id: 'gemini',
@@ -588,6 +608,59 @@ export function createMockClient(): HubClient {
       ];
     },
 
+    async listModels(): Promise<AgentModelCatalog[]> {
+      return [
+        {
+          id: 'claude',
+          models: [
+            { id: 'opus', label: 'Opus（最强推理）' },
+            { id: 'sonnet', label: 'Sonnet（均衡主力）' },
+            { id: 'haiku', label: 'Haiku（快速轻量）' },
+            { id: 'fable', label: 'Fable' },
+          ],
+          efforts: [
+            { id: 'low', label: '低' },
+            { id: 'medium', label: '中' },
+            { id: 'high', label: '高' },
+            { id: 'xhigh', label: '超高' },
+            { id: 'max', label: '最大' },
+          ],
+          allowCustomModel: true,
+        },
+        {
+          id: 'codex',
+          models: [{ id: 'gpt-6.3-astra', label: 'gpt-6.3-astra（当前默认）' }],
+          efforts: [
+            { id: 'low', label: '低' },
+            { id: 'medium', label: '中' },
+            { id: 'high', label: '高' },
+            { id: 'xhigh', label: '超高' },
+          ],
+          allowCustomModel: true,
+        },
+        {
+          id: 'gemini',
+          models: [
+            { id: 'gemini-helium-high', label: 'Gemini Helium (High)' },
+            { id: 'gemini-helium-xhigh', label: 'Gemini Helium (XHigh)' },
+            { id: 'gemini-helium-medium', label: 'Gemini Helium (Medium)' },
+            { id: 'gemini-helium-low', label: 'Gemini Helium (Low)' },
+            { id: 'gemini-4-hydrogen-high', label: 'Gemini Hydrogen (High)' },
+            { id: 'gemini-4-hydrogen-medium', label: 'Gemini Hydrogen (Medium)' },
+          ],
+          efforts: [
+            { id: 'none', label: '关' },
+            { id: 'low', label: '低' },
+            { id: 'medium', label: '中' },
+            { id: 'high', label: '高' },
+            { id: 'xhigh', label: '超高' },
+            { id: 'max', label: '最大' },
+          ],
+          allowCustomModel: true,
+        },
+      ];
+    },
+
     async launchInstall(agent: AgentId): Promise<ActionFeedback> {
       const target = statuses.find((s) => s.id === agent)!;
       return { ok: true, message: `浏览器预览模式：请在终端运行 ${target.installCommand}` };
@@ -598,8 +671,8 @@ export function createMockClient(): HubClient {
       return { ok: true, message: `浏览器预览模式：请在终端运行 ${target.loginCommandText}` };
     },
 
-    async chat(message: string): Promise<LeadTurnResponse> {
-      await sleep(550);
+    async chat(message: string, opts?: { meeting?: boolean }): Promise<LeadTurnResponse> {
+      await sleep(500);
       const cost = 0.0082 + Math.random() * 0.012;
       totalCostUsd += cost;
       const lower = message.toLowerCase();
@@ -618,12 +691,78 @@ export function createMockClient(): HubClient {
       if (lower.includes('?') || lower.includes('？') || lower.includes('你好') || lower.includes('介绍')) {
         return {
           reply:
-            '你好，我是 Claude（当前项目的 Lead）。你可以直接告诉我你想做什么——例如「帮我做一个个人作品集首页，带 API 和双语简介」，我会先读项目文件、拆解并行任务并生成计划卡片，等你确认后再分派给 Codex、Claude Code 和 Gemini 同时完成。',
+            '你好，我是 Claude（当前项目的 Lead）。你可以直接告诉我你想做什么——例如「帮我做一个个人作品集首页，带 API 和双语简介」，我会先读项目文件、召集 Codex 和 Gemini 开会评审分工，再给你最终计划卡片。',
           plan: null,
           planErrors: [],
           costUsd: cost,
           totalCostUsd,
           sessionId: `mock-sess-${sessionCounter}`,
+        };
+      }
+
+      const proposal = '我已看完项目上下文，初步建议把「API 接口」与「双语简介」并行交给 Codex 和 Gemini，再由 Claude Code 整合首页并补上 API 单测。先拉上团队过一遍方案。';
+      if (opts?.meeting) {
+        emitMeeting({
+          type: 'meeting-start',
+          goal: message,
+          participants: ['claude', 'codex', 'gemini'],
+          proposal,
+        });
+        const leadEntry: MeetingEntry = {
+          agent: 'claude',
+          role: 'Lead · 前端 / 设计与统筹',
+          status: 'ok',
+          message: proposal,
+          durationMs: 1120,
+        };
+        emitMeeting({ type: 'meeting-speaker-done', entry: leadEntry });
+        emitMeeting({ type: 'meeting-speaker-start', agent: 'codex', role: '后端 / 架构与测试' });
+        emitMeeting({ type: 'meeting-speaker-start', agent: 'gemini', role: '文档 / 调研与文案' });
+
+        await sleep(700);
+        const codexEntry: MeetingEntry = {
+          agent: 'codex',
+          role: '后端 / 架构与测试',
+          status: 'ok',
+          message:
+            '- 我负责 `api` 和 `test`，建议先在 `shared/api.ts` 固定 Zod schema 与返回类型，方便前端直接复用。\n- 风险提醒：测试与前端依赖同一份类型契约，尽量避免同时改 `package.json`。\n- 接口字段约定：`profile` 返回 `name/title/bio/links`，`projects[]` 返回 `id/title/summary/tags`。',
+          durationMs: 2450,
+        };
+        emitMeeting({ type: 'meeting-speaker-done', entry: codexEntry });
+
+        await sleep(550);
+        const geminiEntry: MeetingEntry = {
+          agent: 'gemini',
+          role: '文档 / 调研与文案',
+          status: 'ok',
+          message:
+            '- 我负责 `bio`，输出 `content/profile.md`（中英双语结构，含 Hero 标题、3 个案例摘要与 SEO Meta）。\n- 建议统一字段命名，直接与 `shared/api.ts` 对齐，方便首页渲染零返工。',
+          durationMs: 1980,
+        };
+        emitMeeting({ type: 'meeting-speaker-done', entry: geminiEntry });
+
+        emitMeeting({ type: 'meeting-synthesizing' });
+        await sleep(600);
+        const summary =
+          '评审会结论：三方已对齐契约。**Codex** 负责 `shared/api.ts` 接口与单测，**Gemini** 并行产出双语 `content/profile.md`，两者完成后由 **Claude Code** 整合前端首页；并行任务文件边界已完全错开，避免合并冲突。';
+        const meeting: MeetingResult = {
+          goal: message,
+          proposalSummary: proposal,
+          entries: [leadEntry, codexEntry, geminiEntry],
+          summary,
+          plan: clone(DEMO_PLAN_WEBSITE),
+          planErrors: [],
+          totalCostUsd,
+        };
+        emitMeeting({ type: 'meeting-done', result: meeting });
+        return {
+          reply: summary,
+          plan: clone(DEMO_PLAN_WEBSITE),
+          planErrors: [],
+          costUsd: cost,
+          totalCostUsd,
+          sessionId: `mock-sess-${sessionCounter}`,
+          meeting,
         };
       }
 
@@ -845,6 +984,11 @@ export function createMockClient(): HubClient {
     onHubEvent(cb) {
       listeners.add(cb);
       return () => listeners.delete(cb);
+    },
+
+    onMeetingEvent(cb) {
+      meetingListeners.add(cb);
+      return () => meetingListeners.delete(cb);
     },
   };
 

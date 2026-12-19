@@ -1,0 +1,194 @@
+import { useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight, Loader2, Users } from 'lucide-react';
+import { AGENT_META, formatDuration } from '../shared/routing';
+import type { AgentId, MeetingEntry, MeetingResult } from '../shared/types';
+import { AgentDot } from './ui/Icons';
+
+const ROLE_FALLBACK: Record<AgentId, string> = {
+  claude: 'Lead · 前端 / 设计与统筹',
+  codex: '后端 / 架构与测试',
+  gemini: '文档 / 调研与文案',
+};
+
+function renderInline(line: string): ReactNode[] {
+  const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return (
+        <strong key={idx} className="font-semibold text-ink">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return (
+        <code key={idx} className="font-mono text-[11px] px-1 py-0.5 rounded bg-hover text-ink">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function MeetingNotes({ text }: { text: string }) {
+  const lines = text.split('\n').filter((l) => l.trim().length > 0);
+  return (
+    <div className="space-y-1 text-[12.5px] leading-relaxed text-ink-secondary">
+      {lines.map((line, i) => {
+        const t = line.trim();
+        if (/^[-•*]\s+/.test(t)) {
+          return (
+            <div key={i} className="flex gap-1.5 pl-0.5">
+              <span className="text-ink-muted select-none">•</span>
+              <p className="m-0 flex-1">{renderInline(t.replace(/^[-•*]\s+/, ''))}</p>
+            </div>
+          );
+        }
+        return (
+          <p key={i} className="m-0">
+            {renderInline(t)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+interface MeetingCardProps {
+  meeting?: MeetingResult;
+  live?: {
+    goal: string;
+    participants: AgentId[];
+    speaking: AgentId[];
+    synthesizing: boolean;
+    entries: MeetingEntry[];
+  };
+}
+
+export function MeetingCard({ meeting, live }: MeetingCardProps) {
+  const [open, setOpen] = useState(true);
+  const isLive = !!live && !meeting;
+  const entries = meeting ? meeting.entries : live?.entries ?? [];
+  const speaking = isLive ? live?.speaking ?? [] : [];
+  const synthesizing = isLive ? !!live?.synthesizing : false;
+  const participants = meeting
+    ? meeting.entries.filter((e) => e.status !== 'skipped').map((e) => e.agent)
+    : live?.participants ?? [];
+
+  const statusText = synthesizing
+    ? '汇总拍板中…'
+    : isLive
+      ? '团队评审中…'
+      : `${entries.filter((e) => e.status === 'ok').length} 位成员已达成共识`;
+
+  return (
+    <div className="surface-card rounded-2xl overflow-hidden animate-fade-up">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-hover/40 transition-colors cursor-pointer"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-6.5 h-6.5 rounded-lg bg-hover flex items-center justify-center text-ink-secondary shrink-0">
+            <Users className="w-3.5 h-3.5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-[13px] font-semibold text-ink">项目启动评审会</span>
+              <span className="inline-flex items-center gap-1">
+                {participants.map((id) => (
+                  <AgentDot
+                    key={id}
+                    agent={id}
+                    size="xs"
+                    pulse={speaking.includes(id)}
+                  />
+                ))}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <span
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium"
+            style={
+              isLive
+                ? { color: 'var(--agent-gemini)', backgroundColor: 'var(--agent-gemini-soft)' }
+                : { color: 'var(--status-ok)', backgroundColor: 'var(--status-ok-soft)' }
+            }
+          >
+            {isLive ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+            {statusText}
+          </span>
+          {open ? (
+            <ChevronDown className="w-3.5 h-3.5 text-ink-muted" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5 text-ink-muted" />
+          )}
+        </div>
+      </button>
+
+      {open ? (
+        <div className="border-t border-line divide-y divide-line/70">
+          {entries.map((entry) => (
+            <div key={entry.agent} className="px-4 py-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AgentDot agent={entry.agent} size="sm" />
+                  <span className="text-[12px] font-semibold text-ink">
+                    {AGENT_META[entry.agent].shortName}
+                  </span>
+                  <span className="text-[11px] text-ink-muted truncate">{entry.role}</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {entry.status === 'skipped' ? (
+                    <span className="text-[10.5px] text-ink-muted bg-hover px-1.5 py-0.5 rounded">
+                      未参会
+                    </span>
+                  ) : entry.status === 'failed' ? (
+                    <span className="text-[10.5px] text-err bg-err-soft px-1.5 py-0.5 rounded">
+                      发言失败
+                    </span>
+                  ) : entry.durationMs > 0 ? (
+                    <span className="font-mono text-[10.5px] text-ink-muted tabular-nums">
+                      {formatDuration(entry.durationMs)}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              {entry.message ? (
+                <div className="pl-4">
+                  <MeetingNotes text={entry.message} />
+                </div>
+              ) : entry.error ? (
+                <p className="m-0 pl-4 text-[11.5px] text-ink-muted">{entry.error}</p>
+              ) : null}
+            </div>
+          ))}
+
+          {speaking
+            .filter((id) => !entries.some((e) => e.agent === id))
+            .map((id) => (
+              <div key={`speaking-${id}`} className="px-4 py-3 flex items-center gap-2 text-[12px] text-ink-muted">
+                <AgentDot agent={id} size="sm" pulse />
+                <span className="font-medium text-ink-secondary">{AGENT_META[id].shortName}</span>
+                <span>{ROLE_FALLBACK[id]}</span>
+                <span className="ml-auto inline-flex items-center gap-1 text-[11px]">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  审阅项目并思考中…
+                </span>
+              </div>
+            ))}
+
+          {synthesizing ? (
+            <div className="px-4 py-3 bg-canvas/70 flex items-center gap-2 text-[12px] text-ink-secondary">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-claude" />
+              <span>Claude 正在汇总各位意见，调整分工与依赖并生成最终计划…</span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

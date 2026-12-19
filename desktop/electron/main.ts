@@ -11,6 +11,7 @@ import {
   loadConfig,
   type AgentId,
   type HubEvent,
+  type MeetingEvent,
   type Plan,
 } from '../../src/core/index.js';
 import type {
@@ -22,6 +23,7 @@ import type {
   OpenProjectResult,
 } from '../src/shared/types.js';
 import { enrichProcessPath, openInTerminal, shellQuote } from './env.js';
+import { listModelCatalogs } from './models.js';
 import { inspectProject, listProjects, recordRecentProject } from './projects.js';
 import { fetchAllQuotas } from './quota.js';
 import { getHistoricalRunDetail, listHistoricalRuns } from './runs.js';
@@ -53,6 +55,12 @@ function buildAgentSnapshots(statuses: Awaited<ReturnType<typeof Hub.detect>>, d
 function sendEvent(event: HubEvent) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('hub:event', event);
+  }
+}
+
+function sendMeetingEvent(event: MeetingEvent) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('hub:meeting-event', event);
   }
 }
 
@@ -183,6 +191,8 @@ function registerIpc() {
 
   ipcMain.handle('hub:getQuotas', (_e, force?: boolean) => fetchAllQuotas(currentProjectDir ?? undefined, force === true));
 
+  ipcMain.handle('hub:listModels', () => listModelCatalogs(currentProjectDir ?? undefined));
+
   ipcMain.handle('hub:launchInstall', async (_e, rawId: string): Promise<ActionFeedback> => {
     const id = assertAgentId(rawId);
     const adapter = createAdapters(loadConfig(currentProjectDir ?? undefined))[id];
@@ -197,11 +207,14 @@ function registerIpc() {
     return openInTerminal(cmd);
   });
 
-  ipcMain.handle('hub:chat', async (_e, message: string): Promise<LeadTurnResponse> => {
+  ipcMain.handle('hub:chat', async (_e, message: string, opts?: { meeting?: boolean }): Promise<LeadTurnResponse> => {
     if (!currentHub) {
       throw new Error('请先打开项目并确认 Claude Code 已安装（用于 Lead 对话）。');
     }
-    const turn = await currentHub.chat(message);
+    const { turn, meeting } = await currentHub.chatWithMeeting(message, {
+      meeting: !!opts?.meeting,
+      onMeetingEvent: sendMeetingEvent,
+    });
     return {
       reply: turn.reply,
       plan: turn.plan,
@@ -209,6 +222,7 @@ function registerIpc() {
       costUsd: turn.raw.costUsd,
       totalCostUsd: currentHub.lead.totalCostUsd,
       sessionId: currentHub.lead.sessionId,
+      meeting,
     };
   });
 
@@ -258,12 +272,18 @@ function registerIpc() {
     async (_e, scope: 'global' | 'project', data: Record<string, unknown>, projectDir?: string) => {
       const targetDir = projectDir ?? currentProjectDir ?? undefined;
       const snap = saveConfigLayer(scope, data, targetDir);
-      // Reload active Hub so updated routing/concurrency/models take effect cleanly on next execution
+      // Reload active Hub config/adapters while preserving the ongoing lead sessionId and cost
       if (currentProjectDir) {
-        try {
-          currentHub = await Hub.open(currentProjectDir);
-        } catch {
-          currentHub = null;
+        const nextCfg = loadConfig(currentProjectDir);
+        const nextAdapters = createAdapters(nextCfg);
+        if (currentHub) {
+          currentHub.updateRuntime(nextCfg, nextAdapters);
+        } else {
+          try {
+            currentHub = await Hub.open(currentProjectDir);
+          } catch {
+            currentHub = null;
+          }
         }
       }
       return snap;

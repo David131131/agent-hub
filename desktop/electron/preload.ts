@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { HubClient } from '../src/shared/client.js';
-import type { HubEvent } from '../src/shared/types.js';
+import type { HubEvent, MeetingEvent } from '../src/shared/types.js';
 
 const api: HubClient = {
   getMeta: () => ipcRenderer.invoke('hub:getMeta'),
@@ -10,9 +10,10 @@ const api: HubClient = {
   createProject: (name) => ipcRenderer.invoke('hub:createProject', name),
   detectAgents: (ping) => ipcRenderer.invoke('hub:detectAgents', ping),
   getQuotas: (force?: boolean) => ipcRenderer.invoke('hub:getQuotas', force),
+  listModels: () => ipcRenderer.invoke('hub:listModels'),
   launchInstall: (agent) => ipcRenderer.invoke('hub:launchInstall', agent),
   launchLogin: (agent) => ipcRenderer.invoke('hub:launchLogin', agent),
-  chat: (message) => ipcRenderer.invoke('hub:chat', message),
+  chat: (message, opts) => ipcRenderer.invoke('hub:chat', message, opts),
   resetSession: () => ipcRenderer.invoke('hub:resetSession'),
   executePlan: (plan, opts) => ipcRenderer.invoke('hub:executePlan', plan, opts),
   abortExecution: () => ipcRenderer.invoke('hub:abortExecution'),
@@ -25,6 +26,11 @@ const api: HubClient = {
     const listener = (_e: Electron.IpcRendererEvent, event: HubEvent) => cb(event);
     ipcRenderer.on('hub:event', listener);
     return () => ipcRenderer.removeListener('hub:event', listener);
+  },
+  onMeetingEvent: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, event: MeetingEvent) => cb(event);
+    ipcRenderer.on('hub:meeting-event', listener);
+    return () => ipcRenderer.removeListener('hub:meeting-event', listener);
   },
 };
 

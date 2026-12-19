@@ -1,6 +1,7 @@
 import type {
   ActionFeedback,
   AgentId,
+  AgentModelCatalog,
   AgentQuota,
   AgentSnapshot,
   ConfigSnapshot,
@@ -10,6 +11,7 @@ import type {
   HistoricalRunDetail,
   HubEvent,
   LeadTurnResponse,
+  MeetingEvent,
   OpenProjectResult,
   Plan,
   ProjectEntry,
@@ -24,9 +26,10 @@ export interface HubClient {
   detectAgents(ping?: boolean): Promise<AgentSnapshot[]>;
   /** force=true skips the short server-side cache (manual refresh). */
   getQuotas(force?: boolean): Promise<AgentQuota[]>;
+  listModels(): Promise<AgentModelCatalog[]>;
   launchInstall(agent: AgentId): Promise<ActionFeedback>;
   launchLogin(agent: AgentId): Promise<ActionFeedback>;
-  chat(message: string): Promise<LeadTurnResponse>;
+  chat(message: string, opts?: { meeting?: boolean }): Promise<LeadTurnResponse>;
   resetSession(): Promise<void>;
   executePlan(plan: Plan, opts?: { review?: boolean }): Promise<ExecuteResponse>;
   abortExecution(): Promise<void>;
@@ -36,6 +39,7 @@ export interface HubClient {
   saveConfig(scope: 'global' | 'project', data: Record<string, unknown>, projectDir?: string): Promise<ConfigSnapshot>;
   openPath(target: string): Promise<void>;
   onHubEvent(cb: (event: HubEvent) => void): () => void;
+  onMeetingEvent(cb: (event: MeetingEvent) => void): () => void;
 }
 
 declare global {

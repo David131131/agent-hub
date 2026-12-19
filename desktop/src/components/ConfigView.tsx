@@ -376,6 +376,30 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
                       />
                     </label>
                     <label className="block space-y-1">
+                      <span className="text-[11px] text-ink-muted">思考强度（reasoning effort）</span>
+                      <select
+                        value={draft.agents.claude.effort ?? ''}
+                        onChange={(e) => {
+                          setStatus(null);
+                          setDraft((p) => ({
+                            ...p,
+                            agents: {
+                              ...p.agents,
+                              claude: { ...p.agents.claude, effort: e.target.value || undefined },
+                            },
+                          }));
+                        }}
+                        className="w-full h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
+                      >
+                        <option value="">默认</option>
+                        <option value="low">low（低）</option>
+                        <option value="medium">medium（中）</option>
+                        <option value="high">high（高）</option>
+                        <option value="xhigh">xhigh（超高）</option>
+                        <option value="max">max（最大）</option>
+                      </select>
+                    </label>
+                    <label className="block space-y-1">
                       <span className="text-[11px] text-ink-muted">权限模式</span>
                       <select
                         value={draft.agents.claude.workerPermissionMode}
@@ -424,6 +448,29 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
                       />
                     </label>
                     <label className="block space-y-1">
+                      <span className="text-[11px] text-ink-muted">思考强度（reasoning effort）</span>
+                      <select
+                        value={draft.agents.codex.effort ?? ''}
+                        onChange={(e) => {
+                          setStatus(null);
+                          setDraft((p) => ({
+                            ...p,
+                            agents: {
+                              ...p.agents,
+                              codex: { ...p.agents.codex, effort: e.target.value || undefined },
+                            },
+                          }));
+                        }}
+                        className="w-full h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
+                      >
+                        <option value="">默认</option>
+                        <option value="low">low（低）</option>
+                        <option value="medium">medium（中）</option>
+                        <option value="high">high（高）</option>
+                        <option value="xhigh">xhigh（超高）</option>
+                      </select>
+                    </label>
+                    <label className="block space-y-1">
                       <span className="text-[11px] text-ink-muted">沙盒范围</span>
                       <select
                         value={draft.agents.codex.workerSandbox}
@@ -470,6 +517,31 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
                         }}
                         className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
                       />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-ink-muted">思考强度（effort）</span>
+                      <select
+                        value={draft.agents.gemini.effort ?? ''}
+                        onChange={(e) => {
+                          setStatus(null);
+                          setDraft((p) => ({
+                            ...p,
+                            agents: {
+                              ...p.agents,
+                              gemini: { ...p.agents.gemini, effort: e.target.value || undefined },
+                            },
+                          }));
+                        }}
+                        className="w-full h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
+                      >
+                        <option value="">默认</option>
+                        <option value="none">none（关）</option>
+                        <option value="low">low（低）</option>
+                        <option value="medium">medium（中）</option>
+                        <option value="high">high（高）</option>
+                        <option value="xhigh">xhigh（超高）</option>
+                        <option value="max">max（最大）</option>
+                      </select>
                     </label>
                     <label className="block space-y-1">
                       <span className="text-[11px] text-ink-muted">CLI 可执行名</span>

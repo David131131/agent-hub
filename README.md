@@ -122,6 +122,8 @@ npm run desktop:install-app  # 打包安装 Agent Hub.app 到 /Applications 并�
 
 快捷键：`⌘1` 对话与计划 · `⌘2` 任务看板 · `⌘3` 项目与历史 · `⌘4` 账号与工具 · `⌘5` 路由与配置。
 
+桌面端左下角显示 Claude、Gemini 和 Codex 的剩余额度。用 ChatGPT 登录 Codex CLI 后，Agent Hub 通过 `codex app-server` 查询可用的额度窗口（如 5 小时和每周）。悬停在进度条上可查看重置时间。面板每分钟和窗口重新获得焦点时自动刷新，也可点击刷新按钮。
+
 ## 开发
 
 ```bash

@@ -4,6 +4,7 @@ export * from './plan.js';
 export * from './router.js';
 export * from './executor.js';
 export * from './lead.js';
+export * from './meeting.js';
 export * from './hub.js';
 export {
   createAdapters,

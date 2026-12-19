@@ -8,7 +8,9 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { formatUsd } from '../shared/routing';
-import type { AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
+import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
+import { MeetingCard } from './MeetingCard';
+import { ModelPickerBar } from './ModelPickerBar';
 import { PlanCard } from './PlanCard';
 import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
@@ -16,11 +18,15 @@ import { AgentDot } from './ui/Icons';
 interface ChatViewProps {
   messages: ChatMessage[];
   config: HubConfig;
+  catalogs: AgentModelCatalog[];
   statuses: AgentSnapshot[];
   leadReady: boolean;
   leadError?: string;
   isThinking: boolean;
   isRunning: boolean;
+  meetingEnabled: boolean;
+  onToggleMeeting: () => void;
+  onUpdateAgent: (agent: AgentId, patch: { model?: string; effort?: string }) => Promise<void>;
   onSend: (text: string) => void;
   onExecutePlan: (msgId: string, plan: Plan) => void;
   onRevisePlan: (msgId: string, feedback: string) => void;
@@ -89,11 +95,15 @@ function RichText({ text }: { text: string }) {
 export function ChatView({
   messages,
   config,
+  catalogs,
   statuses,
   leadReady,
   leadError,
   isThinking,
   isRunning,
+  meetingEnabled,
+  onToggleMeeting,
+  onUpdateAgent,
   onSend,
   onExecutePlan,
   onRevisePlan,
@@ -196,6 +206,14 @@ export function ChatView({
                 );
               }
 
+              if (msg.role === 'meeting') {
+                return (
+                  <div key={msg.id}>
+                    <MeetingCard meeting={msg.meeting} live={msg.meetingLive} />
+                  </div>
+                );
+              }
+
               if (msg.role === 'review') {
                 return (
                   <div key={msg.id} className="surface-card rounded-2xl p-4 animate-fade-up border-l-2" style={{ borderLeftColor: 'var(--status-ok)' }}>
@@ -262,7 +280,7 @@ export function ChatView({
             })
           )}
 
-          {isThinking ? (
+          {isThinking && !messages.some((m) => m.meetingLive) ? (
             <div className="flex items-center gap-2 text-[13px] text-ink-muted animate-fade-up">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
               <span>Claude 正在思考并查看项目…</span>
@@ -317,6 +335,13 @@ export function ChatView({
               </div>
             </div>
           </div>
+          <ModelPickerBar
+            config={config}
+            catalogs={catalogs}
+            meetingEnabled={meetingEnabled}
+            onToggleMeeting={onToggleMeeting}
+            onUpdateAgent={onUpdateAgent}
+          />
         </div>
       </div>
     </div>

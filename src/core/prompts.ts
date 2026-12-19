@@ -132,3 +132,61 @@ ${files.map((f) => `- ${f}`).join('\n')}
 请打开这些文件，解决所有冲突标记（<<<<<<< ======= >>>>>>>），保留双方的有效改动，使代码能正常工作。
 解决后对每个文件执行 git add。不要执行 git commit，也不要中止合并。`;
 }
+
+export function meetingPrompt(opts: {
+  goal: string;
+  agent: AgentId;
+  role: string;
+  proposal: string;
+  draftPlan: Plan;
+  projectContext: string;
+}): string {
+  const { goal, role, proposal, draftPlan, projectContext } = opts;
+  const taskLines = draftPlan.tasks
+    .map(
+      (t) =>
+        `- ${t.id}「${t.title}」(${t.type}${t.dependsOn.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''})：${truncate(t.instructions, 320)}`,
+    )
+    .join('\n');
+  return `你正在参加一个项目启动评审会（Kickoff Meeting），你的角色是：${role}。
+请只读查看当前项目，针对 Claude（项目负责人）提出的初步分工发表简短、务实的意见。
+
+# 用户需求
+${goal}
+
+# Claude 的初步提案
+${proposal}
+
+# 草案任务列表
+${taskLines}
+
+${projectContext ? `# 项目说明\n${projectContext}\n` : ''}
+# 发言要求（用用户的语言，不超过 6 条精炼要点，不要修改任何文件）
+1. 你认为自己最适合负责哪部分、具体打算怎么实现（目录/文件/技术选型/接口或文档结构）；
+2. 对初步分工、依赖顺序或文件边界有什么风险提醒或修改建议；
+3. 需要和其他成员提前对齐什么契约（如 API 字段、类型定义、文档格式）。`;
+}
+
+export function meetingSynthesisPrompt(opts: {
+  goal: string;
+  draftPlan: Plan;
+  entries: { agent: AgentId; role: string; status: string; message: string; error?: string }[];
+}): string {
+  const notes = opts.entries
+    .map((e) => {
+      const statusText = e.status === 'ok' ? '' : `（${e.status === 'skipped' ? '未参会' : '发言失败'}${e.error ? `：${truncate(e.error, 200)}` : ''}）`;
+      return `### ${e.agent}（${e.role}）${statusText}\n${truncate(e.message || '（无发言）', 1_800)}`;
+    })
+    .join('\n\n');
+  return `你刚刚主持完了这个项目的启动评审会，下面是团队成员的意见汇总。
+
+# 原需求
+${opts.goal}
+
+# 团队讨论纪要
+${notes}
+
+请综合大家的专业意见收口：
+1. 在 reply 中简洁总结会议结论（谁负责哪部分、采纳了哪些建议、关键衔接约定）；
+2. 在 plan 中给出最终可执行的结构化计划（沿用 1–8 个任务、清晰 dependsOn、无循环依赖、每项含 acceptance；尽量避免并行任务改同一个文件）。`;
+}

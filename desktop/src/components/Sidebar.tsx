@@ -58,7 +58,7 @@ function QuotaBlock({
   loading,
   extraTitle,
 }: {
-  agent: 'claude' | 'gemini';
+  agent: AgentQuota['id'];
   name: string;
   quota: AgentQuota | undefined;
   loading: boolean;
@@ -217,7 +217,7 @@ export function Sidebar({
           </button>
         </div>
 
-        <div className="space-y-2 text-[11px]">
+        <div className="space-y-2 text-[11px] max-h-[210px] overflow-y-auto pr-0.5">
           {/* Claude live usage (same numbers as Claude Code /usage) */}
           <QuotaBlock
             agent="claude"
@@ -227,22 +227,10 @@ export function Sidebar({
             extraTitle={totalCostUsd > 0 ? `本次运行 API 等价折算 ${formatUsd(totalCostUsd)}（走订阅，不额外扣费）` : undefined}
           />
 
+          <QuotaBlock agent="codex" name="Codex" quota={quotaById.get('codex')} loading={quotasLoading} />
+
           {/* Gemini live quota bars (official agy usage --json) */}
           <QuotaBlock agent="gemini" name="Gemini" quota={geminiQuota} loading={quotasLoading} />
-
-          {/* Codex: official CLI does not expose subscription % remaining */}
-          <div
-            className="flex items-center justify-between gap-2"
-            title="Codex 官方 CLI 暂未开放剩余额度查询。"
-          >
-            <span className="inline-flex items-center gap-1.5 text-ink-secondary">
-              <AgentDot agent="codex" size="xs" />
-              Codex
-            </span>
-            <span className="text-[10px] text-ink-muted truncate">
-              CLI 未开放
-            </span>
-          </div>
         </div>
 
         <div className="pt-2 border-t border-line flex items-center justify-between gap-2">
