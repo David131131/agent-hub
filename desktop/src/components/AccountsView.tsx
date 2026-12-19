@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Check,
@@ -34,6 +34,22 @@ export function AccountsView({
   const [checking, setChecking] = useState<'detect' | 'ping' | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Record<string, ActionFeedback>>({});
+  const lastAutoCheckRef = useRef(0);
+  const pendingRefreshRef = useRef(false);
+
+  // Automatically re-check agent auth status (free, no ping) when returning from Terminal.
+  useEffect(() => {
+    const onFocus = () => {
+      const now = Date.now();
+      if (!pendingRefreshRef.current && now - lastAutoCheckRef.current < 5_000) return;
+      if (checking !== null) return;
+      pendingRefreshRef.current = false;
+      lastAutoCheckRef.current = now;
+      void onDetect(false);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [checking, onDetect]);
 
   const runCheck = async (ping: boolean) => {
     setChecking(ping ? 'ping' : 'detect');
@@ -51,11 +67,13 @@ export function AccountsView({
   };
 
   const handleInstall = async (id: AgentId) => {
+    pendingRefreshRef.current = true;
     const res = await onInstall(id);
     setFeedback((prev) => ({ ...prev, [id]: res }));
   };
 
   const handleLogin = async (id: AgentId) => {
+    pendingRefreshRef.current = true;
     const res = await onLogin(id);
     setFeedback((prev) => ({ ...prev, [id]: res }));
   };

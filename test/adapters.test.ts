@@ -11,6 +11,10 @@ const claudeBin = fakeBin(
   `
 const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('9.9.9 (Claude Code)'); process.exit(0); }
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'pro' }));
+  process.exit(0);
+}
 const get = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : undefined; };
 const prompt = get('-p');
 if (prompt === 'FAIL') { console.log(JSON.stringify({ type: 'result', is_error: true, result: 'Not logged in' })); process.exit(1); }
@@ -75,10 +79,40 @@ describe('ClaudeAdapter', () => {
     expect(r.error).toBe('Not logged in');
   });
 
-  it('detects installation', async () => {
+  it('detects installation and login status', async () => {
     const s = await claude.detect();
-    expect(s).toMatchObject({ installed: true, version: '9.9.9 (Claude Code)', auth: 'unknown' });
+    expect(s).toMatchObject({ installed: true, version: '9.9.9 (Claude Code)', auth: 'ok', detail: '已登录（claude.ai · pro）' });
     expect((await claude.detect({ ping: true })).auth).toBe('ok');
+  });
+
+  it('reports logged out status and falls back to unknown on older CLIs', async () => {
+    const loggedOutBin = fakeBin(
+      bins,
+      'claude-logged-out',
+      `
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('9.9.9'); process.exit(0); }
+if (args[0] === 'auth' && args[1] === 'status') { console.log(JSON.stringify({ loggedIn: false })); process.exit(1); }
+`,
+    );
+    const oldBin = fakeBin(
+      bins,
+      'claude-old',
+      `
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('1.0.0'); process.exit(0); }
+process.exit(1);
+`,
+    );
+    expect(await new ClaudeAdapter({ ...config.agents.claude, bin: loggedOutBin }).detect()).toMatchObject({
+      installed: true,
+      auth: 'missing',
+    });
+    expect(await new ClaudeAdapter({ ...config.agents.claude, bin: oldBin }).detect()).toMatchObject({
+      installed: true,
+      auth: 'unknown',
+    });
+    expect(claude.loginCommand().args).toEqual(['auth', 'login']);
   });
 });
 

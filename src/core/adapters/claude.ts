@@ -1,7 +1,7 @@
 import { runCommand } from '../exec.js';
 import { extractJson } from '../json.js';
 import type { HubConfig } from '../config.js';
-import type { AgentRunOptions, AgentRunResult } from '../types.js';
+import type { AgentRunOptions, AgentRunResult, AuthState } from '../types.js';
 import { CliAdapter } from './base.js';
 
 type ClaudeConfig = HubConfig['agents']['claude'];
@@ -13,6 +13,13 @@ interface ClaudeJson {
   total_cost_usd?: number;
   structured_output?: unknown;
   subtype?: string;
+}
+
+interface ClaudeAuthStatus {
+  loggedIn?: boolean;
+  authMethod?: string;
+  subscriptionType?: string;
+  planTier?: string;
 }
 
 /** Claude Code, driven with `claude -p … --output-format json`. */
@@ -29,9 +36,24 @@ export class ClaudeAdapter extends CliAdapter {
   loginCommand() {
     return {
       cmd: this.bin,
-      args: [],
-      hint: '会打开 Claude Code。在里面输入 /login，按提示用你的 Claude 账号登录，完成后输入 /exit 回来。',
+      args: ['auth', 'login'],
+      hint: '会直接启动 Claude 官方登录流程（打开浏览器授权）。完成后回到这里会自动刷新状态。',
     };
+  }
+
+  protected override async checkAuth(): Promise<{ auth: AuthState; detail?: string }> {
+    const r = await runCommand(this.bin, ['auth', 'status'], { timeoutMs: 20_000 });
+    if (r.spawnError) return { auth: 'unknown' };
+    const json = extractJson(r.stdout) as ClaudeAuthStatus | undefined;
+    if (json && typeof json === 'object' && typeof json.loggedIn === 'boolean') {
+      if (json.loggedIn) {
+        const tier = json.subscriptionType ?? json.planTier;
+        const label = [json.authMethod, tier].filter(Boolean).join(' · ');
+        return { auth: 'ok', detail: label ? `已登录（${label}）` : '已登录' };
+      }
+      return { auth: 'missing', detail: '尚未登录，请运行 claude auth login' };
+    }
+    return { auth: 'unknown' };
   }
 
   buildArgs(prompt: string, opts: AgentRunOptions): string[] {

@@ -412,8 +412,8 @@ export function createMockClient(): HubClient {
       detail: '演示状态 · 可正常作为 Lead 与前端 Worker 调用',
       strengths: '前端、UI 与视觉审美、交互设计、复杂推理、代码审查与整合',
       installCommand: 'curl -fsSL https://claude.ai/install.sh | bash',
-      loginHint: '会打开 Claude Code。在里面输入 /login，按提示用你的 Claude 账号登录，完成后输入 /exit 回来。',
-      loginCommandText: 'claude',
+      loginHint: '会直接启动 Claude 官方登录流程（打开浏览器授权）。完成后回到这里会自动刷新状态。',
+      loginCommandText: 'claude auth login',
     },
     {
       id: 'codex',
