@@ -67,8 +67,10 @@ it('labels older uncommitted responses separately from verified results and foll
     join(dir, 'checkpoint.json'),
     JSON.stringify({ runId: id, pid: process.pid, results: [], mode: 'in-place' }),
   );
-  writeFileSync(join(dir, 'one-claude.log'), '\n## Final message (claude)\ndone\n');
-  writeFileSync(join(dir, 'two-codex.log'), '\n## Final message (codex)\nquota\n## Handoff: codex → gemini\n');
+  const previous = '\n## Final message (codex)\nquota\n## Handoff: codex ';
+  writeFileSync(join(dir, 'one-claude.log'), '\n## Final message (claude)\ndone\n' + 'a'.repeat(70000));
+  // Split the UTF-8 arrow across reads, then push the handoff out of the last 64 KiB.
+  writeFileSync(join(dir, 'two-codex.log'), previous.padStart(65535) + '→ gemini\n' + 'b'.repeat(150000));
   expect(readProgress(id).tasks).toMatchObject([
     { state: '已返回，待确认' },
     { agent: 'gemini', state: '已启动，等待结果' },

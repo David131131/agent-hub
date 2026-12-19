@@ -34,13 +34,26 @@ function logEvidence(dir: string, file: string) {
   if (!stat.isFile()) return;
   const fd = openSync(path, 'r');
   try {
-    const buf = Buffer.alloc(Math.min(stat.size, 65536));
-    const size = readSync(fd, buf, 0, buf.length, stat.size - buf.length);
-    const text = buf.toString('utf8', 0, size);
-    const last = Math.max(text.lastIndexOf('\n## Handoff:'), text.lastIndexOf('\n## 开始重试'));
-    const reported = text.lastIndexOf('\n## Final message (') > last;
-    const handoff = Array.from(text.matchAll(/\n## Handoff: \w+ → (claude|codex|gemini)/g)).at(-1);
-    return { reported, agent: handoff?.[1] ?? file.split('-').at(-1)!.slice(0, -4), updated: stat.mtimeMs };
+    const buf = Buffer.alloc(65536 + 128);
+    // The filename keeps the first agent's name even after a handoff. Scan
+    // bounded chunks, retaining enough raw bytes to join a split marker.
+    let agent = file.split('-').at(-1)!.slice(0, -4);
+    let reported = false;
+    let offset = 0;
+    let carry = 0;
+    while (offset < stat.size) {
+      const n = readSync(fd, buf, carry, Math.min(65536, stat.size - offset), offset);
+      if (!n) break;
+      offset += n;
+      const text = buf.toString('utf8', 0, carry + n);
+      const markers = /\n## (?:Handoff: \w+ → (claude|codex|gemini)|开始重试|Final message \(\w+\))/g;
+      for (const match of text.matchAll(markers)) {
+        if (match[1]) agent = match[1];
+        reported = match[0].startsWith('\n## Final message');
+      }
+      if (offset < stat.size) carry = buf.copy(buf, 0, Math.max(0, carry + n - 128), carry + n);
+    }
+    return { reported, agent, updated: stat.mtimeMs };
   } finally {
     closeSync(fd);
   }
