@@ -45,17 +45,19 @@ const GeminiConfig = z.object({
 export const ConfigSchema = z.object({
   /** Which agent you talk to. Only Claude is supported as lead for now. */
   lead: z.literal('claude').default('claude'),
+  /** Which agent summarizes completed runs (what was done, what remains, next steps). */
+  reviewer: agentId.default('gemini'),
   /** Task type → agent. Edit this to change who does what. */
   routing: z
     .record(z.enum(TASK_TYPES), agentId)
     .default({
       backend: 'codex',
-      data: 'codex',
       devops: 'codex',
       testing: 'codex',
       frontend: 'claude',
       design: 'claude',
       general: 'claude',
+      data: 'gemini',
       writing: 'gemini',
       research: 'gemini',
     }),

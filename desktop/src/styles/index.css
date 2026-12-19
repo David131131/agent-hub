@@ -136,6 +136,14 @@ body,
   -webkit-app-region: no-drag;
 }
 
+.app-no-drag button,
+.app-no-drag a,
+.app-no-drag input,
+.app-no-drag select,
+.app-no-drag textarea {
+  -webkit-app-region: no-drag;
+}
+
 .surface-card {
   background-color: var(--bg-surface);
   box-shadow: var(--shadow-card);

@@ -17,6 +17,7 @@ import {
 import type {
   ActionFeedback,
   AgentSnapshot,
+  CreateProjectInput,
   DesktopMeta,
   ExecuteResponse,
   LeadTurnResponse,
@@ -138,9 +139,9 @@ function registerIpc() {
     return res.filePaths[0]!;
   });
 
-  ipcMain.handle('hub:createProject', async (_e, name: string) => {
+  ipcMain.handle('hub:createProject', async (_e, input: string | CreateProjectInput) => {
     const cfg = loadConfig();
-    const dir = await coreCreateProject(name, cfg);
+    const dir = await coreCreateProject(input, cfg);
     recordRecentProject(dir);
     return inspectProject(dir, 'projectsDir', new Date().toISOString());
   });
@@ -244,12 +245,12 @@ function registerIpc() {
       const ac = new AbortController();
       runAbortController = ac;
       try {
-        const { run, review } = await currentHub.execute(plan, {
+        const { run, review, reviewer } = await currentHub.execute(plan, {
           onEvent: sendEvent,
           signal: ac.signal,
           review: opts?.review,
         });
-        return { run, review, totalCostUsd: currentHub.lead.totalCostUsd };
+        return { run, review, reviewer, totalCostUsd: currentHub.lead.totalCostUsd };
       } finally {
         runAbortController = null;
       }

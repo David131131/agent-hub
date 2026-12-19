@@ -167,7 +167,13 @@ describe('Hub', () => {
       expect(prompt).toContain('计划已经执行完毕');
       return { sessionId: 'S', structured: { reply: '全部完成', plan: null } };
     });
-    const adapters = writerAdapters({ claude: lead });
+    const adapters = writerAdapters({
+      claude: lead,
+      gemini: new MockAdapter('gemini', (prompt) => {
+        if (prompt.includes('执行完毕')) return { text: '## 做了什么\n完成 UI\n## 还没做什么\n无' };
+        return { text: 'gemini-ok' };
+      }),
+    });
     const hub = await Hub.open(repo, { adapters, config: ConfigSchema.parse({}) });
 
     const t1 = await hub.chat('帮我做个网站');
@@ -175,9 +181,10 @@ describe('Hub', () => {
     const t2 = await hub.chat('个人主页');
     expect(t2.plan!.tasks).toHaveLength(1);
 
-    const { run, review } = await hub.execute(t2.plan!);
+    const { run, review, reviewer } = await hub.execute(t2.plan!);
     expect(run.ok).toBe(true);
-    expect(review).toBe('全部完成');
+    expect(reviewer).toBe('gemini');
+    expect(review).toContain('做了什么');
   });
 
   it('flags invalid plans from the lead', async () => {

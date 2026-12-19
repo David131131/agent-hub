@@ -39,11 +39,11 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end">
-      <div className="flex-1 bg-black/15 backdrop-blur-[1px]" onClick={onClose} />
-      <aside className="w-[560px] max-w-[90vw] h-full bg-surface border-l border-line flex flex-col animate-slide-in elevated-panel">
+    <div className="app-no-drag fixed inset-0 z-50 flex justify-end">
+      <div className="app-no-drag flex-1 bg-black/15 backdrop-blur-[1px]" onClick={onClose} />
+      <aside className="app-no-drag w-[560px] max-w-[90vw] h-full bg-surface border-l border-line flex flex-col animate-slide-in elevated-panel">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-line flex items-start gap-3">
+        <div className="app-no-drag px-5 py-4 border-b border-line flex items-start gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 mb-1.5">
               <span className="font-mono text-[11px] font-semibold text-ink-muted bg-hover px-1.5 py-0.5 rounded">
@@ -58,8 +58,9 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
             <h3 className="text-[15px] font-semibold text-ink leading-snug">{record.task.title}</h3>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-7.5 h-7.5 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink hover:bg-hover cursor-pointer"
+            className="app-no-drag w-8 h-8 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink hover:bg-hover cursor-pointer shrink-0"
             aria-label="关闭抽屉"
           >
             <X className="w-4 h-4" />

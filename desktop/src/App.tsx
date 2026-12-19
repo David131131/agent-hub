@@ -22,9 +22,23 @@ import { AccountsView } from './components/AccountsView';
 import { BoardView } from './components/BoardView';
 import { ChatView } from './components/ChatView';
 import { ConfigView } from './components/ConfigView';
+import { NewProjectModal } from './components/NewProjectModal';
 import { ProjectsView } from './components/ProjectsView';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
+
+interface WorkspaceSnapshot {
+  messages: ChatMessage[];
+  meetingEnabled: boolean;
+  runId: string | null;
+  runMode: IsolationMode | null;
+  runStartSha?: string;
+  runTitle?: string;
+  runWarnings: string[];
+  liveTasks: LiveTaskRecord[];
+  lastReview?: string;
+  lastReviewer?: AgentId;
+}
 
 function uid(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
@@ -54,11 +68,14 @@ export function App() {
   const [leadError, setLeadError] = useState<string | undefined>();
   const [totalCostUsd, setTotalCostUsd] = useState(0);
 
-  // Conversation state
+  // Conversation & per-project workspace state
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isThinking, setIsThinking] = useState(false);
   const [meetingEnabled, setMeetingEnabled] = useState(true);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
   const activeMeetingIdRef = useRef<string | null>(null);
+  const workspaceMapRef = useRef<Record<string, WorkspaceSnapshot>>({});
+  const currentProjectPathRef = useRef<string | null>(null);
 
   // Live board state
   const [isRunning, setIsRunning] = useState(false);
@@ -68,6 +85,8 @@ export function App() {
   const [runTitle, setRunTitle] = useState<string | undefined>();
   const [runWarnings, setRunWarnings] = useState<string[]>([]);
   const [liveTasks, setLiveTasks] = useState<LiveTaskRecord[]>([]);
+  const [lastReview, setLastReview] = useState<string | undefined>();
+  const [lastReviewer, setLastReviewer] = useState<AgentId | undefined>();
 
   const initDone = useRef(false);
 
@@ -128,17 +147,64 @@ export function App() {
 
   const openProjectDir = useCallback(
     async (dir: string, switchToChat = false) => {
+      // Save outgoing project's conversation & board state so switching left sidebar projects never loses context.
+      const prevPath = currentProjectPathRef.current;
+      if (prevPath && prevPath !== dir) {
+        workspaceMapRef.current[prevPath] = {
+          messages,
+          meetingEnabled,
+          runId,
+          runMode,
+          runStartSha,
+          runTitle,
+          runWarnings,
+          liveTasks,
+          lastReview,
+          lastReviewer,
+        };
+      }
+
       const res = await client.openProject(dir);
+      currentProjectPathRef.current = res.project.path;
       setCurrentProject(res.project);
       setStatuses(res.statuses);
       setConfigSnap(res.config);
       setLeadReady(res.leadReady);
       setLeadError(res.leadError);
       setTotalCostUsd(res.totalCostUsd);
+
+      if (prevPath !== res.project.path) {
+        const saved = workspaceMapRef.current[res.project.path];
+        setMessages(saved?.messages ?? []);
+        setMeetingEnabled(saved?.meetingEnabled ?? true);
+        setRunId(saved?.runId ?? null);
+        setRunMode(saved?.runMode ?? null);
+        setRunStartSha(saved?.runStartSha);
+        setRunTitle(saved?.runTitle);
+        setRunWarnings(saved?.runWarnings ?? []);
+        setLiveTasks(saved?.liveTasks ?? []);
+        setLastReview(saved?.lastReview);
+        setLastReviewer(saved?.lastReviewer);
+        activeMeetingIdRef.current = null;
+      }
+
       await refreshProjectsAndRuns();
       if (switchToChat) setActiveTab('chat');
     },
-    [client, refreshProjectsAndRuns],
+    [
+      client,
+      lastReview,
+      lastReviewer,
+      liveTasks,
+      meetingEnabled,
+      messages,
+      refreshProjectsAndRuns,
+      runId,
+      runMode,
+      runStartSha,
+      runTitle,
+      runWarnings,
+    ],
   );
 
   // Initial load
@@ -415,6 +481,8 @@ export function App() {
 
       setRunTitle(plan.summary || plan.goal);
       setRunWarnings([]);
+      setLastReview(undefined);
+      setLastReviewer(undefined);
       setLiveTasks(initialTasks);
       setIsRunning(true);
       setMessages((prev) =>
@@ -425,6 +493,11 @@ export function App() {
       try {
         const res = await client.executePlan(plan);
         setTotalCostUsd(res.totalCostUsd);
+        const reviewerAgent = res.reviewer ?? configSnap.effective.reviewer ?? 'gemini';
+        if (res.review) {
+          setLastReview(res.review);
+          setLastReviewer(reviewerAgent);
+        }
         setMessages((prev) => {
           const updated = prev.map((m) =>
             m.id === msgId ? { ...m, planDecision: 'executed' as const } : m,
@@ -436,6 +509,7 @@ export function App() {
               content: res.review,
               timestamp: new Date().toISOString(),
               runId: res.run.runId,
+              reviewer: reviewerAgent,
             });
           }
           return updated;
@@ -537,6 +611,10 @@ export function App() {
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        projects={projects}
+        currentProject={currentProject}
+        onSelectProject={(dir) => void openProjectDir(dir, true)}
+        onNewProject={() => setNewProjectOpen(true)}
         statuses={statuses}
         quotas={quotas}
         quotasLoading={quotasLoading}
@@ -591,6 +669,8 @@ export function App() {
               warnings={runWarnings}
               tasks={liveTasks}
               isRunning={isRunning}
+              review={lastReview}
+              reviewer={lastReviewer ?? configSnap?.effective.reviewer ?? 'gemini'}
               onGoChat={() => setActiveTab('chat')}
             />
           ) : null}
@@ -606,10 +686,7 @@ export function App() {
                 const dir = await client.pickFolder();
                 if (dir) await openProjectDir(dir, true);
               }}
-              onCreateProject={async (name) => {
-                const created = await client.createProject(name);
-                await openProjectDir(created.path, true);
-              }}
+              onOpenNewProject={() => setNewProjectOpen(true)}
               onLoadRunDetail={(id) => client.getRunDetail(id)}
               onOpenPath={(target) => void client.openPath(target)}
               isElectron={isElectron}
@@ -635,6 +712,16 @@ export function App() {
           ) : null}
         </main>
       </div>
+      <NewProjectModal
+        open={newProjectOpen}
+        defaultProjectsDir={meta?.projectsDir}
+        onClose={() => setNewProjectOpen(false)}
+        onPickFolder={() => client.pickFolder()}
+        onSubmit={async (input) => {
+          const created = await client.createProject(input);
+          await openProjectDir(created.path, true);
+        }}
+      />
     </div>
   );
 }

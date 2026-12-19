@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { hubHome, type Plan, type RunResult } from '../../src/core/index.js';
-import type { HistoricalRun, HistoricalRunDetail } from '../src/shared/types.js';
+import type { AgentId, HistoricalRun, HistoricalRunDetail } from '../src/shared/types.js';
 
 function runsRoot(): string {
   return join(hubHome(), 'runs');
@@ -58,6 +58,7 @@ export function listHistoricalRuns(filterCwd?: string): HistoricalRun[] {
     const doneTasks = resultDoc ? resultDoc.results.filter((r) => r.ok).length : 0;
     const failedTasks = resultDoc ? resultDoc.results.filter((r) => !r.ok).length : 0;
 
+    const reviewMeta = readJsonSafe<{ reviewer?: AgentId }>(join(dir, 'review-meta.json'));
     runs.push({
       runId,
       cwd,
@@ -73,6 +74,7 @@ export function listHistoricalRuns(filterCwd?: string): HistoricalRun[] {
       startedAt: parseRunDate(runId, dir),
       logDir: dir,
       hasReview: existsSync(join(dir, 'review.md')),
+      reviewer: reviewMeta?.reviewer,
     });
   }
 
@@ -119,6 +121,7 @@ export function getHistoricalRunDetail(runId: string): HistoricalRunDetail | nul
   const doneTasks = resultDoc ? resultDoc.results.filter((r) => r.ok).length : 0;
   const failedTasks = resultDoc ? resultDoc.results.filter((r) => !r.ok).length : 0;
 
+  const reviewMeta = readJsonSafe<{ reviewer?: AgentId }>(join(dir, 'review-meta.json'));
   return {
     meta: {
       runId,
@@ -135,6 +138,7 @@ export function getHistoricalRunDetail(runId: string): HistoricalRunDetail | nul
       startedAt: parseRunDate(runId, dir),
       logDir: dir,
       hasReview: !!review,
+      reviewer: reviewMeta?.reviewer,
     },
     plan: planDoc.plan,
     result: resultDoc,

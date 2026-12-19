@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUp,
@@ -7,13 +7,14 @@ import {
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
-import { formatUsd } from '../shared/routing';
+import { AGENT_META, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
 import { MeetingCard } from './MeetingCard';
 import { ModelPickerBar } from './ModelPickerBar';
 import { PlanCard } from './PlanCard';
 import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
+import { RichText } from './ui/RichText';
 
 interface ChatViewProps {
   messages: ChatMessage[];
@@ -41,56 +42,6 @@ const STARTERS = [
   '补充项目 README、目录说明与基础测试',
   '介绍一下你和 Codex、Gemini 如何分工',
 ];
-
-/** Safe minimal Markdown renderer (no innerHTML): supports bold, inline code, and bullet lines. */
-function renderInline(line: string): ReactNode[] {
-  const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith('**') && part.endsWith('**')) {
-      return (
-        <strong key={idx} className="font-semibold text-ink">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith('`') && part.endsWith('`')) {
-      return (
-        <code
-          key={idx}
-          className="font-mono text-[12px] px-1.5 py-0.5 rounded bg-hover text-ink"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return <span key={idx}>{part}</span>;
-  });
-}
-
-function RichText({ text }: { text: string }) {
-  const lines = text.split('\n');
-  return (
-    <div className="space-y-1.5 text-[13.5px] leading-[1.65] text-ink-secondary">
-      {lines.map((line, i) => {
-        const trimmed = line.trim();
-        if (!trimmed) return <div key={i} className="h-1.5" />;
-        if (/^[-•*]\s+/.test(trimmed)) {
-          return (
-            <div key={i} className="flex gap-2 pl-1">
-              <span className="text-ink-muted select-none">•</span>
-              <p className="m-0 flex-1">{renderInline(trimmed.replace(/^[-•*]\s+/, ''))}</p>
-            </div>
-          );
-        }
-        return (
-          <p key={i} className="m-0">
-            {renderInline(line)}
-          </p>
-        );
-      })}
-    </div>
-  );
-}
 
 export function ChatView({
   messages,
@@ -215,11 +166,18 @@ export function ChatView({
               }
 
               if (msg.role === 'review') {
+                const who = msg.reviewer ?? 'gemini';
                 return (
-                  <div key={msg.id} className="surface-card rounded-2xl p-4 animate-fade-up border-l-2" style={{ borderLeftColor: 'var(--status-ok)' }}>
+                  <div
+                    key={msg.id}
+                    className="surface-card rounded-2xl p-4 animate-fade-up border-l-2"
+                    style={{ borderLeftColor: `var(--agent-${who})` }}
+                  >
                     <div className="flex items-center gap-2 mb-2.5">
                       <CheckCircle2 className="w-4 h-4 text-ok" />
-                      <span className="text-[12px] font-semibold text-ink">Claude 审查总结</span>
+                      <span className="text-[12px] font-semibold text-ink">
+                        {AGENT_META[who].shortName} 工作总结（做了什么 / 还没做什么）
+                      </span>
                       {msg.runId ? (
                         <span className="font-mono text-[10px] text-ink-muted bg-hover px-1.5 py-0.5 rounded">
                           {msg.runId}

@@ -2,11 +2,13 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   Copy,
   FileCode2,
   GitBranch,
   KanbanSquare,
   Layers,
+  Loader2,
   MessageSquare,
   Undo2,
 } from 'lucide-react';
@@ -17,6 +19,8 @@ import { LogDrawer } from './LogDrawer';
 import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
+import { AgentDot } from './ui/Icons';
+import { RichText } from './ui/RichText';
 
 type GroupMode = 'waves' | 'status' | 'agent';
 
@@ -28,6 +32,8 @@ interface BoardViewProps {
   warnings: string[];
   tasks: LiveTaskRecord[];
   isRunning: boolean;
+  review?: string;
+  reviewer?: AgentId;
   onGoChat: () => void;
 }
 
@@ -98,6 +104,8 @@ export function BoardView({
   warnings,
   tasks,
   isRunning,
+  review,
+  reviewer = 'gemini',
   onGoChat,
 }: BoardViewProps) {
   const [groupMode, setGroupMode] = useState<GroupMode>('waves');
@@ -223,6 +231,42 @@ export function BoardView({
           </div>
         </div>
 
+        {/* Clear 4-step workflow guide */}
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-0.5">
+          {[
+            { label: '1. 需求讨论', state: 'done' as const },
+            { label: '2. 并行执行', state: isRunning ? ('active' as const) : ('done' as const) },
+            {
+              label: '3. 自动合并',
+              state: isRunning ? ('pending' as const) : ('done' as const),
+            },
+            {
+              label: `4. ${AGENT_META[reviewer].shortName} 总结`,
+              state: review ? ('done' as const) : isRunning ? ('pending' as const) : ('active' as const),
+            },
+          ].map((step, i) => (
+            <div key={step.label} className="inline-flex items-center gap-1.5">
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium ${
+                  step.state === 'done'
+                    ? 'bg-ok-soft text-ok'
+                    : step.state === 'active'
+                      ? 'bg-gemini-soft text-gemini'
+                      : 'bg-hover text-ink-muted'
+                }`}
+              >
+                {step.state === 'done' ? (
+                  <CheckCircle2 className="w-3 h-3" />
+                ) : step.state === 'active' ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : null}
+                {step.label}
+              </span>
+              {i < 3 ? <span className="text-line-strong">→</span> : null}
+            </div>
+          ))}
+        </div>
+
         {/* Thin progress track */}
         <div className="h-1.5 w-full rounded-full bg-hover overflow-hidden">
           <div
@@ -250,8 +294,22 @@ export function BoardView({
         ) : null}
       </div>
 
-      {/* Board columns */}
-      <div className="flex-1 overflow-auto p-6">
+      {/* Board columns + post-run summary */}
+      <div className="flex-1 overflow-auto p-6 space-y-6">
+        {review ? (
+          <div className="surface-card rounded-2xl p-4 border-l-2 space-y-2 animate-fade-up" style={{ borderLeftColor: `var(--agent-${reviewer})` }}>
+            <div className="flex items-center gap-2">
+              <AgentDot agent={reviewer} size="sm" />
+              <span className="text-[13px] font-semibold text-ink">
+                {AGENT_META[reviewer].shortName} 工作总结（做了什么 / 还没做什么）
+              </span>
+            </div>
+            <div className="pl-4">
+              <RichText text={review} compact />
+            </div>
+          </div>
+        ) : null}
+
         <div
           className={`grid gap-4 items-start ${
             columns.length === 1

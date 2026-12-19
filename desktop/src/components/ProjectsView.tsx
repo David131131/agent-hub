@@ -6,7 +6,6 @@ import {
   ExternalLink,
   FileText,
   FolderOpen,
-  FolderPlus,
   GitBranch,
   History,
   Loader2,
@@ -15,7 +14,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { formatDuration, formatRelativeTime } from '../shared/routing';
+import { AGENT_META, formatDuration, formatRelativeTime } from '../shared/routing';
 import type { HistoricalRun, HistoricalRunDetail, ProjectEntry } from '../shared/types';
 import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -27,7 +26,7 @@ interface ProjectsViewProps {
   onRefresh: () => void;
   onOpenProject: (dir: string) => Promise<void>;
   onPickFolder: () => Promise<void>;
-  onCreateProject: (name: string) => Promise<void>;
+  onOpenNewProject: () => void;
   onLoadRunDetail: (runId: string) => Promise<HistoricalRunDetail | null>;
   onOpenPath: (target: string) => void;
   isElectron: boolean;
@@ -40,15 +39,11 @@ export function ProjectsView({
   onRefresh,
   onOpenProject,
   onPickFolder,
-  onCreateProject,
+  onOpenNewProject,
   onLoadRunDetail,
   onOpenPath,
   isElectron,
 }: ProjectsViewProps) {
-  const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [createErr, setCreateErr] = useState('');
-  const [submitting, setSubmitting] = useState(false);
   const [runFilter, setRunFilter] = useState<'all' | 'current'>('all');
   const [detail, setDetail] = useState<HistoricalRunDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -65,22 +60,6 @@ export function ProjectsView({
       setActiveLogKey(firstKey);
     }
   }, [detail]);
-
-  const handleCreate = async () => {
-    const name = newName.trim();
-    if (!name) return;
-    setSubmitting(true);
-    setCreateErr('');
-    try {
-      await onCreateProject(name);
-      setNewName('');
-      setCreating(false);
-    } catch (e) {
-      setCreateErr((e as Error).message);
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   const openRun = async (runId: string) => {
     setDetailLoading(true);
@@ -113,43 +92,12 @@ export function ProjectsView({
                 <FolderOpen className="w-3.5 h-3.5" />
                 打开文件夹
               </Button>
-              <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
+              <Button variant="primary" size="sm" onClick={onOpenNewProject}>
                 <Plus className="w-3.5 h-3.5" />
                 新建项目
               </Button>
             </div>
           </div>
-
-          {creating ? (
-            <div className="surface-card rounded-2xl p-4 space-y-3 animate-fade-up">
-              <div className="flex items-center gap-2 text-[13px] font-medium text-ink">
-                <FolderPlus className="w-4 h-4 text-ink-muted" />
-                <span>新建项目（创建在默认项目目录下）</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  autoFocus
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void handleCreate();
-                    if (e.key === 'Escape') setCreating(false);
-                  }}
-                  placeholder="例如：我的网站 / ai-notes"
-                  className="flex-1 h-9 px-3 rounded-lg bg-canvas border border-line text-[13px] text-ink placeholder:text-ink-muted focus:outline-none focus:border-line-strong"
-                />
-                <Button variant="primary" size="md" onClick={handleCreate} disabled={submitting || !newName.trim()}>
-                  {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                  创建并打开
-                </Button>
-                <Button variant="ghost" size="md" onClick={() => setCreating(false)}>
-                  取消
-                </Button>
-              </div>
-              {createErr ? <p className="m-0 text-[12px] text-err">{createErr}</p> : null}
-            </div>
-          ) : null}
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {projects.map((proj) => {
@@ -311,9 +259,9 @@ export function ProjectsView({
 
       {/* Historical run detail slide-over */}
       {detail || detailLoading ? (
-        <div className="fixed inset-0 z-40 flex justify-end">
-          <div className="flex-1 bg-black/15 backdrop-blur-[1px]" onClick={() => setDetail(null)} />
-          <aside className="w-[620px] max-w-[92vw] h-full bg-surface border-l border-line flex flex-col animate-slide-in elevated-panel">
+        <div className="app-no-drag fixed inset-0 z-50 flex justify-end">
+          <div className="app-no-drag flex-1 bg-black/15 backdrop-blur-[1px]" onClick={() => setDetail(null)} />
+          <aside className="app-no-drag w-[620px] max-w-[92vw] h-full bg-surface border-l border-line flex flex-col animate-slide-in elevated-panel">
             {detailLoading && !detail ? (
               <div className="h-full flex items-center justify-center text-ink-muted gap-2 text-[13px]">
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -321,7 +269,7 @@ export function ProjectsView({
               </div>
             ) : detail ? (
               <>
-                <div className="px-5 py-4 border-b border-line flex items-start gap-3">
+                <div className="app-no-drag px-5 py-4 border-b border-line flex items-start gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 mb-1">
                       <span className="font-mono text-[11px] text-ink-muted">{detail.meta.runId}</span>
@@ -334,8 +282,10 @@ export function ProjectsView({
                     </h3>
                   </div>
                   <button
+                    type="button"
                     onClick={() => setDetail(null)}
-                    className="w-7.5 h-7.5 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink hover:bg-hover cursor-pointer"
+                    aria-label="关闭运行详情"
+                    className="app-no-drag w-8 h-8 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink hover:bg-hover cursor-pointer shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -345,7 +295,7 @@ export function ProjectsView({
                   {detail.review ? (
                     <div className="rounded-xl border border-line bg-canvas p-4">
                       <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-2">
-                        Claude 审查总结
+                        {AGENT_META[detail.meta.reviewer ?? 'claude'].shortName} 工作总结
                       </div>
                       <p className="m-0 text-[13px] text-ink-secondary leading-relaxed whitespace-pre-wrap">
                         {detail.review}

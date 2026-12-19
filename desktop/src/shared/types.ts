@@ -133,6 +133,7 @@ export interface GeminiAgentConfig {
 
 export interface HubConfig {
   lead: 'claude';
+  reviewer: AgentId;
   routing: Record<TaskType, AgentId>;
   trustLeadAgentChoice: boolean;
   fallbackOrder: AgentId[];
@@ -200,9 +201,17 @@ export interface LeadTurnResponse {
   meeting?: MeetingResult | null;
 }
 
+export interface CreateProjectInput {
+  name: string;
+  existingDir?: string;
+  context?: string;
+  initGit?: boolean;
+}
+
 export interface ExecuteResponse {
   run: RunResult;
   review?: string;
+  reviewer?: AgentId;
   totalCostUsd: number;
 }
 
@@ -234,6 +243,7 @@ export interface HistoricalRun {
   startedAt: string;
   logDir: string;
   hasReview: boolean;
+  reviewer?: AgentId;
 }
 
 export interface HistoricalRunDetail {
@@ -305,6 +315,7 @@ export interface ChatMessage {
   planDecision?: PlanDecision;
   costUsd?: number;
   runId?: string;
+  reviewer?: AgentId;
   isError?: boolean;
   meeting?: MeetingResult;
   meetingLive?: {

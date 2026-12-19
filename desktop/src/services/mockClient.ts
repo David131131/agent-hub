@@ -7,6 +7,7 @@ import type {
   AgentQuota,
   AgentSnapshot,
   ConfigSnapshot,
+  CreateProjectInput,
   DesktopMeta,
   ExecuteResponse,
   HistoricalRun,
@@ -26,14 +27,15 @@ import type {
 
 const DEFAULT_CONFIG: HubConfig = {
   lead: 'claude',
+  reviewer: 'gemini',
   routing: {
     backend: 'codex',
-    data: 'codex',
     devops: 'codex',
     testing: 'codex',
     frontend: 'claude',
     design: 'claude',
     general: 'claude',
+    data: 'gemini',
     writing: 'gemini',
     research: 'gemini',
   },
@@ -441,7 +443,7 @@ export function createMockClient(): HubClient {
       version: 'agy 1.2.0',
       auth: 'unknown',
       detail: '已安装，建议点击「测试连接」确认登录状态',
-      strengths: '写作与文案、文档、翻译、调研与资料整理、长文本输出',
+      strengths: '全栈开发、前后端代码与脚本、数据处理、测试、调研文档与执行总结',
       installCommand: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
       loginHint: '会打开 Antigravity CLI。第一次运行会让你用 Google 账号登录，登录后输入 /quit 回来。',
       loginCommandText: 'agy',
@@ -508,22 +510,32 @@ export function createMockClient(): HubClient {
       return '~/AgentHub/projects/我的网站';
     },
 
-    async createProject(name: string): Promise<ProjectEntry> {
+    async createProject(input: string | CreateProjectInput): Promise<ProjectEntry> {
+      const opts: CreateProjectInput = typeof input === 'string' ? { name: input } : input;
+      const name = opts.name.trim();
       if (!/^[\w.\- \u4e00-\u9fff]+$/.test(name)) {
         throw new Error('项目名只能包含字母、数字、中文、空格和 . _ -');
       }
-      const path = `~/AgentHub/projects/${name}`;
-      if (projects.some((p) => p.path === path)) throw new Error(`已存在：${path}`);
+      const path = opts.existingDir?.trim() || `~/AgentHub/projects/${name}`;
+      if (!opts.existingDir && projects.some((p) => p.path === path)) throw new Error(`已存在：${path}`);
+      const existing = projects.find((p) => p.path === path);
+      if (existing) {
+        existing.name = name;
+        existing.hasProjectMd = existing.hasProjectMd || !!opts.context?.trim();
+        existing.isGit = existing.isGit || opts.initGit !== false;
+        existing.lastOpenedAt = new Date().toISOString();
+        return clone(existing);
+      }
       const proj: ProjectEntry = {
         name,
         path,
-        isGit: true,
+        isGit: opts.initGit !== false,
         isClean: true,
         hasProjectMd: true,
         hasLocalConfig: false,
         lastOpenedAt: new Date().toISOString(),
         runCount: 0,
-        source: 'projectsDir',
+        source: opts.existingDir ? 'recent' : 'projectsDir',
       };
       projects.unshift(proj);
       return clone(proj);
@@ -908,10 +920,13 @@ export function createMockClient(): HubClient {
       abortController = null;
 
       let review: string | undefined;
-      if (opts.review !== false && run.ok) {
+      const reviewer: AgentId = cfg.reviewer ?? 'gemini';
+      if (opts.review !== false) {
         await sleep(320);
-        totalCostUsd += 0.0096;
-        review = `全部 ${ordered.length} 个任务均已在独立 worktree 中完成并顺利合并回 \`main\`，无冲突。\n\n- **完成内容**：${plan.tasks.map((t) => `「${t.title}」`).join('、')}。\n- **风险检查**：各文件边界清晰，无重复修改；如要撤销整次运行，可复制看板顶部的 \`git reset --hard ${startSha.slice(0, 10)}\`。\n- **建议下一步**：在浏览器里核对明暗主题切换与移动视口排版，然后补充生产环境构建脚本。`;
+        totalCostUsd += 0.004;
+        const doneItems = ordered.filter((r) => r.ok);
+        const failItems = ordered.filter((r) => !r.ok);
+        review = `## 做了什么\n- 本轮已完成 ${doneItems.length}/${ordered.length} 项任务，结果已合并到当前项目目录。\n\n## 分工与改动\n${ordered.map((r) => `- **${r.agent}** 完成 \`${r.task.id}\`「${r.task.title}」${r.filesChanged.length ? `，改动：${r.filesChanged.join(', ')}` : ''}`).join('\n')}\n\n## 还没做什么 / 存在的问题\n${failItems.length ? failItems.map((r) => `- \`${r.task.id}\` 未完成（${r.error ?? r.status}）`).join('\n') : '- 无明显遗漏，本轮任务均已完成并合并。如需回退整次运行，可执行 `git reset --hard ' + startSha.slice(0, 10) + '`。'}\n\n## 建议下一步\n- 在本地检查页面与接口联调效果，如需继续迭代直接告诉我下一步目标。`;
       }
 
       const projectName = currentDir.split('/').filter(Boolean).pop() ?? currentDir;
@@ -931,6 +946,7 @@ export function createMockClient(): HubClient {
           startedAt: new Date().toISOString(),
           logDir,
           hasReview: !!review,
+          reviewer: review ? reviewer : undefined,
         },
         plan: clone(plan),
         result: clone(run),
@@ -944,7 +960,7 @@ export function createMockClient(): HubClient {
         proj.lastRunAt = new Date().toISOString();
       }
 
-      return { run, review, totalCostUsd };
+      return { run, review, reviewer: review ? reviewer : undefined, totalCostUsd };
     },
 
     async abortExecution() {

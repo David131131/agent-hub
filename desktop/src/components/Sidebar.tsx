@@ -1,20 +1,26 @@
 import {
+  Folder,
   FolderKanban,
   KanbanSquare,
   MessageSquare,
   Moon,
+  Plus,
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
   Sun,
 } from 'lucide-react';
 import { formatUsd } from '../shared/routing';
-import type { AgentQuota, AgentSnapshot, NavTab } from '../shared/types';
+import type { AgentQuota, AgentSnapshot, NavTab, ProjectEntry } from '../shared/types';
 import { AgentDot, HubLogo } from './ui/Icons';
 
 interface SidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
+  projects: ProjectEntry[];
+  currentProject: ProjectEntry | null;
+  onSelectProject: (dir: string) => void;
+  onNewProject: () => void;
   statuses: AgentSnapshot[];
   quotas: AgentQuota[];
   quotasLoading: boolean;
@@ -112,6 +118,10 @@ function QuotaBlock({
 export function Sidebar({
   activeTab,
   onSelectTab,
+  projects,
+  currentProject,
+  onSelectProject,
+  onNewProject,
   statuses,
   quotas,
   quotasLoading,
@@ -167,8 +177,61 @@ export function Sidebar({
           );
         })}
 
+        {/* Vertical project switcher */}
+        <div className="pt-5 px-2.5">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[10px] font-medium uppercase tracking-[0.06em] text-ink-muted">
+              我的项目
+            </span>
+            <button
+              type="button"
+              onClick={onNewProject}
+              title="新建或导入项目"
+              className="app-no-drag p-1 -mr-1 rounded text-ink-muted hover:text-ink hover:bg-hover transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {projects.length === 0 ? (
+            <button
+              type="button"
+              onClick={onNewProject}
+              className="app-no-drag w-full px-2 py-2 rounded-lg border border-dashed border-line text-[11.5px] text-ink-muted hover:text-ink hover:border-line-strong text-left cursor-pointer transition-colors"
+            >
+              + 创建第一个项目
+            </button>
+          ) : (
+            <div className="space-y-0.5 max-h-[168px] overflow-y-auto pr-0.5">
+              {projects.map((proj) => {
+                const isCurrent = currentProject?.path === proj.path;
+                return (
+                  <button
+                    key={proj.path}
+                    type="button"
+                    onClick={() => onSelectProject(proj.path)}
+                    title={proj.path}
+                    className={`app-no-drag w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12px] transition-colors cursor-pointer ${
+                      isCurrent
+                        ? 'bg-surface text-ink font-medium shadow-xs'
+                        : 'text-ink-secondary hover:bg-hover hover:text-ink'
+                    }`}
+                  >
+                    <Folder className={`w-3.5 h-3.5 shrink-0 ${isCurrent ? 'text-ink' : 'text-ink-muted'}`} />
+                    <span className="truncate flex-1 text-left">{proj.name}</span>
+                    {proj.runCount > 0 ? (
+                      <span className="font-mono text-[10px] text-ink-muted tabular-nums">
+                        {proj.runCount}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {/* Compact agent readiness readout */}
-        <div className="pt-6 px-2.5">
+        <div className="pt-5 px-2.5">
           <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-ink-muted mb-2.5">
             团队状态
           </div>

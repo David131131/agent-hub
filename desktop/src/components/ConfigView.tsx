@@ -254,8 +254,8 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
                   <div className="space-y-2.5 pt-1">
                     <label className="flex items-center justify-between gap-3 cursor-pointer">
                       <div>
-                        <div className="text-[13px] font-medium text-ink">完成后由 Claude 审查</div>
-                        <div className="text-[11.5px] text-ink-muted">读取改动并生成结果总结</div>
+                        <div className="text-[13px] font-medium text-ink">完成后自动生成工作总结</div>
+                        <div className="text-[11.5px] text-ink-muted">汇总做了什么、分工改动与还没做什么</div>
                       </div>
                       <input
                         type="checkbox"
@@ -266,6 +266,22 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
                         }}
                         className="w-4 h-4 accent-current"
                       />
+                    </label>
+
+                    <label className="flex items-center justify-between gap-3">
+                      <span className="text-[12.5px] text-ink-secondary">负责总结的 Agent</span>
+                      <select
+                        value={draft.reviewer ?? 'gemini'}
+                        onChange={(e) => {
+                          setDraft((p) => ({ ...p, reviewer: e.target.value as AgentId }));
+                          setStatus(null);
+                        }}
+                        className="h-8 px-2.5 rounded-lg bg-canvas border border-line text-[12px] text-ink"
+                      >
+                        <option value="gemini">Gemini（默认）</option>
+                        <option value="claude">Claude Code</option>
+                        <option value="codex">Codex</option>
+                      </select>
                     </label>
 
                     <label className="flex items-center justify-between gap-3 cursor-pointer">

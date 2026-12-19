@@ -30,7 +30,7 @@ export const AGENT_META: Record<AgentId, AgentMeta> = {
     id: 'gemini',
     name: 'Gemini (Antigravity)',
     shortName: 'Gemini',
-    role: '写作 / 文档 / 调研 / 翻译',
+    role: '全栈实现 / 数据调研 / 总结',
     provider: 'Google',
     cli: 'agy',
   },

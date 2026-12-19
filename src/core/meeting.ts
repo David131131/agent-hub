@@ -32,7 +32,7 @@ export type MeetingEvent =
 const ROLE_LABELS: Record<AgentId, string> = {
   claude: 'Lead · 前端 / 设计与统筹',
   codex: '后端 / 架构与测试',
-  gemini: '文档 / 调研与文案',
+  gemini: '全栈实现 / 数据调研与总结',
 };
 
 export interface RunMeetingOptions {

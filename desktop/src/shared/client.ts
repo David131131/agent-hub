@@ -5,6 +5,7 @@ import type {
   AgentQuota,
   AgentSnapshot,
   ConfigSnapshot,
+  CreateProjectInput,
   DesktopMeta,
   ExecuteResponse,
   HistoricalRun,
@@ -22,7 +23,7 @@ export interface HubClient {
   listProjects(): Promise<ProjectEntry[]>;
   openProject(dir: string): Promise<OpenProjectResult>;
   pickFolder(): Promise<string | null>;
-  createProject(name: string): Promise<ProjectEntry>;
+  createProject(input: string | CreateProjectInput): Promise<ProjectEntry>;
   detectAgents(ping?: boolean): Promise<AgentSnapshot[]>;
   /** force=true skips the short server-side cache (manual refresh). */
   getQuotas(force?: boolean): Promise<AgentQuota[]>;
