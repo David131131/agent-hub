@@ -1,6 +1,13 @@
 import { FolderOpen, GitBranch, Square } from 'lucide-react';
-import type { NavTab, ProjectEntry } from '../shared/types';
+import type { NavTab, ProjectActivity, ProjectEntry } from '../shared/types';
 import { Button } from './ui/Button';
+
+const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
+  thinking: '思考中',
+  meeting: '讨论中',
+  running: '工作中',
+  reviewing: '总结中',
+};
 
 const TAB_TITLES: Record<NavTab, string> = {
   chat: '对话与计划',
@@ -13,6 +20,7 @@ const TAB_TITLES: Record<NavTab, string> = {
 interface TitleBarProps {
   activeTab: NavTab;
   project: ProjectEntry | null;
+  projectActivity: ProjectActivity;
   isMock: boolean;
   isRunning: boolean;
   onStopRun: () => void;
@@ -22,6 +30,7 @@ interface TitleBarProps {
 export function TitleBar({
   activeTab,
   project,
+  projectActivity,
   isMock,
   isRunning,
   onStopRun,
@@ -44,6 +53,15 @@ export function TitleBar({
               <FolderOpen className="w-3.5 h-3.5 shrink-0 text-ink-muted" />
               <span className="truncate font-medium">{project.name}</span>
             </button>
+            {projectActivity !== 'idle' ? (
+              <span
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap"
+                style={{ color: 'var(--agent-gemini)', backgroundColor: 'var(--agent-gemini-soft)' }}
+              >
+                <span className="w-1.5 h-1.5 rounded-full animate-pulse-dot" style={{ backgroundColor: 'var(--agent-gemini)' }} />
+                {ACTIVITY_LABEL[projectActivity]}
+              </span>
+            ) : null}
             {project.isGit ? (
               <span
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] text-ink-muted bg-hover whitespace-nowrap"

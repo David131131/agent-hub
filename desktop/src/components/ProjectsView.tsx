@@ -15,18 +15,30 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AGENT_META, formatDuration, formatRelativeTime } from '../shared/routing';
-import type { HistoricalRun, HistoricalRunDetail, ProjectEntry } from '../shared/types';
+import type { HistoricalRun, HistoricalRunDetail, ProjectActivity, ProjectEntry } from '../shared/types';
+import { ProjectActionsMenu } from './ProjectActionsMenu';
 import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
 import { Button } from './ui/Button';
+
+const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
+  thinking: '思考中',
+  meeting: '讨论中',
+  running: '工作中',
+  reviewing: '总结中',
+};
 
 interface ProjectsViewProps {
   projects: ProjectEntry[];
   currentProject: ProjectEntry | null;
+  projectActivities: Record<string, ProjectActivity>;
   runs: HistoricalRun[];
   onRefresh: () => void;
   onOpenProject: (dir: string) => Promise<void>;
   onPickFolder: () => Promise<void>;
   onOpenNewProject: () => void;
+  onEditProject: (project: ProjectEntry) => void;
+  onOpenProjectConfig: (project: ProjectEntry) => void;
+  onRemoveProjectRequest: (project: ProjectEntry, mode: 'remove' | 'trash') => void;
   onLoadRunDetail: (runId: string) => Promise<HistoricalRunDetail | null>;
   onOpenPath: (target: string) => void;
   isElectron: boolean;
@@ -35,11 +47,15 @@ interface ProjectsViewProps {
 export function ProjectsView({
   projects,
   currentProject,
+  projectActivities,
   runs,
   onRefresh,
   onOpenProject,
   onPickFolder,
   onOpenNewProject,
+  onEditProject,
+  onOpenProjectConfig,
+  onRemoveProjectRequest,
   onLoadRunDetail,
   onOpenPath,
   isElectron,
@@ -102,6 +118,8 @@ export function ProjectsView({
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {projects.map((proj) => {
               const active = currentProject?.path === proj.path;
+              const activity = projectActivities[proj.path] ?? 'idle';
+              const isWorking = activity !== 'idle';
               return (
                 <div
                   key={proj.path}
@@ -110,10 +128,18 @@ export function ProjectsView({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <h3 className="text-[14px] font-semibold text-ink truncate">{proj.name}</h3>
-                        {active ? (
+                        {isWorking ? (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium shrink-0"
+                            style={{ color: 'var(--agent-gemini)', backgroundColor: 'var(--agent-gemini-soft)' }}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full animate-pulse-dot" style={{ backgroundColor: 'var(--agent-gemini)' }} />
+                            {ACTIVITY_LABEL[activity]}
+                          </span>
+                        ) : active ? (
                           <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium text-ok bg-ok-soft shrink-0">
                             <Check className="w-2.5 h-2.5" />
                             当前
@@ -124,6 +150,15 @@ export function ProjectsView({
                         {proj.path}
                       </p>
                     </div>
+                    <ProjectActionsMenu
+                      project={proj}
+                      isElectron={isElectron}
+                      alwaysVisible
+                      onEdit={onEditProject}
+                      onOpenConfig={onOpenProjectConfig}
+                      onOpenFinder={(p) => onOpenPath(p.path)}
+                      onRemoveRequest={onRemoveProjectRequest}
+                    />
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">

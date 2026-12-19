@@ -6,6 +6,7 @@ import type {
   AgentSnapshot,
   ConfigSnapshot,
   CreateProjectInput,
+  DeleteProjectResult,
   DesktopMeta,
   ExecuteResponse,
   HistoricalRun,
@@ -16,6 +17,7 @@ import type {
   OpenProjectResult,
   Plan,
   ProjectEntry,
+  UpdateProjectInput,
 } from './types.js';
 
 export interface HubClient {
@@ -24,6 +26,8 @@ export interface HubClient {
   openProject(dir: string): Promise<OpenProjectResult>;
   pickFolder(): Promise<string | null>;
   createProject(input: string | CreateProjectInput): Promise<ProjectEntry>;
+  updateProject(input: UpdateProjectInput): Promise<ProjectEntry>;
+  deleteProject(dir: string, moveToTrash?: boolean): Promise<DeleteProjectResult>;
   detectAgents(ping?: boolean): Promise<AgentSnapshot[]>;
   /** force=true skips the short server-side cache (manual refresh). */
   getQuotas(force?: boolean): Promise<AgentQuota[]>;

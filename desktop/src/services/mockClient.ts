@@ -8,6 +8,7 @@ import type {
   AgentSnapshot,
   ConfigSnapshot,
   CreateProjectInput,
+  DeleteProjectResult,
   DesktopMeta,
   ExecuteResponse,
   HistoricalRun,
@@ -19,6 +20,7 @@ import type {
   MeetingEvent,
   MeetingResult,
   OpenProjectResult,
+  UpdateProjectInput,
   Plan,
   ProjectEntry,
   RunResult,
@@ -539,6 +541,27 @@ export function createMockClient(): HubClient {
       };
       projects.unshift(proj);
       return clone(proj);
+    },
+
+    async updateProject(input: UpdateProjectInput): Promise<ProjectEntry> {
+      const target = projects.find((p) => p.path === input.dir);
+      if (!target) throw new Error(`项目不存在：${input.dir}`);
+      if (input.name !== undefined) {
+        const trimmed = input.name.trim();
+        if (!trimmed) throw new Error('项目名称不能为空');
+        target.name = trimmed;
+      }
+      if (input.context !== undefined) {
+        target.context = input.context.trim();
+        target.hasProjectMd = true;
+      }
+      return clone(target);
+    },
+
+    async deleteProject(dir: string, moveToTrash = false): Promise<DeleteProjectResult> {
+      const idx = projects.findIndex((p) => p.path === dir);
+      if (idx >= 0) projects.splice(idx, 1);
+      return { removed: true, trashed: moveToTrash };
     },
 
     async detectAgents(ping = false): Promise<AgentSnapshot[]> {

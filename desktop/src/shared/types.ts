@@ -226,6 +226,18 @@ export interface ProjectEntry {
   runCount: number;
   lastRunAt?: string;
   source: 'projectsDir' | 'recent';
+  context?: string;
+}
+
+export interface DeleteProjectResult {
+  removed: boolean;
+  trashed: boolean;
+}
+
+export interface UpdateProjectInput {
+  dir: string;
+  name?: string;
+  context?: string;
 }
 
 export interface HistoricalRun {
@@ -328,3 +340,5 @@ export interface ChatMessage {
 }
 
 export type NavTab = 'chat' | 'board' | 'projects' | 'accounts' | 'config';
+
+export type ProjectActivity = 'idle' | 'thinking' | 'meeting' | 'running' | 'reviewing';

@@ -22,10 +22,17 @@ import type {
   ExecuteResponse,
   LeadTurnResponse,
   OpenProjectResult,
+  UpdateProjectInput,
 } from '../src/shared/types.js';
 import { enrichProcessPath, openInTerminal, shellQuote } from './env.js';
 import { listModelCatalogs } from './models.js';
-import { inspectProject, listProjects, recordRecentProject } from './projects.js';
+import {
+  inspectProject,
+  listProjects,
+  recordRecentProject,
+  removeProjectEntry,
+  updateProjectMeta,
+} from './projects.js';
 import { fetchAllQuotas } from './quota.js';
 import { getHistoricalRunDetail, listHistoricalRuns } from './runs.js';
 import { getConfigSnapshot, saveConfigLayer } from './settings.js';
@@ -144,6 +151,23 @@ function registerIpc() {
     const dir = await coreCreateProject(input, cfg);
     recordRecentProject(dir);
     return inspectProject(dir, 'projectsDir', new Date().toISOString());
+  });
+
+  ipcMain.handle('hub:updateProject', async (_e, input: UpdateProjectInput) => {
+    const dir = updateProjectMeta(input);
+    const runs = listHistoricalRuns(dir);
+    const runMap = new Map([[dir, { count: runs.length, lastRunAt: runs[0]?.startedAt }]]);
+    return inspectProject(dir, 'recent', new Date().toISOString(), runMap);
+  });
+
+  ipcMain.handle('hub:deleteProject', async (_e, dir: string, moveToTrash?: boolean) => {
+    const res = await removeProjectEntry(dir, !!moveToTrash, (target) => shell.trashItem(target));
+    const resolved = resolve(expandHome(dir));
+    if (currentProjectDir === resolved) {
+      currentProjectDir = null;
+      currentHub = null;
+    }
+    return res;
   });
 
   ipcMain.handle('hub:openProject', async (_e, dir: string): Promise<OpenProjectResult> => {

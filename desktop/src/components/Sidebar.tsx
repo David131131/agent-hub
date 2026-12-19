@@ -11,16 +11,29 @@ import {
   Sun,
 } from 'lucide-react';
 import { formatUsd } from '../shared/routing';
-import type { AgentQuota, AgentSnapshot, NavTab, ProjectEntry } from '../shared/types';
+import type { AgentQuota, AgentSnapshot, NavTab, ProjectActivity, ProjectEntry } from '../shared/types';
+import { ProjectActionsMenu } from './ProjectActionsMenu';
 import { AgentDot, HubLogo } from './ui/Icons';
+
+const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
+  thinking: '思考中',
+  meeting: '讨论中',
+  running: '工作中',
+  reviewing: '总结中',
+};
 
 interface SidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   projects: ProjectEntry[];
   currentProject: ProjectEntry | null;
+  projectActivities: Record<string, ProjectActivity>;
   onSelectProject: (dir: string) => void;
   onNewProject: () => void;
+  onEditProject: (project: ProjectEntry) => void;
+  onOpenProjectConfig: (project: ProjectEntry) => void;
+  onOpenProjectFinder: (project: ProjectEntry) => void;
+  onRemoveProjectRequest: (project: ProjectEntry, mode: 'remove' | 'trash') => void;
   statuses: AgentSnapshot[];
   quotas: AgentQuota[];
   quotasLoading: boolean;
@@ -120,8 +133,13 @@ export function Sidebar({
   onSelectTab,
   projects,
   currentProject,
+  projectActivities,
   onSelectProject,
   onNewProject,
+  onEditProject,
+  onOpenProjectConfig,
+  onOpenProjectFinder,
+  onRemoveProjectRequest,
   statuses,
   quotas,
   quotasLoading,
@@ -204,26 +222,55 @@ export function Sidebar({
             <div className="space-y-0.5 max-h-[168px] overflow-y-auto pr-0.5">
               {projects.map((proj) => {
                 const isCurrent = currentProject?.path === proj.path;
+                const activity = projectActivities[proj.path] ?? 'idle';
+                const isWorking = activity !== 'idle';
                 return (
-                  <button
+                  <div
                     key={proj.path}
-                    type="button"
-                    onClick={() => onSelectProject(proj.path)}
-                    title={proj.path}
-                    className={`app-no-drag w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12px] transition-colors cursor-pointer ${
+                    className={`group/proj app-no-drag w-full flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-lg text-[12px] transition-colors ${
                       isCurrent
                         ? 'bg-surface text-ink font-medium shadow-xs'
                         : 'text-ink-secondary hover:bg-hover hover:text-ink'
                     }`}
                   >
-                    <Folder className={`w-3.5 h-3.5 shrink-0 ${isCurrent ? 'text-ink' : 'text-ink-muted'}`} />
-                    <span className="truncate flex-1 text-left">{proj.name}</span>
-                    {proj.runCount > 0 ? (
-                      <span className="font-mono text-[10px] text-ink-muted tabular-nums">
-                        {proj.runCount}
-                      </span>
-                    ) : null}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectProject(proj.path)}
+                      title={proj.path}
+                      className="app-no-drag flex items-center gap-2 flex-1 min-w-0 py-0.5 text-left cursor-pointer"
+                    >
+                      {isWorking ? (
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0 animate-pulse-dot"
+                          style={{ backgroundColor: 'var(--agent-gemini)' }}
+                          title={ACTIVITY_LABEL[activity]}
+                        />
+                      ) : (
+                        <Folder className={`w-3.5 h-3.5 shrink-0 ${isCurrent ? 'text-ink' : 'text-ink-muted'}`} />
+                      )}
+                      <span className="truncate flex-1">{proj.name}</span>
+                      {isWorking ? (
+                        <span
+                          className="text-[10px] font-medium shrink-0 px-1.5 py-0.5 rounded-full leading-none"
+                          style={{ color: 'var(--agent-gemini)', backgroundColor: 'var(--agent-gemini-soft)' }}
+                        >
+                          {ACTIVITY_LABEL[activity]}
+                        </span>
+                      ) : proj.runCount > 0 ? (
+                        <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0 group-hover/proj:hidden">
+                          {proj.runCount}
+                        </span>
+                      ) : null}
+                    </button>
+                    <ProjectActionsMenu
+                      project={proj}
+                      isElectron={isElectron}
+                      onEdit={onEditProject}
+                      onOpenConfig={onOpenProjectConfig}
+                      onOpenFinder={onOpenProjectFinder}
+                      onRemoveRequest={onRemoveProjectRequest}
+                    />
+                  </div>
                 );
               })}
             </div>

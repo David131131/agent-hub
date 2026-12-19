@@ -16,13 +16,16 @@ import type {
   MeetingEvent,
   NavTab,
   Plan,
+  ProjectActivity,
   ProjectEntry,
+  UpdateProjectInput,
 } from './shared/types';
 import { AccountsView } from './components/AccountsView';
 import { BoardView } from './components/BoardView';
 import { ChatView } from './components/ChatView';
 import { ConfigView } from './components/ConfigView';
 import { NewProjectModal } from './components/NewProjectModal';
+import { DeleteProjectModal, EditProjectModal } from './components/ProjectModals';
 import { ProjectsView } from './components/ProjectsView';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
@@ -73,6 +76,10 @@ export function App() {
   const [isThinking, setIsThinking] = useState(false);
   const [meetingEnabled, setMeetingEnabled] = useState(true);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [editingProject, setEditingProject] = useState<ProjectEntry | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ project: ProjectEntry; mode: 'remove' | 'trash' } | null>(null);
+  const [activeJobPath, setActiveJobPath] = useState<string | null>(null);
+  const [activeJobKind, setActiveJobKind] = useState<ProjectActivity>('idle');
   const activeMeetingIdRef = useRef<string | null>(null);
   const workspaceMapRef = useRef<Record<string, WorkspaceSnapshot>>({});
   const currentProjectPathRef = useRef<string | null>(null);
@@ -321,6 +328,7 @@ export function App() {
         case 'meeting-start': {
           const id = uid('meeting');
           activeMeetingIdRef.current = id;
+          setActiveJobKind('meeting');
           setMessages((prev) => [
             ...prev,
             {
@@ -419,6 +427,8 @@ export function App() {
       };
       setMessages((prev) => [...prev, userMsg]);
       setIsThinking(true);
+      setActiveJobPath(currentProjectPathRef.current);
+      setActiveJobKind('thinking');
       const shouldMeet = meetingEnabled && !opts?.forceSkipMeeting;
       try {
         const turn = await client.chat(text, { meeting: shouldMeet });
@@ -454,6 +464,8 @@ export function App() {
         ]);
       } finally {
         setIsThinking(false);
+        setActiveJobKind('idle');
+        setActiveJobPath(null);
       }
     },
     [client, meetingEnabled],
@@ -485,6 +497,8 @@ export function App() {
       setLastReviewer(undefined);
       setLiveTasks(initialTasks);
       setIsRunning(true);
+      setActiveJobPath(currentProjectPathRef.current);
+      setActiveJobKind('running');
       setMessages((prev) =>
         prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'running' } : m)),
       );
@@ -529,6 +543,8 @@ export function App() {
         ]);
       } finally {
         setIsRunning(false);
+        setActiveJobKind('idle');
+        setActiveJobPath(null);
       }
     },
     [client, configSnap, isRunning, refreshProjectsAndRuns, refreshQuotas, statuses],
@@ -604,6 +620,55 @@ export function App() {
     [client, currentProject?.path, refreshProjectsAndRuns],
   );
 
+  const handleEditProjectSave = useCallback(
+    async (input: UpdateProjectInput) => {
+      const updated = await client.updateProject(input);
+      setProjects((prev) => prev.map((p) => (p.path === updated.path ? updated : p)));
+      setCurrentProject((prev) => (prev?.path === updated.path ? updated : prev));
+    },
+    [client],
+  );
+
+  const handleDeleteProjectConfirm = useCallback(
+    async (project: ProjectEntry, moveToTrash: boolean) => {
+      await client.deleteProject(project.path, moveToTrash);
+      delete workspaceMapRef.current[project.path];
+      const remaining = await refreshProjectsAndRuns();
+      if (currentProject?.path === project.path) {
+        currentProjectPathRef.current = null;
+        setCurrentProject(null);
+        setMessages([]);
+        setLiveTasks([]);
+        setRunId(null);
+        setRunMode(null);
+        setRunStartSha(undefined);
+        setRunTitle(undefined);
+        setRunWarnings([]);
+        setLastReview(undefined);
+        setLastReviewer(undefined);
+        if (remaining.length > 0) {
+          await openProjectDir(remaining[0]!.path, false);
+        }
+      }
+    },
+    [client, currentProject?.path, openProjectDir, refreshProjectsAndRuns],
+  );
+
+  const handleOpenProjectConfig = useCallback(
+    async (project: ProjectEntry) => {
+      if (currentProject?.path !== project.path) {
+        await openProjectDir(project.path, false);
+      }
+      setActiveTab('config');
+    },
+    [currentProject?.path, openProjectDir],
+  );
+
+  const projectActivities = useMemo<Record<string, ProjectActivity>>(() => {
+    if (!activeJobPath || activeJobKind === 'idle') return {};
+    return { [activeJobPath]: activeJobKind };
+  }, [activeJobKind, activeJobPath]);
+
   const runningCount = liveTasks.filter((t) => t.status === 'running').length;
 
   return (
@@ -613,8 +678,13 @@ export function App() {
         onSelectTab={setActiveTab}
         projects={projects}
         currentProject={currentProject}
+        projectActivities={projectActivities}
         onSelectProject={(dir) => void openProjectDir(dir, true)}
         onNewProject={() => setNewProjectOpen(true)}
+        onEditProject={setEditingProject}
+        onOpenProjectConfig={(p) => void handleOpenProjectConfig(p)}
+        onOpenProjectFinder={(p) => void client.openPath(p.path)}
+        onRemoveProjectRequest={(project, mode) => setDeleteTarget({ project, mode })}
         statuses={statuses}
         quotas={quotas}
         quotasLoading={quotasLoading}
@@ -630,6 +700,7 @@ export function App() {
         <TitleBar
           activeTab={activeTab}
           project={currentProject}
+          projectActivity={currentProject ? (projectActivities[currentProject.path] ?? 'idle') : 'idle'}
           isMock={meta?.mode === 'mock'}
           isRunning={isRunning}
           onStopRun={() => void client.abortExecution()}
@@ -679,6 +750,7 @@ export function App() {
             <ProjectsView
               projects={projects}
               currentProject={currentProject}
+              projectActivities={projectActivities}
               runs={runs}
               onRefresh={() => void refreshProjectsAndRuns()}
               onOpenProject={(dir) => openProjectDir(dir, true)}
@@ -687,6 +759,9 @@ export function App() {
                 if (dir) await openProjectDir(dir, true);
               }}
               onOpenNewProject={() => setNewProjectOpen(true)}
+              onEditProject={setEditingProject}
+              onOpenProjectConfig={(p) => void handleOpenProjectConfig(p)}
+              onRemoveProjectRequest={(project, mode) => setDeleteTarget({ project, mode })}
               onLoadRunDetail={(id) => client.getRunDetail(id)}
               onOpenPath={(target) => void client.openPath(target)}
               isElectron={isElectron}
@@ -721,6 +796,19 @@ export function App() {
           const created = await client.createProject(input);
           await openProjectDir(created.path, true);
         }}
+      />
+
+      <EditProjectModal
+        project={editingProject}
+        onClose={() => setEditingProject(null)}
+        onSave={handleEditProjectSave}
+      />
+
+      <DeleteProjectModal
+        target={deleteTarget}
+        isWorking={!!deleteTarget && (projectActivities[deleteTarget.project.path] ?? 'idle') !== 'idle'}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteProjectConfirm}
       />
     </div>
   );
