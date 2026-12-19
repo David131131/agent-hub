@@ -1,0 +1,188 @@
+import { realpathSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
+import { createAdapters, expandHome, Hub, loadConfig, type Plan } from '../../src/core/index.js';
+import type { WorkspaceAction, WorkspaceUpdate } from '../src/shared/types.js';
+import { ProjectWorkspace } from '../src/shared/workspace.js';
+import { loadWorkspace, saveWorkspace } from './workspaces.js';
+import { interrupted } from '../../src/core/recovery.js';
+
+interface Session {
+  workspace: ProjectWorkspace;
+  hub?: Hub;
+  error?: string;
+  opening?: Promise<void>;
+  root: string;
+}
+
+function pathFor(dir: string) {
+  return resolve(expandHome(dir));
+}
+function overlaps(a: string, b: string) {
+  return a === b || a === sep || b === sep || a.startsWith(b + sep) || b.startsWith(a + sep);
+}
+
+export type Preflight = (hub: Hub, signal: AbortSignal, resumeId?: string) => Promise<'worktree' | 'in-place'>;
+
+export class ProjectSessions {
+  private readonly sessions = new Map<string, Session>();
+  private readonly removing = new Set<string>();
+
+  constructor(
+    private readonly notify: (update: WorkspaceUpdate) => void,
+    private readonly openHub: (path: string) => Promise<Hub> = (dir) => Hub.open(dir),
+  ) {}
+
+  get states() {
+    return [...this.sessions.values()].map((s) => s.workspace.state);
+  }
+  get busy() {
+    return [...this.sessions.values()].some((s) => s.workspace.busy);
+  }
+
+  stopAll() {
+    for (const { workspace } of this.sessions.values()) {
+      if (workspace.state.jobId) workspace.action({ type: 'stop', jobId: workspace.state.jobId }, () => {});
+    }
+  }
+
+  assertFree(dir: string) {
+    const path = pathFor(dir);
+    let root: string;
+    try {
+      root = realpathSync(path);
+    } catch {
+      root = path;
+    }
+    if ([...this.removing].some((p) => overlaps(p, root))) throw new Error('正在移除这个项目。');
+    for (const s of this.sessions.values()) {
+      if (s.workspace.busy && (overlaps(root, s.root) || overlaps(path, s.workspace.state.path))) {
+        throw new Error('这个目录或关联目录已有任务运行，请等待完成或先停止。');
+      }
+    }
+    return root;
+  }
+
+  async remove<T>(dir: string, remove: () => Promise<T>) {
+    const root = this.assertFree(dir);
+    this.removing.add(root);
+    try {
+      const result = await remove();
+      this.sessions.delete(pathFor(dir));
+      return result;
+    } finally {
+      this.removing.delete(root);
+    }
+  }
+
+  async open(dir: string) {
+    const path = pathFor(dir);
+    const root = realpathSync(path);
+    if ([...this.removing].some((p) => overlaps(p, root))) throw new Error('正在移除这个项目。');
+    let session = this.sessions.get(path);
+    if (!session) {
+      const saved = loadWorkspace(path);
+      const workspace = new ProjectWorkspace(path, saved, this.notify, (data) => {
+        const lead = this.sessions.get(path)?.hub?.serializeLead() ?? loadWorkspace(path)?.lead;
+        saveWorkspace(path, { ...data, lead });
+      });
+      session = { workspace, root };
+      this.sessions.set(path, session);
+    }
+    const entry = session;
+    if (!entry.hub && !entry.opening) {
+      entry.opening = this.openHub(path)
+        .then((hub) => {
+          const saved = loadWorkspace(path);
+          if (saved?.lead) hub.restoreLead(saved.lead);
+          entry.hub = hub;
+          entry.error = undefined;
+        })
+        .catch((err) => {
+          entry.error = (err as Error).message;
+        })
+        .finally(() => {
+          entry.opening = undefined;
+        });
+    }
+    await entry.opening;
+    if (this.sessions.get(path) !== entry) throw new Error('项目已移除。');
+    return entry;
+  }
+
+  private refresh(hub: Hub) {
+    const config = loadConfig(hub.cwd);
+    const changed = JSON.stringify(config) !== JSON.stringify(hub.config);
+    // Re-read the project's rules after other jobs may have changed them.
+    hub.updateRuntime(config, changed ? createAdapters(config) : hub.adapters);
+  }
+
+  private get(dir: string) {
+    const session = this.sessions.get(pathFor(dir));
+    if (!session) throw new Error('请先打开项目。');
+    return session;
+  }
+
+  private forJob(dir: string) {
+    const session = this.get(dir);
+    const { hub, workspace } = session;
+    if (!hub) throw new Error(session.error || '请确认 Lead 已就绪。');
+    const root = this.assertFree(dir);
+    if (root !== session.root) throw new Error('项目的实际路径已改变，请重新打开应用。');
+    // Freeze the running session, including its reviewer and adapters, until its job settles.
+    this.refresh(hub);
+    return { hub, workspace };
+  }
+
+  action(dir: string, action: WorkspaceAction) {
+    const { workspace, hub } = this.get(dir);
+    workspace.action(action, () => {
+      if (!hub) throw new Error('请先确认 Lead 已就绪。');
+      hub.lead.reset();
+    });
+  }
+
+  chat(dir: string, text: string, reviseId?: string) {
+    const { hub, workspace } = this.forJob(dir);
+    return workspace.chat(text, reviseId, async ({ signal, meeting, emit }) => {
+      const { turn, meeting: result } = await hub.chatWithMeeting(text, { signal, meeting, onMeetingEvent: emit });
+      return {
+        reply: turn.reply,
+        plan: turn.plan,
+        planErrors: turn.planErrors,
+        costUsd: turn.raw.costUsd,
+        totalCostUsd: hub.lead.totalCostUsd,
+        sessionId: hub.lead.sessionId,
+        agent: turn.agent,
+        handoff: turn.handoff,
+        meeting: result,
+      };
+    });
+  }
+
+  execute(dir: string, messageId: string, resumeId: string | undefined, preflight: Preflight) {
+    const { hub, workspace } = this.forJob(dir);
+    const plan: Plan | undefined = resumeId ? interrupted(resumeId, hub.cwd)?.plan : workspace.pendingPlan(messageId);
+    if (!plan) throw new Error('检查点不存在或不属于这个项目。');
+    return workspace.execute(messageId, plan, hub.config, hub.statuses, async ({ signal, emit }) => {
+      const isolation = await preflight(hub, signal, resumeId);
+      signal.throwIfAborted();
+      const result = await hub.execute(plan, { isolation, resumeRunId: resumeId, onEvent: emit, signal });
+      return { ...result, totalCostUsd: hub.lead.totalCostUsd };
+    });
+  }
+
+  async detect(dir?: string, ping = false) {
+    const session = dir ? this.sessions.get(pathFor(dir)) : undefined;
+    const statuses = await Hub.detect(createAdapters(loadConfig(dir)), ping);
+    if (session && !session.workspace.busy && this.sessions.get(pathFor(dir!)) === session) {
+      if (!session.hub && statuses.some((s) => s.id === 'claude' && s.installed)) await this.open(dir!);
+      if (session.hub) session.hub.statuses = statuses;
+    }
+    return statuses;
+  }
+
+  updateContext(dir: string) {
+    const hub = this.sessions.get(pathFor(dir))?.hub;
+    if (hub) hub.updateRuntime(hub.config, hub.adapters);
+  }
+}

@@ -65,7 +65,7 @@ export function TitleBar({
             {project.isGit ? (
               <span
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] text-ink-muted bg-hover whitespace-nowrap"
-                title={project.isClean ? '工作区干净，可执行 worktree 并行隔离' : '存在未提交改动，将降级为串行执行'}
+                title={project.isClean ? '工作区干净，可执行 worktree 并行隔离' : '有未提交改动，直接执行前将单独确认'}
               >
                 <GitBranch className="w-3 h-3" />
                 {project.isClean ? '并行 worktree' : '有未提交改动'}
@@ -90,9 +90,9 @@ export function TitleBar({
           </span>
         ) : null}
         {isRunning ? (
-          <Button variant="danger" size="sm" onClick={onStopRun}>
+          <Button variant="danger" size="sm" title={`仅停止当前项目「${project?.name}」`} onClick={onStopRun}>
             <Square className="w-3 h-3 fill-current" />
-            停止执行
+            {projectActivity === 'thinking' || projectActivity === 'meeting' ? '停止对话' : projectActivity === 'reviewing' ? '停止总结' : '停止执行'}
           </Button>
         ) : null}
       </div>

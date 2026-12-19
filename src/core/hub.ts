@@ -174,6 +174,7 @@ export class Hub {
         candidate = pickNextAgent(tried, this.config, available);
       }
     }
+    if (opts.signal?.aborted) return { run, review: '已停止总结。执行与验收结果见报告。', reviewer: preferred };
     return { run, review: `（所有可用 agent 总结均失败：${lastError || '无可用 agent'}）`, reviewer: preferred };
   }
 }

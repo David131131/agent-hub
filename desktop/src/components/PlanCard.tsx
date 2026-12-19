@@ -16,6 +16,7 @@ import { AgentBadge, TaskTypeBadge } from './ui/Badge';
 import { Button } from './ui/Button';
 
 interface PlanCardProps {
+  busy: boolean;
   plan: Plan;
   decision: PlanDecision;
   config: HubConfig;
@@ -27,6 +28,7 @@ interface PlanCardProps {
 }
 
 export function PlanCard({
+  busy,
   plan,
   decision,
   config,
@@ -46,7 +48,7 @@ export function PlanCard({
 
   const submitRevision = () => {
     const trimmed = feedback.trim();
-    if (!trimmed) return;
+    if (!trimmed || busy) return;
     onRevise(trimmed);
     setFeedback('');
     setRevising(false);
@@ -206,7 +208,7 @@ export function PlanCard({
                 placeholder="说说你想怎么调整，比如「去掉测试任务」或「文案改用英文」..."
                 className="flex-1 h-8.5 px-3 rounded-lg bg-surface border border-line text-[13px] text-ink placeholder:text-ink-muted focus:outline-none focus:border-line-strong"
               />
-              <Button variant="primary" size="sm" onClick={submitRevision} disabled={!feedback.trim()}>
+              <Button variant="primary" size="sm" onClick={submitRevision} disabled={busy || !feedback.trim()}>
                 发送修改
               </Button>
               <Button variant="ghost" size="sm" onClick={() => setRevising(false)}>
@@ -215,15 +217,15 @@ export function PlanCard({
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="primary" size="sm" onClick={onExecute} disabled={hasUnavailable}>
+              <Button variant="primary" size="sm" onClick={onExecute} disabled={busy || hasUnavailable}>
                 <Play className="w-3.5 h-3.5 fill-current" />
                 执行计划
               </Button>
-              <Button variant="secondary" size="sm" onClick={() => setRevising(true)}>
+              <Button variant="secondary" size="sm" disabled={busy} onClick={() => setRevising(true)}>
                 <MessageSquarePlus className="w-3.5 h-3.5" />
                 提出修改
               </Button>
-              <Button variant="ghost" size="sm" onClick={onCancel} className="ml-auto">
+              <Button variant="ghost" size="sm" disabled={busy} onClick={onCancel} className="ml-auto">
                 <X className="w-3.5 h-3.5" />
                 取消
               </Button>

@@ -291,11 +291,35 @@ export interface DesktopMeta {
   enrichedPath: string;
 }
 
+export type ProjectNotice = '待确认' | '新回复' | '已完成' | '已取消' | '部分完成' | '需检查' | '失败';
+export interface WorkspaceState extends Omit<PersistedWorkspace, 'lead'> {
+  path: string;
+  revision: number;
+  activity: ProjectActivity;
+  jobId?: string;
+  phase: string;
+  notice?: ProjectNotice;
+  totalCostUsd: number;
+  saveError?: string;
+}
+
+export interface WorkspaceUpdate {
+  state: WorkspaceState;
+  reason: 'change' | 'run-start' | 'finished';
+}
+
+export type WorkspaceAction =
+  | { type: 'toggle-meeting' }
+  | { type: 'cancel-plan'; messageId: string }
+  | { type: 'read'; revision: number }
+  | { type: 'reset' }
+  | { type: 'stop'; jobId: string };
+
 export interface OpenProjectResult {
+  workspace: WorkspaceState;
   project: ProjectEntry;
   statuses: AgentSnapshot[];
   config: ConfigSnapshot;
-  totalCostUsd: number;
   leadReady: boolean;
   leadError?: string;
 }

@@ -1,0 +1,403 @@
+import { assignAgentPreview, availableAgentSet, groupPlanWaves } from './routing.js';
+import type {
+  AgentStatus,
+  ChatMessage,
+  ExecuteResponse,
+  HubConfig,
+  HubEvent,
+  LeadTurnResponse,
+  LiveTaskRecord,
+  MeetingEvent,
+  PersistedWorkspace,
+  Plan,
+  ProjectNotice,
+  WorkspaceAction,
+  WorkspaceState,
+  WorkspaceUpdate,
+} from './types.js';
+
+export interface JobContext<E> {
+  signal: AbortSignal;
+  emit: (event: E) => void;
+}
+
+function message(role: ChatMessage['role'], content: string, extra: Partial<ChatMessage> = {}): ChatMessage {
+  return { id: crypto.randomUUID(), role, content, timestamp: new Date().toISOString(), ...extra };
+}
+
+function decision(messages: ChatMessage[], id: string, planDecision: ChatMessage['planDecision']) {
+  return messages.map((m) => (m.id === id ? { ...m, planDecision } : m));
+}
+
+export function emptyWorkspace(path: string): WorkspaceState {
+  return {
+    path,
+    revision: 0,
+    activity: 'idle',
+    phase: '',
+    messages: [],
+    meetingEnabled: true,
+    runId: null,
+    runMode: null,
+    runWarnings: [],
+    liveTasks: [],
+    totalCostUsd: 0,
+  };
+}
+
+// Renderer refreshes can race an earlier openProject reply. Never put older data over newer events.
+export function mergeWorkspace(all: Record<string, WorkspaceState>, next: WorkspaceState) {
+  return (all[next.path]?.revision ?? -1) >= next.revision ? all : { ...all, [next.path]: next };
+}
+
+/** Owned by the main process. Renderer navigation never changes an in-flight job's destination. */
+export class ProjectWorkspace {
+  private current: WorkspaceState;
+  private controller?: AbortController;
+  private outputTimer?: ReturnType<typeof setTimeout>;
+
+  constructor(
+    path: string,
+    saved: PersistedWorkspace | null,
+    private readonly notify: (update: WorkspaceUpdate) => void,
+    private readonly save: (data: PersistedWorkspace) => void,
+  ) {
+    const { lead, ...rest } = saved ?? {};
+    this.current = { ...emptyWorkspace(path), ...rest, path, totalCostUsd: lead?.totalCostUsd ?? 0 };
+  }
+
+  get state() {
+    return this.current;
+  }
+  get busy() {
+    return !!this.controller;
+  }
+
+  private update(patch: Partial<WorkspaceState>, persist = false, reason: WorkspaceUpdate['reason'] = 'change') {
+    clearTimeout(this.outputTimer);
+    this.outputTimer = undefined;
+    const state = (this.current = { ...this.current, ...patch, revision: this.current.revision + 1 });
+    if (persist) {
+      const {
+        messages,
+        meetingEnabled,
+        runId,
+        runMode,
+        runStartSha,
+        runTitle,
+        runWarnings,
+        liveTasks,
+        delivery,
+        lastReview,
+        lastReviewer,
+      } = state;
+      try {
+        this.save({
+          messages,
+          meetingEnabled,
+          runId,
+          runMode,
+          runStartSha,
+          runTitle,
+          runWarnings,
+          liveTasks,
+          delivery,
+          lastReview,
+          lastReviewer,
+        });
+        state.saveError = undefined;
+      } catch (err) {
+        state.saveError = '运行记录保存失败：' + (err as Error).message;
+      }
+    }
+    this.notify({ state, reason });
+  }
+
+  action(action: WorkspaceAction, resetLead: () => void) {
+    if (action.type === 'stop') {
+      if (action.jobId === this.current.jobId) this.controller?.abort();
+      return;
+    }
+    if (action.type === 'read') {
+      if (action.revision === this.current.revision && this.current.notice) this.update({ notice: undefined });
+      return;
+    }
+    if (action.type === 'toggle-meeting') {
+      this.update({ meetingEnabled: !this.current.meetingEnabled }, true);
+      return;
+    }
+    if (this.busy) throw new Error('请等待这个项目的当前任务结束。');
+    if (action.type === 'cancel-plan') {
+      this.pendingPlan(action.messageId);
+      this.update(
+        { messages: decision(this.current.messages, action.messageId, 'cancelled'), notice: undefined },
+        true,
+      );
+    } else if (action.type === 'reset') {
+      resetLead();
+      this.update({ messages: [], meetingEnabled: true, totalCostUsd: 0, notice: undefined }, true);
+    }
+  }
+
+  pendingPlan(messageId: string) {
+    const m = this.current.messages.find((m) => m.id === messageId);
+    if (!m?.plan || (m.planDecision && m.planDecision !== 'pending'))
+      throw new Error('这个计划无法执行，请检查项目与计划状态。');
+    return m.plan;
+  }
+
+  private begin(activity: 'thinking' | 'running', patch: Partial<WorkspaceState>) {
+    if (this.busy) throw new Error('这个项目已有任务在运行。');
+    const jobId = crypto.randomUUID();
+    const controller = (this.controller = new AbortController());
+    this.update({ activity, jobId, notice: undefined, ...patch }, true);
+    return controller;
+  }
+
+  private finish(notice: ProjectNotice | undefined, patch: Partial<WorkspaceState>) {
+    this.controller = undefined;
+    this.update({ ...patch, activity: 'idle', phase: '', jobId: undefined, notice }, true, 'finished');
+  }
+
+  async chat(
+    text: string,
+    reviseId: string | undefined,
+    call: (ctx: JobContext<MeetingEvent> & { meeting: boolean }) => Promise<LeadTurnResponse>,
+  ) {
+    if (reviseId) this.pendingPlan(reviseId);
+    const meeting = !reviseId && this.current.meetingEnabled;
+    const prev = reviseId ? decision(this.current.messages, reviseId, 'revised') : this.current.messages;
+    const controller = this.begin('thinking', { messages: [...prev, message('user', text)] });
+    try {
+      const turn = await call({
+        signal: controller.signal,
+        meeting,
+        emit: (e) => {
+          if (this.controller === controller && !controller.signal.aborted) this.onMeeting(e);
+        },
+      });
+      if (controller.signal.aborted) throw new Error('已取消');
+      const messages = [...this.current.messages];
+      if (turn.handoff)
+        messages.push(
+          message(
+            'system',
+            `负责人 ${turn.handoff.fromAgent} 额度不足，已交接给 ${turn.handoff.toAgent}（已同步先前对话上下文）`,
+          ),
+        );
+      messages.push(
+        message('lead', turn.reply, {
+          plan: turn.plan ?? undefined,
+          planErrors: turn.planErrors.length ? turn.planErrors : undefined,
+          planDecision: turn.plan ? 'pending' : undefined,
+          costUsd: turn.costUsd,
+          agent: turn.agent,
+          handoff: turn.handoff,
+        }),
+      );
+      this.finish(turn.planErrors.length ? '需检查' : turn.plan ? '待确认' : '新回复', {
+        messages,
+        totalCostUsd: turn.totalCostUsd,
+        meetingEnabled: turn.meeting ? false : this.current.meetingEnabled,
+      });
+    } catch (err) {
+      const stopped = controller.signal.aborted;
+      const messages = this.current.messages.filter((m) => !m.meetingLive);
+      messages.push(message('system', stopped ? '已停止本次对话。' : (err as Error).message, { isError: !stopped }));
+      this.finish(stopped ? '已取消' : '失败', {
+        messages: reviseId ? decision(messages, reviseId, 'pending') : messages,
+      });
+    }
+  }
+
+  private onMeeting(e: MeetingEvent) {
+    if (e.type === 'meeting-start') {
+      const meetingLive = {
+        goal: e.goal,
+        participants: e.participants,
+        speaking: [],
+        synthesizing: false,
+        entries: [],
+      };
+      this.update({
+        activity: 'meeting',
+        messages: [...this.current.messages, message('meeting', '', { meetingLive })],
+      });
+      return;
+    }
+    const messages = this.current.messages.map((m) => {
+      const live = m.meetingLive;
+      if (!live) return m;
+      if (e.type === 'meeting-done') return { ...m, meeting: e.result, meetingLive: undefined };
+      const next = { ...live };
+      if (e.type === 'meeting-speaker-start') next.speaking = [...new Set([...live.speaking, e.agent])];
+      if (e.type === 'meeting-synthesizing') next.synthesizing = true;
+      if (e.type === 'meeting-speaker-done') {
+        next.speaking = live.speaking.filter((a) => a !== e.entry.agent);
+        next.entries = [...live.entries.filter((a) => a.agent !== e.entry.agent), e.entry];
+      }
+      return { ...m, meetingLive: next };
+    });
+    this.update({ messages });
+  }
+
+  async execute(
+    messageId: string,
+    plan: Plan,
+    config: HubConfig,
+    statuses: AgentStatus[],
+    call: (ctx: JobContext<HubEvent>) => Promise<ExecuteResponse>,
+  ) {
+    const available = availableAgentSet(statuses);
+    const tasks: LiveTaskRecord[] = groupPlanWaves(plan).flatMap((wave, waveIndex) =>
+      wave.map((task) => ({
+        task,
+        waveIndex,
+        ...assignAgentPreview(task, config, available),
+        status: 'queued' as const,
+        output: '',
+        filesChanged: [],
+      })),
+    );
+    const controller = this.begin('running', { phase: '检查工作区' });
+    let started = false;
+    try {
+      const res = await call({
+        signal: controller.signal,
+        emit: (e) => {
+          if (this.controller !== controller) return;
+          if (e.type === 'run-start') {
+            started = true;
+            this.update(
+              {
+                runId: e.runId,
+                runMode: e.mode,
+                runStartSha: e.startSha,
+                runTitle: plan.summary || plan.goal,
+                runWarnings: [],
+                liveTasks: tasks,
+                delivery: undefined,
+                lastReview: undefined,
+                lastReviewer: undefined,
+                messages: decision(this.current.messages, messageId, 'running'),
+              },
+              true,
+              'run-start',
+            );
+          } else this.onRun(e);
+        },
+      });
+      const messages = decision(this.current.messages, messageId, 'executed');
+      const { delivery, runId } = res.run;
+      if (delivery) messages.push(message('system', '验收报告', { runId, delivery }));
+      const reviewer = res.reviewer ?? config.reviewer;
+      if (res.review) messages.push(message('review', res.review, { runId, reviewer }));
+      const notice =
+        delivery?.outcome === 'cancelled'
+          ? '已取消'
+          : delivery?.outcome === 'partial'
+            ? '部分完成'
+            : !res.run.ok
+              ? '失败'
+              : delivery?.verification.status === 'passed'
+                ? '已完成'
+                : '需检查';
+      this.finish(notice, {
+        messages,
+        delivery,
+        totalCostUsd: res.totalCostUsd,
+        lastReview: res.review,
+        lastReviewer: reviewer,
+      });
+    } catch (err) {
+      const error = (err as Error).message;
+      if (!started && error === '已返回计划，未运行任务。') {
+        this.finish(undefined, {});
+        return;
+      }
+      const stopped = controller.signal.aborted;
+      const messages = decision(this.current.messages, messageId, started ? 'executed' : 'pending');
+      messages.push(message('system', stopped ? '已停止执行。' : '执行失败：' + error, { isError: !stopped }));
+      const liveTasks = this.current.liveTasks.map((t) =>
+        started && (t.status === 'queued' || t.status === 'running')
+          ? { ...t, status: stopped ? ('cancelled' as const) : ('failed' as const), error }
+          : t,
+      );
+      this.finish(stopped ? '已取消' : '失败', { messages, liveTasks });
+    }
+  }
+
+  private onRun(e: Exclude<HubEvent, { type: 'run-start' }>) {
+    const s = this.current;
+    const task = (id: string, fn: (t: LiveTaskRecord) => LiveTaskRecord) =>
+      s.liveTasks.map((t) => (t.task.id === id ? fn(t) : t));
+    switch (e.type) {
+      case 'progress':
+        this.update({ phase: e.message });
+        break;
+      case 'warn':
+        this.update({ runWarnings: [...s.runWarnings, e.message] });
+        break;
+      case 'wave-start':
+        this.update({ phase: `执行第 ${e.index + 1}/${e.total} 批任务` });
+        break;
+      case 'task-start':
+        this.update({
+          liveTasks: task(e.taskId, (t) => ({
+            ...t,
+            agent: e.agent,
+            reason: e.reason,
+            status: 'running',
+            startedAt: Date.now(),
+          })),
+        });
+        break;
+      case 'task-output':
+        // Coalesce output bursts before crossing the IPC bridge. Full output stays in the run log.
+        this.current = {
+          ...s,
+          liveTasks: task(e.taskId, (t) => ({ ...t, output: (t.output + e.chunk).slice(-25000) })),
+        };
+        this.outputTimer ??= setTimeout(() => this.update({}), 150);
+        break;
+      case 'task-handoff': {
+        const { fromAgent, toAgent, reason, partialFiles } = e;
+        const note = `任务 ${e.taskId}：${fromAgent} 额度不足，已交接给 ${toAgent} 接力继续`;
+        this.update(
+          {
+            messages: [...s.messages, message('system', note)],
+            liveTasks: task(e.taskId, (t) => ({
+              ...t,
+              agent: toAgent,
+              reason: `${fromAgent} → ${toAgent}（额度交接）`,
+              handoffHistory: [...(t.handoffHistory ?? []), { fromAgent, toAgent, reason, partialFiles }],
+              output: t.output + '\n' + note + '\n',
+            })),
+          },
+          true,
+        );
+        break;
+      }
+      case 'task-done':
+        this.update(
+          { liveTasks: task(e.result.task.id, (t) => ({ ...t, ...e.result, reason: e.result.assignReason })) },
+          true,
+        );
+        break;
+      case 'merge':
+        this.update({ liveTasks: task(e.taskId, (t) => ({ ...t, mergeOk: e.ok, mergeDetail: e.detail })) });
+        break;
+      case 'run-done':
+        this.update(
+          {
+            activity: 'reviewing',
+            phase: '正在整理总结',
+            delivery: e.result.delivery,
+            liveTasks: s.liveTasks.map((t) => ({ ...t, ...e.result.results.find((r) => r.task.id === t.task.id) })),
+          },
+          true,
+        );
+        break;
+    }
+  }
+}

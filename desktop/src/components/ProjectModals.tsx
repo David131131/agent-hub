@@ -207,7 +207,7 @@ export function DeleteProjectModal({
           </div>
           {isWorking ? (
             <div className="rounded-lg px-3 py-2 text-[12px] bg-warn-soft text-warn">
-              该项目当前有任务正在工作，请先停止执行再删除。
+              项目仍在运行，请等待结束或先停止任务。
             </div>
           ) : null}
           {error ? <p className="m-0 text-[12px] text-err">{error}</p> : null}
@@ -221,7 +221,7 @@ export function DeleteProjectModal({
             type="button"
             variant={isTrash ? 'danger' : 'primary'}
             size="sm"
-            disabled={submitting || (isTrash && isWorking)}
+            disabled={submitting || isWorking}
             onClick={() => void confirm()}
           >
             {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}

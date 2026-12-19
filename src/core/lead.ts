@@ -80,6 +80,13 @@ export class LeadSession {
     }
   }
 
+  reset(): void {
+    this.sessionId = undefined;
+    this.activeAgent = this.adapter.id;
+    this.history = [];
+    this.totalCostUsd = 0;
+  }
+
   /** Restore prior chat memory after an app restart. */
   restoreSession(state: SerializedLeadState): void {
     if (state.sessionId !== undefined) this.sessionId = state.sessionId;
@@ -139,6 +146,7 @@ export class LeadSession {
       tried.add(currentAgent);
       const resumeId = currentAgent === this.activeAgent ? this.sessionId : undefined;
       const raw = await this.callAgent(currentAgent, promptToSend, resumeId, signal);
+      signal?.throwIfAborted();
 
       if (raw.ok) {
         if (raw.sessionId) this.sessionId = raw.sessionId;

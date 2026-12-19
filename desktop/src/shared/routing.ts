@@ -1,4 +1,4 @@
-import type { AgentId, AgentStatus, HubConfig, Plan, PlannedTask, TaskType } from './types';
+import type { AgentId, AgentStatus, HubConfig, Plan, PlannedTask, TaskType } from './types.js';
 
 export interface AgentMeta {
   id: AgentId;

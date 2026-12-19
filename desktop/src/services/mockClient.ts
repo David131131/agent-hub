@@ -1,3 +1,4 @@
+import { ProjectWorkspace } from '../shared/workspace';
 import type { HubClient } from '../shared/client';
 import { availableAgentSet, assignAgentPreview, groupPlanWaves } from '../shared/routing';
 import type {
@@ -14,10 +15,9 @@ import type {
   HistoricalRun,
   HistoricalRunDetail,
   HubConfig,
-  HubEvent,
+  WorkspaceUpdate,
   LeadTurnResponse,
   MeetingEntry,
-  MeetingEvent,
   MeetingResult,
   OpenProjectResult,
   PersistedWorkspace,
@@ -363,18 +363,23 @@ function deepMerge(a: Record<string, unknown>, b: Record<string, unknown>): Reco
 }
 
 export function createMockClient(): HubClient {
-  const listeners = new Set<(e: HubEvent) => void>();
-  const meetingListeners = new Set<(e: MeetingEvent) => void>();
-  const emit = (e: HubEvent) => listeners.forEach((cb) => cb(e));
-  const emitMeeting = (e: MeetingEvent) => meetingListeners.forEach((cb) => cb(e));
-
+  const listeners = new Set<(update: WorkspaceUpdate) => void>();
+  const sessions = new Map<string, ProjectWorkspace>();
+  function session(dir: string) {
+    let ws = sessions.get(dir);
+    if (!ws) {
+      const key = 'agent-hub-ws:' + dir;
+      let saved: PersistedWorkspace | null = null;
+      try { saved = JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { /* optional demo data */ }
+      ws = new ProjectWorkspace(dir, saved, update => listeners.forEach(cb => cb(update)), data => {
+        localStorage.setItem(key, JSON.stringify(data));
+      });
+      sessions.set(dir, ws);
+    }
+    return ws;
+  }
   let globalRaw: Record<string, unknown> = {};
   const projectRaws = new Map<string, Record<string, unknown>>();
-  let currentDir = '~/AgentHub/projects/我的网站';
-  let totalCostUsd = 0.0184;
-  let abortController: AbortController | null = null;
-  let sessionCounter = 1;
-
   const projects: ProjectEntry[] = [
     {
       name: '我的网站',
@@ -483,7 +488,7 @@ export function createMockClient(): HubClient {
     },
 
     async openProject(dir: string): Promise<OpenProjectResult> {
-      currentDir = dir;
+      const workspace = session(dir).state;
       let proj = projects.find((p) => p.path === dir);
       if (!proj) {
         const name = dir.split('/').filter(Boolean).pop() ?? dir;
@@ -506,7 +511,7 @@ export function createMockClient(): HubClient {
         project: clone(proj),
         statuses: clone(statuses),
         config: buildConfig(dir),
-        totalCostUsd,
+        workspace,
         leadReady: true,
       };
     },
@@ -562,6 +567,8 @@ export function createMockClient(): HubClient {
     },
 
     async deleteProject(dir: string, moveToTrash = false): Promise<DeleteProjectResult> {
+      if (sessions.get(dir)?.busy) throw new Error('项目仍在执行，无法移除。');
+      sessions.delete(dir);
       const idx = projects.findIndex((p) => p.path === dir);
       if (idx >= 0) projects.splice(idx, 1);
       return { removed: true, trashed: moveToTrash };
@@ -709,196 +716,154 @@ export function createMockClient(): HubClient {
       return { ok: true, message: `浏览器预览模式：请在终端运行 ${target.loginCommandText}` };
     },
 
-    async chat(message: string, opts?: { meeting?: boolean }): Promise<LeadTurnResponse> {
-      await sleep(500);
-      const cost = 0.0082 + Math.random() * 0.012;
-      totalCostUsd += cost;
-      const lower = message.toLowerCase();
+    async chat(dir, message, reviseId) {
+      const ws = session(dir);
+      return ws.chat(message, reviseId, async ({meeting:meetingEnabled, signal, emit:emitMeeting}): Promise<LeadTurnResponse> => {
+        await sleep(500, signal);
+        signal.throwIfAborted();
+        const cost = 0.0082 + Math.random() * 0.012;
+        const totalCostUsd = ws.state.totalCostUsd + cost;
+        const lower = message.toLowerCase();
 
-      if (message.includes('修改计划') || lower.includes('简化') || lower.includes('不要测试') || lower.includes('无障碍')) {
-        return {
-          reply: '已根据你的意见调整计划：移除了单独的测试任务，并在前端任务里补上键盘导航与 WCAG AA 对比度验证。确认后点「执行计划」即可开始。',
-          plan: clone(DEMO_PLAN_REVISED),
-          planErrors: [],
-          costUsd: cost,
-          totalCostUsd,
-          sessionId: `mock-sess-${sessionCounter}`,
-        };
-      }
+        if (message.includes('修改计划') || lower.includes('简化') || lower.includes('不要测试') || lower.includes('无障碍')) {
+          return {
+            reply: '已根据你的意见调整计划：移除了单独的测试任务，并在前端任务里补上键盘导航与 WCAG AA 对比度验证。确认后点「执行计划」即可开始。',
+            plan: clone(DEMO_PLAN_REVISED),
+            planErrors: [],
+            costUsd: cost,
+            totalCostUsd,
+            sessionId: `mock-sess-${dir}`,
+          };
+        }
 
-      if (lower.includes('?') || lower.includes('？') || lower.includes('你好') || lower.includes('介绍')) {
+        if (lower.includes('?') || lower.includes('？') || lower.includes('你好') || lower.includes('介绍')) {
+          return {
+            reply:
+              '你好，我是 Claude（当前项目的 Lead）。你可以直接告诉我你想做什么——例如「帮我做一个个人作品集首页，带 API 和双语简介」，我会先读项目文件、召集 Codex 和 Gemini 开会评审分工，再给你最终计划卡片。',
+            plan: null,
+            planErrors: [],
+            costUsd: cost,
+            totalCostUsd,
+            sessionId: `mock-sess-${dir}`,
+          };
+        }
+
+        const proposal = '我已看完项目上下文，初步建议把「API 接口」与「双语简介」并行交给 Codex 和 Gemini，再由 Claude Code 整合首页并补上 API 单测。先拉上团队过一遍方案。';
+        if (meetingEnabled) {
+          emitMeeting({
+            type: 'meeting-start',
+            goal: message,
+            participants: ['claude', 'codex', 'gemini'],
+            proposal,
+          });
+          const leadEntry: MeetingEntry = {
+            agent: 'claude',
+            role: 'Lead · 前端 / 设计与统筹',
+            status: 'ok',
+            message: proposal,
+            durationMs: 1120,
+          };
+          emitMeeting({ type: 'meeting-speaker-done', entry: leadEntry });
+          emitMeeting({ type: 'meeting-speaker-start', agent: 'codex', role: '后端 / 架构与测试' });
+          emitMeeting({ type: 'meeting-speaker-start', agent: 'gemini', role: '文档 / 调研与文案' });
+
+          await sleep(700, signal);
+          signal.throwIfAborted();
+          const codexEntry: MeetingEntry = {
+            agent: 'codex',
+            role: '后端 / 架构与测试',
+            status: 'ok',
+            message:
+              '- 我负责 `api` 和 `test`，建议先在 `shared/api.ts` 固定 Zod schema 与返回类型，方便前端直接复用。\n- 风险提醒：测试与前端依赖同一份类型契约，尽量避免同时改 `package.json`。\n- 接口字段约定：`profile` 返回 `name/title/bio/links`，`projects[]` 返回 `id/title/summary/tags`。',
+            durationMs: 2450,
+          };
+          emitMeeting({ type: 'meeting-speaker-done', entry: codexEntry });
+
+          await sleep(550, signal);
+          signal.throwIfAborted();
+          const geminiEntry: MeetingEntry = {
+            agent: 'gemini',
+            role: '文档 / 调研与文案',
+            status: 'ok',
+            message:
+              '- 我负责 `bio`，输出 `content/profile.md`（中英双语结构，含 Hero 标题、3 个案例摘要与 SEO Meta）。\n- 建议统一字段命名，直接与 `shared/api.ts` 对齐，方便首页渲染零返工。',
+            durationMs: 1980,
+          };
+          emitMeeting({ type: 'meeting-speaker-done', entry: geminiEntry });
+
+          emitMeeting({ type: 'meeting-synthesizing' });
+          await sleep(600, signal);
+          signal.throwIfAborted();
+          const summary =
+            '评审会结论：三方已对齐契约。**Codex** 负责 `shared/api.ts` 接口与单测，**Gemini** 并行产出双语 `content/profile.md`，两者完成后由 **Claude Code** 整合前端首页；并行任务文件边界已完全错开，避免合并冲突。';
+          const meeting: MeetingResult = {
+            goal: message,
+            proposalSummary: proposal,
+            entries: [leadEntry, codexEntry, geminiEntry],
+            summary,
+            plan: clone(DEMO_PLAN_WEBSITE),
+            planErrors: [],
+            totalCostUsd,
+          };
+          emitMeeting({ type: 'meeting-done', result: meeting });
+          return {
+            reply: summary,
+            plan: clone(DEMO_PLAN_WEBSITE),
+            planErrors: [],
+            costUsd: cost,
+            totalCostUsd,
+            sessionId: `mock-sess-${dir}`,
+            meeting,
+          };
+        }
+
         return {
           reply:
-            '你好，我是 Claude（当前项目的 Lead）。你可以直接告诉我你想做什么——例如「帮我做一个个人作品集首页，带 API 和双语简介」，我会先读项目文件、召集 Codex 和 Gemini 开会评审分工，再给你最终计划卡片。',
-          plan: null,
-          planErrors: [],
-          costUsd: cost,
-          totalCostUsd,
-          sessionId: `mock-sess-${sessionCounter}`,
-        };
-      }
-
-      const proposal = '我已看完项目上下文，初步建议把「API 接口」与「双语简介」并行交给 Codex 和 Gemini，再由 Claude Code 整合首页并补上 API 单测。先拉上团队过一遍方案。';
-      if (opts?.meeting) {
-        emitMeeting({
-          type: 'meeting-start',
-          goal: message,
-          participants: ['claude', 'codex', 'gemini'],
-          proposal,
-        });
-        const leadEntry: MeetingEntry = {
-          agent: 'claude',
-          role: 'Lead · 前端 / 设计与统筹',
-          status: 'ok',
-          message: proposal,
-          durationMs: 1120,
-        };
-        emitMeeting({ type: 'meeting-speaker-done', entry: leadEntry });
-        emitMeeting({ type: 'meeting-speaker-start', agent: 'codex', role: '后端 / 架构与测试' });
-        emitMeeting({ type: 'meeting-speaker-start', agent: 'gemini', role: '文档 / 调研与文案' });
-
-        await sleep(700);
-        const codexEntry: MeetingEntry = {
-          agent: 'codex',
-          role: '后端 / 架构与测试',
-          status: 'ok',
-          message:
-            '- 我负责 `api` 和 `test`，建议先在 `shared/api.ts` 固定 Zod schema 与返回类型，方便前端直接复用。\n- 风险提醒：测试与前端依赖同一份类型契约，尽量避免同时改 `package.json`。\n- 接口字段约定：`profile` 返回 `name/title/bio/links`，`projects[]` 返回 `id/title/summary/tags`。',
-          durationMs: 2450,
-        };
-        emitMeeting({ type: 'meeting-speaker-done', entry: codexEntry });
-
-        await sleep(550);
-        const geminiEntry: MeetingEntry = {
-          agent: 'gemini',
-          role: '文档 / 调研与文案',
-          status: 'ok',
-          message:
-            '- 我负责 `bio`，输出 `content/profile.md`（中英双语结构，含 Hero 标题、3 个案例摘要与 SEO Meta）。\n- 建议统一字段命名，直接与 `shared/api.ts` 对齐，方便首页渲染零返工。',
-          durationMs: 1980,
-        };
-        emitMeeting({ type: 'meeting-speaker-done', entry: geminiEntry });
-
-        emitMeeting({ type: 'meeting-synthesizing' });
-        await sleep(600);
-        const summary =
-          '评审会结论：三方已对齐契约。**Codex** 负责 `shared/api.ts` 接口与单测，**Gemini** 并行产出双语 `content/profile.md`，两者完成后由 **Claude Code** 整合前端首页；并行任务文件边界已完全错开，避免合并冲突。';
-        const meeting: MeetingResult = {
-          goal: message,
-          proposalSummary: proposal,
-          entries: [leadEntry, codexEntry, geminiEntry],
-          summary,
-          plan: clone(DEMO_PLAN_WEBSITE),
-          planErrors: [],
-          totalCostUsd,
-        };
-        emitMeeting({ type: 'meeting-done', result: meeting });
-        return {
-          reply: summary,
+            '我已看完项目上下文，建议把「API 接口」与「双语简介」并行交给 Codex 和 Gemini，等它们完成后再由 Claude Code 整合首页，并同步补上 API 单测。你可以直接执行，或者告诉我哪里想调整。',
           plan: clone(DEMO_PLAN_WEBSITE),
           planErrors: [],
           costUsd: cost,
           totalCostUsd,
-          sessionId: `mock-sess-${sessionCounter}`,
-          meeting,
+          sessionId: `mock-sess-${dir}`,
         };
-      }
-
-      return {
-        reply:
-          '我已看完项目上下文，建议把「API 接口」与「双语简介」并行交给 Codex 和 Gemini，等它们完成后再由 Claude Code 整合首页，并同步补上 API 单测。你可以直接执行，或者告诉我哪里想调整。',
-        plan: clone(DEMO_PLAN_WEBSITE),
-        planErrors: [],
-        costUsd: cost,
-        totalCostUsd,
-        sessionId: `mock-sess-${sessionCounter}`,
-      };
+      });
     },
 
-    async resetSession() {
-      sessionCounter++;
-    },
+    async workspaceAction(dir, action) { session(dir).action(action, () => {}); },
 
-    async executePlan(plan: Plan, opts = {}): Promise<ExecuteResponse> {
-      abortController = new AbortController();
-      const signal = abortController.signal;
-      const cfg = buildConfig(currentDir).effective;
-      const avail = availableAgentSet(statuses);
-      const runId = `20261219-${String(new Date().getHours()).padStart(2, '0')}${String(new Date().getMinutes()).padStart(2, '0')}${String(new Date().getSeconds()).padStart(2, '0')}-${Math.random().toString(16).slice(2, 6)}`;
-      const logDir = `~/.agent-hub/runs/${runId}`;
-      const startSha = 'f3a90c12d84e77b29c452ea81f0b3c7d6e920a11';
+    async executePlan(dir, messageId) {
+      const ws = session(dir);
+      const plan = ws.pendingPlan(messageId);
+      const cfg = buildConfig(dir).effective;
+      let totalCostUsd = ws.state.totalCostUsd;
+      return ws.execute(messageId, plan, cfg, statuses, async ({signal, emit}): Promise<ExecuteResponse> => {
+        const avail = availableAgentSet(statuses);
+        const runId = `20261219-${String(new Date().getHours()).padStart(2, '0')}${String(new Date().getMinutes()).padStart(2, '0')}${String(new Date().getSeconds()).padStart(2, '0')}-${Math.random().toString(16).slice(2, 6)}`;
+        const logDir = `~/.agent-hub/runs/${runId}`;
+        const startSha = 'f3a90c12d84e77b29c452ea81f0b3c7d6e920a11';
 
-      emit({ type: 'run-start', runId, mode: 'worktree', logDir, startSha });
-      const waves = groupPlanWaves(plan);
-      const resultsMap = new Map<string, TaskResult>();
-      const logs: Record<string, string> = {};
+        emit({ type: 'run-start', runId, mode: 'worktree', logDir, startSha });
+        const waves = groupPlanWaves(plan);
+        const resultsMap = new Map<string, TaskResult>();
+        const logs: Record<string, string> = {};
 
-      for (const [wIdx, wave] of waves.entries()) {
-        const assigned = wave.map((task) => ({
-          task,
-          ...assignAgentPreview(task, cfg, avail),
-        }));
-        emit({
-          type: 'wave-start',
-          index: wIdx,
-          total: waves.length,
-          tasks: assigned.map((j) => ({ id: j.task.id, title: j.task.title, agent: j.agent })),
-        });
+        for (const [wIdx, wave] of waves.entries()) {
+          const assigned = wave.map((task) => ({
+            task,
+            ...assignAgentPreview(task, cfg, avail),
+          }));
+          emit({
+            type: 'wave-start',
+            index: wIdx,
+            total: waves.length,
+            tasks: assigned.map((j) => ({ id: j.task.id, title: j.task.title, agent: j.agent })),
+          });
 
-        await Promise.all(
-          assigned.map(async ({ task, agent, reason }) => {
-            const logKey = `${task.id}-${agent}.log`;
-            if (signal.aborted) {
-              const r: TaskResult = {
-                task,
-                agent,
-                assignReason: reason,
-                ok: false,
-                status: 'cancelled',
-                text: '',
-                error: '已取消',
-                durationMs: 0,
-                filesChanged: [],
-              };
-              resultsMap.set(task.id, r);
-              emit({ type: 'task-done', result: r });
-              return;
-            }
-            const startedAt = Date.now();
-            emit({ type: 'task-start', taskId: task.id, title: task.title, agent, reason });
-            const lines = [
-              `[${agent}] Worktree ready: agent-hub/${runId}/${task.id}\n`,
-              `[${agent}] Reading project context & dependencies (${task.dependsOn.join(', ') || 'none'})...\n`,
-              `[${agent}] Executing: ${task.title}\n`,
-              task.type === 'backend'
-                ? `[codex] Wrote shared/api.ts & server/routes/profile.ts\n`
-                : task.type === 'writing'
-                  ? `[gemini] Drafted bilingual content/profile.md (ZH/EN)\n`
-                  : task.type === 'testing'
-                    ? `[codex] Running vitest: 12 passed (12)\n`
-                    : `[claude] Built responsive components with light/dark tokens\n`,
-              `[${agent}] Verifying acceptance criteria...\n`,
-              `[${agent}] Committed changes to task branch.\n`,
-            ];
-            let acc = '';
-            for (const line of lines) {
-              await sleep(360 + Math.random() * 260, signal);
-              if (signal.aborted) break;
-              acc += line;
-              emit({ type: 'task-output', taskId: task.id, agent, chunk: line, stream: 'stdout' });
-            }
-            logs[logKey] = acc;
-            const filesChanged =
-              task.type === 'backend'
-                ? ['shared/api.ts', 'server/routes/profile.ts']
-                : task.type === 'writing'
-                  ? ['content/profile.md']
-                  : task.type === 'testing'
-                    ? ['test/profile.test.ts']
-                    : ['src/pages/Home.tsx', 'src/components/ProjectDrawer.tsx'];
-
-            const r: TaskResult = signal.aborted
-              ? {
+          await Promise.all(
+            assigned.map(async ({ task, agent, reason }) => {
+              const logKey = `${task.id}-${agent}.log`;
+              if (signal.aborted) {
+                const r: TaskResult = {
                   task,
                   agent,
                   assignReason: reason,
@@ -906,100 +871,145 @@ export function createMockClient(): HubClient {
                   status: 'cancelled',
                   text: '',
                   error: '已取消',
-                  durationMs: Date.now() - startedAt,
+                  durationMs: 0,
                   filesChanged: [],
-                }
-              : {
-                  task,
-                  agent,
-                  assignReason: reason,
-                  ok: true,
-                  status: 'done',
-                  text: `做了什么：完成「${task.title}」。\n改动的文件：${filesChanged.join(', ')}\n需要注意：无`,
-                  durationMs: Date.now() - startedAt,
-                  filesChanged,
                 };
-            resultsMap.set(task.id, r);
-            emit({ type: 'task-done', result: r });
-          }),
-        );
+                resultsMap.set(task.id, r);
+                emit({ type: 'task-done', result: r });
+                return;
+              }
+              const startedAt = Date.now();
+              emit({ type: 'task-start', taskId: task.id, title: task.title, agent, reason });
+              const lines = [
+                `[${agent}] Worktree ready: agent-hub/${runId}/${task.id}\n`,
+                `[${agent}] Reading project context & dependencies (${task.dependsOn.join(', ') || 'none'})...\n`,
+                `[${agent}] Executing: ${task.title}\n`,
+                task.type === 'backend'
+                  ? `[codex] Wrote shared/api.ts & server/routes/profile.ts\n`
+                  : task.type === 'writing'
+                    ? `[gemini] Drafted bilingual content/profile.md (ZH/EN)\n`
+                    : task.type === 'testing'
+                      ? `[codex] Running vitest: 12 passed (12)\n`
+                      : `[claude] Built responsive components with light/dark tokens\n`,
+                `[${agent}] Verifying acceptance criteria...\n`,
+                `[${agent}] Committed changes to task branch.\n`,
+              ];
+              let acc = '';
+              for (const line of lines) {
+                await sleep(360 + Math.random() * 260, signal);
+                if (signal.aborted) break;
+                acc += line;
+                emit({ type: 'task-output', taskId: task.id, agent, chunk: line, stream: 'stdout' });
+              }
+              logs[logKey] = acc;
+              const filesChanged =
+                task.type === 'backend'
+                  ? ['shared/api.ts', 'server/routes/profile.ts']
+                  : task.type === 'writing'
+                    ? ['content/profile.md']
+                    : task.type === 'testing'
+                      ? ['test/profile.test.ts']
+                      : ['src/pages/Home.tsx', 'src/components/ProjectDrawer.tsx'];
 
-        for (const { task } of assigned) {
-          const r = resultsMap.get(task.id);
-          if (r?.ok) {
-            await sleep(160, signal);
-            emit({ type: 'merge', taskId: task.id, ok: true, detail: '已合并' });
+              const r: TaskResult = signal.aborted
+                ? {
+                    task,
+                    agent,
+                    assignReason: reason,
+                    ok: false,
+                    status: 'cancelled',
+                    text: '',
+                    error: '已取消',
+                    durationMs: Date.now() - startedAt,
+                    filesChanged: [],
+                  }
+                : {
+                    task,
+                    agent,
+                    assignReason: reason,
+                    ok: true,
+                    status: 'done',
+                    text: `做了什么：完成「${task.title}」。\n改动的文件：${filesChanged.join(', ')}\n需要注意：无`,
+                    durationMs: Date.now() - startedAt,
+                    filesChanged,
+                  };
+              resultsMap.set(task.id, r);
+              emit({ type: 'task-done', result: r });
+            }),
+          );
+
+          for (const { task } of assigned) {
+            const r = resultsMap.get(task.id);
+            if (r?.ok) {
+              await sleep(160, signal);
+              emit({ type: 'merge', taskId: task.id, ok: true, detail: '已合并' });
+            }
           }
         }
-      }
 
-      const ordered = plan.tasks.map((t) => resultsMap.get(t.id)!);
-      const run: RunResult = {
-        runId,
-        mode: 'worktree',
-        startSha,
-        results: ordered,
-        logDir,
-        ok: !signal.aborted && ordered.every((r) => r.ok),
-        delivery: {
-          outcome: signal.aborted ? 'cancelled' : 'completed',
-          published: false,
-          verification: {
-            status: signal.aborted ? 'cancelled' : 'unverified',
-            files: ordered.flatMap(r => r.filesChanged), baseline: [], repairs: [],
-            checks: [{ name: '演示模式', state: 'skipped', detail: '仅模拟任务，未写入文件或运行验收命令。' }],
-          },
-        },
-      };
-      emit({ type: 'run-done', result: run });
-      abortController = null;
-
-      let review: string | undefined;
-      const reviewer: AgentId = cfg.reviewer ?? 'gemini';
-      if (opts.review !== false && !signal.aborted) {
-        await sleep(320);
-        totalCostUsd += 0.004;
-        const doneItems = ordered.filter((r) => r.ok);
-        const failItems = ordered.filter((r) => !r.ok);
-        review = `## 做了什么\n- 本轮已完成 ${doneItems.length}/${ordered.length} 项任务，演示模式未改动本地项目。\n\n## 分工与改动\n${ordered.map((r) => `- **${r.agent}** 完成 \`${r.task.id}\`「${r.task.title}」${r.filesChanged.length ? `，改动：${r.filesChanged.join(', ')}` : ''}`).join('\n')}\n\n## 还没做什么 / 存在的问题\n${failItems.length ? failItems.map((r) => `- \`${r.task.id}\` 未完成（${r.error ?? r.status}）`).join('\n') : '- 本轮演示任务均已完成。'}\n\n## 建议下一步\n- 在本地检查页面与接口联调效果，如需继续迭代直接告诉我下一步目标。`;
-      }
-
-      const projectName = currentDir.split('/').filter(Boolean).pop() ?? currentDir;
-      runs.unshift({
-        meta: {
+        const ordered = plan.tasks.map((t) => resultsMap.get(t.id)!);
+        const run: RunResult = {
           runId,
-          cwd: currentDir,
-          projectName,
-          goal: plan.goal,
-          summary: plan.summary,
           mode: 'worktree',
           startSha,
-          ok: run.ok,
-          totalTasks: ordered.length,
-          doneTasks: ordered.filter((r) => r.ok).length,
-          failedTasks: ordered.filter((r) => !r.ok).length,
-          startedAt: new Date().toISOString(),
+          results: ordered,
           logDir,
-          hasReview: !!review,
-          reviewer: review ? reviewer : undefined,
-        },
-        plan: clone(plan),
-        result: clone(run),
-        review,
-        logs,
+          ok: !signal.aborted && ordered.every((r) => r.ok),
+          delivery: {
+            outcome: signal.aborted ? 'cancelled' : 'completed',
+            published: false,
+            verification: {
+              status: signal.aborted ? 'cancelled' : 'unverified',
+              files: ordered.flatMap(r => r.filesChanged), baseline: [], repairs: [],
+              checks: [{ name: '演示模式', state: 'skipped', detail: '仅模拟任务，未写入文件或运行验收命令。' }],
+            },
+          },
+        };
+        emit({ type: 'run-done', result: run });
+
+        let review: string | undefined;
+        const reviewer: AgentId = cfg.reviewer ?? 'gemini';
+        if (cfg.review !== false && !signal.aborted) {
+          await sleep(320, signal);
+          totalCostUsd += 0.004;
+          const doneItems = ordered.filter((r) => r.ok);
+          const failItems = ordered.filter((r) => !r.ok);
+          review = `## 做了什么\n- 本轮已完成 ${doneItems.length}/${ordered.length} 项任务，演示模式未改动本地项目。\n\n## 分工与改动\n${ordered.map((r) => `- **${r.agent}** 完成 \`${r.task.id}\`「${r.task.title}」${r.filesChanged.length ? `，改动：${r.filesChanged.join(', ')}` : ''}`).join('\n')}\n\n## 还没做什么 / 存在的问题\n${failItems.length ? failItems.map((r) => `- \`${r.task.id}\` 未完成（${r.error ?? r.status}）`).join('\n') : '- 本轮演示任务均已完成。'}\n\n## 建议下一步\n- 在本地检查页面与接口联调效果，如需继续迭代直接告诉我下一步目标。`;
+        }
+
+        const projectName = dir.split('/').filter(Boolean).pop() ?? dir;
+        runs.unshift({
+          meta: {
+            runId,
+            cwd: dir,
+            projectName,
+            goal: plan.goal,
+            summary: plan.summary,
+            mode: 'worktree',
+            startSha,
+            ok: run.ok,
+            totalTasks: ordered.length,
+            doneTasks: ordered.filter((r) => r.ok).length,
+            failedTasks: ordered.filter((r) => !r.ok).length,
+            startedAt: new Date().toISOString(),
+            logDir,
+            hasReview: !!review,
+            reviewer: review ? reviewer : undefined,
+          },
+          plan: clone(plan),
+          result: clone(run),
+          review,
+          logs,
+        });
+
+        const proj = projects.find((p) => p.path === dir);
+        if (proj) {
+          proj.runCount += 1;
+          proj.lastRunAt = new Date().toISOString();
+        }
+
+        return { run, review, reviewer: review ? reviewer : undefined, totalCostUsd };
       });
-
-      const proj = projects.find((p) => p.path === currentDir);
-      if (proj) {
-        proj.runCount += 1;
-        proj.lastRunAt = new Date().toISOString();
-      }
-
-      return { run, review, reviewer: review ? reviewer : undefined, totalCostUsd };
-    },
-
-    async abortExecution() {
-      abortController?.abort();
     },
 
     async listRuns(filterCwd?: string): Promise<HistoricalRun[]> {
@@ -1013,50 +1023,33 @@ export function createMockClient(): HubClient {
     },
 
     async getConfig(projectDir?: string) {
-      return buildConfig(projectDir ?? currentDir);
+      return buildConfig(projectDir);
     },
 
     async saveConfig(scope, data, projectDir) {
       if (scope === 'global') {
         globalRaw = clone(data);
       } else {
-        const key = projectDir ?? currentDir;
+        if (!projectDir) throw new Error('请先打开项目。');
+        const key = projectDir;
         projectRaws.set(key, clone(data));
         const proj = projects.find((p) => p.path === key);
         if (proj) proj.hasLocalConfig = Object.keys(data).length > 0;
       }
-      return buildConfig(projectDir ?? currentDir);
+      return buildConfig(projectDir);
     },
 
-    async loadWorkspace(projectDir: string): Promise<PersistedWorkspace | null> {
-      try {
-        const raw = localStorage.getItem(`agent-hub-ws:${projectDir}`);
-        return raw ? (JSON.parse(raw) as PersistedWorkspace) : null;
-      } catch {
-        return null;
-      }
-    },
-
-    async saveWorkspace(projectDir: string, data: PersistedWorkspace): Promise<void> {
-      try {
-        localStorage.setItem(`agent-hub-ws:${projectDir}`, JSON.stringify(data));
-      } catch {
-        // Ignore storage quota errors in browser preview.
-      }
+    async getOpenWorkspaces() {
+      return [...sessions.values()].map(ws => ws.state);
     },
 
     async openPath() {
       // No-op in browser preview mode.
     },
 
-    onHubEvent(cb) {
+    onWorkspace(cb) {
       listeners.add(cb);
       return () => listeners.delete(cb);
-    },
-
-    onMeetingEvent(cb) {
-      meetingListeners.add(cb);
-      return () => meetingListeners.delete(cb);
     },
   };
 

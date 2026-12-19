@@ -341,7 +341,7 @@ export function ProjectsView({
                     <div className="flex gap-2">
                       <Button variant="secondary" size="sm" onClick={() => onOpenPath(detail.recoveryPath!)}>查看现场</Button>
                       {detail.meta.mode === 'worktree' && currentProject?.path === detail.meta.cwd &&
-                        <Button variant="primary" size="sm" onClick={() => onRecover(detail)}>从检查点恢复</Button>}
+                        <Button variant="primary" size="sm" disabled={(projectActivities[detail.meta.cwd] ?? 'idle') !== 'idle'} onClick={() => onRecover(detail)}>从检查点恢复</Button>}
                     </div>
                   </section>}
                   {detail.review ? (

@@ -11,7 +11,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { formatUsd } from '../shared/routing';
-import type { AgentQuota, AgentSnapshot, NavTab, ProjectActivity, ProjectEntry } from '../shared/types';
+import type { AgentQuota, AgentSnapshot, NavTab, ProjectActivity, ProjectEntry, WorkspaceState } from '../shared/types';
 import { ProjectActionsMenu } from './ProjectActionsMenu';
 import { AgentDot, HubLogo } from './ui/Icons';
 
@@ -28,6 +28,8 @@ interface SidebarProps {
   projects: ProjectEntry[];
   currentProject: ProjectEntry | null;
   projectActivities: Record<string, ProjectActivity>;
+  sessions: Record<string, WorkspaceState>;
+  opening: string;
   onSelectProject: (dir: string) => void;
   onNewProject: () => void;
   onEditProject: (project: ProjectEntry) => void;
@@ -91,7 +93,7 @@ function QuotaBlock({
           <AgentDot agent={agent} size="xs" />
           {name}
         </span>
-        {!quota?.available ? (
+        {!quota?.available || quota.note ? (
           <span className="text-[10px] text-ink-muted truncate" title={quota?.note}>
             {quota?.note ?? (loading ? '读取中…' : '—')}
           </span>
@@ -134,6 +136,8 @@ export function Sidebar({
   projects,
   currentProject,
   projectActivities,
+  sessions,
+  opening,
   onSelectProject,
   onNewProject,
   onEditProject,
@@ -150,6 +154,7 @@ export function Sidebar({
   onToggleTheme,
   isElectron,
 }: SidebarProps) {
+  const background = Object.values(sessions).filter(s => s.activity !== 'idle' && s.path !== currentProject?.path).length;
   const quotaById = new Map(quotas.map((q) => [q.id, q]));
   const geminiQuota = quotaById.get('gemini');
   const claudeQuota = quotaById.get('claude');
@@ -160,7 +165,7 @@ export function Sidebar({
       <div className={`app-drag flex items-center gap-2 px-4 ${isElectron ? 'pt-11 pb-4' : 'pt-5 pb-4'}`}>
         <HubLogo className="w-5 h-5 text-ink" />
         <span className="text-[14px] font-semibold tracking-[-0.015em] text-ink">Agent Hub</span>
-        <span className="ml-auto text-[10px] font-mono text-ink-muted bg-hover px-1.5 py-0.5 rounded">v0.2.0</span>
+        <span className="ml-auto text-[10px] font-mono text-ink-muted bg-hover px-1.5 py-0.5 rounded">v0.2.1</span>
       </div>
 
       {/* Primary navigation */}
@@ -200,6 +205,7 @@ export function Sidebar({
           <div className="flex items-center justify-between mb-2">
             <span className="text-[10px] font-medium uppercase tracking-[0.06em] text-ink-muted">
               我的项目
+              {!!background && <span className="ml-2 text-gemini">后台 {background}</span>}
             </span>
             <button
               type="button"
@@ -224,6 +230,13 @@ export function Sidebar({
                 const isCurrent = currentProject?.path === proj.path;
                 const activity = projectActivities[proj.path] ?? 'idle';
                 const isWorking = activity !== 'idle';
+                const ws = sessions[proj.path];
+                const notice = ws?.saveError ? '需检查' : ws?.notice;
+                const count = ws?.liveTasks.filter(t => t.status === 'done').length ?? 0;
+                const progress = activity === 'running' && ws?.liveTasks.length && ws.phase !== '检查工作区'
+                  ? ` ${count}/${ws.liveTasks.length}` : '';
+                const tone = notice === '失败' ? 'text-err bg-err-soft' : notice === '已完成' ? 'text-ok bg-ok-soft'
+                  : notice === '待确认' || notice === '新回复' ? 'text-codex bg-codex-soft' : 'text-warn bg-warn-soft';
                 return (
                   <div
                     key={proj.path}
@@ -236,7 +249,7 @@ export function Sidebar({
                     <button
                       type="button"
                       onClick={() => onSelectProject(proj.path)}
-                      title={proj.path}
+                      title={isWorking ? [proj.path, ws.phase, ws.runTitle].filter(Boolean).join('\n') : proj.path}
                       className="app-no-drag flex items-center gap-2 flex-1 min-w-0 py-0.5 text-left cursor-pointer"
                     >
                       {isWorking ? (
@@ -254,8 +267,12 @@ export function Sidebar({
                           className="text-[10px] font-medium shrink-0 px-1.5 py-0.5 rounded-full leading-none"
                           style={{ color: 'var(--agent-gemini)', backgroundColor: 'var(--agent-gemini-soft)' }}
                         >
-                          {ACTIVITY_LABEL[activity]}
+                          {ACTIVITY_LABEL[activity]}{progress}
                         </span>
+                      ) : opening === proj.path ? (
+                        <span className="text-[10px] text-ink-muted shrink-0">打开中</span>
+                      ) : notice ? (
+                        <span className={`text-[10px] font-medium shrink-0 px-1.5 py-0.5 rounded-full leading-none ${tone}`}>{notice}</span>
                       ) : proj.runCount > 0 ? (
                         <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0 group-hover/proj:hidden">
                           {proj.runCount}

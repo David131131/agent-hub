@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   AlertCircle,
   ArrowUp,
@@ -18,6 +18,8 @@ import { AgentDot } from './ui/Icons';
 import { RichText } from './ui/RichText';
 
 interface ChatViewProps {
+  input: string;
+  setInput: (value: string) => void;
   messages: ChatMessage[];
   config: HubConfig;
   catalogs: AgentModelCatalog[];
@@ -45,6 +47,8 @@ const STARTERS = [
 ];
 
 export function ChatView({
+  input,
+  setInput,
   messages,
   config,
   catalogs,
@@ -64,7 +68,7 @@ export function ChatView({
   onOpenBoard,
   onOpenAccounts,
 }: ChatViewProps) {
-  const [input, setInput] = useState('');
+  const busy = isThinking || isRunning || !leadReady;
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -73,9 +77,8 @@ export function ChatView({
 
   const submit = () => {
     const trimmed = input.trim();
-    if (!trimmed || isThinking) return;
+    if (!trimmed || busy) return;
     onSend(trimmed);
-    setInput('');
   };
 
   return (
@@ -124,6 +127,7 @@ export function ChatView({
                 {STARTERS.map((prompt) => (
                   <button
                     key={prompt}
+                    disabled={busy}
                     onClick={() => onSend(prompt)}
                     className="surface-card rounded-xl p-3.5 text-left text-[12.5px] leading-relaxed text-ink-secondary hover:text-ink hover:bg-hover transition-colors cursor-pointer"
                   >
@@ -229,6 +233,7 @@ export function ChatView({
 
                     {msg.plan ? (
                       <PlanCard
+                        busy={busy}
                         plan={msg.plan}
                         decision={msg.planDecision ?? 'pending'}
                         config={config}
@@ -272,7 +277,7 @@ export function ChatView({
               }}
               placeholder={
                 isRunning
-                  ? '任务执行中，可随时留言继续沟通…'
+                  ? '任务执行中，可先写草稿，结束后发送…'
                   : '描述你的目标，或向 Claude 提问（Enter 发送，Shift+Enter 换行）'
               }
               className="w-full resize-none bg-transparent px-2.5 pt-1.5 text-[13.5px] leading-relaxed text-ink placeholder:text-ink-muted focus:outline-none"
@@ -280,7 +285,9 @@ export function ChatView({
             <div className="flex items-center justify-between px-1.5 pb-0.5">
               <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
                 <Sparkles className="w-3 h-3" />
-                <span>Lead 只读分析 · 执行前必须经你确认</span>
+                {isRunning ? (
+                  <button className="cursor-pointer hover:text-ink" onClick={onOpenBoard}>正在执行 · 查看看板</button>
+                ) : <span>Lead 只读分析 · 执行前必须经你确认</span>}
               </div>
               <div className="flex items-center gap-1.5">
                 {messages.length > 0 ? (
@@ -291,7 +298,7 @@ export function ChatView({
                 ) : null}
                 <button
                   onClick={submit}
-                  disabled={!input.trim() || isThinking || !leadReady}
+                  disabled={!input.trim() || busy}
                   aria-label="发送"
                   className="w-8 h-8 rounded-xl bg-accent text-accent-ink flex items-center justify-center hover:opacity-90 disabled:opacity-35 transition-opacity cursor-pointer disabled:cursor-not-allowed"
                 >
