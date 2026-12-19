@@ -466,6 +466,7 @@ export function App() {
               onSend={handleSend}
               signals={routing?.path === path ? routing?.signals : undefined}
               liveTasks={liveTasks}
+              onAdaptive={isElectron ? (messageId, enabled) => act({ type: 'adaptive', messageId, enabled }) : undefined}
               onAssign={(messageId, taskId, agent) => act({ type: 'assign', messageId, taskId, agent })}
               onExecutePlan={(id) => handleExecutePlan(id)}
               onRevisePlan={(id, fb) => handleSend(`请根据我的意见修改计划：${fb}`, id)}
@@ -483,6 +484,7 @@ export function App() {
               mode={runMode}
               startSha={runStartSha}
               planTitle={runTitle}
+              planReviews={active.planReviews}
               warnings={runWarnings}
               phase={phase}
               delivery={delivery}

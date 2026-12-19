@@ -26,6 +26,7 @@ export type Preflight = (
   signal: AbortSignal,
   resumeId?: string,
   retryPlan?: Plan,
+  reviewLimit?: number,
 ) => Promise<'worktree' | 'in-place'>;
 
 export class ProjectSessions {
@@ -181,21 +182,36 @@ export class ProjectSessions {
     if (retryId && (resumeId || messageId)) throw new Error('重跑时无法同时执行其他计划。');
     const retry = retryId ? failedRetry(retryId, hub.cwd) : undefined;
     if (retryId && !retry) throw new Error('该记录没有可重跑的任务，请核对项目和交付记录。');
-    const plan: Plan | undefined =
-      retry?.plan ?? (resumeId ? interrupted(resumeId, hub.cwd)?.plan : workspace.pendingPlan(messageId));
+    const recovery = resumeId ? interrupted(resumeId, hub.cwd) : undefined;
+    const plan: Plan | undefined = retry?.plan ?? (resumeId ? recovery?.plan : workspace.pendingPlan(messageId));
     if (!plan) throw new Error('检查点不存在或不属于这个项目。');
+    const adaptive =
+      workspace.state.messages.find((m) => m.id === messageId)?.adaptive ?? hub.config.adaptivePlanning.enabled;
+    const cap = hub.config.adaptivePlanning.maxReviews;
+    const reviewsLeft = recovery
+      ? Math.max(0, Math.min(cap, recovery.data.reviewLimit ?? 0) - (recovery.data.planReviews?.length ?? 0))
+      : adaptive
+        ? cap
+        : 0;
     return workspace.execute(
       messageId,
       plan,
       hub.config,
       hub.statuses,
       async ({ signal, emit, signals, overrides }) => {
-        const isolation = await preflight(hub, signal, resumeId, retry?.plan);
+        const isolation = await preflight(
+          hub,
+          signal,
+          resumeId,
+          retry?.plan,
+          plan.tasks.some((t) => t.dependsOn.length) ? reviewsLeft : 0,
+        );
         signal.throwIfAborted();
         const result = await hub.execute(plan, {
           isolation,
           resumeRunId: resumeId,
           retryRunId: retryId,
+          adaptive,
           onEvent: emit,
           signal,
           routingPool: this.routing,

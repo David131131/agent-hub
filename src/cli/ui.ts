@@ -71,6 +71,16 @@ export function eventPrinter(verbose: boolean) {
       case 'task-output':
         if (verbose) process.stdout.write(pc.dim(e.chunk));
         break;
+      case 'plan-review': {
+        const r = e.review;
+        const describe = r.status === 'applied' ? '已调整后续计划' : '保留原计划';
+        info(`第 ${r.afterWave} 批后 · ${r.agent} · ${describe} · ${r.reason}`);
+        for (const change of r.changes) {
+          if (change.note) info(`  ${change.taskId} · ${change.note}`);
+          if (change.addDependencies.length) info(`  ${change.taskId} · 新增依赖 ${change.addDependencies.join('、')}`);
+        }
+        break;
+      }
       case 'task-retry': {
         const r = e.retry;
         const action = r.started ? '开始重试' : `${r.reason}，${r.delayMs / 1000} 秒后重试`;

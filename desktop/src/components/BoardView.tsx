@@ -1,3 +1,4 @@
+import { PlanReviews } from './PlanReviews';
 import { DeliveryReport } from './DeliveryReport';
 import { useState } from 'react';
 import {
@@ -12,7 +13,7 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import { AGENT_META, formatDuration } from '../shared/routing';
-import type { AgentId, Delivery, IsolationMode, LiveTaskRecord } from '../shared/types';
+import type { AgentId, PlanReview, Delivery, IsolationMode, LiveTaskRecord } from '../shared/types';
 import { AGENT_IDS } from '../shared/types';
 import { LogDrawer } from './LogDrawer';
 import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
@@ -31,6 +32,7 @@ interface BoardViewProps {
   phase?: string;
   planTitle?: string;
   warnings: string[];
+  planReviews?: PlanReview[];
   tasks: LiveTaskRecord[];
   isRunning: boolean;
   review?: string;
@@ -125,6 +127,7 @@ export function BoardView({
   phase,
   planTitle,
   warnings,
+  planReviews,
   tasks,
   isRunning,
   review,
@@ -298,6 +301,7 @@ export function BoardView({
       {/* Board columns + post-run summary */}
       <div className="flex-1 overflow-auto p-6 space-y-6">
         {delivery && <DeliveryReport delivery={delivery} />}
+        <PlanReviews reviews={planReviews} />
         {review ? (
           <div className="surface-card rounded-2xl p-4 border-l-2 space-y-2 animate-fade-up" style={{ borderLeftColor: `var(--agent-${reviewer})` }}>
             <div className="flex items-center gap-2">

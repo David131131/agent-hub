@@ -212,7 +212,7 @@ function registerIpc() {
     return sessions.chat(dir, message, reviseId);
   });
 
-  const confirmRun: Preflight = async (hub, signal, resumeId, retryPlan) => {
+  const confirmRun: Preflight = async (hub, signal, resumeId, retryPlan, reviewLimit) => {
     let reason = '';
     const isolation = await pickMode(hub.cwd, 'auto', (message) => {
       reason = message;
@@ -221,7 +221,7 @@ function registerIpc() {
     const settings = hub.config.verification;
     const commands = discoverChecks(hub.cwd, settings);
     if ((resumeId || retryPlan) && isolation !== 'worktree') throw new Error('恢复需要干净的 Git 工作区。');
-    if (reason || settings.enabled || resumeId || retryPlan) {
+    if (reason || settings.enabled || resumeId || retryPlan || reviewLimit) {
       const warning = [
         hub.cwd,
         reason
@@ -229,6 +229,9 @@ function registerIpc() {
           : '在独立副本中执行。验收失败会保留候选版本，不更新原项目。',
         resumeId ? '恢复上一次成功提交并重新执行未完成的任务。' : '',
         retryPlan ? `保留原失败现场。已交付任务不会重跑，以下任务将按当前配置在新副本中执行。\n${retryPlan.tasks.map(t => '• ' + t.id + ' ' + t.title).join('\n')}` : '',
+        reviewLimit ? isolation === 'worktree'
+          ? `动态计划调整已开启。Lead 最多额外复核 ${reviewLimit} 次，可为未开始的任务补充说明和前置依赖。`
+          : '原目录执行会跳过动态计划调整。' : '',
         isolation === 'worktree' && hub.config.maxTaskRetries ? `网络或服务故障时每项任务最多自动重试 ${hub.config.maxTaskRetries} 次，可能额外消耗额度。` : '',
         settings.enabled
           ? `在本机执行项目检查（含新生成的脚本），最多自动修复 ${settings.maxRepairRounds} 轮。请仅对可信项目继续。`

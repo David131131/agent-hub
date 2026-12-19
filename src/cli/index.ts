@@ -20,7 +20,7 @@ const program = new Command();
 program
   .name('agent-hub')
   .description('和 Claude 对话，由它把任务分给 Claude Code、Codex 和 Gemini（Antigravity）。')
-  .version('0.2.3');
+  .version('0.2.4');
 
 function asAgent(name: string): AgentId {
   if (!(AGENT_IDS as readonly string[]).includes(name)) {
@@ -35,6 +35,7 @@ interface SessionFlags {
   inPlace?: boolean;
   verbose?: boolean;
   review?: boolean;
+  adaptive?: boolean;
   ping?: boolean;
 }
 
@@ -44,10 +45,12 @@ const sessionFlags = (cmd: Command) =>
     .option('-y, --yes', '信任此项目并直接执行计划及本机验收命令')
     .option('--in-place', '允许直接修改非 Git 或有未提交改动的目录')
     .option('-v, --verbose', '实时显示 agent 的原始输出')
+    .option('--adaptive', '允许 Lead 在隔离任务的批次间调整后续计划')
+    .option('--no-adaptive', '本次关闭动态计划调整')
     .option('--no-review', '跳过执行后的审查总结')
     .option('--ping', '启动时测试每个 agent 是否已登录（会消耗少量额度）');
 
-const sessionOpts = (f: SessionFlags) => ({ inPlace: !!f.inPlace, yes: !!f.yes, verbose: !!f.verbose, review: f.review !== false });
+const sessionOpts = (f: SessionFlags) => ({ adaptive: f.adaptive, inPlace: !!f.inPlace, yes: !!f.yes, verbose: !!f.verbose, review: f.review !== false });
 
 sessionFlags(program.command('chat', { isDefault: true }).description('进入对话（默认命令）'))
   .argument('[message...]', '第一句话（可选）')
@@ -70,6 +73,8 @@ program
   .option('-d, --dir <path>', '原项目目录', process.cwd())
   .option('-y, --yes', '信任此项目并直接执行任务及本机验收命令')
   .option('-v, --verbose', '实时显示 agent 的原始输出')
+  .option('--adaptive', '允许 Lead 在隔离任务的批次间调整后续计划')
+  .option('--no-adaptive', '本次关闭动态计划调整')
   .option('--no-review', '跳过执行后的审查总结')
   .action(async (runId: string, f: SessionFlags) => {
     const hub = await Hub.open(f.dir);

@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
+import { adjustableTasks, reviewNextWave, type PlanReview } from './adaptive.js';
 import type { AdapterMap } from './adapters/index.js';
 import { hubHome, type HubConfig } from './config.js';
 import * as G from './git.js';
@@ -53,6 +54,9 @@ export interface RunResult {
   ref?: string;
   publishedSha?: string;
   retryOf?: string;
+  /** The confirmed plan remains in plan.json. Save the effective graph together with its outcomes. */
+  effectivePlan?: Plan;
+  planReviews?: PlanReview[];
   results: TaskResult[];
   logDir: string;
   ok: boolean;
@@ -60,9 +64,17 @@ export interface RunResult {
 }
 
 export type HubEvent =
-  | { type: 'run-start'; runId: string; mode: IsolationMode; logDir: string; startSha?: string }
+  | {
+      type: 'run-start';
+      runId: string;
+      mode: IsolationMode;
+      logDir: string;
+      startSha?: string;
+      planReviews?: PlanReview[];
+    }
   | { type: 'progress'; message: string }
   | { type: 'warn'; message: string }
+  | { type: 'plan-review'; plan: Plan; review: PlanReview }
   | { type: 'wave-start'; index: number; total: number; tasks: { id: string; title: string; agent: AgentId }[] }
   | { type: 'task-start'; taskId: string; title: string; agent: AgentId; reason: string }
   | { type: 'task-retry'; taskId: string; retry: TaskRetry }
@@ -90,6 +102,8 @@ export interface ExecuteOptions {
   isolation?: 'auto' | IsolationMode;
   resumeRunId?: string;
   retryRunId?: string;
+  adaptive?: boolean;
+  planningAgent?: AgentId;
   routingPool?: RoutingPool;
   routingHistory?: RoutingSignals['history'];
   overrides?: Record<string, AgentId>;
@@ -179,10 +193,13 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   if (retry) assertRetryBase(retry, mode, startSha, ref);
   let publishedSha: string | undefined;
   mkdirSync(logDir, { recursive: true });
-  writeFileSync(join(logDir, 'plan.json'), JSON.stringify({ cwd, plan, retryOf: opts.retryRunId }, null, 2));
+  writeFileSync(
+    join(logDir, 'plan.json'),
+    JSON.stringify({ cwd, plan: recovering?.originalPlan ?? plan, retryOf: opts.retryRunId }, null, 2),
+  );
   const repoKey = `${basename(cwd)}-${createHash('sha1').update(cwd).digest('hex').slice(0, 8)}`;
   const worktreeRoot = join(hubHome(), 'worktrees', repoKey, runId);
-  emit({ type: 'run-start', runId, mode, logDir, startSha });
+  emit({ type: 'run-start', runId, mode, logDir, startSha, planReviews: recovering?.data.planReviews });
 
   if (warning) emit({ type: 'warn', message: warning });
   const candidate = `agent-hub/${runId}/_delivery`;
@@ -192,7 +209,22 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const projectContext = readProjectContext(cwd);
   const timeoutMs = config.taskTimeoutMinutes * 60_000;
   const results = new Map<string, TaskResult>();
-  const waves = planWaves(plan);
+  let waves = planWaves(plan);
+  const planner = opts.planningAgent ?? config.lead;
+  const reviews: PlanReview[] = [...(recovering?.data.planReviews ?? [])];
+  const requested = opts.adaptive ?? config.adaptivePlanning.enabled;
+  const reviewLimit =
+    mode !== 'worktree'
+      ? 0
+      : recovering
+        ? Math.min(config.adaptivePlanning.maxReviews, recovering.data.reviewLimit ?? 0)
+        : requested
+          ? config.adaptivePlanning.maxReviews
+          : 0;
+  const planState = () => ({
+    effectivePlan: reviews.some((r) => r.status === 'applied') ? plan : undefined,
+    planReviews: reviews.length ? [...reviews] : undefined,
+  });
 
   let resumeSha = startSha;
   const checkpoint = (phase: string) => {
@@ -202,6 +234,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       JSON.stringify({
         pid: process.pid,
         overrides,
+        reviewLimit,
+        ...planState(),
         phase,
         worktreeRoot,
         runId,
@@ -259,7 +293,10 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     if (recovering && !startSha) throw new Error('原目录运行无法安全恢复，请检查现场后重新执行。');
     progress('检查执行环境');
     const commands = await baseline(opts, recovering ? cwd : target, report, progress);
-    for (const [index, wave] of waves.entries()) {
+    for (let index = 0; index < waves.length; index++) {
+      if (signal?.aborted) break;
+      const wave = waves[index];
+      if (wave.every((task) => results.has(task.id))) continue;
       // Every worktree in this wave starts from the project as it is now (earlier waves merged).
       const waveBase = mode === 'worktree' ? await G.headSha(target) : undefined;
       if (mode === 'worktree' && !waveBase) throw new Error('无法获取候选版本提交');
@@ -519,6 +556,51 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         checkpoint('任务已记录');
         emit({ type: 'task-done', result: clean });
       }
+
+      if (
+        signal?.aborted ||
+        reviews.length >= reviewLimit ||
+        index + 1 >= waves.length ||
+        !waveResults.some((r) => r.status !== 'skipped') ||
+        !adjustableTasks(plan, results).size
+      )
+        continue;
+      if (reviews.some((r) => r.status === 'unavailable')) continue;
+      const entry: PlanReview = {
+        afterWave: index + 1,
+        agent: planner,
+        status: 'interrupted',
+        reason: '复核中断，沿用原计划',
+        changes: [],
+      };
+      // Charge the slot before awaiting the model. Recovery must not repeat an in-flight review.
+      reviews.push(entry);
+      progress(`Lead 正在复核第 ${index + 1} 批结果（${reviews.length}/${reviewLimit}）`);
+      let review = entry;
+      if (!eligible().has(planner) || routing.signals(config, history).remaining?.[planner] === 0) {
+        review = { ...entry, status: 'unavailable', reason: 'Lead 暂不可用或额度已用完，沿用原计划' };
+      } else {
+        const next = await reviewNextWave({
+          plan,
+          results,
+          waveIds: waveResults.map((r) => r.task.id),
+          afterWave: index + 1,
+          adapter: adapters[planner],
+          signal,
+          timeoutMs,
+        });
+        if (!signal?.aborted) {
+          review = next.review;
+          if (review.status === 'applied') {
+            plan = next.plan;
+            // Only unstarted tasks can gain prerequisites, so past waves keep their indices.
+            waves = planWaves(plan);
+          }
+        }
+      }
+      reviews[reviews.length - 1] = review;
+      checkpoint('已记录批次复核');
+      emit({ type: 'plan-review', plan, review });
     }
     const tasks = [...results.values()];
     if (!signal?.aborted && tasks.some((t) => t.ok)) {
@@ -600,6 +682,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     ref,
     publishedSha,
     retryOf: opts.retryRunId,
+    ...planState(),
     results: ordered,
     logDir,
     ok: delivery.outcome === 'completed',

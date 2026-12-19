@@ -87,6 +87,7 @@ export class ProjectWorkspace {
         runStartSha,
         runTitle,
         runWarnings,
+        planReviews,
         liveTasks,
         delivery,
         lastReview,
@@ -101,6 +102,7 @@ export class ProjectWorkspace {
           runStartSha,
           runTitle,
           runWarnings,
+          planReviews,
           liveTasks,
           delivery,
           lastReview,
@@ -128,7 +130,18 @@ export class ProjectWorkspace {
       return;
     }
     if (this.busy) throw new Error('请等待这个项目的当前任务结束。');
-    if (action.type === 'assign') {
+    if (action.type === 'adaptive') {
+      this.pendingPlan(action.messageId);
+      if (typeof action.enabled !== 'boolean') throw new Error('动态调整设置无效。');
+      this.update(
+        {
+          messages: this.current.messages.map((m) =>
+            m.id === action.messageId ? { ...m, adaptive: action.enabled } : m,
+          ),
+        },
+        true,
+      );
+    } else if (action.type === 'assign') {
       const plan = this.pendingPlan(action.messageId);
       if (
         !plan.tasks.some((t) => t.id === action.taskId) ||
@@ -302,6 +315,7 @@ export class ProjectWorkspace {
                 runStartSha: e.startSha,
                 runTitle: plan.summary || plan.goal,
                 runWarnings: [],
+                planReviews: e.planReviews ?? [],
                 liveTasks: tasks,
                 delivery: undefined,
                 lastReview: undefined,
@@ -311,6 +325,30 @@ export class ProjectWorkspace {
               true,
               'run-start',
             );
+          } else if (e.type === 'plan-review') {
+            const state = this.current;
+            const planReviews = [...(state.planReviews ?? []), e.review];
+            if (e.review.status !== 'applied') {
+              this.update({ planReviews }, true);
+              return;
+            }
+            const next = groupPlanWaves(e.plan);
+            const preview = previewAssignments(next, config, availableAgentSet(statuses), signals, overrides);
+            const previous = new Map(state.liveTasks.map((t) => [t.task.id, t]));
+            const liveTasks = next.flatMap((wave, waveIndex) =>
+              wave.map((task) => {
+                const last = previous.get(task.id)!;
+                return last.status === 'queued' ? { ...last, task, waveIndex, ...preview.get(task.id)! } : last;
+              }),
+            );
+            const messages = state.messages.map((m) => (m.id === messageId ? { ...m, plan: e.plan } : m));
+            messages.push(
+              message(
+                'system',
+                `Lead 已在第 ${e.review.afterWave} 批后调整任务 ${e.review.changes.map((c) => c.taskId).join('、')}。${e.review.reason}`,
+              ),
+            );
+            this.update({ planReviews, liveTasks, messages }, true);
           } else this.onRun(e);
         },
       });
@@ -364,7 +402,7 @@ export class ProjectWorkspace {
     }
   }
 
-  private onRun(e: Exclude<HubEvent, { type: 'run-start' }>) {
+  private onRun(e: Exclude<HubEvent, { type: 'run-start' | 'plan-review' }>) {
     const s = this.current;
     const task = (id: string, fn: (t: LiveTaskRecord) => LiveTaskRecord) =>
       s.liveTasks.map((t) => (t.task.id === id ? fn(t) : t));
@@ -445,6 +483,7 @@ export class ProjectWorkspace {
             activity: 'reviewing',
             phase: '正在整理总结',
             delivery: e.result.delivery,
+            planReviews: e.result.planReviews,
             liveTasks: s.liveTasks.map((t) => ({ ...t, ...e.result.results.find((r) => r.task.id === t.task.id) })),
           },
           true,

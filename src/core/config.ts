@@ -63,6 +63,10 @@ export const ConfigSchema = z.object({
     }),
   /** If routing respects the lead's own pick of agent over the table above. */
   trustLeadAgentChoice: z.boolean().default(false),
+  adaptivePlanning: z.object({
+    enabled: z.boolean().default(false),
+    maxReviews: z.number().int().min(1).max(5).default(2),
+  }).default({}),
   smartRouting: z.object({
     enabled: z.boolean().default(true),
     reservePercent: z.number().int().min(0).max(100).default(10),

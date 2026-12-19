@@ -1,6 +1,7 @@
 export * from './types.js';
 export * from './config.js';
 export * from './plan.js';
+export * from './adaptive.js';
 export * from './router.js';
 export * from './routingSignals.js';
 export * from './quota.js';

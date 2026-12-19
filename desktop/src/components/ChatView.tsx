@@ -36,6 +36,7 @@ interface ChatViewProps {
   onSend: (text: string) => void;
   signals?: RoutingSignals;
   liveTasks: LiveTaskRecord[];
+  onAdaptive?: (messageId: string, enabled: boolean) => void;
   onAssign: (messageId: string, taskId: string, agent?: AgentId) => void;
   onExecutePlan: (msgId: string, plan: Plan) => void;
   onRevisePlan: (msgId: string, feedback: string) => void;
@@ -68,6 +69,7 @@ export function ChatView({
   onSend,
   signals,
   liveTasks,
+  onAdaptive,
   onAssign,
   onExecutePlan,
   onRevisePlan,
@@ -247,6 +249,8 @@ export function ChatView({
                         config={config}
                         statuses={statuses}
                         signals={signals}
+                        adaptive={msg.adaptive ?? config.adaptivePlanning.enabled}
+                        onAdaptive={onAdaptive ? enabled => onAdaptive(msg.id, enabled) : undefined}
                         overrides={msg.overrides}
                         assignments={msg.planDecision === 'running'
                           ? Object.fromEntries(liveTasks.map(t => [t.task.id, {agent: t.agent, reason: t.reason}]))

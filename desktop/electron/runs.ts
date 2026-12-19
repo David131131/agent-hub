@@ -148,7 +148,7 @@ export function getHistoricalRunDetail(runId: string): HistoricalRunDetail | nul
     },
     retryTasks: resultDoc && !resultDoc.ok && !recovery ? failedRetry(runId, cwd)?.plan.tasks.map(t => t.id) : undefined,
     recoveryPath: recovery?.data.mode === 'worktree' ? recovery.data.worktreeRoot : recovery ? cwd : undefined,
-    plan: planDoc.plan,
+    plan: resultDoc?.effectivePlan ?? planDoc.plan,
     result: resultDoc,
     review,
     logs,

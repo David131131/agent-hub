@@ -32,6 +32,8 @@ interface PlanCardProps {
   signals?: RoutingSignals;
   overrides?: ChatMessage['overrides'];
   assignments?: ChatMessage['assignments'];
+  adaptive: boolean;
+  onAdaptive?: (enabled: boolean) => void;
   onAssign: (taskId: string, agent?: AgentId) => void;
   onExecute: () => void;
   onRevise: (feedback: string) => void;
@@ -48,6 +50,8 @@ export function PlanCard({
   signals,
   overrides,
   assignments,
+  adaptive,
+  onAdaptive,
   onAssign,
   onExecute,
   onRevise,
@@ -235,6 +239,18 @@ export function PlanCard({
       {/* Action footer */}
       {decision === 'pending' ? (
         <div className="px-4 py-3 bg-canvas border-t border-line space-y-2.5">
+          {onAdaptive && waves.length > 1 && (
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input type="checkbox" className="mt-0.5 w-4 h-4 accent-current shrink-0" checked={adaptive}
+                disabled={busy} onChange={e => onAdaptive(e.target.checked)} aria-label="本次动态调整计划" />
+              <span>
+                <span className="block text-[12.5px] font-medium text-ink">本次动态调整计划</span>
+                <span className="block text-[11.5px] text-ink-muted mt-0.5 leading-relaxed">
+                  隔离执行时，Lead 可在批次间补充任务说明和前置依赖。最多额外调用 {config.adaptivePlanning.maxReviews} 次。
+                </span>
+              </span>
+            </label>
+          )}
           {config.smartRouting.enabled && (
             <p className="text-[11.5px] text-ink-muted">
               自动分配会在任务启动时复核。手动指定仅对本次计划生效，执行中若触发限流仍会交接。

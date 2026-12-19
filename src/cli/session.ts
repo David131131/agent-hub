@@ -9,6 +9,7 @@ export interface SessionOptions {
   yes: boolean;
   inPlace?: boolean;
   review: boolean;
+  adaptive?: boolean;
 }
 
 /** Runs one plan with Ctrl+C cancelling the run (not the whole program). */
@@ -27,6 +28,7 @@ export async function executeWithUi(hub: Hub, plan: Plan, opts: SessionOptions, 
       onEvent: ui.eventPrinter(opts.verbose),
       signal: ac.signal,
       review: opts.review,
+      adaptive: opts.adaptive,
     });
     ui.printRunSummary(run);
     if (!run.ok && failedRetry(run.runId, hub.cwd)) ui.info(`在此项目目录重跑未完成任务：agent-hub retry ${run.runId}`);
@@ -40,10 +42,17 @@ export async function executeWithUi(hub: Hub, plan: Plan, opts: SessionOptions, 
   }
 }
 
-async function confirmPlan(rl: Interface, hub: Hub, plan: Plan): Promise<'run' | 'in-place' | 'cancel' | { feedback: string }> {
+function explainAdaptive(hub: Hub, plan: Plan, opts: SessionOptions) {
+  if ((opts.adaptive ?? hub.config.adaptivePlanning.enabled) && plan.tasks.some(t => t.dependsOn.length)) {
+    ui.info(`动态计划调整已开启。Lead 最多额外复核 ${hub.config.adaptivePlanning.maxReviews} 次，可为待执行任务补充说明和前置依赖。`);
+  }
+}
+
+async function confirmPlan(rl: Interface, hub: Hub, plan: Plan, opts: SessionOptions): Promise<'run' | 'in-place' | 'cancel' | { feedback: string }> {
   const mode = await pickMode(hub.cwd, 'auto', ui.warn);
   await ui.printPlan(plan, hub.config, availableAgents(hub.statuses), hub.cwd, mode);
   if (mode === 'in-place') ui.warn('将直接写入原目录，失败不会自动回退。可取消并先提交已有改动。');
+  if (mode === 'worktree') explainAdaptive(hub, plan, opts);
   if (mode === 'worktree' && hub.config.maxTaskRetries) ui.info(`网络或服务故障时每项任务最多自动重试 ${hub.config.maxTaskRetries} 次，可能额外消耗额度。`);
   const settings = hub.config.verification;
   if (settings.enabled) {
@@ -63,6 +72,7 @@ export async function retryFailedTasks(hub: Hub, runId: string, opts: SessionOpt
   ui.info(`新建隔离副本，保留 ${runId} 的失败现场。按当前配置重新分配下面的任务，已交付的任务不会重跑。`);
   await ui.printPlan(retry.plan, hub.config, availableAgents(hub.statuses), hub.cwd, 'worktree');
   if (!opts.yes) {
+    explainAdaptive(hub, retry.plan, opts);
     if (hub.config.verification.enabled) {
       ui.warn('会在本机运行项目检查，包含新生成的脚本。请只对可信项目执行。');
       for (const command of discoverChecks(hub.cwd, hub.config.verification)) ui.info('  · ' + command.name);
@@ -106,7 +116,7 @@ async function handleTurn(rl: Interface, hub: Hub, message: string, opts: Sessio
       continue;
     }
     if (!turn.plan) return;
-    const decision = opts.yes ? 'run' : await confirmPlan(rl, hub, turn.plan);
+    const decision = opts.yes ? 'run' : await confirmPlan(rl, hub, turn.plan, opts);
     if (decision === 'cancel') {
       ui.info('已取消。可以继续聊，或者说说想怎么改。');
       return;
@@ -180,7 +190,7 @@ export async function runOnce(hub: Hub, goal: string, opts: SessionOptions & { p
   }
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const decision = await confirmPlan(rl, hub, turn.plan);
+    const decision = await confirmPlan(rl, hub, turn.plan, opts);
     if (decision === 'in-place') opts.inPlace = true;
     if (decision !== 'run' && decision !== 'in-place') {
       ui.info('已取消。想边聊边改计划，用 agent-hub chat。');

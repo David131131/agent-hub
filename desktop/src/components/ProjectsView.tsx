@@ -1,3 +1,4 @@
+import { PlanReviews } from './PlanReviews';
 import { DeliveryReport } from './DeliveryReport';
 import { useEffect, useState } from 'react';
 import {
@@ -336,6 +337,7 @@ export function ProjectsView({
 
                 <div className="flex-1 overflow-y-auto p-5 space-y-5">
                   {detail.result?.delivery && <DeliveryReport delivery={detail.result.delivery} />}
+                  <PlanReviews reviews={detail.result?.planReviews} />
                   {detail.result?.retryOf && (
                     <p className="text-[12px] text-ink-muted">本次重跑来自 {detail.result.retryOf}</p>
                   )}

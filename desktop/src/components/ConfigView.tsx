@@ -195,6 +195,31 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
                   <p className="text-[11.5px] text-ink-muted">同一 Agent 至少执行过 3 次同类任务，且成功率低于 50% 时，优先考虑其他人选。</p>
                 )}
               </section>
+              <section className="surface-card rounded-2xl p-5 space-y-3">
+                <label className="flex items-center justify-between gap-3 text-[14px] font-semibold text-ink">
+                  默认启用动态计划调整
+                  <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.adaptivePlanning.enabled}
+                    onChange={e => {
+                      setDraft({...draft, adaptivePlanning: {...draft.adaptivePlanning, enabled:e.target.checked}});
+                      setStatus(null);
+                    }} />
+                </label>
+                <p className="text-[12px] text-ink-muted leading-relaxed">
+                  Lead 根据每批结果给未开始的任务补充说明或增加依赖，保留已有任务、验收标准和手动分配。仅在 Git 隔离副本中生效，每次复核会额外调用模型。
+                </p>
+                <label className="flex items-center justify-between gap-3 text-[12.5px] text-ink-secondary">
+                  每次运行的复核上限
+                  <select className="rounded-lg border border-line px-2 py-1 bg-canvas text-ink"
+                    value={draft.adaptivePlanning.maxReviews}
+                    onChange={e => {
+                      setDraft({...draft, adaptivePlanning: {...draft.adaptivePlanning, maxReviews:Number(e.target.value)}});
+                      setStatus(null);
+                    }}>
+                    {[1,2,3,4,5].map(n=><option key={n} value={n}>{n} 次</option>)}
+                  </select>
+                </label>
+                <p className="text-[11.5px] text-ink-muted">多批次计划可在执行前单独开关，复核上限同样适用。</p>
+              </section>
               {/* Task Routing Matrix */}
               <section className="surface-card rounded-2xl overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-line">

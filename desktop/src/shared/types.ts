@@ -104,6 +104,7 @@ export interface HubConfig {
   reviewer: AgentId;
   routing: Partial<Record<TaskType, AgentId>>;
   trustLeadAgentChoice: boolean;
+  adaptivePlanning: import('../../../src/core/config.js').HubConfig['adaptivePlanning'];
   smartRouting: import('../../../src/core/config.js').HubConfig['smartRouting'];
   fallbackOrder: AgentId[];
   concurrency: number;
@@ -201,6 +202,7 @@ export interface PersistedWorkspace {
   runStartSha?: string;
   runTitle?: string;
   runWarnings: string[];
+  planReviews?: PlanReview[];
   liveTasks: LiveTaskRecord[];
   delivery?: Delivery;
   lastReview?: string;
@@ -311,7 +313,10 @@ export interface WorkspaceUpdate {
   reason: 'change' | 'run-start' | 'finished';
 }
 
+export type PlanReview = import('../../../src/core/adaptive.js').PlanReview;
+
 export type WorkspaceAction =
+  | { type: 'adaptive'; messageId: string; enabled: boolean }
   | { type: 'toggle-meeting' }
   | { type: 'assign'; messageId: string; taskId: string; agent?: AgentId }
   | { type: 'cancel-plan'; messageId: string }
@@ -366,6 +371,7 @@ export interface ChatMessage {
   plan?: Plan;
   planErrors?: string[];
   planDecision?: PlanDecision;
+  adaptive?: boolean;
   overrides?: Record<string, AgentId>;
   assignments?: Record<string, { agent: AgentId; reason: string }>;
   delivery?: Delivery;

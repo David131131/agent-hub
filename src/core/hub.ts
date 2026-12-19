@@ -120,7 +120,7 @@ export class Hub {
 
   async execute(
     plan: Plan,
-    opts: Omit<ExecuteOptions, 'cwd' | 'config' | 'adapters' | 'available'> & {review?: boolean} = {},
+    opts: Omit<ExecuteOptions, 'cwd' | 'config' | 'adapters' | 'available' | 'planningAgent'> & {review?: boolean} = {},
   ): Promise<{ run: RunResult; review?: string; reviewer?: AgentId }> {
     const available = availableAgents(this.statuses);
     const run = await executePlan(plan, {
@@ -133,6 +133,8 @@ export class Hub {
       isolation: opts.isolation,
       resumeRunId: opts.resumeRunId,
       retryRunId: opts.retryRunId,
+      adaptive: opts.adaptive,
+      planningAgent: this.lead.activeAgent,
       routingPool: opts.routingPool,
       routingHistory: opts.routingHistory,
       overrides: opts.overrides,
@@ -145,7 +147,7 @@ export class Hub {
     let candidate: AgentId | undefined = available.has(preferred)
       ? preferred
       : pickNextAgent(tried, this.config, available);
-    const basePrompt = reviewPrompt(plan, run.results) + (run.delivery
+    const basePrompt = reviewPrompt(run.effectivePlan ?? plan, run.results) + (run.delivery
       ? `\n\n系统交付结果：${deliverySummary(run.delivery)}。${run.delivery.error ?? ''}\n${run.delivery.verification.checks.map(c => c.name + ' · ' + c.state).join('\n')}`
       : '');
     let lastError = '';

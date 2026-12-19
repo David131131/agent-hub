@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { normalizePlan } from './plan.js';
+import { normalizePlan, planWaves } from './plan.js';
+import { applyProposal, PlanReviewsSchema } from './adaptive.js';
 import { truncate } from './json.js';
 import { hubHome } from './config.js';
 import type { RunResult } from './executor.js';
@@ -8,14 +9,44 @@ import type { AgentId, Plan } from './types.js';
 
 export interface Checkpoint extends RunResult {
   pid: number;
+  reviewLimit?: number;
   overrides?: Record<string, AgentId>;
   worktreeRoot: string;
   phase: string;
   resumeSha?: string;
 }
 
+// A saved effective graph must be reproducible from the original plan and the recorded edits.
+function verifiedPlan(original: unknown, data: RunResult): Plan | undefined {
+  let plan = normalizePlan(original).plan;
+  if (!plan) return;
+  const reviews = PlanReviewsSchema.safeParse(data.planReviews ?? []);
+  if (!reviews.success) return;
+  const edits = reviews.data.filter((r) => r.status === 'applied');
+  if (!edits.length) return data.effectivePlan ? undefined : plan;
+  if (!data.effectivePlan) return;
+  for (const { afterWave, reason, changes } of edits) {
+    const waves = planWaves(plan);
+    if (!Number.isInteger(afterWave) || afterWave < 1 || afterWave >= waves.length) return;
+    const finished = new Set(
+      waves
+        .slice(0, afterWave)
+        .flat()
+        .map((t) => t.id),
+    );
+    if (changes.some((c) => finished.has(c.taskId))) return;
+    const replay = applyProposal(plan, new Map(), { reason, changes });
+    if (JSON.stringify(replay.changes) !== JSON.stringify(changes)) return;
+    plan = replay.plan;
+  }
+  return JSON.stringify(plan) === JSON.stringify(data.effectivePlan) ? plan : undefined;
+}
+
 // Recover only after the writing process exited. Never attach to a live CLI run.
-export function interrupted(runId: string, cwd: string): { plan: Plan; data: Checkpoint } | undefined {
+export function interrupted(
+  runId: string,
+  cwd: string,
+): { plan: Plan; originalPlan: Plan; data: Checkpoint } | undefined {
   if (!/^\d{8}-\d{6}-[a-f0-9]+$/.test(runId)) return;
   const dir = join(hubHome(), 'runs', runId);
   if (existsSync(join(dir, 'result.json'))) return;
@@ -32,7 +63,16 @@ export function interrupted(runId: string, cwd: string): { plan: Plan; data: Che
     }
     data.delivery.outcome = 'interrupted';
     data.delivery.error = '上次运行中断 · ' + data.phase;
-    return { plan, data };
+    if (
+      data.reviewLimit !== undefined &&
+      (!Number.isInteger(data.reviewLimit) || data.reviewLimit < 0 || data.reviewLimit > 5)
+    )
+      return;
+    const effective = verifiedPlan(plan, data);
+    if (!effective || !Array.isArray(data.results)) return;
+    const tasks = new Map(effective.tasks.map((task) => [task.id, task]));
+    if (data.results.some((r) => JSON.stringify(tasks.get(r.task.id)) !== JSON.stringify(r.task))) return;
+    return { plan: effective, originalPlan: plan, data };
   } catch {
     return;
   }
@@ -51,8 +91,8 @@ export function failedRetry(runId: string, cwd: string): FailedRetry | undefined
   try {
     const source = JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8'));
     if (!source.cwd || resolve(source.cwd) !== resolve(cwd)) return;
-    const plan = normalizePlan(source.plan).plan;
     const run: RunResult = JSON.parse(readFileSync(join(dir, 'result.json'), 'utf8'));
+    const plan = verifiedPlan(source.plan, run);
     const delivery = run.delivery;
     if (!plan || run.runId !== runId || run.mode !== 'worktree' || run.ok || !delivery || delivery.error) return;
     if (delivery.published ? delivery.outcome !== 'partial' : delivery.outcome !== 'failed') return;

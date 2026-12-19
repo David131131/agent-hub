@@ -43,6 +43,7 @@ const DEFAULT_CONFIG: HubConfig = {
     research: 'gemini',
   },
   trustLeadAgentChoice: false,
+  adaptivePlanning: {enabled: false, maxReviews: 2},
   smartRouting: { enabled: true, reservePercent: 10, balanceLoad: true, useHistory: true },
   fallbackOrder: ['claude', 'codex', 'gemini'],
   concurrency: 3,
