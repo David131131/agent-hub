@@ -2,10 +2,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { hubHome } from './config.js';
 import type { RunResult } from './executor.js';
-import type { Plan } from './types.js';
+import type { AgentId, Plan } from './types.js';
 
 export interface Checkpoint extends RunResult {
   pid: number;
+  overrides?: Record<string, AgentId>;
   worktreeRoot: string;
   phase: string;
   resumeSha?: string;

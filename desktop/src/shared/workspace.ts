@@ -1,4 +1,5 @@
-import { assignAgentPreview, availableAgentSet, groupPlanWaves } from './routing.js';
+import { AGENT_IDS } from './types.js';
+import { previewAssignments, availableAgentSet, groupPlanWaves, type RoutingSignals } from './routing.js';
 import type {
   AgentStatus,
   ChatMessage,
@@ -127,7 +128,23 @@ export class ProjectWorkspace {
       return;
     }
     if (this.busy) throw new Error('请等待这个项目的当前任务结束。');
-    if (action.type === 'cancel-plan') {
+    if (action.type === 'assign') {
+      const plan = this.pendingPlan(action.messageId);
+      if (
+        !plan.tasks.some((t) => t.id === action.taskId) ||
+        (action.agent !== undefined && !AGENT_IDS.includes(action.agent))
+      ) {
+        throw new Error('请检查任务和负责人。');
+      }
+      const messages = this.current.messages.map((m) => {
+        if (m.id !== action.messageId) return m;
+        if (action.agent) return { ...m, overrides: { ...m.overrides, [action.taskId]: action.agent } };
+        const overrides = { ...m.overrides };
+        delete overrides[action.taskId];
+        return { ...m, overrides };
+      });
+      this.update({ messages }, true);
+    } else if (action.type === 'cancel-plan') {
       this.pendingPlan(action.messageId);
       this.update(
         { messages: decision(this.current.messages, action.messageId, 'cancelled'), notice: undefined },
@@ -246,28 +263,38 @@ export class ProjectWorkspace {
     plan: Plan,
     config: HubConfig,
     statuses: AgentStatus[],
-    call: (ctx: JobContext<HubEvent>) => Promise<ExecuteResponse>,
+    call: (
+      ctx: JobContext<HubEvent> & { signals: RoutingSignals; overrides: ChatMessage['overrides'] },
+    ) => Promise<ExecuteResponse>,
+    getRouting?: () => Promise<RoutingSignals>,
   ) {
-    const available = availableAgentSet(statuses);
-    const tasks: LiveTaskRecord[] = groupPlanWaves(plan).flatMap((wave, waveIndex) =>
-      wave.map((task) => ({
-        task,
-        waveIndex,
-        ...assignAgentPreview(task, config, available),
-        status: 'queued' as const,
-        output: '',
-        filesChanged: [],
-      })),
-    );
+    const overrides = this.current.messages.find((m) => m.id === messageId)?.overrides;
     const controller = this.begin('running', { phase: '检查工作区' });
     let started = false;
     try {
+      const signals = getRouting ? await getRouting() : {};
+      controller.signal.throwIfAborted();
+      const waves = groupPlanWaves(plan);
       const res = await call({
+        signals,
+        overrides,
         signal: controller.signal,
         emit: (e) => {
           if (this.controller !== controller) return;
           if (e.type === 'run-start') {
             started = true;
+            const limit = e.mode === 'in-place' ? 1 : config.concurrency;
+            const preview = previewAssignments(waves, config, availableAgentSet(statuses), signals, overrides, limit);
+            const tasks: LiveTaskRecord[] = waves.flatMap((wave, waveIndex) =>
+              wave.map((task) => ({
+                task,
+                waveIndex,
+                ...preview.get(task.id)!,
+                status: 'queued' as const,
+                output: '',
+                filesChanged: [],
+              })),
+            );
             this.update(
               {
                 runId: e.runId,
@@ -289,6 +316,12 @@ export class ProjectWorkspace {
       });
       const messages = decision(this.current.messages, messageId, 'executed');
       const { delivery, runId } = res.run;
+      const completed = messages.find((m) => m.id === messageId);
+      if (completed) {
+        completed.assignments = Object.fromEntries(
+          res.run.results.map((r) => [r.task.id, { agent: r.agent, reason: r.assignReason }]),
+        );
+      }
       if (delivery) messages.push(message('system', '验收报告', { runId, delivery }));
       const reviewer = res.reviewer ?? config.reviewer;
       if (res.review) messages.push(message('review', res.review, { runId, reviewer }));

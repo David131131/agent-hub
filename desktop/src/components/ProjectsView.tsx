@@ -375,6 +375,7 @@ export function ProjectsView({
                           </div>
                         </div>
                         <div className="text-[13px] font-medium text-ink">{r.task.title}</div>
+                        {r.assignReason && <div className="mt-1 text-[11px] text-ink-muted">{r.assignReason === 'lead' ? '按 Lead 建议' : r.assignReason === 'routing' ? '按任务类型分配' : r.assignReason}</div>}
                         {r.error ? <div className="text-[12px] text-err">{r.error}</div> : null}
                         {r.keptWorktree && <button className="cursor-pointer text-ink-muted break-all" onClick={() => onOpenPath(r.keptWorktree!)}>打开保留目录 · {r.keptWorktree}</button>}
                         {r.filesChanged.length > 0 ? (

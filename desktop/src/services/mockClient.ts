@@ -1,6 +1,6 @@
 import { ProjectWorkspace } from '../shared/workspace';
 import type { HubClient } from '../shared/client';
-import { availableAgentSet, assignAgentPreview, groupPlanWaves } from '../shared/routing';
+import { availableAgentSet, previewAssignments, groupPlanWaves, type RoutingSignals } from '../shared/routing';
 import type {
   ActionFeedback,
   AgentId,
@@ -43,6 +43,7 @@ const DEFAULT_CONFIG: HubConfig = {
     research: 'gemini',
   },
   trustLeadAgentChoice: false,
+  smartRouting: { enabled: true, reservePercent: 10, balanceLoad: true, useHistory: true },
   fallbackOrder: ['claude', 'codex', 'gemini'],
   concurrency: 3,
   taskTimeoutMinutes: 30,
@@ -585,6 +586,17 @@ export function createMockClient(): HubClient {
       return clone(statuses);
     },
 
+    async getRouting() {
+      const active: NonNullable<RoutingSignals['active']> = {};
+      for (const ws of sessions.values()) {
+        for (const t of ws.state.liveTasks) {
+          if (t.status === 'running') active[t.agent] = (active[t.agent] ?? 0) + 1;
+        }
+      }
+      const quotas = await this.getQuotas();
+      return {active, remaining: Object.fromEntries(quotas.map(q => [q.id, Math.min(...q.buckets.map(b => b.remainingFraction * 100))]))};
+    },
+
     async getQuotas(): Promise<AgentQuota[]> {
       return [
         {
@@ -836,7 +848,7 @@ export function createMockClient(): HubClient {
       const plan = ws.pendingPlan(messageId);
       const cfg = buildConfig(dir).effective;
       let totalCostUsd = ws.state.totalCostUsd;
-      return ws.execute(messageId, plan, cfg, statuses, async ({signal, emit}): Promise<ExecuteResponse> => {
+      return ws.execute(messageId, plan, cfg, statuses, async ({signal, emit, signals, overrides}): Promise<ExecuteResponse> => {
         const avail = availableAgentSet(statuses);
         const runId = `20261219-${String(new Date().getHours()).padStart(2, '0')}${String(new Date().getMinutes()).padStart(2, '0')}${String(new Date().getSeconds()).padStart(2, '0')}-${Math.random().toString(16).slice(2, 6)}`;
         const logDir = `~/.agent-hub/runs/${runId}`;
@@ -844,13 +856,14 @@ export function createMockClient(): HubClient {
 
         emit({ type: 'run-start', runId, mode: 'worktree', logDir, startSha });
         const waves = groupPlanWaves(plan);
+        const preview = previewAssignments(waves, cfg, avail, signals, overrides);
         const resultsMap = new Map<string, TaskResult>();
         const logs: Record<string, string> = {};
 
         for (const [wIdx, wave] of waves.entries()) {
           const assigned = wave.map((task) => ({
             task,
-            ...assignAgentPreview(task, cfg, avail),
+            ...preview.get(task.id)!,
           }));
           emit({
             type: 'wave-start',
@@ -1009,7 +1022,7 @@ export function createMockClient(): HubClient {
         }
 
         return { run, review, reviewer: review ? reviewer : undefined, totalCostUsd };
-      });
+      }, () => this.getRouting(dir));
     },
 
     async listRuns(filterCwd?: string): Promise<HistoricalRun[]> {

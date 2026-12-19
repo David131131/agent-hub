@@ -2,6 +2,7 @@ export * from './types.js';
 export * from './config.js';
 export * from './plan.js';
 export * from './router.js';
+export * from './routingSignals.js';
 export * from './quota.js';
 export * from './executor.js';
 export * from './delivery.js';

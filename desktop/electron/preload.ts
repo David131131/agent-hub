@@ -11,6 +11,7 @@ const api: HubClient = {
   updateProject: (input) => ipcRenderer.invoke('hub:updateProject', input),
   deleteProject: (dir, moveToTrash) => ipcRenderer.invoke('hub:deleteProject', dir, moveToTrash),
   detectAgents: (ping, dir) => ipcRenderer.invoke('hub:detectAgents', ping, dir),
+  getRouting: dir => ipcRenderer.invoke('hub:getRouting', dir),
   getQuotas: (force, dir) => ipcRenderer.invoke('hub:getQuotas', force, dir),
   listModels: (dir) => ipcRenderer.invoke('hub:listModels', dir),
   launchInstall: (agent, dir) => ipcRenderer.invoke('hub:launchInstall', agent, dir),

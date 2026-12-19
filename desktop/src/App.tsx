@@ -18,6 +18,7 @@ import type {
 } from './shared/types';
 import { AccountsView } from './components/AccountsView';
 import { BoardView } from './components/BoardView';
+import type { RoutingSignals } from './shared/routing';
 import { ChatView } from './components/ChatView';
 import { ConfigView } from './components/ConfigView';
 import { NewProjectModal } from './components/NewProjectModal';
@@ -88,6 +89,24 @@ export function App() {
       ),
     );
   }, []);
+  const [routing, setRouting] = useState<{path: string; signals: RoutingSignals}>();
+  const pending = messages.some(m => m.plan && (!m.planDecision || m.planDecision === 'pending'));
+  // Only worker transitions and quota/config refreshes matter. Do not rescan history on log output.
+  const workers = Object.values(sessions).flatMap(s => s.liveTasks.filter(t => t.status === 'running').map(t => t.agent)).sort().join(',');
+  useEffect(() => {
+    if (!path || !pending || !configSnap) {
+      setRouting(undefined);
+      return;
+    }
+    let current = true;
+    client.getRouting(path).then(signals => {
+      if (current) setRouting({ path, signals });
+    }).catch(() => {
+      if (current) setRouting(undefined);
+    });
+    return () => { current = false; };
+  }, [client, path, pending, configSnap, quotas, workers]);
+
   const initDone = useRef(false);
 
   // Apply theme to <html>
@@ -439,6 +458,9 @@ export function App() {
               onToggleMeeting={() => act({ type: 'toggle-meeting' })}
               onUpdateAgent={handleUpdateAgentModel}
               onSend={handleSend}
+              signals={routing?.path === path ? routing?.signals : undefined}
+              liveTasks={liveTasks}
+              onAssign={(messageId, taskId, agent) => act({ type: 'assign', messageId, taskId, agent })}
               onExecutePlan={(id) => handleExecutePlan(id)}
               onRevisePlan={(id, fb) => handleSend(`请根据我的意见修改计划：${fb}`, id)}
               onCancelPlan={(id) => act({ type: 'cancel-plan', messageId: id })}

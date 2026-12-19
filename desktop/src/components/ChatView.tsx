@@ -12,6 +12,8 @@ import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig,
 import { DeliveryReport } from './DeliveryReport';
 import { MeetingCard } from './MeetingCard';
 import { ModelPickerBar } from './ModelPickerBar';
+import type { LiveTaskRecord } from '../shared/types';
+import type { RoutingSignals } from '../shared/routing';
 import { PlanCard } from './PlanCard';
 import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
@@ -32,6 +34,9 @@ interface ChatViewProps {
   onToggleMeeting: () => void;
   onUpdateAgent: (agent: AgentId, patch: { model?: string; effort?: string }) => Promise<void>;
   onSend: (text: string) => void;
+  signals?: RoutingSignals;
+  liveTasks: LiveTaskRecord[];
+  onAssign: (messageId: string, taskId: string, agent?: AgentId) => void;
   onExecutePlan: (msgId: string, plan: Plan) => void;
   onRevisePlan: (msgId: string, feedback: string) => void;
   onCancelPlan: (msgId: string) => void;
@@ -61,6 +66,9 @@ export function ChatView({
   onToggleMeeting,
   onUpdateAgent,
   onSend,
+  signals,
+  liveTasks,
+  onAssign,
   onExecutePlan,
   onRevisePlan,
   onCancelPlan,
@@ -238,6 +246,12 @@ export function ChatView({
                         decision={msg.planDecision ?? 'pending'}
                         config={config}
                         statuses={statuses}
+                        signals={signals}
+                        overrides={msg.overrides}
+                        assignments={msg.planDecision === 'running'
+                          ? Object.fromEntries(liveTasks.map(t => [t.task.id, {agent: t.agent, reason: t.reason}]))
+                          : msg.assignments}
+                        onAssign={(taskId, agent) => onAssign(msg.id, taskId, agent)}
                         onExecute={() => onExecutePlan(msg.id, msg.plan!)}
                         onRevise={(fb) => onRevisePlan(msg.id, fb)}
                         onCancel={() => onCancelPlan(msg.id)}

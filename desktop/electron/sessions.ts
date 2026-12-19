@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
-import { createAdapters, expandHome, Hub, loadConfig, type Plan } from '../../src/core/index.js';
+import { createAdapters, expandHome, Hub, loadConfig, pickMode, RoutingPool, type Plan } from '../../src/core/index.js';
 import type { WorkspaceAction, WorkspaceUpdate } from '../src/shared/types.js';
 import { ProjectWorkspace } from '../src/shared/workspace.js';
 import { loadWorkspace, saveWorkspace } from './workspaces.js';
@@ -24,6 +24,7 @@ function overlaps(a: string, b: string) {
 export type Preflight = (hub: Hub, signal: AbortSignal, resumeId?: string) => Promise<'worktree' | 'in-place'>;
 
 export class ProjectSessions {
+  private readonly routing = new RoutingPool();
   private readonly sessions = new Map<string, Session>();
   private readonly removing = new Set<string>();
 
@@ -133,6 +134,17 @@ export class ProjectSessions {
     return { hub, workspace };
   }
 
+  async getRouting(dir: string) {
+    const { workspace } = this.get(dir);
+    const cwd = workspace.state.path;
+    const [signals, mode] = await Promise.all([
+      this.routing.snapshot(cwd, loadConfig(cwd)),
+      pickMode(cwd, 'auto', () => {}),
+    ]);
+    if (mode === 'in-place') signals.slotLimit = 1;
+    return signals;
+  }
+
   action(dir: string, action: WorkspaceAction) {
     const { workspace, hub } = this.get(dir);
     workspace.action(action, () => {
@@ -163,12 +175,27 @@ export class ProjectSessions {
     const { hub, workspace } = this.forJob(dir);
     const plan: Plan | undefined = resumeId ? interrupted(resumeId, hub.cwd)?.plan : workspace.pendingPlan(messageId);
     if (!plan) throw new Error('检查点不存在或不属于这个项目。');
-    return workspace.execute(messageId, plan, hub.config, hub.statuses, async ({ signal, emit }) => {
-      const isolation = await preflight(hub, signal, resumeId);
-      signal.throwIfAborted();
-      const result = await hub.execute(plan, { isolation, resumeRunId: resumeId, onEvent: emit, signal });
-      return { ...result, totalCostUsd: hub.lead.totalCostUsd };
-    });
+    return workspace.execute(
+      messageId,
+      plan,
+      hub.config,
+      hub.statuses,
+      async ({ signal, emit, signals, overrides }) => {
+        const isolation = await preflight(hub, signal, resumeId);
+        signal.throwIfAborted();
+        const result = await hub.execute(plan, {
+          isolation,
+          resumeRunId: resumeId,
+          onEvent: emit,
+          signal,
+          routingPool: this.routing,
+          routingHistory: signals.history,
+          overrides: resumeId ? undefined : overrides,
+        });
+        return { ...result, totalCostUsd: hub.lead.totalCostUsd };
+      },
+      () => this.routing.snapshot(hub.cwd, hub.config),
+    );
   }
 
   async detect(dir?: string, ping = false) {

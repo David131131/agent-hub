@@ -1,25 +1,128 @@
 import type { HubConfig } from './config.js';
-import type { AgentId, AgentStatus, PlannedTask } from './types.js';
+import type { AgentId, AgentStatus, PlannedTask, TaskType } from './types.js';
 
 export interface Assignment {
   agent: AgentId;
-  /** Why this agent: "routing", "lead", or a fallback note. */
   reason: string;
+  noneAvailable?: boolean;
 }
 
-/** Agents that can take work: installed and not known to be signed out. */
-export function availableAgents(statuses: AgentStatus[]): Set<AgentId> {
+export type AgentNumbers = Partial<Record<AgentId, number>>;
+export interface RoutingSignals {
+  /** Percent left in the most constrained known window. Missing is unknown. */
+  remaining?: AgentNumbers;
+  active?: AgentNumbers;
+  /** Estimated slots for the next run. In-place execution is always sequential. */
+  slotLimit?: number;
+  history?: Partial<Record<TaskType, Partial<Record<AgentId, { ok: number; total: number }>>>>;
+}
+
+export function availableAgents(statuses: Pick<AgentStatus, 'installed' | 'auth' | 'id'>[]): Set<AgentId> {
   return new Set(statuses.filter((s) => s.installed && s.auth !== 'missing').map((s) => s.id));
 }
 
-export function assignAgent(task: PlannedTask, config: HubConfig, available: Set<AgentId>): Assignment {
-  const fromTable = config.routing[task.type];
-  const preferred: AgentId =
-    (config.trustLeadAgentChoice && task.agent) || fromTable || task.agent || 'claude';
-  const reason = config.trustLeadAgentChoice && task.agent ? 'lead' : fromTable ? 'routing' : 'lead';
+export function overrideFor(overrides: Record<string, AgentId> | undefined, id: string) {
+  return overrides && Object.hasOwn(overrides, id) ? overrides[id] : undefined;
+}
 
-  if (available.has(preferred)) return { agent: preferred, reason };
-  const fallback = config.fallbackOrder.find((a) => available.has(a));
-  if (!fallback) throw new Error('没有可用的 agent：请先运行 `agent-hub doctor` 检查安装和登录。');
-  return { agent: fallback, reason: `${preferred} 不可用，改派给 ${fallback}` };
+/** Pure decision shared by desktop, CLI, and worker dispatch. Ties keep the configured order. */
+export function chooseAgent(
+  task: PlannedTask,
+  config: HubConfig,
+  available: Set<AgentId>,
+  signals: RoutingSignals = {},
+  manual?: AgentId,
+): Assignment {
+  const names = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+  const lead = config.trustLeadAgentChoice && task.agent;
+  const preferred = manual || lead || config.routing[task.type] || task.agent || 'claude';
+  const { enabled, balanceLoad, useHistory, reservePercent } = config.smartRouting;
+  const remaining = enabled ? signals.remaining : undefined;
+  const stats = enabled && useHistory ? signals.history?.[task.type] : undefined;
+  const load = (id: AgentId) => signals.active?.[id] ?? 0;
+  const low = (id: AgentId) => (remaining?.[id] ?? Infinity) <= reservePercent;
+  const unreliable = (id: AgentId) => {
+    const s = stats?.[id];
+    return s && s.total >= 3 && s.ok * 2 < s.total;
+  };
+  const percent = (id: AgentId) => {
+    const value = remaining?.[id];
+    return value === undefined ? '额度未知' : value > 0 && value < 1 ? '剩余不足 1%' : `剩余 ${Math.round(value)}%`;
+  };
+  const history = (id: AgentId) => `同类任务近期成功 ${stats![id]!.ok}/${stats![id]!.total}`;
+  const order = manual ? [manual] : [...new Set([preferred, ...config.fallbackOrder])];
+  const installed = order.filter((id) => available.has(id));
+  let candidates = installed.filter((id) => remaining?.[id] !== 0);
+  if (!candidates.length) {
+    const reason = manual
+      ? `指定的 ${names[manual]}${installed.length ? ' 额度已用完' : ' 不可用'}，请重新选择`
+      : installed.length
+        ? '可选 Agent 额度均已用完，请等待重置'
+        : '没有可用的 Agent，请检查安装和登录状态';
+    return { agent: preferred, reason, noneAvailable: true };
+  }
+
+  const reasons: string[] = [];
+  if (!available.has(preferred)) reasons.push(`${names[preferred]} 不可用`);
+  else if (remaining?.[preferred] === 0) reasons.push(`${names[preferred]} 额度已用完`);
+
+  if (enabled && !manual) {
+    // A missing reading must not, by itself, displace a positive preferred agent.
+    const healthy = candidates.filter((id) => remaining?.[id] !== undefined && !low(id));
+    if (healthy.length) {
+      if (low(candidates[0])) reasons.push(`${names[candidates[0]]} ${percent(candidates[0])}，已到保留线`);
+      candidates = low(preferred) || low(candidates[0]) ? healthy : candidates.filter((id) => !low(id));
+    }
+    const reliable = candidates.filter((id) => !unreliable(id));
+    if (reliable.length) {
+      if (unreliable(candidates[0])) reasons.push(`${names[candidates[0]]} ${history(candidates[0])}`);
+      candidates = reliable;
+    }
+    if (balanceLoad) {
+      const min = Math.min(...candidates.map(load));
+      if (load(candidates[0]) > min) reasons.push(`${names[candidates[0]]} 正在执行 ${load(candidates[0])} 项任务`);
+      candidates = candidates.filter((id) => load(id) === min);
+    }
+  }
+
+  const agent = candidates[0];
+  if (agent !== preferred) reasons.push(`改派给 ${names[agent]}`);
+  else reasons.push(manual ? '本次手动指定' : lead || !config.routing[task.type] ? '按 Lead 建议' : '按任务类型分配');
+  if (enabled) reasons.push(percent(agent));
+  if ((stats?.[agent]?.total ?? 0) >= 3) reasons.push(history(agent));
+  return { agent, reason: reasons.join(' · ') };
+}
+
+export function assignAgent(
+  task: PlannedTask,
+  config: HubConfig,
+  available: Set<AgentId>,
+  signals?: RoutingSignals,
+  manual?: AgentId,
+): Assignment {
+  const choice = chooseAgent(task, config, available, signals, manual);
+  if (choice.noneAvailable) throw new Error(choice.reason);
+  return choice;
+}
+
+/** Estimate simultaneous slots, resetting the simulated load between dependency waves. */
+export function previewAssignments(
+  waves: PlannedTask[][],
+  config: HubConfig,
+  available: Set<AgentId>,
+  signals: RoutingSignals = {},
+  overrides?: Record<string, AgentId>,
+  limit = signals.slotLimit ?? config.concurrency,
+) {
+  const assignments = new Map<string, Assignment>();
+  for (const wave of waves) {
+    let active: AgentNumbers = {};
+    for (const [index, task] of wave.entries()) {
+      if (index % limit === 0) active = { ...signals.active };
+      const choice = chooseAgent(task, config, available, { ...signals, active }, overrideFor(overrides, task.id));
+      assignments.set(task.id, choice);
+      if (!choice.noneAvailable) active[choice.agent] = (active[choice.agent] ?? 0) + 1;
+    }
+  }
+  return assignments;
 }

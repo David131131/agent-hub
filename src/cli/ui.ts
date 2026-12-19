@@ -2,7 +2,7 @@ import { deliverySummary } from '../core/delivery.js';
 import pc from 'picocolors';
 import type { AgentId, AgentStatus, HubEvent, Plan, RunResult, TaskResult } from '../core/index.js';
 import type { HubConfig } from '../core/index.js';
-import { assignAgent } from '../core/index.js';
+import { pickMode, type IsolationMode, planWaves, previewAssignments, RoutingPool } from '../core/index.js';
 
 const AGENT_COLOR: Record<AgentId, (s: string) => string> = {
   claude: (s) => pc.yellow(s),
@@ -32,17 +32,16 @@ export function printStatuses(statuses: AgentStatus[], installHints: Record<Agen
   }
 }
 
-export function printPlan(plan: Plan, config: HubConfig, available: Set<AgentId>) {
+export async function printPlan(plan: Plan, config: HubConfig, available: Set<AgentId>, cwd: string, mode?: IsolationMode) {
+  const isolation = mode ?? await pickMode(cwd, 'auto', () => {});
+  const signals = await new RoutingPool().snapshot(cwd, config);
+  if (isolation === 'in-place') signals.slotLimit = 1;
+  const preview = previewAssignments(planWaves(plan), config, available, signals);
   console.log();
   console.log(pc.bold(`📋 计划：${plan.summary || plan.goal}`));
   for (const t of plan.tasks) {
-    let who: string;
-    try {
-      const a = assignAgent(t, config, available);
-      who = `${tag(a.agent)}${a.reason.includes('不可用') ? pc.yellow(` (${a.reason})`) : ''}`;
-    } catch {
-      who = pc.red('[无可用 agent]');
-    }
+    const a = preview.get(t.id)!;
+    const who = a.noneAvailable ? pc.red(`[${a.reason}]`) : `${tag(a.agent)} ${pc.dim(a.reason)}`;
     const deps = t.dependsOn.length ? pc.dim(`  ← 依赖 ${t.dependsOn.join(', ')}`) : '';
     console.log(`  ${pc.bold(t.id)} ${who} ${t.title} ${pc.dim(`(${t.type})`)}${deps}`);
   }
@@ -67,7 +66,7 @@ export function eventPrinter(verbose: boolean) {
         console.log(pc.bold(`\n▶ 第 ${e.index + 1}/${e.total} 批：${e.tasks.map((t) => t.id).join(', ')}`));
         break;
       case 'task-start':
-        console.log(`  ${tag(e.agent)} 开始 ${e.taskId}「${e.title}」`);
+        console.log(`  ${tag(e.agent)} 开始 ${e.taskId}「${e.title}」 ${pc.dim(e.reason)}`);
         break;
       case 'task-output':
         if (verbose) process.stdout.write(pc.dim(e.chunk));

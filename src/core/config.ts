@@ -63,6 +63,12 @@ export const ConfigSchema = z.object({
     }),
   /** If routing respects the lead's own pick of agent over the table above. */
   trustLeadAgentChoice: z.boolean().default(false),
+  smartRouting: z.object({
+    enabled: z.boolean().default(true),
+    reservePercent: z.number().int().min(0).max(100).default(10),
+    balanceLoad: z.boolean().default(true),
+    useHistory: z.boolean().default(true),
+  }).default({}),
   /** Order to try when the assigned agent is not installed or not signed in. */
   fallbackOrder: z.array(agentId).default(['claude', 'codex', 'gemini']),
   /** Max tasks running at once. */

@@ -27,6 +27,7 @@ export interface HubClient {
   updateProject(input: UpdateProjectInput): Promise<ProjectEntry>;
   deleteProject(dir: string, moveToTrash?: boolean): Promise<DeleteProjectResult>;
   detectAgents(ping?: boolean, dir?: string): Promise<AgentSnapshot[]>;
+  getRouting(dir: string): Promise<import('./routing.js').RoutingSignals>;
   /** force=true skips the short server-side cache (manual refresh). */
   getQuotas(force?: boolean, dir?: string): Promise<AgentQuota[]>;
   listModels(dir?: string): Promise<AgentModelCatalog[]>;

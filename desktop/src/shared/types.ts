@@ -104,6 +104,7 @@ export interface HubConfig {
   reviewer: AgentId;
   routing: Partial<Record<TaskType, AgentId>>;
   trustLeadAgentChoice: boolean;
+  smartRouting: import('../../../src/core/config.js').HubConfig['smartRouting'];
   fallbackOrder: AgentId[];
   concurrency: number;
   taskTimeoutMinutes: number;
@@ -310,6 +311,7 @@ export interface WorkspaceUpdate {
 
 export type WorkspaceAction =
   | { type: 'toggle-meeting' }
+  | { type: 'assign'; messageId: string; taskId: string; agent?: AgentId }
   | { type: 'cancel-plan'; messageId: string }
   | { type: 'read'; revision: number }
   | { type: 'reset' }
@@ -361,6 +363,8 @@ export interface ChatMessage {
   plan?: Plan;
   planErrors?: string[];
   planDecision?: PlanDecision;
+  overrides?: Record<string, AgentId>;
+  assignments?: Record<string, { agent: AgentId; reason: string }>;
   delivery?: Delivery;
   costUsd?: number;
   runId?: string;

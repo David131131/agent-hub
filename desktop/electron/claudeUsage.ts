@@ -109,6 +109,10 @@ function fail(note: string): AgentQuota {
   return { id: 'claude', supported: true, available: false, buckets: [], note };
 }
 
+function stale(note: string): AgentQuota {
+  return resultCache?.value.available ? { ...resultCache.value, note: `${note} · 上次结果` } : fail(note);
+}
+
 async function request(token: string): Promise<Response> {
   return fetch(USAGE_URL, {
     headers: {
@@ -147,7 +151,7 @@ async function readUsage(): Promise<AgentQuota> {
       if (fresh && fresh.accessToken !== creds.accessToken) res = await request(fresh.accessToken);
     }
   } catch {
-    return resultCache?.value ?? fail('网络错误');
+    return stale('网络错误');
   }
 
   if (res.status === 401) return fail('登录已过期，运行一次 claude 即可');
@@ -161,7 +165,7 @@ async function readUsage(): Promise<AgentQuota> {
     cooldown = { until, quota };
     return quota;
   }
-  if (!res.ok) return resultCache?.value ?? fail(`读取失败 (${res.status})`);
+  if (!res.ok) return stale(`读取失败 (${res.status})`);
 
   let data: UsageResponse;
   try {

@@ -39,8 +39,8 @@ export async function executeWithUi(hub: Hub, plan: Plan, opts: SessionOptions) 
 }
 
 async function confirmPlan(rl: Interface, hub: Hub, plan: Plan): Promise<'run' | 'in-place' | 'cancel' | { feedback: string }> {
-  ui.printPlan(plan, hub.config, availableAgents(hub.statuses));
   const mode = await pickMode(hub.cwd, 'auto', ui.warn);
+  await ui.printPlan(plan, hub.config, availableAgents(hub.statuses), hub.cwd, mode);
   if (mode === 'in-place') ui.warn('将直接写入原目录，失败不会自动回退。可取消并先提交已有改动。');
   const settings = hub.config.verification;
   if (settings.enabled) {
@@ -86,7 +86,7 @@ async function handleTurn(rl: Interface, hub: Hub, message: string, opts: Sessio
       return;
     }
     if (decision === 'run' || decision === 'in-place') {
-      if (opts.yes) ui.printPlan(turn.plan, hub.config, availableAgents(hub.statuses));
+      if (opts.yes) await ui.printPlan(turn.plan, hub.config, availableAgents(hub.statuses), hub.cwd);
       await executeWithUi(hub, turn.plan, { ...opts, inPlace: opts.inPlace || decision === 'in-place' });
       return;
     }
@@ -144,11 +144,11 @@ export async function runOnce(hub: Hub, goal: string, opts: SessionOptions & { p
     return;
   }
   if (opts.planOnly) {
-    ui.printPlan(turn.plan, hub.config, availableAgents(hub.statuses));
+    await ui.printPlan(turn.plan, hub.config, availableAgents(hub.statuses), hub.cwd);
     return;
   }
   if (opts.yes) {
-    ui.printPlan(turn.plan, hub.config, availableAgents(hub.statuses));
+    await ui.printPlan(turn.plan, hub.config, availableAgents(hub.statuses), hub.cwd);
     if (!(await executeWithUi(hub, turn.plan, opts)).ok) process.exitCode = 1;
     return;
   }

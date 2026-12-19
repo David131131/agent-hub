@@ -1,4 +1,4 @@
-import type { AgentId, AgentStatus, HubConfig, Plan, PlannedTask, TaskType } from './types.js';
+import type { AgentId, Plan, PlannedTask, TaskType } from './types.js';
 
 export interface AgentMeta {
   id: AgentId;
@@ -48,29 +48,7 @@ export const TASK_TYPE_LABELS: Record<TaskType, { label: string; desc: string }>
   general: { label: '综合', desc: '跨领域或难以归类的任务' },
 };
 
-export function availableAgentSet(statuses: Pick<AgentStatus, 'id' | 'installed' | 'auth'>[]): Set<AgentId> {
-  return new Set(statuses.filter((s) => s.installed && s.auth !== 'missing').map((s) => s.id));
-}
-
-export function assignAgentPreview(
-  task: PlannedTask,
-  config: HubConfig,
-  available: Set<AgentId>,
-): { agent: AgentId; reason: string; isFallback: boolean; noneAvailable?: boolean } {
-  const fromTable = config.routing[task.type];
-  const preferred: AgentId =
-    (config.trustLeadAgentChoice && task.agent) || fromTable || task.agent || 'claude';
-  const reason = config.trustLeadAgentChoice && task.agent ? 'lead' : fromTable ? 'routing' : 'lead';
-
-  if (available.has(preferred)) {
-    return { agent: preferred, reason, isFallback: false };
-  }
-  const fallback = config.fallbackOrder.find((a) => available.has(a));
-  if (!fallback) {
-    return { agent: preferred, reason: '无可用 agent', isFallback: true, noneAvailable: true };
-  }
-  return { agent: fallback, reason: `${preferred} 不可用，改派给 ${fallback}`, isFallback: true };
-}
+export { availableAgents as availableAgentSet, overrideFor, previewAssignments, type RoutingSignals } from '../../../src/core/router.js';
 
 export function groupPlanWaves(plan: Plan): PlannedTask[][] {
   const remaining = new Map(plan.tasks.map((t) => [t.id, t]));

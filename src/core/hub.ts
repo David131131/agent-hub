@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { createAdapters, type AdapterMap } from './adapters/index.js';
 import { expandHome, loadConfig, type HubConfig } from './config.js';
 import { deliverySummary } from './delivery.js';
-import { executePlan, type HubEvent, type IsolationMode, type RunResult } from './executor.js';
+import { executePlan, type ExecuteOptions, type RunResult } from './executor.js';
 import { saveNote } from './context.js';
 import { commitAll, initRepo, isGitRepo } from './git.js';
 import { LeadSession, type LeadTurn, type SerializedLeadState } from './lead.js';
@@ -120,7 +120,7 @@ export class Hub {
 
   async execute(
     plan: Plan,
-    opts: { onEvent?: (e: HubEvent) => void; signal?: AbortSignal; isolation?: 'auto' | IsolationMode; review?: boolean; resumeRunId?: string } = {},
+    opts: Omit<ExecuteOptions, 'cwd' | 'config' | 'adapters' | 'available'> & {review?: boolean} = {},
   ): Promise<{ run: RunResult; review?: string; reviewer?: AgentId }> {
     const available = availableAgents(this.statuses);
     const run = await executePlan(plan, {
@@ -132,6 +132,9 @@ export class Hub {
       signal: opts.signal,
       isolation: opts.isolation,
       resumeRunId: opts.resumeRunId,
+      routingPool: opts.routingPool,
+      routingHistory: opts.routingHistory,
+      overrides: opts.overrides,
     });
     const wantReview = opts.review ?? this.config.review;
     if (!wantReview || opts.signal?.aborted) return { run };

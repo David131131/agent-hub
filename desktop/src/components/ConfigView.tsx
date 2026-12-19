@@ -44,6 +44,11 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
     setStatus(null);
   };
 
+  const updateSmart = (patch: Partial<HubConfig['smartRouting']>) => {
+    setDraft(prev => ({...prev, smartRouting: {...prev.smartRouting, ...patch}}));
+    setStatus(null);
+  };
+
   const moveFallback = (index: number, dir: -1 | 1) => {
     setDraft((prev) => {
       const next = [...prev.fallbackOrder];
@@ -159,6 +164,37 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
             </div>
           ) : (
             <>
+              <section className="surface-card rounded-2xl p-5 space-y-3">
+                <label className="flex items-center justify-between gap-3 text-[14px] font-semibold text-ink">
+                  智能任务分配
+                  <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.smartRouting.enabled}
+                    onChange={e => updateSmart({enabled: e.target.checked})} />
+                </label>
+                <p className="text-[12px] text-ink-muted">
+                  优先按任务分配矩阵或 Lead 建议选人。额度达到保留线时，优先交给额度充足的 Agent。未知额度按原规则处理。
+                </p>
+                <fieldset disabled={!draft.smartRouting.enabled} className="flex flex-wrap items-center gap-x-6 gap-y-3 text-[12.5px] text-ink-secondary disabled:opacity-50">
+                  <label className="flex items-center gap-2">
+                    额度保留线
+                    <input type="number" min={0} max={100} value={draft.smartRouting.reservePercent}
+                      onChange={e => updateSmart({ reservePercent: Math.min(100, Math.max(0, Math.round(Number(e.target.value)))) })}
+                      className="w-16 h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-ink" />%
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.smartRouting.balanceLoad}
+                      onChange={e => updateSmart({balanceLoad: e.target.checked})} />
+                    优先空闲的 Agent
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.smartRouting.useHistory}
+                      onChange={e => updateSmart({useHistory: e.target.checked})} />
+                    参考本项目同类任务记录
+                  </label>
+                </fieldset>
+                {draft.smartRouting.enabled && draft.smartRouting.useHistory && (
+                  <p className="text-[11.5px] text-ink-muted">同一 Agent 至少执行过 3 次同类任务，且成功率低于 50% 时，优先考虑其他人选。</p>
+                )}
+              </section>
               {/* Task Routing Matrix */}
               <section className="surface-card rounded-2xl overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-line">

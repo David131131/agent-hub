@@ -21,7 +21,9 @@ it('coalesces concurrent quota reads across projects and respects rate-limit coo
     .fn()
     .mockResolvedValueOnce(Response.json({ five_hour: { utilization: 30 } }))
     .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '180' } }))
-    .mockResolvedValueOnce(Response.json({ five_hour: { utilization: 40 } }));
+    .mockResolvedValueOnce(Response.json({ five_hour: { utilization: 40 } }))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
   vi.stubGlobal('fetch', api);
   const { fetchClaudeQuota } = await import('../desktop/electron/claudeUsage.js');
   const [first, second] = await Promise.all([fetchClaudeQuota(), fetchClaudeQuota()]);
@@ -38,4 +40,6 @@ it('coalesces concurrent quota reads across projects and respects rate-limit coo
   const refreshed = await fetchClaudeQuota();
   expect(refreshed.buckets[0].remainingFraction).toBeCloseTo(0.6);
   expect(refreshed.note).toBeUndefined();
+  expect((await fetchClaudeQuota(true)).note).toContain('上次结果');
+  expect((await fetchClaudeQuota(true)).note).toContain('上次结果');
 });

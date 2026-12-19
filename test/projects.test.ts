@@ -39,21 +39,27 @@ const setup = () => {
   const factory = async (dir: string) => {
     const i = dir === a ? 0 : 1;
     const label = i ? 'BETA' : 'ALPHA';
-    const claude = new MockAdapter('claude', () => ({
-      structured: { reply: label, plan: plan(label) },
-      sessionId: label,
-      costUsd: i ? 22 : 11,
-    }));
-    agents.push(claude);
-    const codex = new MockAdapter('codex', async (_, opts) => {
-      if (opts.mode === 'readonly') return { text: label + ' meeting' };
+    const worker = async (opts: AgentRunOptions) => {
       workers[i] = opts;
       writeFileSync(join(opts.cwd, 'output.txt'), label);
       opts.onOutput?.(label + ' log', 'stdout');
       started[i].open();
       await Promise.race([release[i].wait, untilStopped(opts.signal)]);
       return { text: label };
-    });
+    };
+    const claude = new MockAdapter('claude', (_, opts) =>
+      opts.mode === 'worker'
+        ? worker(opts)
+        : {
+            structured: { reply: label, plan: plan(label) },
+            sessionId: label,
+            costUsd: i ? 22 : 11,
+          },
+    );
+    agents.push(claude);
+    const codex = new MockAdapter('codex', (_, opts) =>
+      opts.mode === 'worker' ? worker(opts) : { text: label + ' meeting' },
+    );
     const gemini = new MockAdapter('gemini', () => ({ text: label + ' report' }));
     return Hub.open(dir, { adapters: { claude, codex, gemini } });
   };
@@ -77,9 +83,14 @@ describe('desktop background projects', () => {
     expect(wb.state.messages.find((m) => m.meeting)?.meeting?.goal).toBe('beta request');
     expect(() => sessions.execute(b, idA, undefined, confirm)).toThrow('计划');
     const runA = sessions.execute(a, idA, undefined, confirm);
+    await started[0].wait;
+    expect((await sessions.getRouting(b)).active).toEqual({ codex: 1 });
     const runB = sessions.execute(b, idB, undefined, confirm);
     await Promise.all(started.map((s) => s.wait));
     expect(sessions.states.map((s) => s.activity)).toEqual(['running', 'running']);
+    expect(wa.state.liveTasks[0].agent).toBe('codex');
+    expect(wb.state.liveTasks[0].agent).toBe('claude');
+    expect(wb.state.liveTasks[0].reason).toContain('正在执行');
     expect(wa.state.liveTasks[0].output).toBe('ALPHA log');
     expect(wb.state.liveTasks[0].output).toBe('BETA log');
     expect(wa.state.totalCostUsd).toBe(11);
@@ -102,6 +113,7 @@ describe('desktop background projects', () => {
     release[1].open();
     await runB;
     expect(sessions.busy).toBe(false);
+    expect((await sessions.getRouting(a)).active).toEqual({});
     expect(wb.state.delivery?.published).toBe(true);
     expect(wb.state.lastReview).toBe('BETA report');
     expect(readFileSync(join(b, 'output.txt'), 'utf8')).toBe('BETA');
@@ -118,6 +130,34 @@ describe('desktop background projects', () => {
     expect(rb.workspace.state.liveTasks[0].output).toBe('BETA log');
     expect(rb.workspace.state.messages.at(-1)?.content).toBe('BETA report');
   }, 15000);
+
+  it('persists one-off assignments per plan, applies them and retains the actual choice after a restart', async () => {
+    const { a, b, sessions, release, factory } = setup();
+    const { workspace } = await sessions.open(a);
+    await sessions.chat(a, 'select');
+    const messageId = workspace.state.messages.at(-1)!.id;
+    const change = { type: 'assign', messageId, taskId: 'same-id' } as const;
+    expect(() => sessions.action(a, { ...change, taskId: 'unknown', agent: 'claude' })).toThrow('任务');
+    sessions.action(a, { ...change, agent: 'claude' });
+    sessions.action(a, change);
+    expect(workspace.state.messages.at(-1)?.overrides).toEqual({});
+    sessions.action(a, { ...change, agent: 'claude' });
+    await sessions.open(b);
+    expect(() => sessions.action(b, change)).toThrow('计划');
+    const restored = new ProjectSessions(() => {}, factory);
+    const { workspace: reopened } = await restored.open(a);
+    expect(reopened.state.messages.at(-1)?.overrides).toEqual({ 'same-id': 'claude' });
+    release[0].open();
+    await restored.execute(a, messageId, undefined, confirm);
+    expect(reopened.state.liveTasks[0].agent).toBe('claude');
+    expect(loadWorkspace(a)?.messages.find((m) => m.id === messageId)?.assignments?.['same-id']).toMatchObject({
+      agent: 'claude',
+      reason: expect.stringContaining('手动指定'),
+    });
+    expect(() => restored.action(a, change)).toThrow('计划');
+    await restored.chat(a, 'next');
+    expect(reopened.state.messages.at(-1)?.overrides).toBeUndefined();
+  }, 10000);
 
   it('keeps a pending plan and previous board when the execution dialog is dismissed', async () => {
     const { a, sessions, release } = setup();

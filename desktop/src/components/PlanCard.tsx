@@ -10,8 +10,16 @@ import {
   Play,
   X,
 } from 'lucide-react';
-import { assignAgentPreview, availableAgentSet, groupPlanWaves } from '../shared/routing';
-import type { AgentSnapshot, HubConfig, Plan, PlanDecision } from '../shared/types';
+import { AGENT_IDS } from '../shared/types';
+import {
+  AGENT_META,
+  previewAssignments,
+  overrideFor,
+  availableAgentSet,
+  groupPlanWaves,
+  type RoutingSignals,
+} from '../shared/routing';
+import type { AgentId, ChatMessage, AgentSnapshot, HubConfig, Plan, PlanDecision } from '../shared/types';
 import { AgentBadge, TaskTypeBadge } from './ui/Badge';
 import { Button } from './ui/Button';
 
@@ -21,6 +29,10 @@ interface PlanCardProps {
   decision: PlanDecision;
   config: HubConfig;
   statuses: AgentSnapshot[];
+  signals?: RoutingSignals;
+  overrides?: ChatMessage['overrides'];
+  assignments?: ChatMessage['assignments'];
+  onAssign: (taskId: string, agent?: AgentId) => void;
   onExecute: () => void;
   onRevise: (feedback: string) => void;
   onCancel: () => void;
@@ -33,6 +45,10 @@ export function PlanCard({
   decision,
   config,
   statuses,
+  signals,
+  overrides,
+  assignments,
+  onAssign,
   onExecute,
   onRevise,
   onCancel,
@@ -43,8 +59,10 @@ export function PlanCard({
   const [feedback, setFeedback] = useState('');
 
   const waves = groupPlanWaves(plan);
+  const slots = signals?.slotLimit ?? config.concurrency;
   const available = availableAgentSet(statuses);
-  const hasUnavailable = plan.tasks.some((t) => assignAgentPreview(t, config, available).noneAvailable);
+  const preview = previewAssignments(waves, config, available, signals, overrides);
+  const hasUnavailable = [...preview.values()].some((a) => a.noneAvailable);
 
   const submitRevision = () => {
     const trimmed = feedback.trim();
@@ -67,9 +85,7 @@ export function PlanCard({
               {plan.tasks.length} 个任务 · {waves.length} 批
             </span>
           </div>
-          <h4 className="text-[14px] font-semibold text-ink leading-snug">
-            {plan.summary || plan.goal}
-          </h4>
+          <h4 className="text-[14px] font-semibold text-ink leading-snug">{plan.summary || plan.goal}</h4>
         </div>
         {decision === 'executed' ? (
           <span
@@ -84,7 +100,10 @@ export function PlanCard({
             className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium shrink-0"
             style={{ color: 'var(--agent-gemini)', backgroundColor: 'var(--agent-gemini-soft)' }}
           >
-            <span className="w-1.5 h-1.5 rounded-full animate-pulse-dot" style={{ backgroundColor: 'var(--agent-gemini)' }} />
+            <span
+              className="w-1.5 h-1.5 rounded-full animate-pulse-dot"
+              style={{ backgroundColor: 'var(--agent-gemini)' }}
+            />
             执行中
           </span>
         ) : decision === 'cancelled' ? (
@@ -106,18 +125,23 @@ export function PlanCard({
               <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
                 第 {wIdx + 1} 批
               </span>
-              {wave.length > 1 ? (
+              {wave.length > 1 && slots > 1 ? (
                 <span className="inline-flex items-center gap-1 text-[10px] text-ink-muted">
                   <GitMerge className="w-3 h-3" />
-                  可并行 {wave.length} 项
+                  最多并行 {Math.min(slots, wave.length)} 项
                 </span>
               ) : (
-                <span className="text-[10px] text-ink-muted">单独执行</span>
+                <span className="text-[10px] text-ink-muted">{wave.length === 1 ? '单独执行' : '依次执行'}</span>
               )}
             </div>
             <div className="space-y-1.5">
               {wave.map((task) => {
-                const assign = assignAgentPreview(task, config, available);
+                const suggestion = preview.get(task.id)!;
+                const assigned = assignments && Object.hasOwn(assignments, task.id) ? assignments[task.id] : undefined;
+                const assign = assigned ?? suggestion;
+                const manual = overrideFor(overrides, task.id);
+                const pending = decision === 'pending';
+                const unavailable = pending && suggestion.noneAvailable;
                 const open = expandedTask === task.id;
                 return (
                   <div
@@ -136,29 +160,51 @@ export function PlanCard({
                       <span className="font-mono text-[11px] font-semibold text-ink-muted w-12 shrink-0 truncate">
                         {task.id}
                       </span>
-                      <AgentBadge agent={assign.agent} />
-                      <span className="text-[13px] text-ink font-medium truncate flex-1 min-w-0">
-                        {task.title}
-                      </span>
+                      {pending || assigned ? <AgentBadge agent={assign.agent} /> : null}
+                      <span className="text-[13px] text-ink font-medium truncate flex-1 min-w-0">{task.title}</span>
                       <div className="hidden sm:flex items-center gap-2 shrink-0">
                         <TaskTypeBadge type={task.type} />
                         {task.dependsOn.length > 0 ? (
-                          <span className="font-mono text-[10px] text-ink-muted">
-                            ← {task.dependsOn.join(', ')}
-                          </span>
+                          <span className="font-mono text-[10px] text-ink-muted">← {task.dependsOn.join(', ')}</span>
                         ) : null}
                       </div>
                     </button>
 
-                    {assign.isFallback ? (
-                      <div
-                        className="mx-3 mb-2 px-2.5 py-1.5 rounded-lg text-[11px] flex items-center gap-1.5"
-                        style={{ color: 'var(--status-warn)', backgroundColor: 'var(--status-warn-soft)' }}
-                      >
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                        <span>{assign.reason}</span>
+                    {(pending || assigned) && (
+                      <div className="mx-3 mb-2.5 flex flex-wrap gap-x-3 gap-y-1.5 items-center">
+                        {pending && (
+                          <select
+                            className="ml-6 h-7 rounded-lg bg-surface border border-line px-2 text-[11.5px] text-ink cursor-pointer disabled:opacity-60"
+                            aria-label={`${task.title}的负责人`}
+                            disabled={busy}
+                            value={manual ?? ''}
+                            onChange={(e) => onAssign(task.id, (e.target.value || undefined) as AgentId | undefined)}
+                          >
+                            <option value="">自动分配</option>
+                            {AGENT_IDS.map((id) => {
+                              const why = !available.has(id)
+                                ? '不可用'
+                                : config.smartRouting.enabled && signals?.remaining?.[id] === 0
+                                  ? '额度已用完'
+                                  : '';
+                              return (
+                                <option key={id} value={id} disabled={!!why}>
+                                  {AGENT_META[id].shortName}
+                                  {why && `（${why}）`}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        )}
+                        <span
+                          className="flex flex-1 min-w-[140px] gap-1.5 items-center text-[11.5px] text-ink-muted leading-relaxed"
+                          style={unavailable ? { color: 'var(--status-warn)' } : undefined}
+                        >
+                          {unavailable && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
+                          {assign.reason}
+                        </span>
                       </div>
-                    ) : null}
+                    )}
 
                     {open ? (
                       <div className="px-3 pb-3 pt-1 border-t border-line/70 space-y-2 text-[12px]">
@@ -166,9 +212,7 @@ export function PlanCard({
                           <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
                             执行说明
                           </div>
-                          <p className="text-ink-secondary leading-relaxed whitespace-pre-wrap">
-                            {task.instructions}
-                          </p>
+                          <p className="text-ink-secondary leading-relaxed whitespace-pre-wrap">{task.instructions}</p>
                         </div>
                         {task.acceptance ? (
                           <div>
@@ -191,6 +235,11 @@ export function PlanCard({
       {/* Action footer */}
       {decision === 'pending' ? (
         <div className="px-4 py-3 bg-canvas border-t border-line space-y-2.5">
+          {config.smartRouting.enabled && (
+            <p className="text-[11.5px] text-ink-muted">
+              自动分配会在任务启动时复核。手动指定仅对本次计划生效，执行中若触发限流仍会交接。
+            </p>
+          )}
           {revising ? (
             <div className="flex items-center gap-2">
               <input

@@ -187,6 +187,7 @@ function registerIpc() {
   ipcMain.handle('hub:detectAgents', async (_e, ping?: boolean, dir?: string): Promise<AgentSnapshot[]> =>
     buildAgentSnapshots(await sessions.detect(dir, !!ping), dir),
   );
+  ipcMain.handle('hub:getRouting', (_e, dir: string) => sessions.getRouting(dir));
   ipcMain.handle('hub:getQuotas', (_e, force?: boolean, dir?: string) => fetchAllQuotas(dir, force === true));
   ipcMain.handle('hub:listModels', (_e, dir?: string) => listModelCatalogs(dir));
 

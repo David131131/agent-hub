@@ -10,7 +10,8 @@ import { changes, snapshot, taskCheck, type Check } from './verification.js';
 import { normalizePlan, planWaves } from './plan.js';
 import { conflictPrompt, readProjectContext, taskPrompt } from './prompts.js';
 import { isQuotaOrRateLimitError, pickNextAgent, workerHandoffPrompt } from './quota.js';
-import { assignAgent } from './router.js';
+import { assignAgent, chooseAgent, overrideFor, previewAssignments, type RoutingSignals } from './router.js';
+import { RoutingPool } from './routingSignals.js';
 import type { AgentId, Plan, PlannedTask } from './types.js';
 
 export type TaskStatus = 'done' | 'failed' | 'skipped' | 'merge-failed' | 'cancelled' | 'held';
@@ -82,6 +83,9 @@ export interface ExecuteOptions {
   /** "auto" picks worktrees when cwd is a clean git repo with at least one commit. */
   isolation?: 'auto' | IsolationMode;
   resumeRunId?: string;
+  routingPool?: RoutingPool;
+  routingHistory?: RoutingSignals['history'];
+  overrides?: Record<string, AgentId>;
 }
 
 export function newRunId(): string {
@@ -142,6 +146,17 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   if (opts.resumeRunId && (!recovering || JSON.stringify(recovering.plan) !== JSON.stringify(plan))) {
     throw new Error('运行记录无效、仍在运行或计划已改变。');
   }
+  const routing = opts.routingPool ?? new RoutingPool();
+  const overrides = recovering?.data.overrides ?? opts.overrides;
+  const history = opts.routingHistory ?? (await routing.snapshot(cwd, config)).history;
+  const exhausted = new Set<AgentId>();
+  const eligible = () => new Set([...available].filter((id) => !exhausted.has(id)));
+  const initial = routing.signals(config, history);
+  for (const task of plan.tasks) {
+    if (!recovering?.data.results.some((r) => r.ok && r.task.id === task.id)) {
+      assignAgent(task, config, available, initial, overrideFor(overrides, task.id));
+    }
+  }
   const runId = newRunId();
   const logDir = join(hubHome(), 'runs', runId);
   let warning = '';
@@ -173,6 +188,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       file + '.tmp',
       JSON.stringify({
         pid: process.pid,
+        overrides,
         phase,
         worktreeRoot,
         runId,
@@ -235,13 +251,21 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       const waveBase = mode === 'worktree' ? await G.headSha(target) : undefined;
       if (mode === 'worktree' && !waveBase) throw new Error('无法获取候选版本提交');
       progress(`执行第 ${index + 1}/${waves.length} 批任务`);
-      const jobs = wave
-        .filter((task) => !results.has(task.id))
-        .map((task) => {
-          const failedDep = task.dependsOn.find((d) => !results.get(d)?.ok);
-          const { agent, reason } = assignAgent(task, config, available);
-          return { task, agent, reason, failedDep };
-        });
+      const limit = mode === 'worktree' ? config.concurrency : 1;
+      const pending = wave.filter((task) => !results.has(task.id));
+      const preview = previewAssignments(
+        [pending],
+        config,
+        eligible(),
+        routing.signals(config, history),
+        overrides,
+        limit,
+      );
+      const jobs = pending.map((task) => ({
+        task,
+        ...preview.get(task.id)!,
+        failedDep: task.dependsOn.find((d) => !results.get(d)?.ok),
+      }));
       emit({
         type: 'wave-start',
         index,
@@ -251,9 +275,13 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
 
       const runJob = async (
         job: (typeof jobs)[number],
+        transfer: (id: AgentId) => void,
       ): Promise<TaskResult & { branch?: string; worktree?: string }> => {
         const { task, agent, reason, failedDep } = job;
         const base = { task, agent, assignReason: reason, filesChanged: [] as string[] };
+        if (job.noneAvailable && !failedDep && !signal?.aborted) {
+          return { ...base, ok: false, status: 'failed', text: '', error: reason, durationMs: 0 };
+        }
         if (failedDep || signal?.aborted) {
           const r: TaskResult = {
             ...base,
@@ -287,6 +315,15 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           }
         }
 
+        const handoffHistory: TaskHandoff[] = [];
+        let currentAgent: AgentId = agent;
+        const assignment = () => ({
+          agent: currentAgent,
+          assignReason: handoffHistory.length
+            ? `${reason} · ${handoffHistory.map((h) => h.fromAgent).join(' → ')} → ${currentAgent}（额度交接）`
+            : reason,
+          handoffHistory: handoffHistory.length ? handoffHistory : undefined,
+        });
         try {
           emit({ type: 'task-start', taskId: task.id, title: task.title, agent, reason });
           const logFile = join(logDir, `${task.id}-${agent}.log`);
@@ -297,13 +334,11 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           const originalPrompt = taskPrompt({ plan, task, agent, deps, projectContext });
           writeFileSync(
             logFile,
-            `# ${task.id} ${task.title} → ${agent}\n\n## Prompt\n${originalPrompt}\n\n## Output\n`,
+            `# ${task.id} ${task.title} → ${agent}\n${reason}\n\n## Prompt\n${originalPrompt}\n\n## Output\n`,
           );
 
           const before = mode === 'in-place' ? snapshot(cwd) : undefined;
           const tried = new Set<AgentId>();
-          const handoffHistory: TaskHandoff[] = [];
-          let currentAgent: AgentId = agent;
           let currentPrompt = originalPrompt;
           let totalDurationMs = 0;
           let run!: Awaited<ReturnType<AdapterMap[AgentId]['run']>>;
@@ -329,8 +364,17 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             );
 
             if (run.ok || signal?.aborted || !isQuotaOrRateLimitError(run.error, run.text)) break;
-            const next = pickNextAgent(tried, config, available);
+            let next: AgentId | undefined;
+            if (config.smartRouting.enabled) {
+              exhausted.add(currentAgent);
+              const untried = new Set([...eligible()].filter((id) => !tried.has(id)));
+              const fallback = chooseAgent(task, config, untried, routing.signals(config, history));
+              if (!fallback.noneAvailable) next = fallback.agent;
+            } else {
+              next = pickNextAgent(tried, config, available);
+            }
             if (!next) break;
+            transfer(next);
 
             const partialFiles = await safeDirty(workDir);
             const handoffReason = run.error ?? '额度不足或达到速率限制';
@@ -369,10 +413,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           if (check?.state === 'failed' && (!filesChanged.length || !config.verification.enabled)) error = check.detail;
           const r = {
             ...base,
-            agent: currentAgent,
-            assignReason: handoffHistory.length
-              ? `${handoffHistory.map((h) => h.fromAgent).join(' → ')} → ${currentAgent}（额度交接）`
-              : reason,
+            ...assignment(),
             ok: !error,
             status: (signal?.aborted ? 'cancelled' : error ? 'failed' : 'done') as TaskStatus,
             text: run.text,
@@ -380,7 +421,6 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             check,
             durationMs: totalDurationMs,
             filesChanged,
-            handoffHistory: handoffHistory.length ? handoffHistory : undefined,
             branch,
             worktree: branch ? workDir : undefined,
           };
@@ -390,6 +430,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           appendFileSync(join(logDir, `${task.id}-${agent}.log`), `\n${error}\n`);
           return {
             ...base,
+            ...assignment(),
             ok: false,
             status: signal?.aborted ? 'cancelled' : 'failed',
             text: '',
@@ -402,8 +443,26 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         }
       };
 
-      const limit = mode === 'worktree' ? config.concurrency : 1;
-      const waveResults = await pool(jobs, limit, runJob);
+      const waveResults = await pool(jobs, limit, async (job) => {
+        const choice = chooseAgent(
+          job.task,
+          config,
+          eligible(),
+          routing.signals(config, history),
+          overrideFor(overrides, job.task.id),
+        );
+        let release: (() => void) | undefined;
+        const reserve = (id: AgentId) => {
+          release?.();
+          release = routing.reserve(id);
+        };
+        try {
+          if (!choice.noneAvailable && !job.failedDep && !signal?.aborted) reserve(choice.agent);
+          return await runJob({ task: job.task, failedDep: job.failedDep, ...choice }, reserve);
+        } finally {
+          release?.();
+        }
+      });
       for (const r of waveResults) {
         if (signal?.aborted && r.ok) Object.assign(r, { ok: false, status: 'cancelled', error: '已取消' });
         if (r.branch && r.worktree) {
