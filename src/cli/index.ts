@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+import { Command } from 'commander';
+import pc from 'picocolors';
+import { createInterface } from 'node:readline/promises';
+import { runInteractive } from '../core/exec.js';
+import {
+  AGENT_IDS,
+  createAdapters,
+  createProject,
+  Hub,
+  loadConfig,
+  userConfigPath,
+  writeDefaultConfig,
+  type AgentId,
+} from '../core/index.js';
+import { chatLoop, runOnce } from './session.js';
+import * as ui from './ui.js';
+
+const program = new Command();
+program
+  .name('agent-hub')
+  .description('和 Claude 对话，由它把任务分给 Claude Code、Codex 和 Gemini（Antigravity）。')
+  .version('0.1.0');
+
+function asAgent(name: string): AgentId {
+  if (!(AGENT_IDS as readonly string[]).includes(name)) {
+    throw new Error(`不认识的 agent：${name}（可选：${AGENT_IDS.join(', ')}）`);
+  }
+  return name as AgentId;
+}
+
+interface SessionFlags {
+  dir: string;
+  yes?: boolean;
+  verbose?: boolean;
+  review?: boolean;
+  ping?: boolean;
+}
+
+const sessionFlags = (cmd: Command) =>
+  cmd
+    .option('-d, --dir <path>', '项目目录', process.cwd())
+    .option('-y, --yes', '不确认，直接执行计划')
+    .option('-v, --verbose', '实时显示 agent 的原始输出')
+    .option('--no-review', '执行完不让 Claude 审查总结')
+    .option('--ping', '启动时测试每个 agent 是否已登录（会消耗少量额度）');
+
+const sessionOpts = (f: SessionFlags) => ({ yes: !!f.yes, verbose: !!f.verbose, review: f.review !== false });
+
+sessionFlags(program.command('chat', { isDefault: true }).description('进入对话（默认命令）'))
+  .argument('[message...]', '第一句话（可选）')
+  .action(async (message: string[], f: SessionFlags) => {
+    const hub = await Hub.open(f.dir, { ping: f.ping });
+    await chatLoop(hub, sessionOpts(f), message.join(' ') || undefined);
+  });
+
+sessionFlags(program.command('run').description('一次性：Claude 出计划 → 你确认 → 执行'))
+  .argument('<goal...>', '要做的事')
+  .action(async (goal: string[], f: SessionFlags) => {
+    const hub = await Hub.open(f.dir, { ping: f.ping });
+    await runOnce(hub, goal.join(' '), sessionOpts(f));
+  });
+
+program
+  .command('plan')
+  .description('只看 Claude 会怎么拆分和分配，不执行')
+  .argument('<goal...>', '要做的事')
+  .option('-d, --dir <path>', '项目目录', process.cwd())
+  .action(async (goal: string[], f: { dir: string }) => {
+    const hub = await Hub.open(f.dir);
+    await runOnce(hub, goal.join(' '), { yes: false, verbose: false, review: false, planOnly: true });
+  });
+
+program
+  .command('doctor')
+  .description('检查三个 agent 是否已安装、已登录')
+  .option('--ping', '发一个很小的测试请求，确认真的能用（会消耗少量额度）')
+  .action(async (f: { ping?: boolean }) => {
+    const config = loadConfig(process.cwd());
+    const adapters = createAdapters(config);
+    if (f.ping) ui.info('正在给每个 agent 发测试请求，可能要几十秒…');
+    const statuses = await Hub.detect(adapters, !!f.ping);
+    const hints = Object.fromEntries(AGENT_IDS.map((id) => [id, adapters[id].installCommand])) as Record<AgentId, string>;
+    ui.printStatuses(statuses, hints);
+    ui.info(`\n配置文件：${userConfigPath()}（agent-hub config --init 生成）`);
+  });
+
+program
+  .command('login')
+  .description('登录某个 agent 的账号（打开它自己的官方登录流程）')
+  .argument('<agent>', AGENT_IDS.join(' | '))
+  .action(async (name: string) => {
+    const adapter = createAdapters(loadConfig())[asAgent(name)];
+    const { cmd, args, hint } = adapter.loginCommand();
+    ui.info(hint);
+    const code = await runInteractive(cmd, args);
+    if (code === null) ui.error(`无法启动 ${cmd}，请先安装：agent-hub install ${name}`);
+  });
+
+program
+  .command('install')
+  .description('安装某个 agent 的官方命令行工具')
+  .argument('<agent>', AGENT_IDS.join(' | '))
+  .action(async (name: string) => {
+    const adapter = createAdapters(loadConfig())[asAgent(name)];
+    console.log(`将运行：${pc.bold(adapter.installCommand)}`);
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    const answer = (await rl.question('继续吗？[y/N] ')).trim();
+    rl.close();
+    if (!/^y(es)?$/i.test(answer)) return ui.info('已取消。');
+    const code = await runInteractive('/bin/sh', ['-c', adapter.installCommand]);
+    if (code === 0) ui.ok(`安装完成。接着运行：agent-hub login ${name}`);
+    else ui.error(`安装命令退出码 ${code}。可以把上面的命令复制到终端里手动运行。`);
+  });
+
+program
+  .command('new')
+  .description('新建一个项目文件夹（自带 git，agent 可以并行工作）')
+  .argument('<name>', '项目名')
+  .action(async (name: string) => {
+    const dir = await createProject(name, loadConfig());
+    ui.ok(`已创建 ${dir}`);
+    ui.info(`开始：cd "${dir}" && agent-hub`);
+  });
+
+program
+  .command('config')
+  .description('查看或生成配置文件（改分配规则、并发数、模型等）')
+  .option('--init', '生成一份带全部默认值的配置文件')
+  .option('--force', '和 --init 一起用：覆盖已有配置')
+  .action((f: { init?: boolean; force?: boolean }) => {
+    if (f.init) ui.ok(`配置文件：${writeDefaultConfig(!!f.force)}`);
+    console.log(JSON.stringify(loadConfig(process.cwd()), null, 2));
+  });
+
+program.parseAsync().catch((e: Error) => {
+  ui.error(e.message);
+  process.exit(1);
+});

@@ -1,0 +1,92 @@
+/** The three agents Agent Hub can drive. "gemini" is run through the Antigravity CLI (`agy`). */
+export const AGENT_IDS = ['claude', 'codex', 'gemini'] as const;
+export type AgentId = (typeof AGENT_IDS)[number];
+
+/** Kinds of work the lead can assign. Routing maps each kind to an agent. */
+export const TASK_TYPES = [
+  'backend',
+  'frontend',
+  'design',
+  'writing',
+  'research',
+  'data',
+  'devops',
+  'testing',
+  'general',
+] as const;
+export type TaskType = (typeof TASK_TYPES)[number];
+
+export interface PlannedTask {
+  /** Short id such as "t1". Unique within a plan. */
+  id: string;
+  title: string;
+  type: TaskType;
+  /** Agent the lead suggested. Routing config may override it. */
+  agent?: AgentId;
+  /** Self-contained instructions for the agent doing the task. */
+  instructions: string;
+  /** Ids of tasks that must finish first. */
+  dependsOn: string[];
+  /** How to tell the task is done. */
+  acceptance?: string;
+}
+
+export interface Plan {
+  goal: string;
+  summary: string;
+  tasks: PlannedTask[];
+}
+
+/** What the lead says back each turn: a chat reply, and optionally a plan to execute. */
+export interface LeadReply {
+  reply: string;
+  plan: Plan | null;
+}
+
+export type RunMode = 'worker' | 'readonly';
+
+export interface AgentRunOptions {
+  cwd: string;
+  /** worker: may edit files in cwd. readonly: may read, must not change anything. */
+  mode: RunMode;
+  timeoutMs?: number;
+  /** JSON Schema the final answer must follow (adapters that support it). */
+  schema?: Record<string, unknown>;
+  /** Extra system instructions (adapters that support it). */
+  systemPrompt?: string;
+  /** Continue an earlier session of this agent. */
+  resumeId?: string;
+  onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
+  signal?: AbortSignal;
+}
+
+export interface AgentRunResult {
+  ok: boolean;
+  /** The agent's final message. */
+  text: string;
+  /** Parsed structured output when a schema was given. */
+  structured?: unknown;
+  sessionId?: string;
+  error?: string;
+  exitCode: number | null;
+  durationMs: number;
+  costUsd?: number;
+  stdout: string;
+  stderr: string;
+}
+
+export type AuthState = 'ok' | 'missing' | 'unknown';
+
+export interface AgentStatus {
+  id: AgentId;
+  name: string;
+  installed: boolean;
+  version?: string;
+  auth: AuthState;
+  detail?: string;
+}
+
+export interface CommandSpec {
+  cmd: string;
+  args: string[];
+}

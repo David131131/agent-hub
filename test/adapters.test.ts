@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+import { ClaudeAdapter, CodexAdapter, ConfigSchema, GeminiAdapter } from '../src/core/index.js';
+import { fakeBin, tempDir } from './helpers.js';
+
+const bins = tempDir('agent-hub-bins-');
+const config = ConfigSchema.parse({});
+
+const claudeBin = fakeBin(
+  bins,
+  'claude',
+  `
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('9.9.9 (Claude Code)'); process.exit(0); }
+const get = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : undefined; };
+const prompt = get('-p');
+if (prompt === 'FAIL') { console.log(JSON.stringify({ type: 'result', is_error: true, result: 'Not logged in' })); process.exit(1); }
+const out = { type: 'result', subtype: 'success', is_error: false, result: 'echo:' + prompt,
+  session_id: get('--resume') || 'sess-1', total_cost_usd: 0.01, args };
+if (get('--json-schema')) out.structured_output = { reply: 'hi', plan: null };
+console.log(JSON.stringify(out));
+`,
+);
+
+const codexBin = fakeBin(
+  bins,
+  'codex',
+  `
+const fs = require('fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('codex-cli 1.0.0'); process.exit(0); }
+if (args[0] === 'login' && args[1] === 'status') { console.log('Logged in using ChatGPT'); process.exit(0); }
+const o = args[args.indexOf('-o') + 1];
+const prompt = args[args.length - 1];
+process.stderr.write('thinking...\\n');
+fs.writeFileSync(o, 'codex-done:' + prompt + '|sandbox=' + args[args.indexOf('--sandbox') + 1]);
+console.log('codex-done');
+`,
+);
+
+const agyBin = fakeBin(
+  bins,
+  'agy',
+  `
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('agy 1.1.9'); process.exit(0); }
+const prompt = args[args.indexOf('-p') + 1];
+const ok = prompt !== 'FAIL';
+console.log(JSON.stringify({ response: ok ? 'agy:' + prompt : '', conversation_id: 'conv-1',
+  status: ok ? 'SUCCESS' : 'ERROR', error: ok ? undefined : 'quota', skip: args.includes('--dangerously-skip-permissions') }));
+`,
+);
+
+describe('ClaudeAdapter', () => {
+  const claude = new ClaudeAdapter({ ...config.agents.claude, bin: claudeBin });
+
+  it('builds worker and readonly args', () => {
+    expect(claude.buildArgs('x', { cwd: '.', mode: 'worker' })).toEqual(
+      expect.arrayContaining(['-p', 'x', '--output-format', 'json', '--permission-mode', 'acceptEdits']),
+    );
+    const ro = claude.buildArgs('x', { cwd: '.', mode: 'readonly', resumeId: 's9', schema: { type: 'object' } });
+    expect(ro).toEqual(expect.arrayContaining(['--permission-mode', 'dontAsk', '--resume', 's9', '--json-schema']));
+  });
+
+  it('parses results, sessions and structured output', async () => {
+    const r = await claude.run('hello', { cwd: bins, mode: 'readonly', schema: { type: 'object' } });
+    expect(r.ok).toBe(true);
+    expect(r.text).toBe('echo:hello');
+    expect(r.sessionId).toBe('sess-1');
+    expect(r.structured).toEqual({ reply: 'hi', plan: null });
+  });
+
+  it('reports failures', async () => {
+    const r = await claude.run('FAIL', { cwd: bins, mode: 'worker' });
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe('Not logged in');
+  });
+
+  it('detects installation', async () => {
+    const s = await claude.detect();
+    expect(s).toMatchObject({ installed: true, version: '9.9.9 (Claude Code)', auth: 'unknown' });
+    expect((await claude.detect({ ping: true })).auth).toBe('ok');
+  });
+});
+
+describe('CodexAdapter', () => {
+  const codex = new CodexAdapter({ ...config.agents.codex, bin: codexBin });
+
+  it('reads the final message file and uses the right sandbox', async () => {
+    const w = await codex.run('build api', { cwd: bins, mode: 'worker' });
+    expect(w).toMatchObject({ ok: true, text: 'codex-done:build api|sandbox=workspace-write' });
+    const ro = await codex.run('look', { cwd: bins, mode: 'readonly' });
+    expect(ro.text).toContain('sandbox=read-only');
+  });
+
+  it('checks login status', async () => {
+    expect((await codex.detect()).auth).toBe('ok');
+  });
+});
+
+describe('GeminiAdapter', () => {
+  const gemini = new GeminiAdapter({ ...config.agents.gemini, bin: agyBin });
+
+  it('parses agy json output', async () => {
+    const r = await gemini.run('write', { cwd: bins, mode: 'worker' });
+    expect(r).toMatchObject({ ok: true, text: 'agy:write', sessionId: 'conv-1' });
+    expect(JSON.parse(r.stdout).skip).toBe(true);
+  });
+
+  it('reports agy errors', async () => {
+    const r = await gemini.run('FAIL', { cwd: bins, mode: 'worker' });
+    expect(r).toMatchObject({ ok: false, error: 'quota' });
+  });
+});
+
+describe('missing binaries', () => {
+  it('shows not installed', async () => {
+    const s = await new ClaudeAdapter({ ...config.agents.claude, bin: '/nonexistent/claude' }).detect();
+    expect(s.installed).toBe(false);
+  });
+});

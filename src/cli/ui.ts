@@ -1,0 +1,103 @@
+import pc from 'picocolors';
+import type { AgentId, AgentStatus, HubEvent, Plan, RunResult, TaskResult } from '../core/index.js';
+import type { HubConfig } from '../core/index.js';
+import { assignAgent } from '../core/index.js';
+
+const AGENT_COLOR: Record<AgentId, (s: string) => string> = {
+  claude: (s) => pc.yellow(s),
+  codex: (s) => pc.green(s),
+  gemini: (s) => pc.cyan(s),
+};
+
+export const tag = (a: AgentId) => AGENT_COLOR[a](`[${a}]`);
+export const info = (s: string) => console.log(pc.dim(s));
+export const warn = (s: string) => console.log(pc.yellow(`⚠ ${s}`));
+export const error = (s: string) => console.error(pc.red(`✖ ${s}`));
+export const ok = (s: string) => console.log(pc.green(`✔ ${s}`));
+
+export function printStatuses(statuses: AgentStatus[], installHints: Record<AgentId, string>) {
+  for (const s of statuses) {
+    const state = !s.installed
+      ? pc.red('未安装')
+      : s.auth === 'ok'
+        ? pc.green('可用')
+        : s.auth === 'missing'
+          ? pc.red('未登录')
+          : pc.yellow('已安装（登录状态未知）');
+    console.log(`${tag(s.id)} ${pc.bold(s.name)}  ${state}${s.version ? pc.dim(`  ${s.version}`) : ''}`);
+    if (s.detail) info(`    ${s.detail}`);
+    if (!s.installed) info(`    安装：agent-hub install ${s.id}   （${installHints[s.id]}）`);
+    else if (s.auth !== 'ok') info(`    登录：agent-hub login ${s.id}   确认能用：agent-hub doctor --ping`);
+  }
+}
+
+export function printPlan(plan: Plan, config: HubConfig, available: Set<AgentId>) {
+  console.log();
+  console.log(pc.bold(`📋 计划：${plan.summary || plan.goal}`));
+  for (const t of plan.tasks) {
+    let who: string;
+    try {
+      const a = assignAgent(t, config, available);
+      who = `${tag(a.agent)}${a.reason.includes('不可用') ? pc.yellow(` (${a.reason})`) : ''}`;
+    } catch {
+      who = pc.red('[无可用 agent]');
+    }
+    const deps = t.dependsOn.length ? pc.dim(`  ← 依赖 ${t.dependsOn.join(', ')}`) : '';
+    console.log(`  ${pc.bold(t.id)} ${who} ${t.title} ${pc.dim(`(${t.type})`)}${deps}`);
+  }
+  console.log();
+}
+
+/** Prints run progress. Raw agent output is shown only with --verbose (it is always in the log). */
+export function eventPrinter(verbose: boolean) {
+  return (e: HubEvent) => {
+    switch (e.type) {
+      case 'run-start':
+        info(`运行 ${e.runId}（${e.mode === 'worktree' ? '并行，每个 agent 在独立副本里工作' : '在原目录依次执行'}）`);
+        info(`日志：${e.logDir}`);
+        break;
+      case 'warn':
+        warn(e.message);
+        break;
+      case 'wave-start':
+        console.log(pc.bold(`\n▶ 第 ${e.index + 1}/${e.total} 批：${e.tasks.map((t) => t.id).join(', ')}`));
+        break;
+      case 'task-start':
+        console.log(`  ${tag(e.agent)} 开始 ${e.taskId}「${e.title}」`);
+        break;
+      case 'task-output':
+        if (verbose) process.stdout.write(pc.dim(e.chunk));
+        break;
+      case 'task-done':
+        printTaskDone(e.result);
+        break;
+      case 'merge':
+        if (e.ok) info(`    ↳ ${e.taskId} ${e.detail}`);
+        else warn(`${e.taskId} ${e.detail}`);
+        break;
+      case 'run-done':
+        break;
+    }
+  };
+}
+
+function printTaskDone(r: TaskResult) {
+  const secs = (r.durationMs / 1000).toFixed(0);
+  if (r.status === 'done') {
+    console.log(`  ${tag(r.agent)} ${pc.green('完成')} ${r.task.id}  ${pc.dim(`${secs}s，改动 ${r.filesChanged.length} 个文件`)}`);
+  } else if (r.status === 'skipped') {
+    console.log(`  ${tag(r.agent)} ${pc.dim('跳过')} ${r.task.id}  ${pc.dim(r.error ?? '')}`);
+  } else {
+    console.log(`  ${tag(r.agent)} ${pc.red('失败')} ${r.task.id}  ${pc.dim(firstLine(r.error))}`);
+  }
+}
+
+const firstLine = (s?: string) => (s ?? '').split('\n').find((l) => l.trim()) ?? '';
+
+export function printRunSummary(run: RunResult) {
+  const done = run.results.filter((r) => r.ok).length;
+  console.log();
+  (run.ok ? ok : warn)(`${done}/${run.results.length} 个任务成功`);
+  for (const r of run.results.filter((r) => r.keptBranch)) info(`  ${r.task.id} 的改动保留在分支 ${r.keptBranch}`);
+  if (run.startSha) info(`撤销这次运行的全部改动：git reset --hard ${run.startSha.slice(0, 10)}`);
+}

@@ -1,0 +1,72 @@
+import { runCommand } from '../exec.js';
+import { extractJson } from '../json.js';
+import type { HubConfig } from '../config.js';
+import type { AgentRunOptions, AgentRunResult } from '../types.js';
+import { CliAdapter } from './base.js';
+
+type GeminiConfig = HubConfig['agents']['gemini'];
+
+interface AgyJson {
+  response?: string;
+  conversation_id?: string;
+  status?: string;
+  error?: unknown;
+  structured_output?: unknown;
+}
+
+/** Gemini through the Antigravity CLI, driven with `agy -p … --output-format json`. */
+export class GeminiAdapter extends CliAdapter {
+  readonly id = 'gemini' as const;
+  readonly name = 'Gemini (Antigravity)';
+  readonly strengths = '写作与文案、文档、翻译、调研与资料整理、长文本输出';
+  readonly installCommand = 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
+
+  constructor(private readonly cfg: GeminiConfig) {
+    super(cfg.bin);
+  }
+
+  loginCommand() {
+    return {
+      cmd: this.bin,
+      args: [],
+      hint: '会打开 Antigravity CLI。第一次运行会让你用 Google 账号登录，登录后输入 /quit 回来。',
+    };
+  }
+
+  buildArgs(prompt: string, opts: AgentRunOptions): string[] {
+    const full = opts.systemPrompt ? `${opts.systemPrompt}\n\n---\n\n${prompt}` : prompt;
+    const args = ['-p', full, '--output-format', 'json'];
+    if (opts.mode === 'worker') args.push(...this.cfg.workerArgs);
+    if (this.cfg.model) args.push('--model', this.cfg.model);
+    if (opts.schema) args.push('--json-schema', JSON.stringify(opts.schema));
+    if (opts.resumeId) args.push('--conversation', opts.resumeId);
+    args.push(...this.cfg.extraArgs);
+    return args;
+  }
+
+  async run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
+    const exec = await runCommand(this.bin, this.buildArgs(prompt, opts), {
+      cwd: opts.cwd,
+      timeoutMs: opts.timeoutMs,
+      signal: opts.signal,
+      onOutput: opts.onOutput,
+    });
+    const base = { exitCode: exec.exitCode, durationMs: exec.durationMs, stdout: exec.stdout, stderr: exec.stderr };
+    const json = extractJson(exec.stdout) as AgyJson | undefined;
+    if (!json || typeof json !== 'object') {
+      return { ...base, ok: false, text: exec.stdout.trim(), error: this.failure(exec, 'Antigravity 没有返回结果') };
+    }
+    const text = json.response ?? '';
+    const statusOk = !json.status || /success/i.test(json.status);
+    const ok = exec.exitCode === 0 && statusOk && !json.error && !exec.timedOut && !exec.aborted;
+    const errText = typeof json.error === 'string' ? json.error : json.error ? JSON.stringify(json.error) : undefined;
+    return {
+      ...base,
+      ok,
+      text,
+      structured: json.structured_output ?? (opts.schema && text ? extractJson(text) : undefined),
+      sessionId: json.conversation_id,
+      error: ok ? undefined : errText ?? this.failure(exec, 'Antigravity 运行失败'),
+    };
+  }
+}

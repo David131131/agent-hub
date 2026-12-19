@@ -1,0 +1,156 @@
+import { createInterface, type Interface } from 'node:readline/promises';
+import pc from 'picocolors';
+import { availableAgents, type Hub, type Plan } from '../core/index.js';
+import * as ui from './ui.js';
+
+export interface SessionOptions {
+  verbose: boolean;
+  /** Execute plans without asking. */
+  yes: boolean;
+  review: boolean;
+}
+
+/** Runs one plan with Ctrl+C cancelling the run (not the whole program). */
+export async function executeWithUi(hub: Hub, plan: Plan, opts: SessionOptions) {
+  const ac = new AbortController();
+  const onSigint = () => {
+    if (ac.signal.aborted) process.exit(130);
+    ui.warn('正在停止所有 agent…（再按一次 Ctrl+C 强制退出）');
+    ac.abort();
+  };
+  process.on('SIGINT', onSigint);
+  try {
+    const { run, review } = await hub.execute(plan, {
+      onEvent: ui.eventPrinter(opts.verbose),
+      signal: ac.signal,
+      review: opts.review,
+    });
+    ui.printRunSummary(run);
+    if (review) {
+      console.log(pc.bold(`\n${pc.yellow('[claude]')} 审查总结：`));
+      console.log(review);
+    }
+    return run;
+  } finally {
+    process.off('SIGINT', onSigint);
+  }
+}
+
+async function confirmPlan(rl: Interface, hub: Hub, plan: Plan): Promise<'run' | 'cancel' | { feedback: string }> {
+  ui.printPlan(plan, hub.config, availableAgents(hub.statuses));
+  const answer = (await rl.question(pc.bold('执行这个计划吗？[y 执行 / n 取消 / 或直接输入修改意见] '))).trim();
+  if (/^(y|yes|是|好|执行|ok)$/i.test(answer)) return 'run';
+  if (!answer || /^(n|no|否|取消)$/i.test(answer)) return 'cancel';
+  return { feedback: answer };
+}
+
+async function think(hub: Hub, message: string) {
+  process.stdout.write(pc.dim('Claude 思考中…'));
+  try {
+    return await hub.chat(message);
+  } finally {
+    process.stdout.write('\r\x1b[K');
+  }
+}
+
+/** Show the lead's reply; if it carries a plan, confirm and run it (looping on feedback). */
+async function handleTurn(rl: Interface, hub: Hub, message: string, opts: SessionOptions): Promise<void> {
+  let next: string | undefined = message;
+  let fixAttempts = 0;
+  while (next !== undefined) {
+    const turn = await think(hub, next);
+    next = undefined;
+    console.log(`${pc.yellow('[claude]')} ${turn.reply}`);
+    if (turn.planErrors.length) {
+      if (++fixAttempts > 2) {
+        ui.error(`计划仍然无效：${turn.planErrors.join('；')}。换个说法再试试。`);
+        return;
+      }
+      ui.warn(`Claude 给出的计划有问题，已退回让它修改：${turn.planErrors.join('；')}`);
+      next = `你的计划有问题，请修正后重新给出：${turn.planErrors.join('；')}`;
+      continue;
+    }
+    if (!turn.plan) return;
+    const decision = opts.yes ? 'run' : await confirmPlan(rl, hub, turn.plan);
+    if (decision === 'cancel') {
+      ui.info('已取消。可以继续聊，或者说说想怎么改。');
+      return;
+    }
+    if (decision === 'run') {
+      if (opts.yes) ui.printPlan(turn.plan, hub.config, availableAgents(hub.statuses));
+      await executeWithUi(hub, turn.plan, opts);
+      return;
+    }
+    next = `请根据我的意见修改计划：${decision.feedback}`;
+  }
+}
+
+export async function chatLoop(hub: Hub, opts: SessionOptions, firstMessage?: string) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  console.log(pc.bold('Agent Hub') + pc.dim(`  ·  ${hub.cwd}`));
+  ui.info('直接说你想做什么。命令：/status 查看 agent  /cost 本次花费  /exit 退出');
+  console.log();
+  try {
+    if (firstMessage) await safeTurn(rl, hub, firstMessage, opts);
+    for (;;) {
+      let line: string;
+      try {
+        line = (await rl.question(pc.bold('你 › '))).trim();
+      } catch {
+        break; // stdin closed / Ctrl+D
+      }
+      if (!line) continue;
+      if (line === '/exit' || line === '/quit') break;
+      if (line === '/status') {
+        hub.statuses.forEach((s) => console.log(`${ui.tag(s.id)} ${s.installed ? (s.auth === 'missing' ? '未登录' : '可用') : '未安装'}`));
+        continue;
+      }
+      if (line === '/cost') {
+        ui.info(`Lead 对话累计约 $${hub.lead.totalCostUsd.toFixed(4)}（Claude 的估算，不含其它 agent）`);
+        continue;
+      }
+      await safeTurn(rl, hub, line, opts);
+    }
+  } finally {
+    rl.close();
+  }
+}
+
+async function safeTurn(rl: Interface, hub: Hub, message: string, opts: SessionOptions) {
+  try {
+    await handleTurn(rl, hub, message, opts);
+  } catch (e) {
+    ui.error((e as Error).message);
+  }
+}
+
+/** One-shot: plan the goal, confirm, run, exit. */
+export async function runOnce(hub: Hub, goal: string, opts: SessionOptions & { planOnly?: boolean }) {
+  const prompt = `${goal}\n\n（这是一次性任务：请直接给出计划，不要反问；信息不足的地方按最合理的方式假设，并在 reply 里说明。）`;
+  const turn = await think(hub, prompt);
+  console.log(`${pc.yellow('[claude]')} ${turn.reply}`);
+  if (!turn.plan) {
+    if (turn.planErrors.length) ui.error(`计划无效：${turn.planErrors.join('；')}`);
+    return;
+  }
+  if (opts.planOnly) {
+    ui.printPlan(turn.plan, hub.config, availableAgents(hub.statuses));
+    return;
+  }
+  if (opts.yes) {
+    ui.printPlan(turn.plan, hub.config, availableAgents(hub.statuses));
+    await executeWithUi(hub, turn.plan, opts);
+    return;
+  }
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const decision = await confirmPlan(rl, hub, turn.plan);
+    if (decision !== 'run') {
+      ui.info('已取消。想边聊边改计划，用 agent-hub chat。');
+      return;
+    }
+  } finally {
+    rl.close();
+  }
+  await executeWithUi(hub, turn.plan, opts);
+}
