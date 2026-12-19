@@ -51,6 +51,64 @@ function quotaBarColor(agentColor: string, fraction: number): string {
   return agentColor;
 }
 
+function QuotaBlock({
+  agent,
+  name,
+  quota,
+  loading,
+  extraTitle,
+}: {
+  agent: 'claude' | 'gemini';
+  name: string;
+  quota: AgentQuota | undefined;
+  loading: boolean;
+  extraTitle?: string;
+}) {
+  const agentColor = `var(--agent-${agent})`;
+  return (
+    <div className="space-y-1" title={extraTitle}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-ink-secondary font-medium">
+          <AgentDot agent={agent} size="xs" />
+          {name}
+        </span>
+        {!quota?.available ? (
+          <span className="text-[10px] text-ink-muted truncate" title={quota?.note}>
+            {quota?.note ?? (loading ? '读取中…' : '—')}
+          </span>
+        ) : null}
+      </div>
+      {quota?.available ? (
+        <div className="space-y-1.5 pl-3">
+          {quota.buckets.map((b) => {
+            const pct = Math.round(b.remainingFraction * 100);
+            const resetLabel = formatResetShort(b.resetTime);
+            const color = quotaBarColor(agentColor, b.remainingFraction);
+            return (
+              <div
+                key={b.id}
+                className="space-y-0.5"
+                title={`${name} ${b.label} 剩余 ${pct}%${resetLabel ? ` · ${resetLabel}` : ''}`}
+              >
+                <div className="flex items-center justify-between leading-none">
+                  <span className="text-[10px] text-ink-muted">{b.label}</span>
+                  <span className="font-mono text-[10.5px] font-medium text-ink tabular-nums">{pct}%</span>
+                </div>
+                <div className="h-1 w-full rounded-full bg-hover overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{ width: `${Math.max(pct, 2)}%`, backgroundColor: color }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function Sidebar({
   activeTab,
   onSelectTab,
@@ -66,6 +124,7 @@ export function Sidebar({
 }: SidebarProps) {
   const quotaById = new Map(quotas.map((q) => [q.id, q]));
   const geminiQuota = quotaById.get('gemini');
+  const claudeQuota = quotaById.get('claude');
 
   return (
     <aside className="w-[224px] shrink-0 h-full bg-sidebar border-r border-line flex flex-col select-none">
@@ -159,67 +218,17 @@ export function Sidebar({
         </div>
 
         <div className="space-y-2 text-[11px]">
-          {/* Gemini live quota bars (official agy usage --json) */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-ink-secondary font-medium">
-                <AgentDot agent="gemini" size="xs" />
-                Gemini
-              </span>
-              {!geminiQuota?.available ? (
-                <span className="text-[10px] text-ink-muted truncate">
-                  {geminiQuota?.note ?? (quotasLoading ? '读取中…' : '—')}
-                </span>
-              ) : null}
-            </div>
-            {geminiQuota?.available ? (
-              <div className="space-y-1.5 pl-3">
-                {geminiQuota.buckets.map((b) => {
-                  const pct = Math.round(b.remainingFraction * 100);
-                  const resetLabel = formatResetShort(b.resetTime);
-                  const color = quotaBarColor('var(--agent-gemini)', b.remainingFraction);
-                  return (
-                    <div
-                      key={b.id}
-                      className="space-y-0.5"
-                      title={`Gemini ${b.label} 剩余 ${pct}%${resetLabel ? ` · ${resetLabel}` : ''}`}
-                    >
-                      <div className="flex items-center justify-between leading-none">
-                        <span className="text-[10px] text-ink-muted">{b.label}</span>
-                        <span className="font-mono text-[10.5px] font-medium text-ink tabular-nums">
-                          {pct}%
-                        </span>
-                      </div>
-                      <div className="h-1 w-full rounded-full bg-hover overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all duration-300"
-                          style={{ width: `${Math.max(pct, 2)}%`, backgroundColor: color }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
+          {/* Claude live usage (same numbers as Claude Code /usage) */}
+          <QuotaBlock
+            agent="claude"
+            name="Claude"
+            quota={claudeQuota}
+            loading={quotasLoading}
+            extraTitle={totalCostUsd > 0 ? `本次运行 API 等价折算 ${formatUsd(totalCostUsd)}（走订阅，不额外扣费）` : undefined}
+          />
 
-          {/* Claude: official CLI does not expose subscription % remaining */}
-          <div
-            className="flex items-center justify-between gap-2"
-            title={
-              totalCostUsd > 0
-                ? `Claude 走订阅额度，不会额外扣费。\n官方 CLI 暂未开放剩余额度查询；当前括号内为 CLI 返回的 API 等价折算参考值（${formatUsd(totalCostUsd)}）。`
-                : 'Claude 走订阅额度，不会额外扣费。\n官方 CLI 暂未开放剩余额度查询。'
-            }
-          >
-            <span className="inline-flex items-center gap-1.5 text-ink-secondary">
-              <AgentDot agent="claude" size="xs" />
-              Claude
-            </span>
-            <span className="text-[10px] text-ink-muted tabular-nums truncate">
-              {totalCostUsd > 0 ? `折算 ${formatUsd(totalCostUsd)}` : 'CLI 未开放'}
-            </span>
-          </div>
+          {/* Gemini live quota bars (official agy usage --json) */}
+          <QuotaBlock agent="gemini" name="Gemini" quota={geminiQuota} loading={quotasLoading} />
 
           {/* Codex: official CLI does not expose subscription % remaining */}
           <div

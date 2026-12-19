@@ -2,6 +2,7 @@ import { loadConfig } from '../../src/core/index.js';
 import { runCommand } from '../../src/core/exec.js';
 import { extractJson } from '../../src/core/json.js';
 import type { AgentQuota, QuotaBucket } from '../src/shared/types.js';
+import { fetchClaudeQuota } from './claudeUsage.js';
 
 interface AgyUsageBucket {
   id?: string;
@@ -82,17 +83,14 @@ async function fetchGeminiQuota(bin: string): Promise<AgentQuota> {
   };
 }
 
-export async function fetchAllQuotas(projectDir?: string): Promise<AgentQuota[]> {
+export async function fetchAllQuotas(projectDir?: string, force = false): Promise<AgentQuota[]> {
   const cfg = loadConfig(projectDir);
-  const gemini = await fetchGeminiQuota(cfg.agents.gemini.bin);
+  const [claude, gemini] = await Promise.all([
+    fetchClaudeQuota(force),
+    fetchGeminiQuota(cfg.agents.gemini.bin),
+  ]);
   return [
-    {
-      id: 'claude',
-      supported: false,
-      available: false,
-      buckets: [],
-      note: '官方 CLI 未开放额度查询',
-    },
+    claude,
     {
       id: 'codex',
       supported: false,

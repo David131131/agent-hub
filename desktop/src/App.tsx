@@ -88,15 +88,29 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const refreshQuotas = useCallback(async () => {
-    setQuotasLoading(true);
-    try {
-      const next = await client.getQuotas();
-      setQuotas(next);
-    } finally {
-      setQuotasLoading(false);
-    }
-  }, [client]);
+  const refreshQuotas = useCallback(
+    async (force = false) => {
+      setQuotasLoading(true);
+      try {
+        const next = await client.getQuotas(force);
+        setQuotas(next);
+      } finally {
+        setQuotasLoading(false);
+      }
+    },
+    [client],
+  );
+
+  // Keep the usage panel live: poll every 60s and whenever the window regains focus.
+  useEffect(() => {
+    const timer = window.setInterval(() => void refreshQuotas(), 60_000);
+    const onFocus = () => void refreshQuotas();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [refreshQuotas]);
 
   const refreshProjectsAndRuns = useCallback(async () => {
     const [p, r] = await Promise.all([client.listProjects(), client.listRuns()]);
@@ -390,7 +404,7 @@ export function App() {
         statuses={statuses}
         quotas={quotas}
         quotasLoading={quotasLoading}
-        onRefreshQuotas={() => void refreshQuotas()}
+        onRefreshQuotas={() => void refreshQuotas(true)}
         runningCount={runningCount}
         totalCostUsd={totalCostUsd}
         theme={theme}

@@ -181,7 +181,7 @@ function registerIpc() {
     return buildAgentSnapshots(raw, currentProjectDir ?? undefined);
   });
 
-  ipcMain.handle('hub:getQuotas', () => fetchAllQuotas(currentProjectDir ?? undefined));
+  ipcMain.handle('hub:getQuotas', (_e, force?: boolean) => fetchAllQuotas(currentProjectDir ?? undefined, force === true));
 
   ipcMain.handle('hub:launchInstall', async (_e, rawId: string): Promise<ActionFeedback> => {
     const id = assertAgentId(rawId);

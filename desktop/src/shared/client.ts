@@ -22,7 +22,8 @@ export interface HubClient {
   pickFolder(): Promise<string | null>;
   createProject(name: string): Promise<ProjectEntry>;
   detectAgents(ping?: boolean): Promise<AgentSnapshot[]>;
-  getQuotas(): Promise<AgentQuota[]>;
+  /** force=true skips the short server-side cache (manual refresh). */
+  getQuotas(force?: boolean): Promise<AgentQuota[]>;
   launchInstall(agent: AgentId): Promise<ActionFeedback>;
   launchLogin(agent: AgentId): Promise<ActionFeedback>;
   chat(message: string): Promise<LeadTurnResponse>;

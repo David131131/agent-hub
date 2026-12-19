@@ -538,10 +538,24 @@ export function createMockClient(): HubClient {
       return [
         {
           id: 'claude',
-          supported: false,
-          available: false,
-          buckets: [],
-          note: '官方 CLI 未开放额度查询',
+          supported: true,
+          available: true,
+          buckets: [
+            {
+              id: 'claude-5h',
+              label: '5h',
+              window: '5h',
+              remainingFraction: 0.58,
+              resetTime: new Date(Date.now() + 1000 * 60 * 60 * 2.2).toISOString(),
+            },
+            {
+              id: 'claude-weekly',
+              label: '周',
+              window: 'weekly',
+              remainingFraction: 0.81,
+              resetTime: new Date(Date.now() + 1000 * 60 * 60 * 24 * 3).toISOString(),
+            },
+          ],
         },
         {
           id: 'codex',

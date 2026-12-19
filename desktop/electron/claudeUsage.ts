@@ -1,0 +1,171 @@
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { runCommand } from '../../src/core/exec.js';
+import type { AgentQuota, QuotaBucket } from '../src/shared/types.js';
+
+/**
+ * Live Claude subscription usage (the same numbers Claude Code's /usage shows).
+ *
+ * Reads the OAuth token Claude Code already stored when you logged in
+ * (macOS Keychain item "Claude Code-credentials", or ~/.claude/.credentials.json),
+ * and asks api.anthropic.com/api/oauth/usage for the 5-hour and weekly windows.
+ * We never refresh or write the token: if it has expired, running `claude` once refreshes it.
+ */
+
+interface OAuthCreds {
+  accessToken: string;
+  expiresAt?: number; // ms epoch
+  subscriptionType?: string;
+}
+
+interface UsageLimit {
+  utilization?: number | null; // 0..100
+  resets_at?: string | number | null;
+}
+
+type UsageResponse = Record<string, UsageLimit | null | undefined | unknown>;
+
+const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
+const CACHE_MS = 45_000;
+
+let tokenCache: OAuthCreds | undefined;
+let resultCache: { at: number; value: AgentQuota } | undefined;
+
+function configDir(): string {
+  return process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+}
+
+function parseCreds(raw: string): OAuthCreds | undefined {
+  try {
+    const j = JSON.parse(raw) as { claudeAiOauth?: Partial<OAuthCreds> };
+    const o = j.claudeAiOauth;
+    if (o && typeof o.accessToken === 'string' && o.accessToken) {
+      return { accessToken: o.accessToken, expiresAt: o.expiresAt, subscriptionType: o.subscriptionType };
+    }
+  } catch {
+    /* ignore */
+  }
+  return undefined;
+}
+
+async function readKeychain(): Promise<OAuthCreds | undefined> {
+  if (process.platform !== 'darwin') return undefined;
+  const services = ['Claude Code-credentials'];
+  if (process.env.CLAUDE_CONFIG_DIR) {
+    const suffix = createHash('sha256').update(process.env.CLAUDE_CONFIG_DIR).digest('hex').slice(0, 8);
+    services.unshift(`Claude Code-credentials-${suffix}`);
+  }
+  for (const s of services) {
+    const r = await runCommand('/usr/bin/security', ['find-generic-password', '-s', s, '-w'], { timeoutMs: 15_000 });
+    if (r.exitCode === 0) {
+      const c = parseCreds(r.stdout.trim());
+      if (c) return c;
+    }
+  }
+  return undefined;
+}
+
+function readCredFile(): OAuthCreds | undefined {
+  try {
+    return parseCreds(readFileSync(join(configDir(), '.credentials.json'), 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+function isExpired(c: OAuthCreds): boolean {
+  return typeof c.expiresAt === 'number' && c.expiresAt - 60_000 < Date.now();
+}
+
+async function getCreds(forceReload: boolean): Promise<OAuthCreds | undefined> {
+  if (!forceReload && tokenCache && !isExpired(tokenCache)) return tokenCache;
+  // Prefer the file when it is fresher; fall back to Keychain (the macOS default).
+  const fromFile = readCredFile();
+  const c = fromFile && !isExpired(fromFile) ? fromFile : (await readKeychain()) ?? fromFile;
+  tokenCache = c;
+  return c;
+}
+
+function toIso(v: unknown): string | undefined {
+  if (typeof v === 'string' && v) return v;
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    return new Date(v < 10_000_000_000 ? v * 1000 : v).toISOString();
+  }
+  return undefined;
+}
+
+function bucket(id: string, label: string, window: QuotaBucket['window'], l: unknown): QuotaBucket | undefined {
+  const lim = l as UsageLimit | null | undefined;
+  if (!lim || typeof lim.utilization !== 'number') return undefined;
+  const used = Math.max(0, Math.min(100, lim.utilization));
+  return { id, label, window, remainingFraction: 1 - used / 100, resetTime: toIso(lim.resets_at) };
+}
+
+function fail(note: string): AgentQuota {
+  return { id: 'claude', supported: true, available: false, buckets: [], note };
+}
+
+async function request(token: string): Promise<Response> {
+  return fetch(USAGE_URL, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'anthropic-beta': 'oauth-2025-04-20',
+      Accept: 'application/json',
+      'User-Agent': 'agent-hub-desktop',
+    },
+    signal: AbortSignal.timeout(15_000),
+  });
+}
+
+export async function fetchClaudeQuota(force = false): Promise<AgentQuota> {
+  if (!force && resultCache && Date.now() - resultCache.at < CACHE_MS) return resultCache.value;
+
+  let creds = await getCreds(false);
+  if (!creds) return fail('未登录 Claude Code');
+  if (isExpired(creds)) {
+    creds = await getCreds(true);
+    if (!creds || isExpired(creds)) return fail('登录已过期，运行一次 claude 即可');
+  }
+
+  let res: Response;
+  try {
+    res = await request(creds.accessToken);
+    if (res.status === 401) {
+      // Claude Code may have rotated the token since we cached it.
+      const fresh = await getCreds(true);
+      if (fresh && fresh.accessToken !== creds.accessToken) res = await request(fresh.accessToken);
+    }
+  } catch {
+    return resultCache?.value ?? fail('网络错误');
+  }
+
+  if (res.status === 401) return fail('登录已过期，运行一次 claude 即可');
+  if (res.status === 429) return resultCache?.value ?? fail('查询太频繁，稍后再试');
+  if (!res.ok) return resultCache?.value ?? fail(`读取失败 (${res.status})`);
+
+  let data: UsageResponse;
+  try {
+    data = (await res.json()) as UsageResponse;
+  } catch {
+    return fail('返回格式无法识别');
+  }
+
+  const buckets = [
+    bucket('claude-5h', '5h', '5h', data.five_hour),
+    bucket('claude-weekly', '周', 'weekly', data.seven_day ?? data.seven_day_oauth_apps),
+    bucket('claude-weekly-opus', 'Opus 周', 'other', data.seven_day_opus),
+    bucket('claude-weekly-sonnet', 'Sonnet 周', 'other', data.seven_day_sonnet),
+  ].filter((b): b is QuotaBucket => !!b);
+
+  const value: AgentQuota = {
+    id: 'claude',
+    supported: true,
+    available: buckets.length > 0,
+    buckets,
+    note: buckets.length ? undefined : '暂无额度数据（API key 登录不显示）',
+  };
+  resultCache = { at: Date.now(), value };
+  return value;
+}
