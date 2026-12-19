@@ -34,7 +34,7 @@ import {
 import { fetchAllQuotas } from './quota.js';
 import { getHistoricalRunDetail, listHistoricalRuns } from './runs.js';
 import { getConfigSnapshot, saveConfigLayer } from './settings.js';
-import { clearWorkspace } from './workspaces.js';
+import { trashWorkspace } from './workspaces.js';
 import { ProjectSessions, type Preflight } from './sessions.js';
 
 const enrichedPath = enrichProcessPath();
@@ -159,7 +159,7 @@ function registerIpc() {
   ipcMain.handle('hub:deleteProject', async (_e, dir: string, moveToTrash?: boolean) => {
     return sessions.remove(dir, async () => {
       const res = await removeProjectEntry(dir, !!moveToTrash, (target) => shell.trashItem(target));
-      if (moveToTrash) clearWorkspace(resolve(expandHome(dir)));
+      if (moveToTrash) await trashWorkspace(dir, (target) => shell.trashItem(target));
       return res;
     });
   });
@@ -207,9 +207,10 @@ function registerIpc() {
 
   ipcMain.handle('hub:getOpenWorkspaces', () => sessions.states);
   ipcMain.handle('hub:workspaceAction', (_e, dir: string, action: WorkspaceAction) => sessions.action(dir, action));
-  ipcMain.handle('hub:chat', (_e, dir: string, message: string, reviseId?: string) => {
+  ipcMain.handle('hub:listConversations', (_e, dir: string, query: string) => sessions.conversations(dir, query));
+  ipcMain.handle('hub:chat', (_e, dir: string, message: string, reviseId?: string, conversationId?: string) => {
     if (quitting) throw new Error('正在退出。');
-    return sessions.chat(dir, message, reviseId);
+    return sessions.chat(dir, message, reviseId, conversationId);
   });
 
   const confirmRun: Preflight = async (hub, signal, resumeId, retryPlan, reviewLimit) => {

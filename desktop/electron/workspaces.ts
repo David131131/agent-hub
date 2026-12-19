@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { expandHome, hubHome } from '../../src/core/index.js';
-import type { PersistedWorkspace } from '../src/shared/types.js';
+import type { ConversationArchive } from '../src/shared/conversations.js';
+import { AGENT_IDS, type PersistedWorkspace } from '../src/shared/types.js';
 
 function workspacesDir(): string {
   return join(hubHome(), 'workspaces');
@@ -15,10 +17,10 @@ function fileFor(projectDir: string): string {
 }
 
 function sanitizeWorkspace(ws: PersistedWorkspace): PersistedWorkspace {
-  // Keep file sizes bounded even after long runs.
-  const messages = (ws.messages ?? []).slice(-120).map((m) => ({
+  // Keep the searchable transcript. The model context and terminal logs are bounded separately.
+  const messages = (ws.messages ?? []).map((m) => ({
     ...m,
-    planDecision: m.planDecision === 'running' ? 'executed' as const : m.planDecision,
+    planDecision: m.planDecision === 'running' ? ('executed' as const) : m.planDecision,
     meetingLive: undefined, // Never persist transient "live speaking" state across restarts.
   }));
   const liveTasks = (ws.liveTasks ?? []).map((t) => ({
@@ -54,15 +56,85 @@ export function loadWorkspace(projectDir: string): PersistedWorkspace | null {
   }
 }
 
-export function saveWorkspace(projectDir: string, data: PersistedWorkspace): void {
-  mkdirSync(workspacesDir(), { recursive: true });
+function writeSnapshot(path: string, data: PersistedWorkspace) {
   const clean = sanitizeWorkspace(data);
-  const path = fileFor(projectDir);
-  writeFileSync(path + '.tmp', JSON.stringify(clean, null, 2) + '\n', 'utf8');
+  writeFileSync(path + '.tmp', JSON.stringify(clean) + '\n', { mode: 0o600 });
   renameSync(path + '.tmp', path);
 }
 
-export function clearWorkspace(projectDir: string): void {
-  const p = fileFor(projectDir);
-  if (existsSync(p)) rmSync(p);
+export function saveWorkspace(projectDir: string, data: PersistedWorkspace): void {
+  mkdirSync(workspacesDir(), { recursive: true });
+  writeSnapshot(fileFor(projectDir), data);
+}
+
+const validId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+function archiveDir(projectDir: string) {
+  return fileFor(projectDir).replace(/\.json$/, '.chats');
+}
+
+function parseConversation(raw: string, id: string): PersistedWorkspace {
+  const chat: PersistedWorkspace = JSON.parse(raw);
+  if (
+    chat?.conversationId !== id ||
+    !Array.isArray(chat.messages) ||
+    !Array.isArray(chat.liveTasks) ||
+    !Array.isArray(chat.runWarnings) ||
+    (chat.conversationTitle !== undefined && typeof chat.conversationTitle !== 'string') ||
+    chat.messages.some(
+      (m) =>
+        typeof m?.content !== 'string' ||
+        typeof m.id !== 'string' ||
+        typeof m.timestamp !== 'string' ||
+        (m.plan && (!Array.isArray(m.plan.tasks) || m.plan.tasks.some((t) => !t || typeof t.id !== 'string'))) ||
+        (m.meeting && (!Array.isArray(m.meeting.entries) || m.meeting.entries.some((e) => !e))),
+    ) ||
+    (chat.lead?.activeAgent && !AGENT_IDS.includes(chat.lead.activeAgent)) ||
+    (chat.lead?.history && !Array.isArray(chat.lead.history))
+  ) {
+    throw new Error('对话记录损坏，无法打开。');
+  }
+  return chat;
+}
+
+export function conversationArchive(projectDir: string): ConversationArchive {
+  const dir = archiveDir(projectDir);
+  function pathFor(id: string) {
+    if (typeof id !== 'string' || !validId.test(id)) throw new Error('对话编号无效。');
+    return join(dir, id + '.json');
+  }
+  return {
+    write(data) {
+      const path = pathFor(data.conversationId ?? '');
+      mkdirSync(dir, { recursive: true });
+      writeSnapshot(path, data);
+    },
+    read(id) {
+      const path = pathFor(id);
+      try {
+        return parseConversation(readFileSync(path, 'utf8'), id);
+      } catch {
+        throw new Error('无法读取该项目的对话，当前对话已保留。');
+      }
+    },
+    async *entries(excludeId) {
+      if (!existsSync(dir)) return;
+      for (const file of await readdir(dir, { withFileTypes: true })) {
+        if (!file.isFile() || !file.name.endsWith('.json')) continue;
+        const id = file.name.slice(0, -5);
+        if (!validId.test(id) || id === excludeId) continue;
+        try {
+          yield parseConversation(await readFile(pathFor(id), 'utf8'), id);
+        } catch {
+          // One unreadable file must not hide other conversations or overwrite it.
+        }
+      }
+    },
+  };
+}
+
+/** Keep both the active conversation and the archive recoverable alongside a trashed project. */
+export async function trashWorkspace(projectDir: string, trash: (path: string) => Promise<void>): Promise<void> {
+  for (const path of [fileFor(projectDir), archiveDir(projectDir)]) {
+    if (existsSync(path)) await trash(path);
+  }
 }

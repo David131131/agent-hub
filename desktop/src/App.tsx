@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getHubClient, isElectronRuntime } from './services';
+import { conversationTitle } from './shared/conversations';
 import { emptyWorkspace, mergeWorkspace } from './shared/workspace';
 import type {
   AgentId,
@@ -53,6 +54,7 @@ export function App() {
   const [editingProject, setEditingProject] = useState<ProjectEntry | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ project: ProjectEntry; mode: 'remove' | 'trash' } | null>(null);
   const [sessions, setSessions] = useState<Record<string, WorkspaceState>>({});
+  const [target, setTarget] = useState<{conversationId: string; messageId: string}>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [opening, setOpening] = useState('');
@@ -62,6 +64,8 @@ export function App() {
   const quotaSequence = useRef(0);
   const path = currentProject?.path;
   const active = (path && sessions[path]) || emptyWorkspace('');
+  const draftKey = `${path}\0${active.conversationId}`;
+  const listConversations = useCallback((query: string) => client.listConversations(path!, query), [client,path]);
   const {
     messages,
     meetingEnabled,
@@ -268,10 +272,10 @@ export function App() {
 
   const handleSend = (text: string, reviseId?: string) => {
     if (!path || isRunning || isThinking || !leadReady) return;
-    const draft = drafts[path];
-    if (!reviseId && text === draft?.trim()) setDrafts((prev) => ({ ...prev, [path]: '' }));
-    void client.chat(path, text, reviseId).catch((err) => {
-      if (draft && !reviseId) setDrafts((prev) => ({ ...prev, [path]: prev[path] || draft }));
+    const draft = drafts[draftKey];
+    if (!reviseId && text === draft?.trim()) setDrafts((prev) => ({ ...prev, [draftKey]: '' }));
+    void client.chat(path, text, reviseId, active.conversationId).catch((err) => {
+      if (draft && !reviseId) setDrafts((prev) => ({ ...prev, [draftKey]: prev[draftKey] || draft }));
       reportError(err);
     });
   };
@@ -357,11 +361,7 @@ export function App() {
         delete next[project.path];
         return next;
       });
-      setDrafts((prev) => {
-        const next = { ...prev };
-        delete next[project.path];
-        return next;
-      });
+      setDrafts((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => !key.startsWith(project.path + '\0'))));
       const remaining = await refreshProjectsAndRuns();
       if (currentPath.current === project.path) {
         currentPath.current = undefined;
@@ -449,9 +449,26 @@ export function App() {
           )}
           {activeTab === 'chat' && configSnap && path ? (
             <ChatView
-              key={path}
-              input={drafts[path] ?? ''}
-              setInput={(value) => setDrafts((prev) => ({ ...prev, [path]: value }))}
+              key={draftKey}
+              input={drafts[draftKey] ?? ''}
+              setInput={(value) => setDrafts((prev) => ({ ...prev, [draftKey]: value }))}
+              conversation={{
+                id: active.conversationId,
+                title: conversationTitle(active),
+                busy: isThinking || isRunning,
+                canCreate: !!(messages.length || active.conversationTitle || runId),
+                list: listConversations,
+                select: (row) => {
+                  setTarget(row.matchId ? {conversationId: row.id, messageId: row.matchId} : undefined);
+                  if (row.id !== active.conversationId) act({
+                    type: 'switch-conversation', from: active.conversationId, id: row.id, hasDraft: !!drafts[draftKey],
+                  });
+                },
+                create: () => act({type:'reset',from:active.conversationId}),
+                rename: (title) => act({type:'rename-conversation',from:active.conversationId,title}),
+              }}
+              target={target?.conversationId === active.conversationId ? target : undefined}
+              onLocated={() => setTarget(undefined)}
               messages={messages}
               config={configSnap.effective}
               catalogs={catalogs}
@@ -471,7 +488,6 @@ export function App() {
               onExecutePlan={(id) => handleExecutePlan(id)}
               onRevisePlan={(id, fb) => handleSend(`请根据我的意见修改计划：${fb}`, id)}
               onCancelPlan={(id) => act({ type: 'cancel-plan', messageId: id })}
-              onResetSession={() => act({ type: 'reset' })}
               onOpenBoard={() => setActiveTab('board')}
               onOpenAccounts={() => setActiveTab('accounts')}
             />

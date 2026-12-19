@@ -194,7 +194,19 @@ export interface PersistedLeadState {
   history?: { role: 'user' | 'assistant'; agent?: AgentId; text: string }[];
 }
 
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  updatedAt?: string;
+  count: number;
+  pending: number;
+  snippet: string;
+  matchId?: string;
+}
+
 export interface PersistedWorkspace {
+  conversationId?: string; // Missing in workspaces created before 0.2.5.
+  conversationTitle?: string;
   messages: ChatMessage[];
   meetingEnabled: boolean;
   runId: string | null;
@@ -298,6 +310,7 @@ export interface DesktopMeta {
 
 export type ProjectNotice = '待确认' | '新回复' | '已完成' | '已取消' | '部分完成' | '需检查' | '失败';
 export interface WorkspaceState extends Omit<PersistedWorkspace, 'lead'> {
+  conversationId: string;
   path: string;
   revision: number;
   activity: ProjectActivity;
@@ -321,7 +334,9 @@ export type WorkspaceAction =
   | { type: 'assign'; messageId: string; taskId: string; agent?: AgentId }
   | { type: 'cancel-plan'; messageId: string }
   | { type: 'read'; revision: number }
-  | { type: 'reset' }
+  | { type: 'reset'; from?: string }
+  | { type: 'switch-conversation'; from: string; id: string; hasDraft?: boolean }
+  | { type: 'rename-conversation'; from: string; title: string }
   | { type: 'stop'; jobId: string };
 
 export interface OpenProjectResult {

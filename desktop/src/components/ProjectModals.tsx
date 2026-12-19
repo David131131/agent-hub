@@ -199,8 +199,8 @@ export function DeleteProjectModal({
         <div className="p-5 space-y-3 text-[13px] text-ink-secondary leading-relaxed">
           <p className="m-0">
             {isTrash
-              ? `确定要将「${target.project.name}」的本地文件夹移至废纸篓吗？如需恢复，可在废纸篓中还原。`
-              : `确定将「${target.project.name}」从 Agent Hub 列表中移除吗？本地文件夹和 Git 历史不会被删除。`}
+              ? `确定要将「${target.project.name}」的本地文件夹和对话记录移至废纸篓吗？如需恢复，请在废纸篓中分别还原。`
+              : `确定将「${target.project.name}」从 Agent Hub 列表中移除吗？本地文件夹、Git 历史和对话记录都会保留。`}
           </p>
           <div className="font-mono text-[11.5px] px-3 py-2 rounded-lg bg-canvas border border-line text-ink-muted break-all">
             {target.project.path}

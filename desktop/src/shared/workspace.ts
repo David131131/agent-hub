@@ -1,3 +1,4 @@
+import { describeConversation, type ConversationArchive } from './conversations.js';
 import { AGENT_IDS } from './types.js';
 import { previewAssignments, availableAgentSet, groupPlanWaves, type RoutingSignals } from './routing.js';
 import type {
@@ -10,6 +11,8 @@ import type {
   LiveTaskRecord,
   MeetingEvent,
   PersistedWorkspace,
+  PersistedLeadState,
+  ConversationSummary,
   Plan,
   ProjectNotice,
   WorkspaceAction,
@@ -34,6 +37,7 @@ export function emptyWorkspace(path: string): WorkspaceState {
   return {
     path,
     revision: 0,
+    conversationId: crypto.randomUUID(),
     activity: 'idle',
     phase: '',
     messages: [],
@@ -62,6 +66,8 @@ export class ProjectWorkspace {
     saved: PersistedWorkspace | null,
     private readonly notify: (update: WorkspaceUpdate) => void,
     private readonly save: (data: PersistedWorkspace) => void,
+    private readonly archive?: ConversationArchive,
+    private readonly readLead?: () => PersistedLeadState | undefined,
   ) {
     const { lead, ...rest } = saved ?? {};
     this.current = { ...emptyWorkspace(path), ...rest, path, totalCostUsd: lead?.totalCostUsd ?? 0 };
@@ -79,35 +85,8 @@ export class ProjectWorkspace {
     this.outputTimer = undefined;
     const state = (this.current = { ...this.current, ...patch, revision: this.current.revision + 1 });
     if (persist) {
-      const {
-        messages,
-        meetingEnabled,
-        runId,
-        runMode,
-        runStartSha,
-        runTitle,
-        runWarnings,
-        planReviews,
-        liveTasks,
-        delivery,
-        lastReview,
-        lastReviewer,
-      } = state;
       try {
-        this.save({
-          messages,
-          meetingEnabled,
-          runId,
-          runMode,
-          runStartSha,
-          runTitle,
-          runWarnings,
-          planReviews,
-          liveTasks,
-          delivery,
-          lastReview,
-          lastReviewer,
-        });
+        this.save(this.snapshot());
         state.saveError = undefined;
       } catch (err) {
         state.saveError = '运行记录保存失败：' + (err as Error).message;
@@ -116,7 +95,95 @@ export class ProjectWorkspace {
     this.notify({ state, reason });
   }
 
-  action(action: WorkspaceAction, resetLead: () => void) {
+  private snapshot(): PersistedWorkspace {
+    return this.persisted(this.current, this.readLead?.() ?? { totalCostUsd: this.current.totalCostUsd });
+  }
+
+  private persisted(state: WorkspaceState, lead?: PersistedLeadState): PersistedWorkspace {
+    const {
+      conversationId,
+      conversationTitle,
+      messages,
+      meetingEnabled,
+      runId,
+      runMode,
+      runStartSha,
+      runTitle,
+      runWarnings,
+      planReviews,
+      liveTasks,
+      delivery,
+      lastReview,
+      lastReviewer,
+    } = state;
+    return {
+      conversationId,
+      conversationTitle,
+      messages,
+      meetingEnabled,
+      runId,
+      runMode,
+      runStartSha,
+      runTitle,
+      runWarnings,
+      planReviews,
+      liveTasks,
+      delivery,
+      lastReview,
+      lastReviewer,
+      lead,
+    };
+  }
+
+  async conversations(query: string): Promise<ConversationSummary[]> {
+    const current = this.current;
+    const rows: ConversationSummary[] = [];
+    if (this.archive) {
+      for await (const chat of this.archive.entries(current.conversationId)) {
+        const row = describeConversation(chat, query);
+        if (row) rows.push(row);
+      }
+    }
+    rows.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+    const active = describeConversation(current, query);
+    if (active) rows.unshift(active);
+    return rows;
+  }
+
+  assertConversation(id?: string) {
+    if (id !== undefined && id !== this.current.conversationId) throw new Error('当前对话已改变，请重新操作。');
+  }
+
+  private switchConversation(id: string | undefined, hasDraft: boolean, restore: (state?: PersistedLeadState) => void) {
+    const current = this.current;
+    if (id === current.conversationId) return;
+    if (!this.archive) throw new Error('无法访问对话历史。');
+    const previous = this.snapshot();
+    const keep =
+      hasDraft ||
+      previous.messages.length ||
+      previous.runId ||
+      previous.conversationTitle ||
+      previous.lead?.sessionId ||
+      previous.lead?.history?.length;
+    if (!id && !keep) return;
+    const { lead, ...saved } = id ? this.archive.read(id) : {};
+    const next = {
+      ...emptyWorkspace(current.path),
+      ...saved,
+      path: current.path,
+      revision: current.revision + 1,
+      totalCostUsd: lead?.totalCostUsd ?? 0,
+    };
+    // Keep the current workspace and the live Lead intact if either disk write fails.
+    if (keep) this.archive.write(previous);
+    this.save(this.persisted(next, lead));
+    restore(lead);
+    this.current = next;
+    this.notify({ state: next, reason: 'change' });
+  }
+
+  action(action: WorkspaceAction, restoreLead: (state?: PersistedLeadState) => void) {
     if (action.type === 'stop') {
       if (action.jobId === this.current.jobId) this.controller?.abort();
       return;
@@ -163,9 +230,18 @@ export class ProjectWorkspace {
         { messages: decision(this.current.messages, action.messageId, 'cancelled'), notice: undefined },
         true,
       );
-    } else if (action.type === 'reset') {
-      resetLead();
-      this.update({ messages: [], meetingEnabled: true, totalCostUsd: 0, notice: undefined }, true);
+    } else if (action.type === 'reset' || action.type === 'switch-conversation') {
+      this.assertConversation(action.from);
+      if (action.type === 'switch-conversation') {
+        if (!action.id) throw new Error('请选择对话。');
+        this.switchConversation(action.id, !!action.hasDraft, restoreLead);
+      } else this.switchConversation(undefined, false, restoreLead);
+    } else if (action.type === 'rename-conversation') {
+      this.assertConversation(action.from);
+      const title = action.title.trim().replace(/\s+/g, ' ');
+      if (!title || title.length > 80) throw new Error('对话标题应为 1 到 80 个字符。');
+      this.save({ ...this.snapshot(), conversationTitle: title });
+      this.update({ conversationTitle: title, saveError: undefined });
     }
   }
 

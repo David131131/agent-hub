@@ -368,14 +368,28 @@ function deepMerge(a: Record<string, unknown>, b: Record<string, unknown>): Reco
 export function createMockClient(): HubClient {
   const listeners = new Set<(update: WorkspaceUpdate) => void>();
   const sessions = new Map<string, ProjectWorkspace>();
+  const archiveKey = (dir: string) => 'agent-hub-chats:' + dir;
   function session(dir: string) {
     let ws = sessions.get(dir);
     if (!ws) {
       const key = 'agent-hub-ws:' + dir;
       let saved: PersistedWorkspace | null = null;
       try { saved = JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { /* optional demo data */ }
+      const stored = (): Record<string, PersistedWorkspace> => JSON.parse(localStorage.getItem(archiveKey(dir)) ?? '{}');
       ws = new ProjectWorkspace(dir, saved, update => listeners.forEach(cb => cb(update)), data => {
         localStorage.setItem(key, JSON.stringify(data));
+      }, {
+        write(data) {
+          localStorage.setItem(archiveKey(dir), JSON.stringify({ ...stored(), [data.conversationId!]: data }));
+        },
+        read(id) {
+          const chat = stored()[id];
+          if (chat?.conversationId !== id) throw new Error('无法读取对话。');
+          return chat;
+        },
+        async *entries(exclude) {
+          for (const chat of Object.values(stored())) if (chat.conversationId !== exclude) yield chat;
+        },
       });
       sessions.set(dir, ws);
     }
@@ -572,6 +586,10 @@ export function createMockClient(): HubClient {
     async deleteProject(dir: string, moveToTrash = false): Promise<DeleteProjectResult> {
       if (sessions.get(dir)?.busy) throw new Error('项目仍在执行，无法移除。');
       sessions.delete(dir);
+      if (moveToTrash) {
+        localStorage.removeItem('agent-hub-ws:' + dir);
+        localStorage.removeItem(archiveKey(dir));
+      }
       const idx = projects.findIndex((p) => p.path === dir);
       if (idx >= 0) projects.splice(idx, 1);
       return { removed: true, trashed: moveToTrash };
@@ -730,8 +748,11 @@ export function createMockClient(): HubClient {
       return { ok: true, message: `浏览器预览模式：请在终端运行 ${target.loginCommandText}` };
     },
 
-    async chat(dir, message, reviseId) {
+    async listConversations(dir, query) { return session(dir).conversations(query); },
+
+    async chat(dir, message, reviseId, conversationId) {
       const ws = session(dir);
+      ws.assertConversation(conversationId);
       return ws.chat(message, reviseId, async ({meeting:meetingEnabled, signal, emit:emitMeeting}): Promise<LeadTurnResponse> => {
         await sleep(500, signal);
         signal.throwIfAborted();

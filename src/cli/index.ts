@@ -20,7 +20,7 @@ const program = new Command();
 program
   .name('agent-hub')
   .description('和 Claude 对话，由它把任务分给 Claude Code、Codex 和 Gemini（Antigravity）。')
-  .version('0.2.4');
+  .version('0.2.5');
 
 function asAgent(name: string): AgentId {
   if (!(AGENT_IDS as readonly string[]).includes(name)) {

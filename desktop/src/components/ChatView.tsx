@@ -1,14 +1,14 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUp,
   CheckCircle2,
   Loader2,
-  RotateCcw,
   Sparkles,
 } from 'lucide-react';
 import { AGENT_META, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
+import { ConversationBar, type ConversationControls } from './ConversationBar';
 import { DeliveryReport } from './DeliveryReport';
 import { MeetingCard } from './MeetingCard';
 import { ModelPickerBar } from './ModelPickerBar';
@@ -41,7 +41,9 @@ interface ChatViewProps {
   onExecutePlan: (msgId: string, plan: Plan) => void;
   onRevisePlan: (msgId: string, feedback: string) => void;
   onCancelPlan: (msgId: string) => void;
-  onResetSession: () => void;
+  conversation: ConversationControls;
+  target?: {messageId: string};
+  onLocated: () => void;
   onOpenBoard: () => void;
   onOpenAccounts: () => void;
 }
@@ -74,16 +76,50 @@ export function ChatView({
   onExecutePlan,
   onRevisePlan,
   onCancelPlan,
-  onResetSession,
+  conversation,
+  target,
+  onLocated,
   onOpenBoard,
   onOpenAccounts,
 }: ChatViewProps) {
   const busy = isThinking || isRunning || !leadReady;
   const bottomRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const [shown, setShown] = useState(120);
+  const [highlight, setHighlight] = useState('');
+  const matched = target ? messages.findIndex(m => m.id === target.messageId) : -1;
+  const start = Math.max(0, messages.length - shown);
+  const offset = matched < 0 ? start : Math.min(matched, start);
+  const visible = messages.slice(offset);
+  const hitRef = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const beforeHeight = useRef(0);
+  // A search jump wins over following the latest reply on mount.
+  useLayoutEffect(() => {
+    if (!target) bottomRef.current?.scrollIntoView({behavior:'instant'});
   }, [messages.length, isThinking]);
+
+  useLayoutEffect(() => {
+    if (!target) return;
+    if (matched >= 0) {
+      if (matched < start) setShown(messages.length - matched);
+      hitRef.current?.scrollIntoView({block:'center'});
+      setHighlight(target.messageId);
+    }
+    onLocated();
+  }, [target]);
+  useEffect(() => {
+    if (!highlight) return;
+    const timer = window.setTimeout(()=>setHighlight(''), 2400);
+    return () => window.clearTimeout(timer);
+  }, [highlight]);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && beforeHeight.current) {
+      el.scrollTop += el.scrollHeight - beforeHeight.current;
+      beforeHeight.current = 0;
+    }
+  }, [shown]);
 
   const submit = () => {
     const trimmed = input.trim();
@@ -93,9 +129,18 @@ export function ChatView({
 
   return (
     <div className="flex flex-col h-full min-h-0">
+      <ConversationBar {...conversation} />
       {/* Scrollable conversation */}
-      <div className="flex-1 overflow-y-auto px-6 py-6">
+      <div ref={scroller} className="flex-1 overflow-y-auto px-6 py-6 [overflow-anchor:none]">
         <div className="max-w-[780px] mx-auto space-y-6">
+          {offset > 0 && (
+            <div className="text-center">
+              <Button size="sm" variant="ghost" onClick={()=>{
+                beforeHeight.current = scroller.current?.scrollHeight ?? 0;
+                setShown(n=>n+120);
+              }}>显示更早的消息（还有 {offset} 条）</Button>
+            </div>
+          )}
           {!leadReady ? (
             <div
               className="rounded-xl px-4 py-3 flex items-start gap-3 text-[13px]"
@@ -147,7 +192,7 @@ export function ChatView({
               </div>
             </div>
           ) : (
-            messages.map((msg) => {
+            visible.map((msg) => {
               if (msg.role === 'user') {
                 return (
                   <div key={msg.id} className="flex justify-end animate-fade-up">
@@ -265,6 +310,14 @@ export function ChatView({
                   </div>
                 </div>
               );
+            }).map((element, i) => {
+              const id = visible[i].id;
+              return (
+                <div key={id} ref={target?.messageId === id ? hitRef : undefined}
+                  className={highlight === id ? 'rounded-xl ring-2 ring-gemini/40 ring-offset-4 ring-offset-canvas' : undefined}>
+                  {element}
+                </div>
+              );
             })
           )}
 
@@ -308,12 +361,6 @@ export function ChatView({
                 ) : <span>Lead 只读分析 · 执行前必须经你确认</span>}
               </div>
               <div className="flex items-center gap-1.5">
-                {messages.length > 0 ? (
-                  <Button variant="ghost" size="sm" onClick={onResetSession} disabled={isThinking || isRunning} title="开启新对话">
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    新对话
-                  </Button>
-                ) : null}
                 <button
                   onClick={submit}
                   disabled={!input.trim() || busy}

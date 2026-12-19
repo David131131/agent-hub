@@ -5,6 +5,7 @@ import type {
   AgentQuota,
   AgentSnapshot,
   ConfigSnapshot,
+  ConversationSummary,
   CreateProjectInput,
   DeleteProjectResult,
   DesktopMeta,
@@ -33,7 +34,8 @@ export interface HubClient {
   listModels(dir?: string): Promise<AgentModelCatalog[]>;
   launchInstall(agent: AgentId, dir?: string): Promise<ActionFeedback>;
   launchLogin(agent: AgentId, dir?: string): Promise<ActionFeedback>;
-  chat(dir: string, message: string, reviseId?: string): Promise<void>;
+  listConversations(dir: string, query: string): Promise<ConversationSummary[]>;
+  chat(dir: string, message: string, reviseId?: string, conversationId?: string): Promise<void>;
   executePlan(dir: string, messageId: string, resumeRunId?: string, retryRunId?: string): Promise<void>;
   workspaceAction(dir: string, action: WorkspaceAction): Promise<void>;
   getOpenWorkspaces(): Promise<WorkspaceState[]>;

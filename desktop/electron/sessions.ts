@@ -3,7 +3,7 @@ import { resolve, sep } from 'node:path';
 import { createAdapters, expandHome, Hub, loadConfig, pickMode, RoutingPool, type Plan } from '../../src/core/index.js';
 import type { WorkspaceAction, WorkspaceUpdate } from '../src/shared/types.js';
 import { ProjectWorkspace } from '../src/shared/workspace.js';
-import { loadWorkspace, saveWorkspace } from './workspaces.js';
+import { conversationArchive, loadWorkspace, saveWorkspace } from './workspaces.js';
 import { failedRetry, interrupted } from '../../src/core/recovery.js';
 
 interface Session {
@@ -88,10 +88,14 @@ export class ProjectSessions {
     let session = this.sessions.get(path);
     if (!session) {
       const saved = loadWorkspace(path);
-      const workspace = new ProjectWorkspace(path, saved, this.notify, (data) => {
-        const lead = this.sessions.get(path)?.hub?.serializeLead() ?? loadWorkspace(path)?.lead;
-        saveWorkspace(path, { ...data, lead });
-      });
+      const workspace = new ProjectWorkspace(
+        path,
+        saved,
+        this.notify,
+        (data) => saveWorkspace(path, data),
+        conversationArchive(path),
+        () => this.sessions.get(path)?.hub?.serializeLead() ?? loadWorkspace(path)?.lead,
+      );
       session = { workspace, root };
       this.sessions.set(path, session);
     }
@@ -153,14 +157,19 @@ export class ProjectSessions {
 
   action(dir: string, action: WorkspaceAction) {
     const { workspace, hub } = this.get(dir);
-    workspace.action(action, () => {
-      if (!hub) throw new Error('请先确认 Lead 已就绪。');
-      hub.lead.reset();
+    workspace.action(action, (lead) => {
+      hub?.lead.reset();
+      if (lead) hub?.restoreLead(lead);
     });
   }
 
-  chat(dir: string, text: string, reviseId?: string) {
+  conversations(dir: string, query: string) {
+    return this.get(dir).workspace.conversations(query);
+  }
+
+  chat(dir: string, text: string, reviseId?: string, conversationId?: string) {
     const { hub, workspace } = this.forJob(dir);
+    workspace.assertConversation(conversationId);
     return workspace.chat(text, reviseId, async ({ signal, meeting, emit }) => {
       const { turn, meeting: result } = await hub.chatWithMeeting(text, { signal, meeting, onMeetingEvent: emit });
       return {
