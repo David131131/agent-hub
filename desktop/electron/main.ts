@@ -22,6 +22,7 @@ import type {
   ExecuteResponse,
   LeadTurnResponse,
   OpenProjectResult,
+  PersistedWorkspace,
   UpdateProjectInput,
 } from '../src/shared/types.js';
 import { enrichProcessPath, openInTerminal, shellQuote } from './env.js';
@@ -36,6 +37,7 @@ import {
 import { fetchAllQuotas } from './quota.js';
 import { getHistoricalRunDetail, listHistoricalRuns } from './runs.js';
 import { getConfigSnapshot, saveConfigLayer } from './settings.js';
+import { clearWorkspace, loadWorkspace, saveWorkspace } from './workspaces.js';
 
 const enrichedPath = enrichProcessPath();
 
@@ -163,6 +165,7 @@ function registerIpc() {
   ipcMain.handle('hub:deleteProject', async (_e, dir: string, moveToTrash?: boolean) => {
     const res = await removeProjectEntry(dir, !!moveToTrash, (target) => shell.trashItem(target));
     const resolved = resolve(expandHome(dir));
+    if (moveToTrash) clearWorkspace(resolved);
     if (currentProjectDir === resolved) {
       currentProjectDir = null;
       currentHub = null;
@@ -185,6 +188,10 @@ function registerIpc() {
 
     try {
       currentHub = await Hub.open(resolved);
+      const saved = loadWorkspace(resolved);
+      if (saved?.lead) {
+        currentHub.restoreLead(saved.lead);
+      }
       statuses = buildAgentSnapshots(currentHub.statuses, resolved);
     } catch (err) {
       currentHub = null;
@@ -240,6 +247,13 @@ function registerIpc() {
       meeting: !!opts?.meeting,
       onMeetingEvent: sendMeetingEvent,
     });
+    // Persist lead session memory immediately so restarts keep conversation context.
+    if (currentProjectDir) {
+      const existing = loadWorkspace(currentProjectDir);
+      if (existing) {
+        saveWorkspace(currentProjectDir, { ...existing, lead: currentHub.serializeLead() });
+      }
+    }
     return {
       reply: turn.reply,
       plan: turn.plan,
@@ -247,12 +261,15 @@ function registerIpc() {
       costUsd: turn.raw.costUsd,
       totalCostUsd: currentHub.lead.totalCostUsd,
       sessionId: currentHub.lead.sessionId,
+      agent: turn.agent,
+      handoff: turn.handoff,
       meeting,
     };
   });
 
   ipcMain.handle('hub:resetSession', async () => {
     if (currentProjectDir) {
+      clearWorkspace(currentProjectDir);
       currentHub = await Hub.open(currentProjectDir);
     }
   });
@@ -314,6 +331,15 @@ function registerIpc() {
       return snap;
     },
   );
+
+  ipcMain.handle('hub:loadWorkspace', (_e, projectDir: string) => loadWorkspace(projectDir));
+  ipcMain.handle('hub:saveWorkspace', (_e, projectDir: string, data: PersistedWorkspace) => {
+    const merged: PersistedWorkspace =
+      currentHub && currentProjectDir === resolve(expandHome(projectDir))
+        ? { ...data, lead: currentHub.serializeLead() }
+        : data;
+    saveWorkspace(projectDir, merged);
+  });
 
   ipcMain.handle('hub:openPath', async (_e, target: string) => {
     await shell.openPath(expandHome(target));

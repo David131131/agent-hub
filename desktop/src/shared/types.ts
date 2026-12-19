@@ -72,6 +72,13 @@ export interface AgentQuota {
 
 export type TaskStatus = 'done' | 'failed' | 'skipped' | 'merge-failed';
 
+export interface TaskHandoff {
+  fromAgent: AgentId;
+  toAgent: AgentId;
+  reason: string;
+  partialFiles: string[];
+}
+
 export interface TaskResult {
   task: PlannedTask;
   agent: AgentId;
@@ -83,6 +90,7 @@ export interface TaskResult {
   durationMs: number;
   filesChanged: string[];
   keptBranch?: string;
+  handoffHistory?: TaskHandoff[];
 }
 
 export type IsolationMode = 'worktree' | 'in-place';
@@ -102,6 +110,7 @@ export type HubEvent =
   | { type: 'wave-start'; index: number; total: number; tasks: { id: string; title: string; agent: AgentId }[] }
   | { type: 'task-start'; taskId: string; title: string; agent: AgentId; reason: string }
   | { type: 'task-output'; taskId: string; agent: AgentId; chunk: string; stream: 'stdout' | 'stderr' }
+  | { type: 'task-handoff'; taskId: string; fromAgent: AgentId; toAgent: AgentId; reason: string; partialFiles: string[] }
   | { type: 'task-done'; result: TaskResult }
   | { type: 'merge'; taskId: string; ok: boolean; detail: string }
   | { type: 'run-done'; result: RunResult };
@@ -191,6 +200,12 @@ export type MeetingEvent =
   | { type: 'meeting-synthesizing' }
   | { type: 'meeting-done'; result: MeetingResult };
 
+export interface LeadHandoffInfo {
+  fromAgent: AgentId;
+  toAgent: AgentId;
+  reason: string;
+}
+
 export interface LeadTurnResponse {
   reply: string;
   plan: Plan | null;
@@ -198,7 +213,30 @@ export interface LeadTurnResponse {
   costUsd?: number;
   totalCostUsd: number;
   sessionId?: string;
+  agent?: AgentId;
+  handoff?: LeadHandoffInfo;
   meeting?: MeetingResult | null;
+}
+
+export interface PersistedLeadState {
+  sessionId?: string;
+  activeAgent?: AgentId;
+  totalCostUsd?: number;
+  history?: { role: 'user' | 'assistant'; agent?: AgentId; text: string }[];
+}
+
+export interface PersistedWorkspace {
+  messages: ChatMessage[];
+  meetingEnabled: boolean;
+  runId: string | null;
+  runMode: IsolationMode | null;
+  runStartSha?: string;
+  runTitle?: string;
+  runWarnings: string[];
+  liveTasks: LiveTaskRecord[];
+  lastReview?: string;
+  lastReviewer?: AgentId;
+  lead?: PersistedLeadState;
 }
 
 export interface CreateProjectInput {
@@ -313,6 +351,7 @@ export interface LiveTaskRecord {
   mergeOk?: boolean;
   startedAt?: number;
   text?: string;
+  handoffHistory?: TaskHandoff[];
 }
 
 export type PlanDecision = 'pending' | 'running' | 'executed' | 'revised' | 'cancelled';
@@ -328,6 +367,8 @@ export interface ChatMessage {
   costUsd?: number;
   runId?: string;
   reviewer?: AgentId;
+  agent?: AgentId;
+  handoff?: LeadHandoffInfo;
   isError?: boolean;
   meeting?: MeetingResult;
   meetingLive?: {

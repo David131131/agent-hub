@@ -20,6 +20,7 @@ import type {
   MeetingEvent,
   MeetingResult,
   OpenProjectResult,
+  PersistedWorkspace,
   UpdateProjectInput,
   Plan,
   ProjectEntry,
@@ -1014,6 +1015,23 @@ export function createMockClient(): HubClient {
         if (proj) proj.hasLocalConfig = Object.keys(data).length > 0;
       }
       return buildConfig(projectDir ?? currentDir);
+    },
+
+    async loadWorkspace(projectDir: string): Promise<PersistedWorkspace | null> {
+      try {
+        const raw = localStorage.getItem(`agent-hub-ws:${projectDir}`);
+        return raw ? (JSON.parse(raw) as PersistedWorkspace) : null;
+      } catch {
+        return null;
+      }
+    },
+
+    async saveWorkspace(projectDir: string, data: PersistedWorkspace): Promise<void> {
+      try {
+        localStorage.setItem(`agent-hub-ws:${projectDir}`, JSON.stringify(data));
+      } catch {
+        // Ignore storage quota errors in browser preview.
+      }
     },
 
     async openPath() {

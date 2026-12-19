@@ -6,10 +6,18 @@ import { hubHome, type HubConfig } from './config.js';
 import * as G from './git.js';
 import { planWaves } from './plan.js';
 import { conflictPrompt, readProjectContext, taskPrompt } from './prompts.js';
+import { isQuotaOrRateLimitError, pickNextAgent, workerHandoffPrompt } from './quota.js';
 import { assignAgent } from './router.js';
 import type { AgentId, Plan, PlannedTask } from './types.js';
 
 export type TaskStatus = 'done' | 'failed' | 'skipped' | 'merge-failed';
+
+export interface TaskHandoff {
+  fromAgent: AgentId;
+  toAgent: AgentId;
+  reason: string;
+  partialFiles: string[];
+}
 
 export interface TaskResult {
   task: PlannedTask;
@@ -23,6 +31,8 @@ export interface TaskResult {
   filesChanged: string[];
   /** Branch kept for manual inspection when its merge failed. */
   keptBranch?: string;
+  /** Recorded when the task was handed off mid-run due to quota/rate limits. */
+  handoffHistory?: TaskHandoff[];
 }
 
 export type IsolationMode = 'worktree' | 'in-place';
@@ -43,6 +53,7 @@ export type HubEvent =
   | { type: 'wave-start'; index: number; total: number; tasks: { id: string; title: string; agent: AgentId }[] }
   | { type: 'task-start'; taskId: string; title: string; agent: AgentId; reason: string }
   | { type: 'task-output'; taskId: string; agent: AgentId; chunk: string; stream: 'stdout' | 'stderr' }
+  | { type: 'task-handoff'; taskId: string; fromAgent: AgentId; toAgent: AgentId; reason: string; partialFiles: string[] }
   | { type: 'task-done'; result: TaskResult }
   | { type: 'merge'; taskId: string; ok: boolean; detail: string }
   | { type: 'run-done'; result: RunResult };
@@ -167,26 +178,70 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         const r = results.get(d)!;
         return { task: r.task, agent: r.agent, text: r.text };
       });
-      const prompt = taskPrompt({ plan, task, agent, deps, projectContext });
-      writeFileSync(logFile, `# ${task.id} ${task.title} → ${agent}\n\n## Prompt\n${prompt}\n\n## Output\n`);
+      const originalPrompt = taskPrompt({ plan, task, agent, deps, projectContext });
+      writeFileSync(logFile, `# ${task.id} ${task.title} → ${agent}\n\n## Prompt\n${originalPrompt}\n\n## Output\n`);
 
       const before = mode === 'in-place' ? await safeDirty(cwd) : [];
-      const run = await adapters[agent].run(prompt, {
-        cwd: workDir,
-        mode: 'worker',
-        timeoutMs,
-        signal,
-        onOutput: (chunk, stream) => {
-          appendFileSync(logFile, chunk);
-          emit({ type: 'task-output', taskId: task.id, agent, chunk, stream });
-        },
-      });
-      appendFileSync(logFile, `\n\n## Final message\n${run.text}\n${run.error ? `\n## Error\n${run.error}\n` : ''}`);
+      const tried = new Set<AgentId>();
+      const handoffHistory: TaskHandoff[] = [];
+      let currentAgent: AgentId = agent;
+      let currentPrompt = originalPrompt;
+      let totalDurationMs = 0;
+      let run!: Awaited<ReturnType<AdapterMap[AgentId]['run']>>;
+
+      for (;;) {
+        tried.add(currentAgent);
+        let streamedOut = '';
+        run = await adapters[currentAgent].run(currentPrompt, {
+          cwd: workDir,
+          mode: 'worker',
+          timeoutMs,
+          signal,
+          onOutput: (chunk, stream) => {
+            streamedOut += chunk;
+            appendFileSync(logFile, chunk);
+            emit({ type: 'task-output', taskId: task.id, agent: currentAgent, chunk, stream });
+          },
+        });
+        totalDurationMs += run.durationMs;
+        appendFileSync(
+          logFile,
+          `\n\n## Final message (${currentAgent})\n${run.text}\n${run.error ? `\n## Error\n${run.error}\n` : ''}`,
+        );
+
+        if (run.ok || signal?.aborted || !isQuotaOrRateLimitError(run.error, run.text)) break;
+        const next = pickNextAgent(tried, config, available);
+        if (!next) break;
+
+        const partialFiles = await safeDirty(workDir);
+        const handoffReason = run.error ?? '额度不足或达到速率限制';
+        handoffHistory.push({ fromAgent: currentAgent, toAgent: next, reason: handoffReason, partialFiles });
+        appendFileSync(
+          logFile,
+          `\n\n## Handoff: ${currentAgent} → ${next}\n原因：${handoffReason}\n已改动文件：${partialFiles.join(', ') || '无'}\n\n`,
+        );
+        emit({
+          type: 'task-handoff',
+          taskId: task.id,
+          fromAgent: currentAgent,
+          toAgent: next,
+          reason: handoffReason,
+          partialFiles,
+        });
+        currentPrompt = workerHandoffPrompt({
+          originalPrompt,
+          previousAgent: currentAgent,
+          reason: handoffReason,
+          partialOutput: run.text || streamedOut || run.stdout,
+          partialFiles,
+        });
+        currentAgent = next;
+      }
 
       let filesChanged: string[] = [];
       if (mode === 'worktree' && branch) {
         try {
-          await G.commitAll(workDir, `agent-hub(${task.id}): ${task.title} [${agent}]`);
+          await G.commitAll(workDir, `agent-hub(${task.id}): ${task.title} [${currentAgent}]`);
           filesChanged = await G.changedFiles(workDir, waveBase!, 'HEAD');
         } catch (e) {
           appendFileSync(logFile, `\n提交失败：${(e as Error).message}\n`);
@@ -198,12 +253,17 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
 
       const r = {
         ...base,
+        agent: currentAgent,
+        assignReason: handoffHistory.length
+          ? `${handoffHistory.map((h) => h.fromAgent).join(' → ')} → ${currentAgent}（额度交接）`
+          : reason,
         ok: run.ok,
         status: (run.ok ? 'done' : 'failed') as TaskStatus,
         text: run.text,
         error: run.error,
-        durationMs: run.durationMs,
+        durationMs: totalDurationMs,
         filesChanged,
+        handoffHistory: handoffHistory.length ? handoffHistory : undefined,
         branch,
         worktree: mode === 'worktree' ? workDir : undefined,
       };

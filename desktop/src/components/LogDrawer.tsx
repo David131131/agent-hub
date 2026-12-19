@@ -204,6 +204,33 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
               )}
             </div>
 
+            {record.handoffHistory?.length ? (
+              <div>
+                <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
+                  额度接力记录
+                </div>
+                <div className="space-y-1.5">
+                  {record.handoffHistory.map((h, i) => (
+                    <div
+                      key={i}
+                      className="rounded-lg px-3 py-2 text-[12px] space-y-1"
+                      style={{ color: 'var(--status-warn)', backgroundColor: 'var(--status-warn-soft)' }}
+                    >
+                      <div className="font-medium font-mono">
+                        {h.fromAgent} → {h.toAgent}
+                      </div>
+                      <div className="text-[11.5px] opacity-90">{h.reason}</div>
+                      {h.partialFiles.length > 0 ? (
+                        <div className="text-[11px] font-mono opacity-85">
+                          保留已改动文件：{h.partialFiles.join(', ')}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
             {record.mergeDetail ? (
               <div>
                 <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">

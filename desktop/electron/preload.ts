@@ -23,6 +23,8 @@ const api: HubClient = {
   getRunDetail: (runId) => ipcRenderer.invoke('hub:getRunDetail', runId),
   getConfig: (projectDir) => ipcRenderer.invoke('hub:getConfig', projectDir),
   saveConfig: (scope, data, projectDir) => ipcRenderer.invoke('hub:saveConfig', scope, data, projectDir),
+  loadWorkspace: (projectDir) => ipcRenderer.invoke('hub:loadWorkspace', projectDir),
+  saveWorkspace: (projectDir, data) => ipcRenderer.invoke('hub:saveWorkspace', projectDir, data),
   openPath: (target) => ipcRenderer.invoke('hub:openPath', target),
   onHubEvent: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, event: HubEvent) => cb(event);

@@ -81,6 +81,18 @@ function TaskCard({
         </div>
       </div>
 
+      {rec.handoffHistory?.length ? (
+        <div
+          className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[10.5px] truncate"
+          style={{ color: 'var(--status-warn)', backgroundColor: 'var(--status-warn-soft)' }}
+          title="原 agent 额度不足，已自动保留文件并交接给新 agent 接力完成"
+        >
+          <span className="truncate">
+            接力：{rec.handoffHistory.map((h) => `${h.fromAgent} → ${h.toAgent}`).join(' · ')}
+          </span>
+        </div>
+      ) : null}
+
       {rec.keptBranch ? (
         <div
           className="flex items-center gap-1.5 px-2 py-1 rounded-md font-mono text-[10px] truncate"

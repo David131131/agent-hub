@@ -106,11 +106,26 @@ ${projectContext ? `# 项目说明\n${projectContext}\n` : ''}
   需要注意：…（没有就写“无”）`;
 }
 
-export function reviewPrompt(plan: Plan, results: { task: PlannedTask; agent: AgentId; ok: boolean; status: string; text: string; error?: string; filesChanged: string[] }[]): string {
+export function reviewPrompt(
+  plan: Plan,
+  results: {
+    task: PlannedTask;
+    agent: AgentId;
+    ok: boolean;
+    status: string;
+    text: string;
+    error?: string;
+    filesChanged: string[];
+    handoffHistory?: { fromAgent: AgentId; toAgent: AgentId; reason: string }[];
+  }[],
+): string {
   const body = results
     .map(
       (r) =>
         `## ${r.task.id}「${r.task.title}」 → ${r.agent}，${r.status}\n` +
+        (r.handoffHistory?.length
+          ? `中途交接：${r.handoffHistory.map((h) => `${h.fromAgent} → ${h.toAgent}（${truncate(h.reason, 100)}）`).join('；')}\n`
+          : '') +
         (r.filesChanged.length ? `改动文件：${r.filesChanged.slice(0, 30).join(', ')}\n` : '') +
         (r.error ? `错误：${truncate(r.error, 800)}\n` : '') +
         truncate(r.text || '（无汇报）', 2_000),

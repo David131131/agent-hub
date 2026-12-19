@@ -15,6 +15,7 @@ import type {
   LeadTurnResponse,
   MeetingEvent,
   OpenProjectResult,
+  PersistedWorkspace,
   Plan,
   ProjectEntry,
   UpdateProjectInput,
@@ -42,6 +43,8 @@ export interface HubClient {
   getRunDetail(runId: string): Promise<HistoricalRunDetail | null>;
   getConfig(projectDir?: string): Promise<ConfigSnapshot>;
   saveConfig(scope: 'global' | 'project', data: Record<string, unknown>, projectDir?: string): Promise<ConfigSnapshot>;
+  loadWorkspace(projectDir: string): Promise<PersistedWorkspace | null>;
+  saveWorkspace(projectDir: string, data: PersistedWorkspace): Promise<void>;
   openPath(target: string): Promise<void>;
   onHubEvent(cb: (event: HubEvent) => void): () => void;
   onMeetingEvent(cb: (event: MeetingEvent) => void): () => void;

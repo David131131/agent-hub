@@ -15,6 +15,7 @@ import type {
   LiveTaskRecord,
   MeetingEvent,
   NavTab,
+  PersistedWorkspace,
   Plan,
   ProjectActivity,
   ProjectEntry,
@@ -83,6 +84,7 @@ export function App() {
   const activeMeetingIdRef = useRef<string | null>(null);
   const workspaceMapRef = useRef<Record<string, WorkspaceSnapshot>>({});
   const currentProjectPathRef = useRef<string | null>(null);
+  const loadedWorkspacePathRef = useRef<string | null>(null);
 
   // Live board state
   const [isRunning, setIsRunning] = useState(false);
@@ -181,7 +183,12 @@ export function App() {
       setTotalCostUsd(res.totalCostUsd);
 
       if (prevPath !== res.project.path) {
-        const saved = workspaceMapRef.current[res.project.path];
+        let saved: WorkspaceSnapshot | PersistedWorkspace | null | undefined =
+          workspaceMapRef.current[res.project.path];
+        if (!saved) {
+          saved = await client.loadWorkspace(res.project.path);
+          if (saved) workspaceMapRef.current[res.project.path] = saved;
+        }
         setMessages(saved?.messages ?? []);
         setMeetingEnabled(saved?.meetingEnabled ?? true);
         setRunId(saved?.runId ?? null);
@@ -193,6 +200,7 @@ export function App() {
         setLastReview(saved?.lastReview);
         setLastReviewer(saved?.lastReviewer);
         activeMeetingIdRef.current = null;
+        loadedWorkspacePathRef.current = res.project.path;
       }
 
       await refreshProjectsAndRuns();
@@ -284,6 +292,42 @@ export function App() {
             ),
           );
           break;
+        case 'task-handoff':
+          setLiveTasks((prev) =>
+            prev.map((rec) =>
+              rec.task.id === event.taskId
+                ? {
+                    ...rec,
+                    agent: event.toAgent,
+                    reason: `${event.fromAgent} → ${event.toAgent}（额度交接）`,
+                    handoffHistory: [
+                      ...(rec.handoffHistory ?? []),
+                      {
+                        fromAgent: event.fromAgent,
+                        toAgent: event.toAgent,
+                        reason: event.reason,
+                        partialFiles: event.partialFiles,
+                      },
+                    ],
+                    output:
+                      rec.output +
+                      `\n[handoff] ${event.fromAgent} 额度不足，已自动交接给 ${event.toAgent} 继续（保留已改动文件：${
+                        event.partialFiles.join(', ') || '无'
+                      }）\n`,
+                  }
+                : rec,
+            ),
+          );
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: uid('handoff'),
+              role: 'system',
+              content: `任务 ${event.taskId}：${event.fromAgent} 额度不足，已交接给 ${event.toAgent} 接力继续`,
+              timestamp: new Date().toISOString(),
+            },
+          ]);
+          break;
         case 'task-done':
           setLiveTasks((prev) =>
             prev.map((rec) =>
@@ -297,6 +341,7 @@ export function App() {
                     error: event.result.error,
                     text: event.result.text,
                     keptBranch: event.result.keptBranch,
+                    handoffHistory: event.result.handoffHistory ?? rec.handoffHistory,
                   }
                 : rec,
             ),
@@ -437,9 +482,17 @@ export function App() {
         if (turn.meeting) {
           setMeetingEnabled(false);
         }
-        setMessages((prev) => [
-          ...prev,
-          {
+        setMessages((prev) => {
+          const next = [...prev];
+          if (turn.handoff) {
+            next.push({
+              id: uid('lead-handoff'),
+              role: 'system',
+              content: `负责人 ${turn.handoff.fromAgent} 额度不足，已自动交接给 ${turn.handoff.toAgent}（已同步先前对话上下文）`,
+              timestamp: new Date().toISOString(),
+            });
+          }
+          next.push({
             id: uid('lead'),
             role: 'lead',
             content: turn.reply,
@@ -448,8 +501,11 @@ export function App() {
             planErrors: turn.planErrors.length ? turn.planErrors : undefined,
             planDecision: turn.plan ? 'pending' : undefined,
             costUsd: turn.costUsd,
-          },
-        ]);
+            agent: turn.agent,
+            handoff: turn.handoff,
+          });
+          return next;
+        });
       } catch (e) {
         activeMeetingIdRef.current = null;
         setMessages((prev) => [
@@ -566,12 +622,58 @@ export function App() {
     );
   }, []);
 
+  // Persist active project's chat & board state to disk so reopening the app restores memory.
+  useEffect(() => {
+    const path = currentProject?.path;
+    if (!path || loadedWorkspacePathRef.current !== path) return;
+    const snap: PersistedWorkspace = {
+      messages,
+      meetingEnabled,
+      runId,
+      runMode,
+      runStartSha,
+      runTitle,
+      runWarnings,
+      liveTasks,
+      lastReview,
+      lastReviewer,
+    };
+    workspaceMapRef.current[path] = snap;
+    const timer = window.setTimeout(() => {
+      void client.saveWorkspace(path, snap);
+    }, 300);
+    const onUnload = () => {
+      void client.saveWorkspace(path, snap);
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('beforeunload', onUnload);
+    };
+  }, [
+    client,
+    currentProject?.path,
+    lastReview,
+    lastReviewer,
+    liveTasks,
+    meetingEnabled,
+    messages,
+    runId,
+    runMode,
+    runStartSha,
+    runTitle,
+    runWarnings,
+  ]);
+
   const handleResetSession = useCallback(async () => {
     await client.resetSession();
+    if (currentProject?.path) {
+      delete workspaceMapRef.current[currentProject.path];
+    }
     setMessages([]);
     setMeetingEnabled(true);
     activeMeetingIdRef.current = null;
-  }, [client]);
+  }, [client, currentProject?.path]);
 
   const handleUpdateAgentModel = useCallback(
     async (agent: AgentId, patch: { model?: string; effort?: string }) => {

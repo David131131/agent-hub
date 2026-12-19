@@ -4,9 +4,10 @@ import { createAdapters, type AdapterMap } from './adapters/index.js';
 import { expandHome, loadConfig, type HubConfig } from './config.js';
 import { executePlan, type HubEvent, type IsolationMode, type RunResult } from './executor.js';
 import { commitAll, initRepo, isGitRepo } from './git.js';
-import { LeadSession, type LeadTurn } from './lead.js';
+import { LeadSession, type LeadTurn, type SerializedLeadState } from './lead.js';
 import { runKickoffMeeting, type MeetingEvent, type MeetingResult } from './meeting.js';
 import { leadSystemPrompt, reviewPrompt } from './prompts.js';
+import { pickNextAgent } from './quota.js';
 import { availableAgents } from './router.js';
 import { AGENT_IDS, type AgentId, type AgentStatus, type Plan } from './types.js';
 
@@ -31,7 +32,23 @@ export class Hub {
     readonly adapters: AdapterMap,
     public statuses: AgentStatus[],
   ) {
-    this.lead = new LeadSession(adapters[config.lead], cwd, this.systemPrompt());
+    this.lead = this.createLeadSession();
+  }
+
+  private createLeadSession(): LeadSession {
+    return new LeadSession(this.adapters[this.config.lead], this.cwd, this.systemPrompt(), {
+      adapters: this.adapters,
+      config: this.config,
+      getAvailable: () => availableAgents(this.statuses),
+    });
+  }
+
+  restoreLead(state: SerializedLeadState): void {
+    this.lead.restoreSession(state);
+  }
+
+  serializeLead(): SerializedLeadState {
+    return this.lead.serialize();
   }
 
   static async open(dir: string, opts: HubOptions = {}): Promise<Hub> {
@@ -89,15 +106,13 @@ export class Hub {
     });
   }
 
-  /** Swap updated config/adapters without losing the ongoing lead conversation sessionId or cost. */
+  /** Swap updated config/adapters without losing the ongoing lead conversation sessionId, history or cost. */
   updateRuntime(config: HubConfig, adapters: AdapterMap): void {
-    const prevSession = this.lead.sessionId;
-    const prevCost = this.lead.totalCostUsd;
+    const prev = this.lead.serialize();
     (this as { config: HubConfig }).config = config;
     (this as { adapters: AdapterMap }).adapters = adapters;
-    const nextLead = new LeadSession(adapters[config.lead], this.cwd, this.systemPrompt());
-    nextLead.sessionId = prevSession;
-    nextLead.totalCostUsd = prevCost;
+    const nextLead = this.createLeadSession();
+    nextLead.restoreSession(prev);
     (this as { lead: LeadSession }).lead = nextLead;
   }
 
@@ -119,31 +134,42 @@ export class Hub {
     if (!wantReview || opts.signal?.aborted) return { run };
 
     const preferred = this.config.reviewer ?? 'gemini';
-    const reviewer: AgentId | undefined = available.has(preferred)
+    const tried = new Set<AgentId>();
+    let candidate: AgentId | undefined = available.has(preferred)
       ? preferred
-      : this.config.fallbackOrder.find((id) => available.has(id));
-    if (!reviewer) return { run };
+      : pickNextAgent(tried, this.config, available);
+    const basePrompt = reviewPrompt(plan, run.results);
+    let lastError = '';
 
-    try {
-      let review: string;
-      if (reviewer === this.config.lead) {
-        review = await this.lead.review(plan, run, opts.signal);
-      } else {
-        const res = await this.adapters[reviewer].run(reviewPrompt(plan, run.results), {
-          cwd: this.cwd,
-          mode: 'readonly',
-          timeoutMs: 3 * 60_000,
-          signal: opts.signal,
-        });
-        if (!res.ok) throw new Error(res.error ?? '总结失败');
-        review = res.text.trim();
+    while (candidate) {
+      tried.add(candidate);
+      try {
+        let review: string;
+        const handoffNote = lastError
+          ? `（上一位负责总结的 agent 不可用或额度不足：${lastError}，请你接手完成以下工作总结。）\n\n`
+          : '';
+        if (candidate === this.lead.activeAgent) {
+          review = (await this.lead.send(`${handoffNote}${basePrompt}`, opts.signal)).reply;
+        } else {
+          const res = await this.adapters[candidate].run(`${handoffNote}${basePrompt}`, {
+            cwd: this.cwd,
+            mode: 'readonly',
+            timeoutMs: 3 * 60_000,
+            signal: opts.signal,
+          });
+          if (!res.ok) throw new Error(res.error ?? '总结失败');
+          review = res.text.trim();
+        }
+        writeFileSync(join(run.logDir, 'review.md'), review);
+        writeFileSync(join(run.logDir, 'review-meta.json'), JSON.stringify({ reviewer: candidate }, null, 2));
+        return { run, review, reviewer: candidate };
+      } catch (e) {
+        lastError = (e as Error).message;
+        if (opts.signal?.aborted) break;
+        candidate = pickNextAgent(tried, this.config, available);
       }
-      writeFileSync(join(run.logDir, 'review.md'), review);
-      writeFileSync(join(run.logDir, 'review-meta.json'), JSON.stringify({ reviewer }, null, 2));
-      return { run, review, reviewer };
-    } catch (e) {
-      return { run, review: `（${reviewer} 总结失败：${(e as Error).message}）`, reviewer };
     }
+    return { run, review: `（所有可用 agent 总结均失败：${lastError || '无可用 agent'}）`, reviewer: preferred };
   }
 }
 

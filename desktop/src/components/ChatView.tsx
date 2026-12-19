@@ -195,12 +195,17 @@ export function ChatView({
                 );
               }
 
+              const leadAgent = msg.agent ?? 'claude';
               return (
                 <div key={msg.id} className="animate-fade-up">
                   <div className="flex items-center gap-2 mb-2">
-                    <AgentDot agent="claude" size="sm" />
-                    <span className="text-[12px] font-semibold text-ink">Claude</span>
-                    <span className="text-[11px] text-ink-muted">Lead</span>
+                    <AgentDot agent={leadAgent} size="sm" />
+                    <span className="text-[12px] font-semibold text-ink">
+                      {AGENT_META[leadAgent].shortName}
+                    </span>
+                    <span className="text-[11px] text-ink-muted">
+                      {msg.handoff ? `接手 Lead（原 ${AGENT_META[msg.handoff.fromAgent].shortName}）` : 'Lead'}
+                    </span>
                     {msg.costUsd !== undefined ? (
                       <span className="ml-auto font-mono text-[10px] text-ink-muted tabular-nums">
                         {formatUsd(msg.costUsd)}

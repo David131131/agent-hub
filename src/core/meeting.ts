@@ -1,6 +1,7 @@
 import type { AdapterMap } from './adapters/index.js';
 import type { LeadSession, LeadTurn } from './lead.js';
 import { meetingPrompt, meetingSynthesisPrompt, readProjectContext } from './prompts.js';
+import { isQuotaOrRateLimitError } from './quota.js';
 import type { AgentId, Plan } from './types.js';
 
 export interface MeetingEntry {
@@ -111,7 +112,7 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
             status: 'failed',
             message: '',
             durationMs: r.durationMs,
-            error: r.error ?? '发言失败',
+            error: isQuotaOrRateLimitError(r.error, r.text) ? `额度不足或受限：${r.error ?? ''}` : r.error ?? '发言失败',
           };
       emit({ type: 'meeting-speaker-done', entry });
       return entry;
