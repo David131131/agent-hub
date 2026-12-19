@@ -9,6 +9,7 @@ const api: HubClient = {
   pickFolder: () => ipcRenderer.invoke('hub:pickFolder'),
   createProject: (name) => ipcRenderer.invoke('hub:createProject', name),
   detectAgents: (ping) => ipcRenderer.invoke('hub:detectAgents', ping),
+  getQuotas: () => ipcRenderer.invoke('hub:getQuotas'),
   launchInstall: (agent) => ipcRenderer.invoke('hub:launchInstall', agent),
   launchLogin: (agent) => ipcRenderer.invoke('hub:launchLogin', agent),
   chat: (message) => ipcRenderer.invoke('hub:chat', message),

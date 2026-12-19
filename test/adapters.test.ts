@@ -47,6 +47,10 @@ const agyBin = fakeBin(
   `
 const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('agy 1.1.9'); process.exit(0); }
+if (args[0] === 'usage') {
+  console.log(JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [] } } }));
+  process.exit(0);
+}
 const prompt = args[args.indexOf('-p') + 1];
 const ok = prompt !== 'FAIL';
 console.log(JSON.stringify({ response: ok ? 'agy:' + prompt : '', conversation_id: 'conv-1',
@@ -143,6 +147,10 @@ describe('GeminiAdapter', () => {
   it('reports agy errors', async () => {
     const r = await gemini.run('FAIL', { cwd: bins, mode: 'worker' });
     expect(r).toMatchObject({ ok: false, error: 'quota' });
+  });
+
+  it('checks login status via agy usage --json', async () => {
+    expect(await gemini.detect()).toMatchObject({ installed: true, auth: 'ok' });
   });
 });
 

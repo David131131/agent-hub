@@ -3,6 +3,7 @@ import { getHubClient, isElectronRuntime } from './services';
 import { assignAgentPreview, availableAgentSet, groupPlanWaves } from './shared/routing';
 import type {
   AgentId,
+  AgentQuota,
   AgentSnapshot,
   ChatMessage,
   ConfigSnapshot,
@@ -42,6 +43,8 @@ export function App() {
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
   const [currentProject, setCurrentProject] = useState<ProjectEntry | null>(null);
   const [statuses, setStatuses] = useState<AgentSnapshot[]>([]);
+  const [quotas, setQuotas] = useState<AgentQuota[]>([]);
+  const [quotasLoading, setQuotasLoading] = useState(false);
   const [configSnap, setConfigSnap] = useState<ConfigSnapshot | null>(null);
   const [runs, setRuns] = useState<HistoricalRun[]>([]);
   const [leadReady, setLeadReady] = useState(true);
@@ -85,6 +88,16 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const refreshQuotas = useCallback(async () => {
+    setQuotasLoading(true);
+    try {
+      const next = await client.getQuotas();
+      setQuotas(next);
+    } finally {
+      setQuotasLoading(false);
+    }
+  }, [client]);
+
   const refreshProjectsAndRuns = useCallback(async () => {
     const [p, r] = await Promise.all([client.listProjects(), client.listRuns()]);
     setProjects(p);
@@ -122,6 +135,7 @@ export function App() {
       setProjects(projs);
       setRuns(rns);
       setConfigSnap(cfg);
+      void refreshQuotas();
 
       if (projs.length > 0) {
         try {
@@ -135,7 +149,7 @@ export function App() {
         setStatuses(detected);
       }
     })();
-  }, [client, openProjectDir]);
+  }, [client, openProjectDir, refreshQuotas]);
 
   // Subscribe to HubEvent stream
   useEffect(() => {
@@ -303,6 +317,7 @@ export function App() {
           return updated;
         });
         await refreshProjectsAndRuns();
+        void refreshQuotas();
       } catch (e) {
         setMessages((prev) => [
           ...prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'pending' as const } : m)),
@@ -318,7 +333,7 @@ export function App() {
         setIsRunning(false);
       }
     },
-    [client, configSnap, isRunning, refreshProjectsAndRuns, statuses],
+    [client, configSnap, isRunning, refreshProjectsAndRuns, refreshQuotas, statuses],
   );
 
   const handleRevisePlan = useCallback(
@@ -351,8 +366,9 @@ export function App() {
         setLeadReady(true);
         setLeadError(undefined);
       }
+      void refreshQuotas();
     },
-    [client],
+    [client, refreshQuotas],
   );
 
   const handleSaveConfig = useCallback(
@@ -372,6 +388,9 @@ export function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         statuses={statuses}
+        quotas={quotas}
+        quotasLoading={quotasLoading}
+        onRefreshQuotas={() => void refreshQuotas()}
         runningCount={runningCount}
         totalCostUsd={totalCostUsd}
         theme={theme}

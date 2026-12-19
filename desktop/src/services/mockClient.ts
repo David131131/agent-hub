@@ -3,6 +3,7 @@ import { availableAgentSet, assignAgentPreview, groupPlanWaves } from '../shared
 import type {
   ActionFeedback,
   AgentId,
+  AgentQuota,
   AgentSnapshot,
   ConfigSnapshot,
   DesktopMeta,
@@ -531,6 +532,46 @@ export function createMockClient(): HubClient {
         }
       }
       return clone(statuses);
+    },
+
+    async getQuotas(): Promise<AgentQuota[]> {
+      return [
+        {
+          id: 'claude',
+          supported: false,
+          available: false,
+          buckets: [],
+          note: '官方 CLI 未开放额度查询',
+        },
+        {
+          id: 'codex',
+          supported: false,
+          available: false,
+          buckets: [],
+          note: '官方 CLI 未开放额度查询',
+        },
+        {
+          id: 'gemini',
+          supported: true,
+          available: true,
+          buckets: [
+            {
+              id: 'gemini-5h',
+              label: '5h',
+              window: '5h',
+              remainingFraction: 0.76,
+              resetTime: new Date(Date.now() + 1000 * 60 * 60 * 4.5).toISOString(),
+            },
+            {
+              id: 'gemini-weekly',
+              label: '周',
+              window: 'weekly',
+              remainingFraction: 0.77,
+              resetTime: new Date(Date.now() + 1000 * 60 * 60 * 24 * 6).toISOString(),
+            },
+          ],
+        },
+      ];
     },
 
     async launchInstall(agent: AgentId): Promise<ActionFeedback> {

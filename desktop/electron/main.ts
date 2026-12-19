@@ -23,6 +23,7 @@ import type {
 } from '../src/shared/types.js';
 import { enrichProcessPath, openInTerminal, shellQuote } from './env.js';
 import { inspectProject, listProjects, recordRecentProject } from './projects.js';
+import { fetchAllQuotas } from './quota.js';
 import { getHistoricalRunDetail, listHistoricalRuns } from './runs.js';
 import { getConfigSnapshot, saveConfigLayer } from './settings.js';
 
@@ -179,6 +180,8 @@ function registerIpc() {
     if (currentHub) currentHub.statuses = raw;
     return buildAgentSnapshots(raw, currentProjectDir ?? undefined);
   });
+
+  ipcMain.handle('hub:getQuotas', () => fetchAllQuotas(currentProjectDir ?? undefined));
 
   ipcMain.handle('hub:launchInstall', async (_e, rawId: string): Promise<ActionFeedback> => {
     const id = assertAgentId(rawId);

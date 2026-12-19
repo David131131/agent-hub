@@ -1,7 +1,7 @@
 import { runCommand } from '../exec.js';
 import { extractJson } from '../json.js';
 import type { HubConfig } from '../config.js';
-import type { AgentRunOptions, AgentRunResult } from '../types.js';
+import type { AgentRunOptions, AgentRunResult, AuthState } from '../types.js';
 import { CliAdapter } from './base.js';
 
 type GeminiConfig = HubConfig['agents']['gemini'];
@@ -31,6 +31,22 @@ export class GeminiAdapter extends CliAdapter {
       args: [],
       hint: '会打开 Antigravity CLI。第一次运行会让你用 Google 账号登录，登录后输入 /quit 回来。',
     };
+  }
+
+  protected override async checkAuth(): Promise<{ auth: AuthState; detail?: string }> {
+    const r = await runCommand(this.bin, ['usage', '--json'], { timeoutMs: 20_000 });
+    if (r.spawnError) return { auth: 'unknown' };
+    const json = extractJson(r.stdout) as AgyJson | undefined;
+    if (json && typeof json === 'object') {
+      if (json.status && /success/i.test(json.status) && !json.error) {
+        return { auth: 'ok', detail: '已登录（可读取实时额度）' };
+      }
+      const msg = typeof json.error === 'string' ? json.error : `${r.stderr}\n${r.stdout}`;
+      if (/not logged in|login|sign in|unauth|credential/i.test(msg)) {
+        return { auth: 'missing', detail: '尚未登录，请运行 agy login' };
+      }
+    }
+    return { auth: 'unknown' };
   }
 
   buildArgs(prompt: string, opts: AgentRunOptions): string[] {

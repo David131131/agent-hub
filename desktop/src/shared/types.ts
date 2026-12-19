@@ -52,6 +52,24 @@ export interface AgentInfo {
 
 export interface AgentSnapshot extends AgentStatus, AgentInfo {}
 
+export interface QuotaBucket {
+  id: string;
+  label: string;
+  window: '5h' | 'weekly' | 'other';
+  /** Remaining fraction from 0 to 1. */
+  remainingFraction: number;
+  resetTime?: string;
+}
+
+export interface AgentQuota {
+  id: AgentId;
+  supported: boolean;
+  /** True when live quota could be fetched right now. */
+  available: boolean;
+  buckets: QuotaBucket[];
+  note?: string;
+}
+
 export type TaskStatus = 'done' | 'failed' | 'skipped' | 'merge-failed';
 
 export interface TaskResult {
