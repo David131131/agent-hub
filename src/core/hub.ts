@@ -3,11 +3,13 @@ import { join, resolve } from 'node:path';
 import { createAdapters, type AdapterMap } from './adapters/index.js';
 import { expandHome, loadConfig, type HubConfig } from './config.js';
 import { executePlan, type HubEvent, type IsolationMode, type RunResult } from './executor.js';
-import { commitAll, initRepo } from './git.js';
-import { LeadSession, type LeadTurn } from './lead.js';
-import { leadSystemPrompt } from './prompts.js';
+import { commitAll, initRepo, isGitRepo } from './git.js';
+import { LeadSession, type LeadTurn, type SerializedLeadState } from './lead.js';
+import { runKickoffMeeting, type MeetingEvent, type MeetingResult } from './meeting.js';
+import { leadSystemPrompt, reviewPrompt } from './prompts.js';
+import { pickNextAgent } from './quota.js';
 import { availableAgents } from './router.js';
-import { AGENT_IDS, type AgentStatus, type Plan } from './types.js';
+import { AGENT_IDS, type AgentId, type AgentStatus, type Plan } from './types.js';
 
 export interface HubOptions {
   config?: HubConfig;
@@ -30,7 +32,23 @@ export class Hub {
     readonly adapters: AdapterMap,
     public statuses: AgentStatus[],
   ) {
-    this.lead = new LeadSession(adapters[config.lead], cwd, this.systemPrompt());
+    this.lead = this.createLeadSession();
+  }
+
+  private createLeadSession(): LeadSession {
+    return new LeadSession(this.adapters[this.config.lead], this.cwd, this.systemPrompt(), {
+      adapters: this.adapters,
+      config: this.config,
+      getAvailable: () => availableAgents(this.statuses),
+    });
+  }
+
+  restoreLead(state: SerializedLeadState): void {
+    this.lead.restoreSession(state);
+  }
+
+  serializeLead(): SerializedLeadState {
+    return this.lead.serialize();
   }
 
   static async open(dir: string, opts: HubOptions = {}): Promise<Hub> {
@@ -59,42 +77,148 @@ export class Hub {
     return this.lead.send(message, signal);
   }
 
+  /**
+   * Talk to the lead and, when a valid plan is drafted and `opts.meeting` is true,
+   * hold a read-only kickoff meeting with all other available agents before returning
+   * the final synthesized plan.
+   */
+  async chatWithMeeting(
+    message: string,
+    opts: { meeting?: boolean; onMeetingEvent?: (e: MeetingEvent) => void; signal?: AbortSignal } = {},
+  ): Promise<{ turn: LeadTurn; meeting: MeetingResult | null }> {
+    const initial = await this.lead.send(message, opts.signal);
+    if (!opts.meeting || !initial.plan || initial.planErrors.length) {
+      return { turn: initial, meeting: null };
+    }
+    const available = availableAgents(this.statuses);
+    const hasPeers = AGENT_IDS.some((id) => id !== this.config.lead && available.has(id));
+    if (!hasPeers) return { turn: initial, meeting: null };
+    return runKickoffMeeting({
+      goal: message,
+      initialTurn: initial,
+      leadAgent: this.config.lead,
+      lead: this.lead,
+      cwd: this.cwd,
+      adapters: this.adapters,
+      available,
+      onEvent: opts.onMeetingEvent,
+      signal: opts.signal,
+    });
+  }
+
+  /** Swap updated config/adapters without losing the ongoing lead conversation sessionId, history or cost. */
+  updateRuntime(config: HubConfig, adapters: AdapterMap): void {
+    const prev = this.lead.serialize();
+    (this as { config: HubConfig }).config = config;
+    (this as { adapters: AdapterMap }).adapters = adapters;
+    const nextLead = this.createLeadSession();
+    nextLead.restoreSession(prev);
+    (this as { lead: LeadSession }).lead = nextLead;
+  }
+
   async execute(
     plan: Plan,
     opts: { onEvent?: (e: HubEvent) => void; signal?: AbortSignal; isolation?: 'auto' | IsolationMode; review?: boolean } = {},
-  ): Promise<{ run: RunResult; review?: string }> {
+  ): Promise<{ run: RunResult; review?: string; reviewer?: AgentId }> {
+    const available = availableAgents(this.statuses);
     const run = await executePlan(plan, {
       cwd: this.cwd,
       config: this.config,
       adapters: this.adapters,
-      available: availableAgents(this.statuses),
+      available,
       onEvent: opts.onEvent,
       signal: opts.signal,
       isolation: opts.isolation,
     });
     const wantReview = opts.review ?? this.config.review;
     if (!wantReview || opts.signal?.aborted) return { run };
-    try {
-      const review = await this.lead.review(plan, run, opts.signal);
-      writeFileSync(join(run.logDir, 'review.md'), review);
-      return { run, review };
-    } catch (e) {
-      return { run, review: `（Claude 审查失败：${(e as Error).message}）` };
+
+    const preferred = this.config.reviewer ?? 'gemini';
+    const tried = new Set<AgentId>();
+    let candidate: AgentId | undefined = available.has(preferred)
+      ? preferred
+      : pickNextAgent(tried, this.config, available);
+    const basePrompt = reviewPrompt(plan, run.results);
+    let lastError = '';
+
+    while (candidate) {
+      tried.add(candidate);
+      try {
+        let review: string;
+        const handoffNote = lastError
+          ? `（上一位负责总结的 agent 不可用或额度不足：${lastError}，请你接手完成以下工作总结。）\n\n`
+          : '';
+        if (candidate === this.lead.activeAgent) {
+          review = (await this.lead.send(`${handoffNote}${basePrompt}`, opts.signal)).reply;
+        } else {
+          const res = await this.adapters[candidate].run(`${handoffNote}${basePrompt}`, {
+            cwd: this.cwd,
+            mode: 'readonly',
+            timeoutMs: 3 * 60_000,
+            signal: opts.signal,
+          });
+          if (!res.ok) throw new Error(res.error ?? '总结失败');
+          review = res.text.trim();
+        }
+        writeFileSync(join(run.logDir, 'review.md'), review);
+        writeFileSync(join(run.logDir, 'review-meta.json'), JSON.stringify({ reviewer: candidate }, null, 2));
+        return { run, review, reviewer: candidate };
+      } catch (e) {
+        lastError = (e as Error).message;
+        if (opts.signal?.aborted) break;
+        candidate = pickNextAgent(tried, this.config, available);
+      }
     }
+    return { run, review: `（所有可用 agent 总结均失败：${lastError || '无可用 agent'}）`, reviewer: preferred };
   }
 }
 
-/** Create a project folder with git, ready for parallel work. */
-export async function createProject(name: string, config: HubConfig): Promise<string> {
+export interface CreateProjectOptions {
+  name: string;
+  /** Optional existing local folder/repo to attach instead of creating under projectsDir. */
+  existingDir?: string;
+  /** Optional project context written into PROJECT.md (shared with every agent). */
+  context?: string;
+  /** Initialize a git repo if the target folder is not one yet. Defaults to true. */
+  initGit?: boolean;
+}
+
+/** Create or register a project folder with git and PROJECT.md, ready for parallel work. */
+export async function createProject(nameOrOpts: string | CreateProjectOptions, config: HubConfig): Promise<string> {
+  const opts: CreateProjectOptions = typeof nameOrOpts === 'string' ? { name: nameOrOpts } : nameOrOpts;
+  const name = opts.name.trim();
+  if (!name) throw new Error('请输入项目名称');
   if (!/^[\w.\- \u4e00-\u9fff]+$/.test(name)) throw new Error('项目名只能包含字母、数字、中文、空格和 . _ -');
+
+  const initGit = opts.initGit !== false;
+  const hasContext = !!(opts.context && opts.context.trim());
+  const defaultProjectMd = `# ${name}\n\n${
+    hasContext
+      ? opts.context!.trim()
+      : '这里写项目的目标、技术栈和约定。Agent Hub 会把这个文件交给每个 agent，让大家遵守同一套规则。'
+  }\n`;
+
+  if (opts.existingDir && opts.existingDir.trim()) {
+    const dir = resolve(expandHome(opts.existingDir.trim()));
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new Error(`本地仓库目录不存在：${dir}`);
+    const mdPath = join(dir, 'PROJECT.md');
+    if (hasContext || !existsSync(mdPath)) {
+      writeFileSync(mdPath, defaultProjectMd);
+    }
+    if (initGit && !(await isGitRepo(dir))) {
+      await initRepo(dir);
+      await commitAll(dir, 'Initial commit (Agent Hub)');
+    }
+    return dir;
+  }
+
   const dir = join(expandHome(config.projectsDir), name);
   if (existsSync(dir)) throw new Error(`已存在：${dir}`);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, 'PROJECT.md'),
-    `# ${name}\n\n这里写项目的目标、技术栈和约定。Agent Hub 会把这个文件交给每个 agent，让大家遵守同一套规则。\n`,
-  );
-  await initRepo(dir);
-  await commitAll(dir, 'Add PROJECT.md');
+  writeFileSync(join(dir, 'PROJECT.md'), defaultProjectMd);
+  if (initGit) {
+    await initRepo(dir);
+    await commitAll(dir, 'Add PROJECT.md');
+  }
   return dir;
 }

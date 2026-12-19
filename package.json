@@ -14,7 +14,12 @@
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsx src/cli/index.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "desktop:install": "npm --prefix desktop install",
+    "desktop:dev": "npm --prefix desktop run dev:electron",
+    "desktop:web": "npm --prefix desktop run dev",
+    "desktop:build": "npm --prefix desktop run build",
+    "desktop:install-app": "npm --prefix desktop run install:mac"
   },
   "license": "UNLICENSED",
   "dependencies": {

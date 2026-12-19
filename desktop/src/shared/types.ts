@@ -1,0 +1,385 @@
+export const AGENT_IDS = ['claude', 'codex', 'gemini'] as const;
+export type AgentId = (typeof AGENT_IDS)[number];
+
+export const TASK_TYPES = [
+  'backend',
+  'frontend',
+  'design',
+  'writing',
+  'research',
+  'data',
+  'devops',
+  'testing',
+  'general',
+] as const;
+export type TaskType = (typeof TASK_TYPES)[number];
+
+export interface PlannedTask {
+  id: string;
+  title: string;
+  type: TaskType;
+  agent?: AgentId;
+  instructions: string;
+  dependsOn: string[];
+  acceptance?: string;
+}
+
+export interface Plan {
+  goal: string;
+  summary: string;
+  tasks: PlannedTask[];
+}
+
+export type AuthState = 'ok' | 'missing' | 'unknown';
+
+export interface AgentStatus {
+  id: AgentId;
+  name: string;
+  installed: boolean;
+  version?: string;
+  auth: AuthState;
+  detail?: string;
+}
+
+export interface AgentInfo {
+  id: AgentId;
+  name: string;
+  strengths: string;
+  installCommand: string;
+  loginHint: string;
+  loginCommandText: string;
+}
+
+export interface AgentSnapshot extends AgentStatus, AgentInfo {}
+
+export interface QuotaBucket {
+  id: string;
+  label: string;
+  window: '5h' | 'weekly' | 'other';
+  /** Remaining fraction from 0 to 1. */
+  remainingFraction: number;
+  resetTime?: string;
+}
+
+export interface AgentQuota {
+  id: AgentId;
+  supported: boolean;
+  /** True when live quota could be fetched right now. */
+  available: boolean;
+  buckets: QuotaBucket[];
+  note?: string;
+}
+
+export type TaskStatus = 'done' | 'failed' | 'skipped' | 'merge-failed';
+
+export interface TaskHandoff {
+  fromAgent: AgentId;
+  toAgent: AgentId;
+  reason: string;
+  partialFiles: string[];
+}
+
+export interface TaskResult {
+  task: PlannedTask;
+  agent: AgentId;
+  assignReason: string;
+  ok: boolean;
+  status: TaskStatus;
+  text: string;
+  error?: string;
+  durationMs: number;
+  filesChanged: string[];
+  keptBranch?: string;
+  handoffHistory?: TaskHandoff[];
+}
+
+export type IsolationMode = 'worktree' | 'in-place';
+
+export interface RunResult {
+  runId: string;
+  mode: IsolationMode;
+  startSha?: string;
+  results: TaskResult[];
+  logDir: string;
+  ok: boolean;
+}
+
+export type HubEvent =
+  | { type: 'run-start'; runId: string; mode: IsolationMode; logDir: string; startSha?: string }
+  | { type: 'warn'; message: string }
+  | { type: 'wave-start'; index: number; total: number; tasks: { id: string; title: string; agent: AgentId }[] }
+  | { type: 'task-start'; taskId: string; title: string; agent: AgentId; reason: string }
+  | { type: 'task-output'; taskId: string; agent: AgentId; chunk: string; stream: 'stdout' | 'stderr' }
+  | { type: 'task-handoff'; taskId: string; fromAgent: AgentId; toAgent: AgentId; reason: string; partialFiles: string[] }
+  | { type: 'task-done'; result: TaskResult }
+  | { type: 'merge'; taskId: string; ok: boolean; detail: string }
+  | { type: 'run-done'; result: RunResult };
+
+export interface ClaudeAgentConfig {
+  bin: string;
+  model?: string;
+  effort?: string;
+  workerPermissionMode: string;
+  allowedTools: string[];
+  extraArgs: string[];
+}
+
+export interface CodexAgentConfig {
+  bin: string;
+  model?: string;
+  effort?: string;
+  workerSandbox: string;
+  extraArgs: string[];
+}
+
+export interface GeminiAgentConfig {
+  bin: string;
+  model?: string;
+  effort?: string;
+  workerArgs: string[];
+  extraArgs: string[];
+}
+
+export interface HubConfig {
+  lead: 'claude';
+  reviewer: AgentId;
+  routing: Record<TaskType, AgentId>;
+  trustLeadAgentChoice: boolean;
+  fallbackOrder: AgentId[];
+  concurrency: number;
+  taskTimeoutMinutes: number;
+  review: boolean;
+  projectsDir: string;
+  agents: {
+    claude: ClaudeAgentConfig;
+    codex: CodexAgentConfig;
+    gemini: GeminiAgentConfig;
+  };
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+}
+
+export interface EffortOption {
+  id: string;
+  label: string;
+}
+
+export interface AgentModelCatalog {
+  id: AgentId;
+  models: ModelOption[];
+  efforts: EffortOption[];
+  allowCustomModel: boolean;
+}
+
+export interface MeetingEntry {
+  agent: AgentId;
+  role: string;
+  status: 'ok' | 'failed' | 'skipped';
+  message: string;
+  durationMs: number;
+  error?: string;
+}
+
+export interface MeetingResult {
+  goal: string;
+  proposalSummary: string;
+  entries: MeetingEntry[];
+  summary: string;
+  plan: Plan | null;
+  planErrors: string[];
+  totalCostUsd?: number;
+}
+
+export type MeetingEvent =
+  | { type: 'meeting-start'; goal: string; participants: AgentId[]; proposal: string }
+  | { type: 'meeting-speaker-start'; agent: AgentId; role: string }
+  | { type: 'meeting-speaker-done'; entry: MeetingEntry }
+  | { type: 'meeting-synthesizing' }
+  | { type: 'meeting-done'; result: MeetingResult };
+
+export interface LeadHandoffInfo {
+  fromAgent: AgentId;
+  toAgent: AgentId;
+  reason: string;
+}
+
+export interface LeadTurnResponse {
+  reply: string;
+  plan: Plan | null;
+  planErrors: string[];
+  costUsd?: number;
+  totalCostUsd: number;
+  sessionId?: string;
+  agent?: AgentId;
+  handoff?: LeadHandoffInfo;
+  meeting?: MeetingResult | null;
+}
+
+export interface PersistedLeadState {
+  sessionId?: string;
+  activeAgent?: AgentId;
+  totalCostUsd?: number;
+  history?: { role: 'user' | 'assistant'; agent?: AgentId; text: string }[];
+}
+
+export interface PersistedWorkspace {
+  messages: ChatMessage[];
+  meetingEnabled: boolean;
+  runId: string | null;
+  runMode: IsolationMode | null;
+  runStartSha?: string;
+  runTitle?: string;
+  runWarnings: string[];
+  liveTasks: LiveTaskRecord[];
+  lastReview?: string;
+  lastReviewer?: AgentId;
+  lead?: PersistedLeadState;
+}
+
+export interface CreateProjectInput {
+  name: string;
+  existingDir?: string;
+  context?: string;
+  initGit?: boolean;
+}
+
+export interface ExecuteResponse {
+  run: RunResult;
+  review?: string;
+  reviewer?: AgentId;
+  totalCostUsd: number;
+}
+
+export interface ProjectEntry {
+  name: string;
+  path: string;
+  isGit: boolean;
+  isClean?: boolean;
+  hasProjectMd: boolean;
+  hasLocalConfig: boolean;
+  lastOpenedAt?: string;
+  runCount: number;
+  lastRunAt?: string;
+  source: 'projectsDir' | 'recent';
+  context?: string;
+}
+
+export interface DeleteProjectResult {
+  removed: boolean;
+  trashed: boolean;
+}
+
+export interface UpdateProjectInput {
+  dir: string;
+  name?: string;
+  context?: string;
+}
+
+export interface HistoricalRun {
+  runId: string;
+  cwd: string;
+  projectName: string;
+  goal: string;
+  summary: string;
+  mode: IsolationMode;
+  startSha?: string;
+  ok: boolean | null;
+  totalTasks: number;
+  doneTasks: number;
+  failedTasks: number;
+  startedAt: string;
+  logDir: string;
+  hasReview: boolean;
+  reviewer?: AgentId;
+}
+
+export interface HistoricalRunDetail {
+  meta: HistoricalRun;
+  plan: Plan;
+  result?: RunResult;
+  review?: string;
+  logs: Record<string, string>;
+}
+
+export interface ConfigSnapshot {
+  effective: HubConfig;
+  globalRaw: Record<string, unknown>;
+  projectRaw: Record<string, unknown> | null;
+  globalPath: string;
+  projectPath: string | null;
+}
+
+export interface DesktopMeta {
+  mode: 'electron' | 'mock';
+  platform: string;
+  hubHome: string;
+  projectsDir: string;
+  enrichedPath: string;
+}
+
+export interface OpenProjectResult {
+  project: ProjectEntry;
+  statuses: AgentSnapshot[];
+  config: ConfigSnapshot;
+  totalCostUsd: number;
+  leadReady: boolean;
+  leadError?: string;
+}
+
+export interface ActionFeedback {
+  ok: boolean;
+  message: string;
+}
+
+export type LiveTaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'skipped' | 'merge-failed';
+
+export interface LiveTaskRecord {
+  task: PlannedTask;
+  waveIndex: number;
+  agent: AgentId;
+  reason: string;
+  status: LiveTaskStatus;
+  output: string;
+  error?: string;
+  durationMs?: number;
+  filesChanged: string[];
+  keptBranch?: string;
+  mergeDetail?: string;
+  mergeOk?: boolean;
+  startedAt?: number;
+  text?: string;
+  handoffHistory?: TaskHandoff[];
+}
+
+export type PlanDecision = 'pending' | 'running' | 'executed' | 'revised' | 'cancelled';
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'lead' | 'review' | 'system' | 'meeting';
+  content: string;
+  timestamp: string;
+  plan?: Plan;
+  planErrors?: string[];
+  planDecision?: PlanDecision;
+  costUsd?: number;
+  runId?: string;
+  reviewer?: AgentId;
+  agent?: AgentId;
+  handoff?: LeadHandoffInfo;
+  isError?: boolean;
+  meeting?: MeetingResult;
+  meetingLive?: {
+    goal: string;
+    participants: AgentId[];
+    speaking: AgentId[];
+    synthesizing: boolean;
+    entries: MeetingEntry[];
+  };
+}
+
+export type NavTab = 'chat' | 'board' | 'projects' | 'accounts' | 'config';
+
+export type ProjectActivity = 'idle' | 'thinking' | 'meeting' | 'running' | 'reviewing';

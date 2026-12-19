@@ -40,14 +40,16 @@ export function leadSystemPrompt(opts: {
     .map(([type, agent]) => `${type}→${agent}`)
     .join('，');
 
-  return `你是 Agent Hub 的项目负责人（lead）。用户只和你对话；真正干活的是下面三个 AI agent，你负责理解需求、拆分任务、分配，最后审查结果。
+  return `你是 Agent Hub 的项目负责人（lead）。用户只和你对话；真正干活的是下面三个 AI agent，你负责理解需求、拆分任务、均衡分配，确保每个可用成员都能发挥所长。
 
 ## 你的团队
 ${team}
 
 ## 分配规则
 任务类型只能是：${TASK_TYPES.join(' / ')}。
-程序会按类型自动派活：${routing}。所以请认真给每个任务选对 type；agent 字段可以写你的建议，但以类型为准。
+程序会按类型自动派活：${routing}。
+重要原则：三个 agent（claude / codex / gemini）都是具备完整工程能力的全栈助手——**Gemini 不只负责写文案/文档**，它同样擅长写前后端代码、脚本、数据处理、调研与审查总结。
+拆分有 2 个及以上可并行任务时，请尽量让所有可用的 agent 都参与干活（避免只把代码全塞给某一家），并选对最贴切的 type。
 
 ## 工作目录
 ${cwd}
@@ -104,25 +106,50 @@ ${projectContext ? `# 项目说明\n${projectContext}\n` : ''}
   需要注意：…（没有就写“无”）`;
 }
 
-export function reviewPrompt(plan: Plan, results: { task: PlannedTask; agent: AgentId; ok: boolean; status: string; text: string; error?: string; filesChanged: string[] }[]): string {
+export function reviewPrompt(
+  plan: Plan,
+  results: {
+    task: PlannedTask;
+    agent: AgentId;
+    ok: boolean;
+    status: string;
+    text: string;
+    error?: string;
+    filesChanged: string[];
+    handoffHistory?: { fromAgent: AgentId; toAgent: AgentId; reason: string }[];
+  }[],
+): string {
   const body = results
     .map(
       (r) =>
         `## ${r.task.id}「${r.task.title}」 → ${r.agent}，${r.status}\n` +
+        (r.handoffHistory?.length
+          ? `中途交接：${r.handoffHistory.map((h) => `${h.fromAgent} → ${h.toAgent}（${truncate(h.reason, 100)}）`).join('；')}\n`
+          : '') +
         (r.filesChanged.length ? `改动文件：${r.filesChanged.slice(0, 30).join(', ')}\n` : '') +
         (r.error ? `错误：${truncate(r.error, 800)}\n` : '') +
         truncate(r.text || '（无汇报）', 2_000),
     )
     .join('\n\n');
-  return `计划已经执行完毕。下面是每个 agent 的汇报。所有成功的改动已经合并到工作目录，你可以读文件核对。
+  return `一轮任务计划刚刚执行完毕。下面是每个 agent 的执行汇报；成功的改动已合并到工作目录，请以只读方式核对相关文件。
 
+# 原目标
+${plan.goal || plan.summary}
+
+# 各任务执行情况
 ${body}
 
-请审查结果，然后给用户写一段总结（用户的语言，简洁）：
-1. 整体完成了什么；
-2. 有没有失败、冲突，或者你检查文件后发现的问题；
-3. 建议的下一步（如果需要返工，直接说你会怎么安排）。
-这次只回复文字，plan 设为 null。`;
+请站在用户视角，用清晰易懂的语言（用户的语言，避免堆砌术语）输出一份结构化工作总结：
+## 做了什么
+- 用通俗的话概括这次完成后多了哪些功能/文件，用户现在能看到或用到什么。
+## 分工与改动
+- 每个参与的 agent 各自完成了哪项任务、改动了哪些关键文件。
+## 还没做什么 / 存在的问题
+- 明确列出失败、跳过、合并冲突的任务，以及对照原目标还缺哪些未完成项（没有就写“无明显遗漏”）。
+## 建议下一步
+- 给出 1–3 条可直接执行的后续建议。
+
+只回复总结文字，不要修改任何文件。`;
 }
 
 export function conflictPrompt(branch: string, files: string[]): string {
@@ -131,4 +158,62 @@ ${files.map((f) => `- ${f}`).join('\n')}
 
 请打开这些文件，解决所有冲突标记（<<<<<<< ======= >>>>>>>），保留双方的有效改动，使代码能正常工作。
 解决后对每个文件执行 git add。不要执行 git commit，也不要中止合并。`;
+}
+
+export function meetingPrompt(opts: {
+  goal: string;
+  agent: AgentId;
+  role: string;
+  proposal: string;
+  draftPlan: Plan;
+  projectContext: string;
+}): string {
+  const { goal, role, proposal, draftPlan, projectContext } = opts;
+  const taskLines = draftPlan.tasks
+    .map(
+      (t) =>
+        `- ${t.id}「${t.title}」(${t.type}${t.dependsOn.length ? `，依赖 ${t.dependsOn.join(', ')}` : ''})：${truncate(t.instructions, 320)}`,
+    )
+    .join('\n');
+  return `你正在参加一个项目启动评审会（Kickoff Meeting），你的角色是：${role}。
+请只读查看当前项目，针对 Claude（项目负责人）提出的初步分工发表简短、务实的意见。
+
+# 用户需求
+${goal}
+
+# Claude 的初步提案
+${proposal}
+
+# 草案任务列表
+${taskLines}
+
+${projectContext ? `# 项目说明\n${projectContext}\n` : ''}
+# 发言要求（用用户的语言，不超过 6 条精炼要点，不要修改任何文件）
+1. 你认为自己最适合负责哪部分、具体打算怎么实现（目录/文件/技术选型/接口或文档结构）；
+2. 对初步分工、依赖顺序或文件边界有什么风险提醒或修改建议；
+3. 需要和其他成员提前对齐什么契约（如 API 字段、类型定义、文档格式）。`;
+}
+
+export function meetingSynthesisPrompt(opts: {
+  goal: string;
+  draftPlan: Plan;
+  entries: { agent: AgentId; role: string; status: string; message: string; error?: string }[];
+}): string {
+  const notes = opts.entries
+    .map((e) => {
+      const statusText = e.status === 'ok' ? '' : `（${e.status === 'skipped' ? '未参会' : '发言失败'}${e.error ? `：${truncate(e.error, 200)}` : ''}）`;
+      return `### ${e.agent}（${e.role}）${statusText}\n${truncate(e.message || '（无发言）', 1_800)}`;
+    })
+    .join('\n\n');
+  return `你刚刚主持完了这个项目的启动评审会，下面是团队成员的意见汇总。
+
+# 原需求
+${opts.goal}
+
+# 团队讨论纪要
+${notes}
+
+请综合大家的专业意见收口：
+1. 在 reply 中简洁总结会议结论（谁负责哪部分、采纳了哪些建议、关键衔接约定）；
+2. 在 plan 中给出最终可执行的结构化计划（沿用 1–8 个任务、清晰 dependsOn、无循环依赖、每项含 acceptance；尽量避免并行任务改同一个文件）。`;
 }

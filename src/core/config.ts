@@ -9,6 +9,8 @@ const agentId = z.enum(AGENT_IDS);
 const ClaudeConfig = z.object({
   bin: z.string().default('claude'),
   model: z.string().optional(),
+  /** Reasoning effort for Claude Code: low | medium | high | xhigh | max */
+  effort: z.string().optional(),
   /**
    * Permission mode for worker tasks. "acceptEdits" lets Claude write files but asks
    * (and so, unattended, denies) other shell commands. "auto" lets a classifier approve
@@ -23,6 +25,8 @@ const ClaudeConfig = z.object({
 const CodexConfig = z.object({
   bin: z.string().default('codex'),
   model: z.string().optional(),
+  /** Reasoning effort for Codex: low | medium | high | xhigh */
+  effort: z.string().optional(),
   /** Sandbox for worker tasks: read-only | workspace-write | danger-full-access */
   workerSandbox: z.string().default('workspace-write'),
   extraArgs: z.array(z.string()).default([]),
@@ -31,6 +35,8 @@ const CodexConfig = z.object({
 const GeminiConfig = z.object({
   bin: z.string().default('agy'),
   model: z.string().optional(),
+  /** Reasoning effort for Antigravity CLI: none | low | medium | high | xhigh | max */
+  effort: z.string().optional(),
   /** Flags added for worker tasks. Unattended runs need permissions auto-approved. */
   workerArgs: z.array(z.string()).default(['--sandbox', '--dangerously-skip-permissions']),
   extraArgs: z.array(z.string()).default([]),
@@ -39,17 +45,19 @@ const GeminiConfig = z.object({
 export const ConfigSchema = z.object({
   /** Which agent you talk to. Only Claude is supported as lead for now. */
   lead: z.literal('claude').default('claude'),
+  /** Which agent summarizes completed runs (what was done, what remains, next steps). */
+  reviewer: agentId.default('gemini'),
   /** Task type → agent. Edit this to change who does what. */
   routing: z
     .record(z.enum(TASK_TYPES), agentId)
     .default({
       backend: 'codex',
-      data: 'codex',
       devops: 'codex',
       testing: 'codex',
       frontend: 'claude',
       design: 'claude',
       general: 'claude',
+      data: 'gemini',
       writing: 'gemini',
       research: 'gemini',
     }),

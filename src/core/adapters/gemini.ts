@@ -1,7 +1,7 @@
 import { runCommand } from '../exec.js';
 import { extractJson } from '../json.js';
 import type { HubConfig } from '../config.js';
-import type { AgentRunOptions, AgentRunResult } from '../types.js';
+import type { AgentRunOptions, AgentRunResult, AuthState } from '../types.js';
 import { CliAdapter } from './base.js';
 
 type GeminiConfig = HubConfig['agents']['gemini'];
@@ -18,7 +18,7 @@ interface AgyJson {
 export class GeminiAdapter extends CliAdapter {
   readonly id = 'gemini' as const;
   readonly name = 'Gemini (Antigravity)';
-  readonly strengths = '写作与文案、文档、翻译、调研与资料整理、长文本输出';
+  readonly strengths = '全栈开发、前后端代码与脚本、数据处理、测试、调研文档与执行总结';
   readonly installCommand = 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
 
   constructor(private readonly cfg: GeminiConfig) {
@@ -33,11 +33,38 @@ export class GeminiAdapter extends CliAdapter {
     };
   }
 
+  protected override async checkAuth(): Promise<{ auth: AuthState; detail?: string }> {
+    const r = await runCommand(this.bin, ['usage', '--json'], { timeoutMs: 20_000 });
+    if (r.spawnError) return { auth: 'unknown' };
+    const json = extractJson(r.stdout) as AgyJson | undefined;
+    if (json && typeof json === 'object') {
+      if (json.status && /success/i.test(json.status) && !json.error) {
+        return { auth: 'ok', detail: '已登录（可读取实时额度）' };
+      }
+      const msg = typeof json.error === 'string' ? json.error : `${r.stderr}\n${r.stdout}`;
+      if (/not logged in|login|sign in|unauth|credential/i.test(msg)) {
+        return { auth: 'missing', detail: '尚未登录，请运行 agy login' };
+      }
+    }
+    return { auth: 'unknown' };
+  }
+
   buildArgs(prompt: string, opts: AgentRunOptions): string[] {
     const full = opts.systemPrompt ? `${opts.systemPrompt}\n\n---\n\n${prompt}` : prompt;
     const args = ['-p', full, '--output-format', 'json'];
     if (opts.mode === 'worker') args.push(...this.cfg.workerArgs);
-    if (this.cfg.model) args.push('--model', this.cfg.model);
+    if (this.cfg.model) {
+      // agy model IDs may encode effort (e.g. "gemini-helium-high"); avoid conflicting --effort flags.
+      const hasSuffix = /-(none|low|medium|high|xhigh|max)$/i.test(this.cfg.model);
+      if (hasSuffix && this.cfg.effort && /^(low|medium|high|xhigh)$/i.test(this.cfg.effort)) {
+        args.push('--model', this.cfg.model.replace(/-(none|low|medium|high|xhigh|max)$/i, `-${this.cfg.effort.toLowerCase()}`));
+      } else {
+        args.push('--model', this.cfg.model);
+        if (this.cfg.effort && !hasSuffix) args.push('--effort', this.cfg.effort);
+      }
+    } else if (this.cfg.effort) {
+      args.push('--effort', this.cfg.effort);
+    }
     if (opts.schema) args.push('--json-schema', JSON.stringify(opts.schema));
     if (opts.resumeId) args.push('--conversation', opts.resumeId);
     args.push(...this.cfg.extraArgs);

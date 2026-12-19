@@ -1,0 +1,212 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-sidebar: var(--bg-sidebar);
+  --color-elevated: var(--bg-elevated);
+  --color-hover: var(--bg-hover);
+  --color-active: var(--bg-active);
+
+  --color-line: var(--border-subtle);
+  --color-line-strong: var(--border-strong);
+
+  --color-ink: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+
+  --color-accent: var(--accent-solid);
+  --color-accent-ink: var(--accent-ink);
+
+  --color-claude: var(--agent-claude);
+  --color-claude-soft: var(--agent-claude-soft);
+  --color-codex: var(--agent-codex);
+  --color-codex-soft: var(--agent-codex-soft);
+  --color-gemini: var(--agent-gemini);
+  --color-gemini-soft: var(--agent-gemini-soft);
+
+  --color-ok: var(--status-ok);
+  --color-ok-soft: var(--status-ok-soft);
+  --color-warn: var(--status-warn);
+  --color-warn-soft: var(--status-warn-soft);
+  --color-err: var(--status-err);
+  --color-err-soft: var(--status-err-soft);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, "JetBrains Mono", Consolas, monospace;
+}
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #fafaf9;
+  --bg-surface: #ffffff;
+  --bg-sidebar: #f3f3f2;
+  --bg-elevated: #ffffff;
+  --bg-hover: rgba(24, 24, 27, 0.045);
+  --bg-active: rgba(24, 24, 27, 0.08);
+  --bg-terminal: #141518;
+  --text-terminal: #e4e4e7;
+
+  --border-subtle: #e5e5e3;
+  --border-strong: #d4d4d0;
+
+  --text-primary: #18181b;
+  --text-secondary: #52525b;
+  --text-muted: #71717a;
+
+  --accent-solid: #18181b;
+  --accent-ink: #ffffff;
+
+  --agent-claude: #b45309;
+  --agent-claude-soft: rgba(180, 83, 9, 0.09);
+  --agent-codex: #15803d;
+  --agent-codex-soft: rgba(21, 128, 61, 0.09);
+  --agent-gemini: #0369a1;
+  --agent-gemini-soft: rgba(3, 105, 161, 0.09);
+
+  --status-ok: #15803d;
+  --status-ok-soft: rgba(21, 128, 61, 0.1);
+  --status-warn: #a16207;
+  --status-warn-soft: rgba(161, 98, 7, 0.1);
+  --status-err: #b91c1c;
+  --status-err-soft: rgba(185, 28, 28, 0.09);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 0 0 1px var(--border-subtle);
+  --shadow-elevated: 0 12px 32px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.04);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-canvas: #0e0f11;
+  --bg-surface: #15161a;
+  --bg-sidebar: #111215;
+  --bg-elevated: #1b1d22;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: rgba(255, 255, 255, 0.095);
+  --bg-terminal: #0a0b0d;
+  --text-terminal: #e4e4e7;
+
+  --border-subtle: #23252b;
+  --border-strong: #32353e;
+
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+
+  --accent-solid: #f4f4f5;
+  --accent-ink: #111215;
+
+  --agent-claude: #f59e0b;
+  --agent-claude-soft: rgba(245, 158, 11, 0.14);
+  --agent-codex: #34d399;
+  --agent-codex-soft: rgba(52, 211, 153, 0.13);
+  --agent-gemini: #38bdf8;
+  --agent-gemini-soft: rgba(56, 189, 248, 0.14);
+
+  --status-ok: #34d399;
+  --status-ok-soft: rgba(52, 211, 153, 0.14);
+  --status-warn: #fbbf24;
+  --status-warn-soft: rgba(251, 191, 36, 0.14);
+  --status-err: #f87171;
+  --status-err-soft: rgba(248, 113, 113, 0.14);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px var(--border-subtle);
+  --shadow-elevated: 0 16px 40px rgba(0, 0, 0, 0.48), 0 0 0 1px var(--border-subtle);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.app-no-drag button,
+.app-no-drag a,
+.app-no-drag input,
+.app-no-drag select,
+.app-no-drag textarea {
+  -webkit-app-region: no-drag;
+}
+
+.surface-card {
+  background-color: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.elevated-panel {
+  background-color: var(--bg-elevated);
+  box-shadow: var(--shadow-elevated);
+}
+
+.terminal-surface {
+  background-color: var(--bg-terminal);
+  color: var(--text-terminal);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle macOS-style scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: rgba(128, 128, 134, 0.28);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(128, 128, 134, 0.45);
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
+}
+
+.animate-pulse-dot {
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+
+@keyframes slide-in-right {
+  from { transform: translateX(20px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+.animate-slide-in {
+  animation: slide-in-right 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes fade-up {
+  from { transform: translateY(6px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.animate-fade-up {
+  animation: fade-up 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}

@@ -68,6 +68,9 @@ export function eventPrinter(verbose: boolean) {
       case 'task-output':
         if (verbose) process.stdout.write(pc.dim(e.chunk));
         break;
+      case 'task-handoff':
+        warn(`${e.taskId}：${e.fromAgent} 额度不足，已交接给 ${e.toAgent} 接力继续`);
+        break;
       case 'task-done':
         printTaskDone(e.result);
         break;

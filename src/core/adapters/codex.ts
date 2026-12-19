@@ -47,6 +47,7 @@ export class CodexAdapter extends CliAdapter {
       files.lastMessage,
     ];
     if (this.cfg.model) args.push('--model', this.cfg.model);
+    if (this.cfg.effort) args.push('-c', `model_reasoning_effort=${this.cfg.effort}`);
     if (files.schema) args.push('--output-schema', files.schema);
     args.push(...this.cfg.extraArgs);
     // codex exec has no system-prompt flag; put extra instructions in front of the task.
