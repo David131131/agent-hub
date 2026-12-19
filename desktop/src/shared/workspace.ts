@@ -269,11 +269,12 @@ export class ProjectWorkspace {
     text: string,
     reviseId: string | undefined,
     call: (ctx: JobContext<MeetingEvent> & { meeting: boolean }) => Promise<LeadTurnResponse>,
+    extra?: Pick<ChatMessage, 'mediaMode' | 'files'>,
   ) {
     if (reviseId) this.pendingPlan(reviseId);
     const meeting = !reviseId && this.current.meetingEnabled;
     const prev = reviseId ? decision(this.current.messages, reviseId, 'revised') : this.current.messages;
-    const controller = this.begin('thinking', { messages: [...prev, message('user', text)] });
+    const controller = this.begin('thinking', { messages: [...prev, message('user', text, extra)] });
     try {
       const turn = await call({
         signal: controller.signal,
@@ -293,6 +294,7 @@ export class ProjectWorkspace {
         );
       messages.push(
         message('lead', turn.reply, {
+          artifact: turn.artifact,
           plan: turn.plan ?? undefined,
           planErrors: turn.planErrors.length ? turn.planErrors : undefined,
           planDecision: turn.plan ? 'pending' : undefined,

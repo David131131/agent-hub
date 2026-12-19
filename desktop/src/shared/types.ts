@@ -175,7 +175,11 @@ export interface LeadHandoffInfo {
   reason: string;
 }
 
+export type { Asset, MediaRequest } from '../../../src/core/mediaTypes.js';
+import type { Asset, MediaMode } from '../../../src/core/mediaTypes.js';
+
 export interface LeadTurnResponse {
+  artifact?: Asset;
   reply: string;
   plan: Plan | null;
   planErrors: string[];
@@ -379,6 +383,9 @@ export interface LiveTaskRecord {
 export type PlanDecision = 'pending' | 'running' | 'executed' | 'revised' | 'cancelled';
 
 export interface ChatMessage {
+  files?: Asset[];
+  artifact?: Asset;
+  mediaMode?: MediaMode;
   id: string;
   role: 'user' | 'lead' | 'review' | 'system' | 'meeting';
   content: string;

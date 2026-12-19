@@ -12,6 +12,7 @@ import type {
   HistoricalRun,
   HistoricalRunDetail,
   OpenProjectResult,
+  MediaRequest,
   WorkspaceAction,
   WorkspaceUpdate,
   WorkspaceState,
@@ -35,7 +36,9 @@ export interface HubClient {
   launchInstall(agent: AgentId, dir?: string): Promise<ActionFeedback>;
   launchLogin(agent: AgentId, dir?: string): Promise<ActionFeedback>;
   listConversations(dir: string, query: string): Promise<ConversationSummary[]>;
-  chat(dir: string, message: string, reviseId?: string, conversationId?: string): Promise<void>;
+  chat(dir: string, message: string, reviseId?: string, conversationId?: string, media?: MediaRequest): Promise<void>;
+  readAsset?(dir: string, conversationId: string, id: string): Promise<Uint8Array>;
+  saveAsset?(dir: string, conversationId: string, id: string): Promise<void>;
   executePlan(dir: string, messageId: string, resumeRunId?: string, retryRunId?: string): Promise<void>;
   workspaceAction(dir: string, action: WorkspaceAction): Promise<void>;
   getOpenWorkspaces(): Promise<WorkspaceState[]>;

@@ -1,6 +1,6 @@
 # Agent Hub
 
-你只和 Lead（默认 **Claude**）对话。需求清楚后，三个 AI agent 会先开一个简短的只读**项目启动评审会**对齐分工与接口，再按任务类型在独立的 `git worktree` 中并行开发、自动合并；遇到额度耗尽自动保留现场并交接给下一个可用模型接力；全部完成后由 **Gemini**（可配置）输出「做了什么 / 还没做什么」的结构化工作总结。
+开发任务由 Lead（默认 **Claude**）统筹，媒体创作可以单独选工具。需求清楚后，三个 AI agent 会先开一个简短的只读**项目启动评审会**对齐分工与接口，再按任务类型在独立的 `git worktree` 中并行开发、自动合并；遇到额度耗尽自动保留现场并交接给下一个可用模型接力；全部完成后由 **Gemini**（可配置）输出「做了什么 / 还没做什么」的结构化工作总结。
 
 | 任务类型 | 默认交给 | 补充说明 |
 |---|---|---|
@@ -10,7 +10,7 @@
 
 分配规则、负责总结的 Agent、模型与思考强度都可以在桌面端或配置文件里随时修改。
 
-> 当前版本为 **v0.2.5**，包含 CLI 和 macOS 桌面端。规划见 [docs/PLAN.md](docs/PLAN.md)。
+> 当前版本为 **v0.2.6**，包含 CLI 和 macOS 桌面端。规划见 [docs/PLAN.md](docs/PLAN.md)。
 
 ---
 
@@ -32,6 +32,45 @@ npm run desktop:install-app   # 打包安装 Agent Hub.app 到 /Applications 并
 ```
 
 > 快捷键：`⌘1` 对话与计划 · `⌘2` 任务看板 · `⌘3` 项目与历史 · `⌘4` 账号与工具 · `⌘5` 路由与配置。
+
+### 发送附件与创作媒体
+
+在桌面端「对话与计划」点击输入框上方的「附件」，也可以拖入文件，或直接粘贴截图。用旁边的「对话」菜单切换到创作模式。只发附件时，默认让 Lead 总结要点。浏览器 Mock 不提供媒体功能。
+
+**对话输入**
+
+- PNG、JPEG、WebP 交给当前 Lead。Codex 通过 [`--image`](https://developers.openai.com/codex/cli/reference/) 接收图片，Claude 和 Gemini 通过文件工具读取临时副本。UTF-8 文本、代码、Markdown、CSV、JSON 等直接作为上下文。
+- PDF 由 [Claude Code 的 Read 工具](https://code.claude.com/docs/en/tools-reference) 读取。DOCX、XLSX、PPTX、音频（WAV、MP3、M4A、AAC、OGG、FLAC）和视频（MP4、MOV、WebM）由 [Antigravity 的文件工具](https://antigravity.google/docs/changelog/?version=1.1.12) 提取内容。需要相应 CLI 登录，实际可读格式、长度和精度取决于所选模型。提取结果可能有省略，请核对重要数字和转写。
+- 每次最多 5 个文件，单个最多 20 MB，合计最多 32 MB，其中文本共用 48 KB。提取内容和附件文本会进入对话上下文，也可能随评审或额度交接发送给其他 Agent。只上传允许对应服务处理的资料。
+
+**创作工具**
+
+| 菜单项 | CLI 模式 | 生成方式 |
+|---|---|---|
+| 图片 · Codex / Gemini | `codex-image` / `gemini-image` | 请求 CLI 的原生生图工具，可加参考图。账号、模型和 CLI 都需支持，失败不会自动切到计费 API。 |
+| 3D 模型 / 3D 动画 | `model` / `animation` | Agent 设计低多边形场景，本机导出带顶点色的 OBJ，或用支持 libx264 的 FFmpeg 编码 6 秒环绕 MP4。可加参考图。 |
+| 器乐作曲 | `compose` | Agent 编写音符，本机用四种合成音色输出最长 60 秒的 WAV。 |
+| 图片 · GPT Image API | `openai-image` | 用文字调用 [GPT Image 2.6 Flare](https://developers.openai.com/api/docs/models/gpt-image-2.6-flare)。 |
+| 图片 / 视频 / 歌曲 · Google API | `google-image` / `google-video` / `google-music` | 分别使用 [Nano Banana](https://ai.google.dev/gemini-api/docs/image-generation)、[Gemini Omni](https://ai.google.dev/gemini-api/docs/omni)、[Lyria](https://ai.google.dev/gemini-api/docs/music-generation)。图片和视频支持附参考图。 |
+
+每次创作独立使用本次描述和所选参考图。CLI 模式消耗相应账号额度，本机渲染的三种模式可选 Codex、Claude 或 Gemini 负责设计。3D 由最多 80 个基础几何体组成，适合概念模型。Agent Hub 只渲染校验通过的几何参数和乐谱。
+
+**单独计费的 API** 需要相应服务开通模型权限。可在桌面输入框填写仅本次使用的 Key，或设置 `OPENAI_API_KEY`、`GEMINI_API_KEY`（也接受 `GOOGLE_API_KEY`）。请勿把 Key 写入提示词或项目文件。桌面端发送前会单独确认，命令行必须加 `--confirm-api`。停止等待可能无法撤销已发出的请求或费用。
+
+**保存与复用**　桌面端按项目和对话将文件副本存到 `~/.agent-hub/workspaces/*.media/`，支持按文件名搜索、预览图片和音视频、旋转查看生成的 OBJ、另存为。点「再用」可重新附上兼容的文件。发送给 CLI 的临时副本会在本轮结束时清理。生成文件默认不写入项目目录。
+
+```bash
+agent-hub chat "对照截图和录音整理需求" -f 界面.png -f 访谈.wav
+agent-hub plan "给出实施计划" -f 需求.pdf
+agent-hub create codex-image "设计一张春日海报"
+agent-hub create model "林间小木屋" --agent claude -o cabin.obj
+agent-hub create animation "雪地灯塔" --agent gemini -o lighthouse.mp4
+agent-hub create compose "轻快的钢琴前奏" -o intro.wav
+# 以下请求会产生独立的 Google API 费用
+agent-hub create google-video "镜头缓慢拉远" -f 场景.png --confirm-api
+```
+
+CLI 的 `chat`、`run`、`plan` 支持重复指定 `-f`。`chat` 的附件只随第一轮发送。`create` 默认写入当前目录，`-o` 指定的文件已存在时会停止。
 
 ### 在同一项目里继续不同的对话
 

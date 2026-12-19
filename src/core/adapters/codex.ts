@@ -43,14 +43,16 @@ export class CodexAdapter extends CliAdapter {
       'exec',
       '--skip-git-repo-check',
       '--sandbox',
-      opts.mode === 'worker' ? this.cfg.workerSandbox : 'read-only',
+      opts.mode === 'worker' ? (opts.isolatedMedia ? 'workspace-write' : this.cfg.workerSandbox) : 'read-only',
       '-o',
       files.lastMessage,
     ];
     if (this.cfg.model) args.push('--model', this.cfg.model);
     if (this.cfg.effort) args.push('-c', `model_reasoning_effort=${this.cfg.effort}`);
     if (files.schema) args.push('--output-schema', files.schema);
-    args.push(...this.cfg.extraArgs);
+    if (!opts.isolatedMedia) args.push(...this.cfg.extraArgs);
+    for (const image of opts.images ?? []) args.push('--image', image);
+    if (opts.images?.length) args.push('--');
     // codex exec has no system-prompt flag; put extra instructions in front of the task.
     args.push(opts.systemPrompt ? `${opts.systemPrompt}\n\n---\n\n${prompt}` : prompt);
     return args;

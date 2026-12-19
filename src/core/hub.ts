@@ -6,6 +6,8 @@ import { deliverySummary } from './delivery.js';
 import { executePlan, type ExecuteOptions, type RunResult } from './executor.js';
 import { saveNote } from './context.js';
 import { commitAll, initRepo, isGitRepo } from './git.js';
+import { withChatFiles } from './attachments.js';
+import type { Upload } from './mediaTypes.js';
 import { LeadSession, type LeadTurn, type SerializedLeadState } from './lead.js';
 import { runKickoffMeeting, type MeetingEvent, type MeetingResult } from './meeting.js';
 import { leadSystemPrompt, reviewPrompt } from './prompts.js';
@@ -61,7 +63,9 @@ export class Hub {
     const statuses = await Hub.detect(adapters, opts.ping);
     const lead = statuses.find((s) => s.id === config.lead)!;
     if (!lead.installed) {
-      throw new Error(`没有找到 Claude Code（${lead.detail ?? ''}）。它是负责和你对话的 lead，请先安装：agent-hub install claude`);
+      throw new Error(
+        `没有找到 Claude Code（${lead.detail ?? ''}）。它是负责和你对话的 lead，请先安装：agent-hub install claude`,
+      );
     }
     return new Hub(cwd, config, adapters, statuses);
   }
@@ -75,8 +79,10 @@ export class Hub {
   }
 
   /** Talk to the lead. The reply may carry a plan for you to approve. */
-  chat(message: string, signal?: AbortSignal): Promise<LeadTurn> {
-    return this.lead.send(message, signal);
+  chat(message: string, signal?: AbortSignal, files: Upload[] = []): Promise<LeadTurn> {
+    return withChatFiles(files, this.adapters, signal, (context, images) =>
+      this.lead.send(message + context, signal, images),
+    );
   }
 
   /**
@@ -86,9 +92,14 @@ export class Hub {
    */
   async chatWithMeeting(
     message: string,
-    opts: { meeting?: boolean; onMeetingEvent?: (e: MeetingEvent) => void; signal?: AbortSignal } = {},
+    opts: {
+      files?: Upload[];
+      meeting?: boolean;
+      onMeetingEvent?: (e: MeetingEvent) => void;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<{ turn: LeadTurn; meeting: MeetingResult | null }> {
-    const initial = await this.lead.send(message, opts.signal);
+    const initial = await this.chat(message, opts.signal, opts.files);
     if (!opts.meeting || !initial.plan || initial.planErrors.length) {
       return { turn: initial, meeting: null };
     }
@@ -120,7 +131,9 @@ export class Hub {
 
   async execute(
     plan: Plan,
-    opts: Omit<ExecuteOptions, 'cwd' | 'config' | 'adapters' | 'available' | 'planningAgent'> & {review?: boolean} = {},
+    opts: Omit<ExecuteOptions, 'cwd' | 'config' | 'adapters' | 'available' | 'planningAgent'> & {
+      review?: boolean;
+    } = {},
   ): Promise<{ run: RunResult; review?: string; reviewer?: AgentId }> {
     const available = availableAgents(this.statuses);
     const run = await executePlan(plan, {
@@ -147,9 +160,11 @@ export class Hub {
     let candidate: AgentId | undefined = available.has(preferred)
       ? preferred
       : pickNextAgent(tried, this.config, available);
-    const basePrompt = reviewPrompt(run.effectivePlan ?? plan, run.results) + (run.delivery
-      ? `\n\n系统交付结果：${deliverySummary(run.delivery)}。${run.delivery.error ?? ''}\n${run.delivery.verification.checks.map(c => c.name + ' · ' + c.state).join('\n')}`
-      : '');
+    const basePrompt =
+      reviewPrompt(run.effectivePlan ?? plan, run.results) +
+      (run.delivery
+        ? `\n\n系统交付结果：${deliverySummary(run.delivery)}。${run.delivery.error ?? ''}\n${run.delivery.verification.checks.map((c) => c.name + ' · ' + c.state).join('\n')}`
+        : '');
     let lastError = '';
 
     while (candidate) {

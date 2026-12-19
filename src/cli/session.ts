@@ -4,6 +4,7 @@ import { availableAgents, discoverChecks, failedRetry, pickMode, type Hub, type 
 import * as ui from './ui.js';
 
 export interface SessionOptions {
+  files?: import('../core/mediaTypes.js').Upload[];
   verbose: boolean;
   /** Execute plans without asking. */
   yes: boolean;
@@ -89,10 +90,10 @@ export async function retryFailedTasks(hub: Hub, runId: string, opts: SessionOpt
   if (!(await executeWithUi(hub, retry.plan, opts, runId)).ok) process.exitCode = 1;
 }
 
-async function think(hub: Hub, message: string) {
+async function think(hub: Hub, message: string, files?: SessionOptions['files']) {
   process.stdout.write(pc.dim('Claude 思考中…'));
   try {
-    return await hub.chat(message);
+    return await hub.chat(message, undefined, files);
   } finally {
     process.stdout.write('\r\x1b[K');
   }
@@ -102,8 +103,10 @@ async function think(hub: Hub, message: string) {
 async function handleTurn(rl: Interface, hub: Hub, message: string, opts: SessionOptions): Promise<void> {
   let next: string | undefined = message;
   let fixAttempts = 0;
+  const files = opts.files;
+  opts.files = undefined;
   while (next !== undefined) {
-    const turn = await think(hub, next);
+    const turn = await think(hub, next, fixAttempts === 0 && next === message ? files : undefined);
     next = undefined;
     console.log(`${pc.yellow('[claude]')} ${turn.reply}`);
     if (turn.planErrors.length) {
@@ -172,7 +175,7 @@ async function safeTurn(rl: Interface, hub: Hub, message: string, opts: SessionO
 /** One-shot: plan the goal, confirm, run, exit. */
 export async function runOnce(hub: Hub, goal: string, opts: SessionOptions & { planOnly?: boolean }) {
   const prompt = `${goal}\n\n（这是一次性任务：请直接给出计划，不要反问；信息不足的地方按最合理的方式假设，并在 reply 里说明。）`;
-  const turn = await think(hub, prompt);
+  const turn = await think(hub, prompt, opts.files);
   console.log(`${pc.yellow('[claude]')} ${turn.reply}`);
   if (!turn.plan) {
     ui.error(turn.planErrors.length ? `计划无效：${turn.planErrors.join('；')}` : '没有可执行的任务计划。');

@@ -20,6 +20,8 @@ import type {
 import { AccountsView } from './components/AccountsView';
 import { BoardView } from './components/BoardView';
 import type { RoutingSignals } from './shared/routing';
+import { blankMedia, type MediaDraft } from './components/MediaControls';
+import type { MediaRequest } from './shared/types';
 import { ChatView } from './components/ChatView';
 import { ConfigView } from './components/ConfigView';
 import { NewProjectModal } from './components/NewProjectModal';
@@ -55,6 +57,7 @@ export function App() {
   const [deleteTarget, setDeleteTarget] = useState<{ project: ProjectEntry; mode: 'remove' | 'trash' } | null>(null);
   const [sessions, setSessions] = useState<Record<string, WorkspaceState>>({});
   const [target, setTarget] = useState<{conversationId: string; messageId: string}>();
+  const [mediaDrafts, setMediaDrafts] = useState<Record<string, MediaDraft>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [opening, setOpening] = useState('');
@@ -270,14 +273,20 @@ export function App() {
     if (path) void client.workspaceAction(path, action).catch(reportError);
   };
 
-  const handleSend = (text: string, reviseId?: string) => {
-    if (!path || isRunning || isThinking || !leadReady) return;
+  const handleSend = async (text: string, reviseId?: string, media?: MediaRequest) => {
+    if (!path || isRunning || isThinking || (!leadReady && (!media || media.mode === 'chat'))) return;
     const draft = drafts[draftKey];
     if (!reviseId && text === draft?.trim()) setDrafts((prev) => ({ ...prev, [draftKey]: '' }));
-    void client.chat(path, text, reviseId, active.conversationId).catch((err) => {
+    const prior = mediaDrafts[draftKey];
+    if (media) setMediaDrafts((prev) => ({ ...prev, [draftKey]: blankMedia }));
+    setError('');
+    try {
+      await client.chat(path, text, reviseId, active.conversationId, media);
+    } catch (err) {
       if (draft && !reviseId) setDrafts((prev) => ({ ...prev, [draftKey]: prev[draftKey] || draft }));
+      if (media && prior) setMediaDrafts((prev) => ({ ...prev, [draftKey]: prior }));
       reportError(err);
-    });
+    }
   };
 
   const handleExecutePlan = (messageId: string, resumeId?: string) => {
@@ -362,6 +371,9 @@ export function App() {
         return next;
       });
       setDrafts((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => !key.startsWith(project.path + '\0'))));
+      setMediaDrafts((prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([key]) => !key.startsWith(project.path + '\0'))),
+      );
       const remaining = await refreshProjectsAndRuns();
       if (currentPath.current === project.path) {
         currentPath.current = undefined;
@@ -450,6 +462,9 @@ export function App() {
           {activeTab === 'chat' && configSnap && path ? (
             <ChatView
               key={draftKey}
+              dir={path}
+              draft={mediaDrafts[draftKey] ?? blankMedia}
+              setMedia={(value) => setMediaDrafts((prev) => ({ ...prev, [draftKey]: value }))}
               input={drafts[draftKey] ?? ''}
               setInput={(value) => setDrafts((prev) => ({ ...prev, [draftKey]: value }))}
               conversation={{
@@ -459,13 +474,17 @@ export function App() {
                 canCreate: !!(messages.length || active.conversationTitle || runId),
                 list: listConversations,
                 select: (row) => {
-                  setTarget(row.matchId ? {conversationId: row.id, messageId: row.matchId} : undefined);
-                  if (row.id !== active.conversationId) act({
-                    type: 'switch-conversation', from: active.conversationId, id: row.id, hasDraft: !!drafts[draftKey],
-                  });
+                  setTarget(row.matchId ? { conversationId: row.id, messageId: row.matchId } : undefined);
+                  if (row.id !== active.conversationId)
+                    act({
+                      type: 'switch-conversation',
+                      from: active.conversationId,
+                      id: row.id,
+                      hasDraft: !!drafts[draftKey] || !!mediaDrafts[draftKey]?.files.length,
+                    });
                 },
-                create: () => act({type:'reset',from:active.conversationId}),
-                rename: (title) => act({type:'rename-conversation',from:active.conversationId,title}),
+                create: () => act({ type: 'reset', from: active.conversationId }),
+                rename: (title) => act({ type: 'rename-conversation', from: active.conversationId, title }),
               }}
               target={target?.conversationId === active.conversationId ? target : undefined}
               onLocated={() => setTarget(undefined)}
@@ -480,10 +499,12 @@ export function App() {
               meetingEnabled={meetingEnabled}
               onToggleMeeting={() => act({ type: 'toggle-meeting' })}
               onUpdateAgent={handleUpdateAgentModel}
-              onSend={handleSend}
+              onSend={(text, media) => handleSend(text, undefined, media)}
               signals={routing?.path === path ? routing?.signals : undefined}
               liveTasks={liveTasks}
-              onAdaptive={isElectron ? (messageId, enabled) => act({ type: 'adaptive', messageId, enabled }) : undefined}
+              onAdaptive={
+                isElectron ? (messageId, enabled) => act({ type: 'adaptive', messageId, enabled }) : undefined
+              }
               onAssign={(messageId, taskId, agent) => act({ type: 'assign', messageId, taskId, agent })}
               onExecutePlan={(id) => handleExecutePlan(id)}
               onRevisePlan={(id, fb) => handleSend(`请根据我的意见修改计划：${fb}`, id)}

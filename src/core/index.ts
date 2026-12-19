@@ -1,4 +1,7 @@
 export * from './types.js';
+export * from './mediaTypes.js';
+export * from './media.js';
+export * from './attachments.js';
 export * from './config.js';
 export * from './plan.js';
 export * from './adaptive.js';

@@ -1,9 +1,11 @@
 import { realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { createAdapters, expandHome, Hub, loadConfig, pickMode, RoutingPool, type Plan } from '../../src/core/index.js';
+import { generateMedia, validateMedia } from '../../src/core/media.js';
+import { inputKind, type MediaRequest } from '../../src/core/mediaTypes.js';
 import type { WorkspaceAction, WorkspaceUpdate } from '../src/shared/types.js';
 import { ProjectWorkspace } from '../src/shared/workspace.js';
-import { conversationArchive, loadWorkspace, saveWorkspace } from './workspaces.js';
+import { conversationArchive, loadWorkspace, saveWorkspace, storeAsset, findAsset } from './workspaces.js';
 import { failedRetry, interrupted } from '../../src/core/recovery.js';
 
 interface Session {
@@ -167,23 +169,63 @@ export class ProjectSessions {
     return this.get(dir).workspace.conversations(query);
   }
 
-  chat(dir: string, text: string, reviseId?: string, conversationId?: string) {
-    const { hub, workspace } = this.forJob(dir);
+  asset(dir: string, conversationId: string, id: string) {
+    const { workspace } = this.get(dir);
     workspace.assertConversation(conversationId);
-    return workspace.chat(text, reviseId, async ({ signal, meeting, emit }) => {
-      const { turn, meeting: result } = await hub.chatWithMeeting(text, { signal, meeting, onMeetingEvent: emit });
-      return {
-        reply: turn.reply,
-        plan: turn.plan,
-        planErrors: turn.planErrors,
-        costUsd: turn.raw.costUsd,
-        totalCostUsd: hub.lead.totalCostUsd,
-        sessionId: hub.lead.sessionId,
-        agent: turn.agent,
-        handoff: turn.handoff,
-        meeting: result,
-      };
-    });
+    return findAsset(workspace.state, id);
+  }
+
+  chat(dir: string, text: string, reviseId?: string, conversationId?: string, media?: MediaRequest) {
+    const session = this.get(dir);
+    const { workspace } = session;
+    workspace.assertConversation(conversationId);
+    if (media) {
+      if (!conversationId || reviseId) throw new Error('请在当前对话中发送附件或创作请求。');
+      validateMedia(text, media);
+      if (this.assertFree(dir) !== session.root) throw new Error('项目路径已改变。');
+    }
+    const creation = media && media.mode !== 'chat';
+    const hub = creation ? session.hub : this.forJob(dir).hub;
+    const files = media?.files.map((f) => storeAsset(workspace.state, f.bytes, f.name, inputKind(f.name)));
+    return workspace.chat(
+      text,
+      reviseId,
+      async ({ signal, meeting, emit }) => {
+        if (creation) {
+          if (hub) this.refresh(hub);
+          const output = await generateMedia(text, media, hub?.adapters ?? createAdapters(loadConfig(dir)), signal);
+          signal.throwIfAborted();
+          const name = `agent-hub-${Date.now()}.${output.ext}`;
+          const artifact = storeAsset(workspace.state, output.bytes, name, output.kind, output.source);
+          return {
+            artifact,
+            reply: `已生成 ${name}`,
+            plan: null,
+            planErrors: [],
+            totalCostUsd: workspace.state.totalCostUsd,
+          };
+        }
+        if (!hub) throw new Error('Lead 尚未就绪。');
+        const { turn, meeting: result } = await hub.chatWithMeeting(text, {
+          files: media?.files,
+          signal,
+          meeting,
+          onMeetingEvent: emit,
+        });
+        return {
+          reply: turn.reply,
+          plan: turn.plan,
+          planErrors: turn.planErrors,
+          costUsd: turn.raw.costUsd,
+          totalCostUsd: hub.lead.totalCostUsd,
+          sessionId: hub.lead.sessionId,
+          agent: turn.agent,
+          handoff: turn.handoff,
+          meeting: result,
+        };
+      },
+      media ? { files, mediaMode: media.mode } : undefined,
+    );
   }
 
   execute(dir: string, messageId: string, resumeId: string | undefined, preflight: Preflight, retryId?: string) {

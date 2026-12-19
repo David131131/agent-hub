@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { expandHome, hubHome } from '../../src/core/index.js';
+import { join, resolve, extname } from 'node:path';
+import { expandHome, hubHome, type Asset } from '../../src/core/index.js';
 import type { ConversationArchive } from '../src/shared/conversations.js';
-import { AGENT_IDS, type PersistedWorkspace } from '../src/shared/types.js';
+import { AGENT_IDS, type PersistedWorkspace, type WorkspaceState } from '../src/shared/types.js';
 
 function workspacesDir(): string {
   return join(hubHome(), 'workspaces');
@@ -134,7 +134,38 @@ export function conversationArchive(projectDir: string): ConversationArchive {
 
 /** Keep both the active conversation and the archive recoverable alongside a trashed project. */
 export async function trashWorkspace(projectDir: string, trash: (path: string) => Promise<void>): Promise<void> {
-  for (const path of [fileFor(projectDir), archiveDir(projectDir)]) {
+  for (const path of [fileFor(projectDir), archiveDir(projectDir), mediaDir(projectDir)]) {
     if (existsSync(path)) await trash(path);
   }
+}
+
+function mediaDir(dir: string) {
+  return fileFor(dir).replace(/\.json$/, '.media');
+}
+function folderFor(state: WorkspaceState) {
+  if (!validId.test(state.conversationId)) throw new Error('对话编号无效。');
+  return join(mediaDir(state.path), state.conversationId);
+}
+
+export function storeAsset(
+  state: WorkspaceState,
+  bytes: Uint8Array,
+  name: string,
+  kind: Asset['kind'],
+  source?: string,
+): Asset {
+  const folder = folderFor(state);
+  const ext = extname(name).slice(1).toLowerCase();
+  if (!/^[a-z0-9]{1,8}$/.test(ext)) throw new Error('文件扩展名无效。');
+  const id = randomUUID() + '.' + ext;
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  writeFileSync(join(folder, id), bytes, { flag: 'wx', mode: 0o600 });
+  return { name, id, kind, source, size: bytes.length };
+}
+
+export function findAsset(state: WorkspaceState, id: string) {
+  const asset = state.messages.flatMap((m) => [...(m.files ?? []), m.artifact]).find((a) => a?.id === id);
+  if (!asset || !validId.test(id.split('.')[0]) || !/^[a-f0-9-]+\.[a-z0-9]{1,8}$/.test(id))
+    throw new Error('当前对话中没有此文件。');
+  return { asset, path: join(folderFor(state), id) };
 }

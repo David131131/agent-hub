@@ -113,11 +113,13 @@ export class LeadSession {
     prompt: string,
     resumeId: string | undefined,
     signal?: AbortSignal,
+    images?: string[],
   ): Promise<AgentRunResult> {
     const r = await this.adapterFor(agentId).run(prompt, {
       cwd: this.cwd,
       mode: 'readonly',
       schema: LEAD_REPLY_SCHEMA,
+      images,
       systemPrompt: this.systemPrompt,
       resumeId,
       timeoutMs: this.timeoutMs,
@@ -128,7 +130,7 @@ export class LeadSession {
     return r;
   }
 
-  async send(message: string, signal?: AbortSignal): Promise<LeadTurn> {
+  async send(message: string, signal?: AbortSignal, images?: string[]): Promise<LeadTurn> {
     const tried = new Set<AgentId>();
     let currentAgent: AgentId = this.activeAgent;
     const needsTranscript = (!this.sessionId || this.activeAgent === 'codex') && this.history.length > 0;
@@ -145,7 +147,7 @@ export class LeadSession {
     for (;;) {
       tried.add(currentAgent);
       const resumeId = currentAgent === this.activeAgent ? this.sessionId : undefined;
-      const raw = await this.callAgent(currentAgent, promptToSend, resumeId, signal);
+      const raw = await this.callAgent(currentAgent, promptToSend, resumeId, signal, images);
       signal?.throwIfAborted();
 
       if (raw.ok) {

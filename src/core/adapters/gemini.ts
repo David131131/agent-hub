@@ -1,3 +1,4 @@
+import { dirname } from 'node:path';
 import { runCommand } from '../exec.js';
 import { extractJson } from '../json.js';
 import type { HubConfig } from '../config.js';
@@ -50,9 +51,13 @@ export class GeminiAdapter extends CliAdapter {
   }
 
   buildArgs(prompt: string, opts: AgentRunOptions): string[] {
+    if (opts.images?.length)
+      prompt += `\n本轮图片请逐一用 read_file 读取，若不可用请明确说明，不得虚构内容。\n${opts.images.join('\n')}`;
     const full = opts.systemPrompt ? `${opts.systemPrompt}\n\n---\n\n${prompt}` : prompt;
     const args = ['-p', full, '--output-format', 'json'];
-    if (opts.mode === 'worker') args.push(...this.cfg.workerArgs);
+    if (opts.isolatedMedia)
+      args.push('--sandbox', '--disable-slash-commands', '--mode', opts.mode === 'worker' ? 'accept-edits' : 'plan');
+    else if (opts.mode === 'worker') args.push(...this.cfg.workerArgs);
     if (this.cfg.model) {
       // agy model IDs may encode effort (e.g. "gemini-helium-high"); avoid conflicting --effort flags.
       const hasSuffix = /-(none|low|medium|high|xhigh|max)$/i.test(this.cfg.model);
@@ -67,7 +72,9 @@ export class GeminiAdapter extends CliAdapter {
     }
     if (opts.schema) args.push('--json-schema', JSON.stringify(opts.schema));
     if (opts.resumeId) args.push('--conversation', opts.resumeId);
-    args.push(...this.cfg.extraArgs);
+    for (const dir of new Set(opts.images?.map((image) => dirname(image))))
+      if (dir !== opts.cwd) args.push('--add-dir', dir);
+    if (!opts.isolatedMedia) args.push(...this.cfg.extraArgs);
     return args;
   }
 

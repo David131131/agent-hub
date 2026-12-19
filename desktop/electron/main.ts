@@ -1,5 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { readFile, writeFile, lstat } from 'node:fs/promises';
+import { MODES, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import {
   AGENT_IDS,
@@ -208,9 +210,40 @@ function registerIpc() {
   ipcMain.handle('hub:getOpenWorkspaces', () => sessions.states);
   ipcMain.handle('hub:workspaceAction', (_e, dir: string, action: WorkspaceAction) => sessions.action(dir, action));
   ipcMain.handle('hub:listConversations', (_e, dir: string, query: string) => sessions.conversations(dir, query));
-  ipcMain.handle('hub:chat', (_e, dir: string, message: string, reviseId?: string, conversationId?: string) => {
-    if (quitting) throw new Error('正在退出。');
-    return sessions.chat(dir, message, reviseId, conversationId);
+  ipcMain.handle(
+    'hub:chat',
+    async (_e, dir: string, message: string, reviseId?: string, conversationId?: string, media?: MediaRequest) => {
+      if (quitting) throw new Error('正在退出。');
+      if (media && Object.hasOwn(MODES, media.mode) && provider(media.mode)) {
+        const answer = await dialog.showMessageBox(mainWindow!, {
+          type: 'question',
+          message: `使用 ${MODES[media.mode].label} 生成？`,
+          detail: `描述和 ${media.files.length} 个参考文件将发送给 ${provider(media.mode)}，由 API 单独计费。停止本机等待可能无法取消计费。\n\n${message.slice(0, 200)}`,
+          buttons: ['取消', '确认生成'],
+          cancelId: 0,
+          defaultId: 0,
+        });
+        if (answer.response !== 1 || quitting) throw new Error('已取消 API 生成，没有发出请求。');
+        media = { ...media, confirmApi: true };
+      }
+      return sessions.chat(dir, message, reviseId, conversationId, media);
+    },
+  );
+  const assetData = async (dir: string, cid: string, id: string) => {
+    const { path, asset } = sessions.asset(dir, cid, id);
+    const info = await lstat(path);
+    if (!info.isFile() || info.size !== asset.size || info.size > 72 * 1024 * 1024)
+      throw new Error('文件已改变或无法读取。');
+    return { asset, bytes: await readFile(path) };
+  };
+  ipcMain.handle(
+    'hub:readAsset',
+    async (_e, dir: string, cid: string, id: string) => (await assetData(dir, cid, id)).bytes,
+  );
+  ipcMain.handle('hub:saveAsset', async (_e, dir: string, cid: string, id: string) => {
+    const { asset, bytes } = await assetData(dir, cid, id);
+    const result = await dialog.showSaveDialog(mainWindow!, { title: '另存为', defaultPath: asset.name });
+    if (!result.canceled && result.filePath) await writeFile(result.filePath, bytes);
   });
 
   const confirmRun: Preflight = async (hub, signal, resumeId, retryPlan, reviewLimit) => {

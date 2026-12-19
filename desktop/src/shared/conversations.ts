@@ -16,6 +16,9 @@ function searchableText(message: ChatMessage) {
   const plan = message.plan;
   return [
     message.content,
+    message.artifact?.name,
+    message.artifact?.source,
+    ...(message.files?.map((f) => f.name) ?? []),
     plan?.goal,
     plan?.summary,
     ...(plan?.tasks.flatMap((t) => [t.title, t.instructions, t.acceptance]) ?? []),
