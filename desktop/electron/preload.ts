@@ -1,0 +1,30 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { HubClient } from '../src/shared/client.js';
+import type { HubEvent } from '../src/shared/types.js';
+
+const api: HubClient = {
+  getMeta: () => ipcRenderer.invoke('hub:getMeta'),
+  listProjects: () => ipcRenderer.invoke('hub:listProjects'),
+  openProject: (dir) => ipcRenderer.invoke('hub:openProject', dir),
+  pickFolder: () => ipcRenderer.invoke('hub:pickFolder'),
+  createProject: (name) => ipcRenderer.invoke('hub:createProject', name),
+  detectAgents: (ping) => ipcRenderer.invoke('hub:detectAgents', ping),
+  launchInstall: (agent) => ipcRenderer.invoke('hub:launchInstall', agent),
+  launchLogin: (agent) => ipcRenderer.invoke('hub:launchLogin', agent),
+  chat: (message) => ipcRenderer.invoke('hub:chat', message),
+  resetSession: () => ipcRenderer.invoke('hub:resetSession'),
+  executePlan: (plan, opts) => ipcRenderer.invoke('hub:executePlan', plan, opts),
+  abortExecution: () => ipcRenderer.invoke('hub:abortExecution'),
+  listRuns: (filterCwd) => ipcRenderer.invoke('hub:listRuns', filterCwd),
+  getRunDetail: (runId) => ipcRenderer.invoke('hub:getRunDetail', runId),
+  getConfig: (projectDir) => ipcRenderer.invoke('hub:getConfig', projectDir),
+  saveConfig: (scope, data, projectDir) => ipcRenderer.invoke('hub:saveConfig', scope, data, projectDir),
+  openPath: (target) => ipcRenderer.invoke('hub:openPath', target),
+  onHubEvent: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, event: HubEvent) => cb(event);
+    ipcRenderer.on('hub:event', listener);
+    return () => ipcRenderer.removeListener('hub:event', listener);
+  },
+};
+
+contextBridge.exposeInMainWorld('agentHub', api);

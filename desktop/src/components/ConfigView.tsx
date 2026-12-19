@@ -1,0 +1,527 @@
+import { useEffect, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Code2,
+  RotateCcw,
+  Save,
+  SlidersHorizontal,
+} from 'lucide-react';
+import { AGENT_META, TASK_TYPE_LABELS } from '../shared/routing';
+import type { AgentId, ConfigSnapshot, HubConfig, ProjectEntry } from '../shared/types';
+import { AGENT_IDS, TASK_TYPES } from '../shared/types';
+import { Button } from './ui/Button';
+import { AgentDot } from './ui/Icons';
+
+interface ConfigViewProps {
+  snapshot: ConfigSnapshot;
+  currentProject: ProjectEntry | null;
+  onSave: (scope: 'global' | 'project', data: Record<string, unknown>) => Promise<void>;
+}
+
+function clone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v));
+}
+
+export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps) {
+  const [scope, setScope] = useState<'global' | 'project'>('global');
+  const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
+  const [draft, setDraft] = useState<HubConfig>(() => clone(snapshot.effective));
+  const [jsonText, setJsonText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    setDraft(clone(snapshot.effective));
+    const raw = scope === 'global' ? snapshot.globalRaw : snapshot.projectRaw ?? {};
+    setJsonText(JSON.stringify(Object.keys(raw).length ? raw : snapshot.effective, null, 2));
+  }, [snapshot, scope]);
+
+  const updateRouting = (type: keyof HubConfig['routing'], agent: AgentId) => {
+    setDraft((prev) => ({ ...prev, routing: { ...prev.routing, [type]: agent } }));
+    setStatus(null);
+  };
+
+  const moveFallback = (index: number, dir: -1 | 1) => {
+    setDraft((prev) => {
+      const next = [...prev.fallbackOrder];
+      const target = index + dir;
+      if (target < 0 || target >= next.length) return prev;
+      [next[index], next[target]] = [next[target]!, next[index]!];
+      return { ...prev, fallbackOrder: next };
+    });
+    setStatus(null);
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setStatus(null);
+    try {
+      let payload: Record<string, unknown>;
+      if (viewMode === 'json') {
+        const parsed = JSON.parse(jsonText);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('配置根层级必须是 JSON 对象。');
+        }
+        payload = parsed as Record<string, unknown>;
+      } else {
+        payload = draft as unknown as Record<string, unknown>;
+      }
+      await onSave(scope, payload);
+      setStatus({ kind: 'ok', text: `已保存到 ${scope === 'global' ? snapshot.globalPath : snapshot.projectPath}` });
+    } catch (e) {
+      setStatus({ kind: 'err', text: (e as Error).message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReset = () => {
+    setDraft(clone(snapshot.effective));
+    const raw = scope === 'global' ? snapshot.globalRaw : snapshot.projectRaw ?? {};
+    setJsonText(JSON.stringify(Object.keys(raw).length ? raw : snapshot.effective, null, 2));
+    setStatus(null);
+  };
+
+  const activeFilePath = scope === 'global' ? snapshot.globalPath : snapshot.projectPath;
+
+  return (
+    <div className="h-full flex flex-col min-h-0">
+      <div className="flex-1 overflow-y-auto px-6 py-6">
+        <div className="max-w-[920px] mx-auto space-y-6">
+          {/* Header & switches */}
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-ink">路由规则与运行配置</h2>
+              <p className="text-[12.5px] font-mono text-ink-muted mt-1 break-all">
+                {activeFilePath ?? '未选择项目'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-lg bg-hover p-0.5 border border-line">
+                <button
+                  onClick={() => setScope('global')}
+                  className={`px-2.5 py-1 rounded-md text-[12px] font-medium cursor-pointer transition-colors ${
+                    scope === 'global' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  全局配置
+                </button>
+                <button
+                  onClick={() => setScope('project')}
+                  disabled={!currentProject}
+                  className={`px-2.5 py-1 rounded-md text-[12px] font-medium cursor-pointer transition-colors disabled:opacity-40 ${
+                    scope === 'project' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  项目覆盖
+                </button>
+              </div>
+              <div className="inline-flex items-center rounded-lg bg-hover p-0.5 border border-line">
+                <button
+                  onClick={() => setViewMode('visual')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[12px] font-medium cursor-pointer transition-colors ${
+                    viewMode === 'visual' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  可视化
+                </button>
+                <button
+                  onClick={() => {
+                    setJsonText(JSON.stringify(draft, null, 2));
+                    setViewMode('json');
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[12px] font-medium cursor-pointer transition-colors ${
+                    viewMode === 'json' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <Code2 className="w-3.5 h-3.5" />
+                  JSON
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {viewMode === 'json' ? (
+            <div className="space-y-2">
+              <textarea
+                value={jsonText}
+                onChange={(e) => {
+                  setJsonText(e.target.value);
+                  setStatus(null);
+                }}
+                spellCheck={false}
+                className="terminal-surface w-full h-[520px] rounded-2xl p-4 font-mono text-[12.5px] leading-relaxed focus:outline-none focus:ring-1 focus:ring-line-strong resize-y"
+              />
+            </div>
+          ) : (
+            <>
+              {/* Task Routing Matrix */}
+              <section className="surface-card rounded-2xl overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-line">
+                  <h3 className="text-[14px] font-semibold text-ink">任务分配矩阵</h3>
+                  <p className="text-[12px] text-ink-muted mt-0.5">
+                    决定每种任务类型默认交给哪个 agent 执行；改完保存后下次计划立即生效。
+                  </p>
+                </div>
+                <div className="divide-y divide-line">
+                  {TASK_TYPES.map((type) => {
+                    const meta = TASK_TYPE_LABELS[type];
+                    const selected = draft.routing[type];
+                    return (
+                      <div
+                        key={type}
+                        className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[13px] font-medium text-ink">{meta.label}</span>
+                            <span className="font-mono text-[10.5px] text-ink-muted">{type}</span>
+                          </div>
+                          <div className="text-[11px] text-ink-muted mt-0.5">{meta.desc}</div>
+                        </div>
+
+                        <div className="inline-flex items-center rounded-xl bg-hover p-0.5 border border-line">
+                          {(AGENT_IDS as readonly AgentId[]).map((agent) => {
+                            const active = selected === agent;
+                            return (
+                              <button
+                                key={agent}
+                                onClick={() => updateRouting(type, agent)}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[12px] font-medium transition-all cursor-pointer ${
+                                  active
+                                    ? 'bg-surface text-ink shadow-xs'
+                                    : 'text-ink-muted hover:text-ink'
+                                }`}
+                              >
+                                <span className={active ? 'opacity-100' : 'opacity-35 transition-opacity'}>
+                                  <AgentDot agent={agent} size="xs" />
+                                </span>
+                                {AGENT_META[agent].shortName}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Execution & Fallback */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <section className="surface-card rounded-2xl p-5 space-y-4">
+                  <h3 className="text-[14px] font-semibold text-ink">并行与执行</h3>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[12.5px]">
+                      <span className="text-ink-secondary">最大并发任务数</span>
+                      <span className="font-mono font-semibold text-ink tabular-nums">
+                        {draft.concurrency}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={8}
+                      value={draft.concurrency}
+                      onChange={(e) => {
+                        setDraft((p) => ({ ...p, concurrency: Number(e.target.value) }));
+                        setStatus(null);
+                      }}
+                      className="w-full accent-current"
+                    />
+                    <div className="text-[11px] text-ink-muted">默认 3；并行越费额度，按需调节。</div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[12.5px] text-ink-secondary block">单个任务超时（分钟）</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={180}
+                      value={draft.taskTimeoutMinutes}
+                      onChange={(e) => {
+                        setDraft((p) => ({ ...p, taskTimeoutMinutes: Math.max(1, Number(e.target.value) || 30) }));
+                        setStatus(null);
+                      }}
+                      className="w-28 h-8.5 px-3 rounded-lg bg-canvas border border-line font-mono text-[13px] text-ink focus:outline-none focus:border-line-strong"
+                    />
+                  </div>
+
+                  <div className="space-y-2.5 pt-1">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div>
+                        <div className="text-[13px] font-medium text-ink">完成后由 Claude 审查</div>
+                        <div className="text-[11.5px] text-ink-muted">读取改动并生成结果总结</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={draft.review}
+                        onChange={(e) => {
+                          setDraft((p) => ({ ...p, review: e.target.checked }));
+                          setStatus(null);
+                        }}
+                        className="w-4 h-4 accent-current"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div>
+                        <div className="text-[13px] font-medium text-ink">优先信任 Lead 的选人建议</div>
+                        <div className="text-[11.5px] text-ink-muted">启用后覆盖上方任务类型路由表</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={draft.trustLeadAgentChoice}
+                        onChange={(e) => {
+                          setDraft((p) => ({ ...p, trustLeadAgentChoice: e.target.checked }));
+                          setStatus(null);
+                        }}
+                        className="w-4 h-4 accent-current"
+                      />
+                    </label>
+                  </div>
+                </section>
+
+                <section className="surface-card rounded-2xl p-5 space-y-4">
+                  <div>
+                    <h3 className="text-[14px] font-semibold text-ink">不可用时降级顺序</h3>
+                    <p className="text-[11.5px] text-ink-muted mt-0.5">
+                      某个 agent 未安装或未登录时，按此顺序自动改派。
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    {draft.fallbackOrder.map((id, idx) => (
+                      <div
+                        key={id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-canvas border border-line"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <span className="font-mono text-[11px] text-ink-muted w-4">{idx + 1}.</span>
+                          <AgentDot agent={id} size="sm" />
+                          <span className="text-[13px] font-medium text-ink">{AGENT_META[id].name}</span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            onClick={() => moveFallback(idx, -1)}
+                            disabled={idx === 0}
+                            className="p-1 rounded text-ink-muted hover:text-ink hover:bg-hover disabled:opacity-30 cursor-pointer"
+                            aria-label="上移"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => moveFallback(idx, 1)}
+                            disabled={idx === draft.fallbackOrder.length - 1}
+                            className="p-1 rounded text-ink-muted hover:text-ink hover:bg-hover disabled:opacity-30 cursor-pointer"
+                            aria-label="下移"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="space-y-1.5 pt-2">
+                    <label className="text-[12.5px] text-ink-secondary block">默认新建项目目录</label>
+                    <input
+                      type="text"
+                      value={draft.projectsDir}
+                      onChange={(e) => {
+                        setDraft((p) => ({ ...p, projectsDir: e.target.value }));
+                        setStatus(null);
+                      }}
+                      className="w-full h-8.5 px-3 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink focus:outline-none focus:border-line-strong"
+                    />
+                  </div>
+                </section>
+              </div>
+
+              {/* Per-agent CLI parameters */}
+              <section className="surface-card rounded-2xl overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-line">
+                  <h3 className="text-[14px] font-semibold text-ink">各 Agent 模型与沙盒</h3>
+                  <p className="text-[12px] text-ink-muted mt-0.5">
+                    模型留空则始终使用各官方 CLI 的默认最新模型。
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line">
+                  {/* Claude */}
+                  <div className="p-4 space-y-3">
+                    <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+                      <AgentDot agent="claude" size="sm" />
+                      Claude Code
+                    </div>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-ink-muted">模型覆盖（可选）</span>
+                      <input
+                        type="text"
+                        placeholder="默认最新"
+                        value={draft.agents.claude.model ?? ''}
+                        onChange={(e) => {
+                          setStatus(null);
+                          setDraft((p) => ({
+                            ...p,
+                            agents: {
+                              ...p.agents,
+                              claude: { ...p.agents.claude, model: e.target.value || undefined },
+                            },
+                          }));
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-ink-muted">权限模式</span>
+                      <select
+                        value={draft.agents.claude.workerPermissionMode}
+                        onChange={(e) => {
+                          setStatus(null);
+                          setDraft((p) => ({
+                            ...p,
+                            agents: {
+                              ...p.agents,
+                              claude: { ...p.agents.claude, workerPermissionMode: e.target.value },
+                            },
+                          }));
+                        }}
+                        className="w-full h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
+                      >
+                        <option value="acceptEdits">acceptEdits</option>
+                        <option value="auto">auto</option>
+                        <option value="bypassPermissions">bypassPermissions</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  {/* Codex */}
+                  <div className="p-4 space-y-3">
+                    <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+                      <AgentDot agent="codex" size="sm" />
+                      Codex
+                    </div>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-ink-muted">模型覆盖（可选）</span>
+                      <input
+                        type="text"
+                        placeholder="默认最新"
+                        value={draft.agents.codex.model ?? ''}
+                        onChange={(e) => {
+                          setStatus(null);
+                          setDraft((p) => ({
+                            ...p,
+                            agents: {
+                              ...p.agents,
+                              codex: { ...p.agents.codex, model: e.target.value || undefined },
+                            },
+                          }));
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-ink-muted">沙盒范围</span>
+                      <select
+                        value={draft.agents.codex.workerSandbox}
+                        onChange={(e) => {
+                          setStatus(null);
+                          setDraft((p) => ({
+                            ...p,
+                            agents: {
+                              ...p.agents,
+                              codex: { ...p.agents.codex, workerSandbox: e.target.value },
+                            },
+                          }));
+                        }}
+                        className="w-full h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
+                      >
+                        <option value="workspace-write">workspace-write</option>
+                        <option value="read-only">read-only</option>
+                        <option value="danger-full-access">danger-full-access</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  {/* Gemini */}
+                  <div className="p-4 space-y-3">
+                    <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+                      <AgentDot agent="gemini" size="sm" />
+                      Gemini (Antigravity)
+                    </div>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-ink-muted">模型覆盖（可选）</span>
+                      <input
+                        type="text"
+                        placeholder="默认最新"
+                        value={draft.agents.gemini.model ?? ''}
+                        onChange={(e) => {
+                          setStatus(null);
+                          setDraft((p) => ({
+                            ...p,
+                            agents: {
+                              ...p.agents,
+                              gemini: { ...p.agents.gemini, model: e.target.value || undefined },
+                            },
+                          }));
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-ink-muted">CLI 可执行名</span>
+                      <input
+                        type="text"
+                        value={draft.agents.gemini.bin}
+                        onChange={(e) => {
+                          setStatus(null);
+                          setDraft((p) => ({
+                            ...p,
+                            agents: {
+                              ...p.agents,
+                              gemini: { ...p.agents.gemini, bin: e.target.value },
+                            },
+                          }));
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </section>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom save bar */}
+      <div className="shrink-0 border-t border-line bg-canvas px-6 py-3 flex items-center justify-between gap-3">
+        <div className="text-[12px] min-w-0 truncate">
+          {status ? (
+            <span className={`inline-flex items-center gap-1.5 ${status.kind === 'ok' ? 'text-ok' : 'text-err'}`}>
+              {status.kind === 'ok' ? <Check className="w-3.5 h-3.5 shrink-0" /> : null}
+              <span className="truncate">{status.text}</span>
+            </span>
+          ) : (
+            <span className="text-ink-muted">
+              {scope === 'global' ? '全局默认值，作用于所有项目。' : '仅覆盖当前项目的 .agent-hub.json。'}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button variant="ghost" size="sm" onClick={handleReset} disabled={saving}>
+            <RotateCcw className="w-3.5 h-3.5" />
+            还原
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => void handleSave()} disabled={saving}>
+            <Save className="w-3.5 h-3.5" />
+            {saving ? '保存中…' : '保存配置'}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

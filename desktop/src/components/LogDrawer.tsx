@@ -1,0 +1,221 @@
+import { useEffect, useRef, useState } from 'react';
+import { Check, Copy, FileCode2, GitBranch, Terminal, X } from 'lucide-react';
+import { formatDuration } from '../shared/routing';
+import type { LiveTaskRecord } from '../shared/types';
+import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
+import { Button } from './ui/Button';
+
+interface LogDrawerProps {
+  record: LiveTaskRecord | null;
+  onClose: () => void;
+}
+
+export function LogDrawer({ record, onClose }: LogDrawerProps) {
+  const [tab, setTab] = useState<'output' | 'detail'>('output');
+  const [copied, setCopied] = useState(false);
+  const [autoScroll, setAutoScroll] = useState(true);
+  const preRef = useRef<HTMLPreElement>(null);
+
+  useEffect(() => {
+    if (autoScroll && tab === 'output' && preRef.current) {
+      preRef.current.scrollTop = preRef.current.scrollHeight;
+    }
+  }, [record?.output, autoScroll, tab]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  if (!record) return null;
+
+  const copyOutput = () => {
+    void navigator.clipboard.writeText(record.output || record.text || '');
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  };
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end">
+      <div className="flex-1 bg-black/15 backdrop-blur-[1px]" onClick={onClose} />
+      <aside className="w-[560px] max-w-[90vw] h-full bg-surface border-l border-line flex flex-col animate-slide-in elevated-panel">
+        {/* Header */}
+        <div className="px-5 py-4 border-b border-line flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2 mb-1.5">
+              <span className="font-mono text-[11px] font-semibold text-ink-muted bg-hover px-1.5 py-0.5 rounded">
+                {record.task.id}
+              </span>
+              <AgentBadge agent={record.agent} pulse={record.status === 'running'} />
+              <TaskStatusPill status={record.status} />
+              <span className="font-mono text-[11px] text-ink-muted tabular-nums ml-auto">
+                {formatDuration(record.durationMs)}
+              </span>
+            </div>
+            <h3 className="text-[15px] font-semibold text-ink leading-snug">{record.task.title}</h3>
+          </div>
+          <button
+            onClick={onClose}
+            className="w-7.5 h-7.5 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink hover:bg-hover cursor-pointer"
+            aria-label="关闭抽屉"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Sub-nav tabs */}
+        <div className="px-5 pt-2 border-b border-line flex items-center gap-4">
+          <button
+            onClick={() => setTab('output')}
+            className={`pb-2.5 text-[12.5px] font-medium border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
+              tab === 'output'
+                ? 'border-accent text-ink'
+                : 'border-transparent text-ink-muted hover:text-ink'
+            }`}
+          >
+            <Terminal className="w-3.5 h-3.5" />
+            实时输出
+          </button>
+          <button
+            onClick={() => setTab('detail')}
+            className={`pb-2.5 text-[12.5px] font-medium border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
+              tab === 'detail'
+                ? 'border-accent text-ink'
+                : 'border-transparent text-ink-muted hover:text-ink'
+            }`}
+          >
+            <FileCode2 className="w-3.5 h-3.5" />
+            任务详情 & 改动 ({record.filesChanged.length})
+          </button>
+        </div>
+
+        {/* Warnings / Merge status */}
+        {record.error || record.keptBranch ? (
+          <div className="px-5 py-3 bg-err-soft border-b border-line space-y-1.5 text-[12px]">
+            {record.error ? <div className="text-err font-medium">{record.error}</div> : null}
+            {record.keptBranch ? (
+              <div className="flex items-center gap-2 text-ink-secondary font-mono text-[11px]">
+                <GitBranch className="w-3.5 h-3.5 shrink-0 text-warn" />
+                <span className="truncate">保留分支：{record.keptBranch}</span>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Content */}
+        {tab === 'output' ? (
+          <div className="flex-1 min-h-0 flex flex-col p-4 gap-2.5">
+            <div className="flex items-center justify-between text-[11px] text-ink-muted">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoScroll}
+                  onChange={(e) => setAutoScroll(e.target.checked)}
+                  className="accent-current"
+                />
+                自动滚动到底部
+              </label>
+              <Button variant="ghost" size="sm" onClick={copyOutput}>
+                {copied ? <Check className="w-3.5 h-3.5 text-ok" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? '已复制' : '复制日志'}
+              </Button>
+            </div>
+            <pre
+              ref={preRef}
+              className="terminal-surface flex-1 min-h-0 overflow-auto rounded-xl p-4 font-mono text-[12px] leading-[1.65] whitespace-pre-wrap break-words m-0"
+            >
+              {record.output ||
+                (record.status === 'queued'
+                  ? '等待前序批次完成…'
+                  : record.text || '（暂无原始输出日志）')}
+            </pre>
+            {record.text ? (
+              <div className="rounded-xl border border-line bg-canvas p-3 text-[12px]">
+                <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
+                  Agent 最终汇报
+                </div>
+                <p className="m-0 text-ink-secondary whitespace-pre-wrap leading-relaxed">{record.text}</p>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-5 text-[13px]">
+            <div className="flex flex-wrap gap-2">
+              <TaskTypeBadge type={record.task.type} />
+              <span className="text-[11px] text-ink-muted bg-hover px-2 py-0.5 rounded">
+                分配原因：{record.reason === 'routing' ? '类型路由表' : record.reason === 'lead' ? 'Lead 建议' : record.reason}
+              </span>
+              <span className="text-[11px] text-ink-muted bg-hover px-2 py-0.5 rounded font-mono">
+                Wave {record.waveIndex + 1}
+              </span>
+            </div>
+
+            <div>
+              <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
+                执行说明
+              </div>
+              <p className="m-0 text-ink-secondary leading-relaxed whitespace-pre-wrap">
+                {record.task.instructions}
+              </p>
+            </div>
+
+            {record.task.acceptance ? (
+              <div>
+                <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
+                  完成标准
+                </div>
+                <p className="m-0 text-ink-secondary leading-relaxed">{record.task.acceptance}</p>
+              </div>
+            ) : null}
+
+            {record.task.dependsOn.length > 0 ? (
+              <div>
+                <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
+                  依赖任务
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {record.task.dependsOn.map((d) => (
+                    <span key={d} className="font-mono text-[11px] px-2 py-0.5 rounded bg-hover text-ink-secondary">
+                      ← {d}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            <div>
+              <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
+                改动文件 ({record.filesChanged.length})
+              </div>
+              {record.filesChanged.length ? (
+                <ul className="m-0 p-0 list-none space-y-1">
+                  {record.filesChanged.map((f) => (
+                    <li key={f} className="font-mono text-[12px] text-ink-secondary bg-hover px-2.5 py-1.5 rounded-lg">
+                      {f}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="m-0 text-ink-muted text-[12px]">尚无记录到的文件变动。</p>
+              )}
+            </div>
+
+            {record.mergeDetail ? (
+              <div>
+                <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
+                  合并状态
+                </div>
+                <p className={`m-0 text-[12.5px] ${record.mergeOk ? 'text-ok' : 'text-warn'}`}>
+                  {record.mergeDetail}
+                </p>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}

@@ -1,0 +1,218 @@
+import { useState } from 'react';
+import {
+  Activity,
+  Check,
+  Copy,
+  Download,
+  Loader2,
+  LogIn,
+  RefreshCw,
+  ShieldCheck,
+  Terminal,
+} from 'lucide-react';
+import { AGENT_META } from '../shared/routing';
+import type { ActionFeedback, AgentId, AgentSnapshot, DesktopMeta } from '../shared/types';
+import { AuthStatusPill } from './ui/Badge';
+import { Button } from './ui/Button';
+import { AgentDot } from './ui/Icons';
+
+interface AccountsViewProps {
+  statuses: AgentSnapshot[];
+  meta: DesktopMeta | null;
+  onDetect: (ping: boolean) => Promise<void>;
+  onInstall: (agent: AgentId) => Promise<ActionFeedback>;
+  onLogin: (agent: AgentId) => Promise<ActionFeedback>;
+}
+
+export function AccountsView({
+  statuses,
+  meta,
+  onDetect,
+  onInstall,
+  onLogin,
+}: AccountsViewProps) {
+  const [checking, setChecking] = useState<'detect' | 'ping' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<Record<string, ActionFeedback>>({});
+
+  const runCheck = async (ping: boolean) => {
+    setChecking(ping ? 'ping' : 'detect');
+    try {
+      await onDetect(ping);
+    } finally {
+      setChecking(null);
+    }
+  };
+
+  const copyCmd = (key: string, cmd: string) => {
+    void navigator.clipboard.writeText(cmd);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1500);
+  };
+
+  const handleInstall = async (id: AgentId) => {
+    const res = await onInstall(id);
+    setFeedback((prev) => ({ ...prev, [id]: res }));
+  };
+
+  const handleLogin = async (id: AgentId) => {
+    const res = await onLogin(id);
+    setFeedback((prev) => ({ ...prev, [id]: res }));
+  };
+
+  return (
+    <div className="h-full overflow-y-auto px-6 py-6">
+      <div className="max-w-[920px] mx-auto space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-ink">账号与官方 CLI</h2>
+            <p className="text-[13px] text-ink-muted mt-1 max-w-2xl leading-relaxed">
+              Agent Hub <strong className="text-ink-secondary font-medium">不保存任何账号密码或令牌</strong>，直接调用三家官方命令行工具。账号由各 CLI 自己登录、自己保管。
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={() => void runCheck(false)} disabled={checking !== null}>
+              {checking === 'detect' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              重新检测
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void runCheck(true)}
+              disabled={checking !== null}
+              title="给每个 agent 发一个极小的测试请求，会消耗少量额度"
+            >
+              {checking === 'ping' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Activity className="w-3.5 h-3.5" />
+              )}
+              测试连接 (Ping)
+            </Button>
+          </div>
+        </div>
+
+        <div className="space-y-3.5">
+          {statuses.map((s) => {
+            const info = AGENT_META[s.id];
+            const fb = feedback[s.id];
+            return (
+              <div key={s.id} className="surface-card rounded-2xl p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2.5">
+                      <AgentDot agent={s.id} size="md" />
+                      <h3 className="text-[15px] font-semibold text-ink">{s.name}</h3>
+                      <span className="text-[11px] text-ink-muted bg-hover px-1.5 py-0.5 rounded font-mono">
+                        {info.cli}
+                      </span>
+                      <span className="text-[11px] text-ink-muted">{info.provider}</span>
+                      <AuthStatusPill installed={s.installed} auth={s.auth} />
+                    </div>
+                    <p className="m-0 text-[12.5px] text-ink-secondary pl-5">
+                      擅长：{s.strengths}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {!s.installed ? (
+                      <Button variant="primary" size="sm" onClick={() => void handleInstall(s.id)}>
+                        <Download className="w-3.5 h-3.5" />
+                        一键安装
+                      </Button>
+                    ) : (
+                      <Button
+                        variant={s.auth === 'ok' ? 'secondary' : 'primary'}
+                        size="sm"
+                        onClick={() => void handleLogin(s.id)}
+                      >
+                        <LogIn className="w-3.5 h-3.5" />
+                        {s.auth === 'ok' ? '重新登录' : '一键登录'}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Version & detail readout */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  <div className="rounded-xl bg-canvas border border-line px-3.5 py-2.5">
+                    <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
+                      版本与状态
+                    </div>
+                    <div className="font-mono text-[12px] text-ink truncate">
+                      {s.installed ? s.version || '已安装' : '未检测到命令行工具'}
+                    </div>
+                    {s.detail ? (
+                      <div className="text-[11.5px] text-ink-muted mt-0.5 break-words">{s.detail}</div>
+                    ) : null}
+                  </div>
+
+                  <div className="rounded-xl bg-canvas border border-line px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
+                        {s.installed ? '登录命令' : '安装命令'}
+                      </div>
+                      <code className="font-mono text-[11.5px] text-ink-secondary block truncate">
+                        {s.installed ? s.loginCommandText : s.installCommand}
+                      </code>
+                    </div>
+                    <button
+                      onClick={() =>
+                        copyCmd(s.id, s.installed ? s.loginCommandText : s.installCommand)
+                      }
+                      className="p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-hover cursor-pointer shrink-0"
+                      title="复制命令"
+                    >
+                      {copiedKey === s.id ? (
+                        <Check className="w-3.5 h-3.5 text-ok" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <p className="m-0 text-[12px] text-ink-muted flex items-start gap-2">
+                  <Terminal className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{s.loginHint}</span>
+                </p>
+
+                {fb ? (
+                  <div
+                    className={`rounded-lg px-3 py-2 text-[12px] ${
+                      fb.ok ? 'text-ok bg-ok-soft' : 'text-warn bg-warn-soft'
+                    }`}
+                  >
+                    {fb.message}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Security & path note */}
+        <div className="rounded-2xl border border-line bg-canvas p-4 space-y-2 text-[12px] text-ink-muted">
+          <div className="flex items-center gap-2 text-ink-secondary font-medium">
+            <ShieldCheck className="w-4 h-4" />
+            <span>运行环境与隐私说明</span>
+          </div>
+          <p className="m-0 leading-relaxed">
+            注意：Claude Code 的脚本化调用（<code className="font-mono">claude -p</code>）使用 Claude 订阅里单独的 Agent SDK 额度，不占日常聊天额度。桌面端启动时会自动补充 macOS 常见 CLI 目录（如 <code className="font-mono">~/.local/bin</code>、<code className="font-mono">/opt/homebrew/bin</code>）。
+          </p>
+          {meta ? (
+            <div className="font-mono text-[11px] pt-1 space-y-0.5 opacity-80 break-all">
+              <div>AGENT_HUB_HOME: {meta.hubHome}</div>
+              <div>PROJECTS_DIR: {meta.projectsDir}</div>
+              <div>PATH: {meta.enrichedPath}</div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

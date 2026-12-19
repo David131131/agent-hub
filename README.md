@@ -108,6 +108,20 @@ agent-hub config --init     # 生成 ~/.agent-hub/config.json，里面列出所�
 
 在项目里放一个 `PROJECT.md`（`agent-hub new` 会自动创建），写清楚目标、技术栈和约定。每个 agent 都会收到它，保证大家遵守同一套规则。
 
+## 桌面端 UI（Electron）
+
+桌面端位于 [desktop/](desktop/) 目录，通过 Electron IPC 直接复用 `src/core`（无需单独启动后端），同时支持浏览器预览/Mock 模式和浅/深色双主题切换：
+
+```bash
+npm run desktop:install   # 首次安装桌面端依赖（React + Vite + Tailwind + Electron）
+npm run desktop:dev       # 启动 Electron 桌面应用（连接本机 CLI 与 ~/.agent-hub）
+npm run desktop:web       # 仅启动浏览器预览（自动启用 Demo Mock 模式）
+npm run desktop:build        # 类型检查并构建渲染层与 Electron 主进程
+npm run desktop:install-app  # 打包安装 Agent Hub.app 到 /Applications 并创建桌面快捷入口
+```
+
+快捷键：`⌘1` 对话与计划 · `⌘2` 任务看板 · `⌘3` 项目与历史 · `⌘4` 账号与工具 · `⌘5` 路由与配置。
+
 ## 开发
 
 ```bash

@@ -1,0 +1,467 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getHubClient, isElectronRuntime } from './services';
+import { assignAgentPreview, availableAgentSet, groupPlanWaves } from './shared/routing';
+import type {
+  AgentId,
+  AgentSnapshot,
+  ChatMessage,
+  ConfigSnapshot,
+  DesktopMeta,
+  HistoricalRun,
+  HubEvent,
+  IsolationMode,
+  LiveTaskRecord,
+  NavTab,
+  Plan,
+  ProjectEntry,
+} from './shared/types';
+import { AccountsView } from './components/AccountsView';
+import { BoardView } from './components/BoardView';
+import { ChatView } from './components/ChatView';
+import { ConfigView } from './components/ConfigView';
+import { ProjectsView } from './components/ProjectsView';
+import { Sidebar } from './components/Sidebar';
+import { TitleBar } from './components/TitleBar';
+
+function uid(prefix: string) {
+  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
+}
+
+export function App() {
+  const client = useMemo(() => getHubClient(), []);
+  const isElectron = isElectronRuntime();
+
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    const saved = localStorage.getItem('agent-hub-theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  });
+
+  const [activeTab, setActiveTab] = useState<NavTab>('chat');
+  const [meta, setMeta] = useState<DesktopMeta | null>(null);
+  const [projects, setProjects] = useState<ProjectEntry[]>([]);
+  const [currentProject, setCurrentProject] = useState<ProjectEntry | null>(null);
+  const [statuses, setStatuses] = useState<AgentSnapshot[]>([]);
+  const [configSnap, setConfigSnap] = useState<ConfigSnapshot | null>(null);
+  const [runs, setRuns] = useState<HistoricalRun[]>([]);
+  const [leadReady, setLeadReady] = useState(true);
+  const [leadError, setLeadError] = useState<string | undefined>();
+  const [totalCostUsd, setTotalCostUsd] = useState(0);
+
+  // Conversation state
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [isThinking, setIsThinking] = useState(false);
+
+  // Live board state
+  const [isRunning, setIsRunning] = useState(false);
+  const [runId, setRunId] = useState<string | null>(null);
+  const [runMode, setRunMode] = useState<IsolationMode | null>(null);
+  const [runStartSha, setRunStartSha] = useState<string | undefined>();
+  const [runTitle, setRunTitle] = useState<string | undefined>();
+  const [runWarnings, setRunWarnings] = useState<string[]>([]);
+  const [liveTasks, setLiveTasks] = useState<LiveTaskRecord[]>([]);
+
+  const initDone = useRef(false);
+
+  // Apply theme to <html>
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('agent-hub-theme', theme);
+  }, [theme]);
+
+  // Keyboard shortcuts Cmd+1..5
+  useEffect(() => {
+    const tabs: NavTab[] = ['chat', 'board', 'projects', 'accounts', 'config'];
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key >= '1' && e.key <= '5') {
+        const target = tabs[Number(e.key) - 1];
+        if (target) {
+          e.preventDefault();
+          setActiveTab(target);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const refreshProjectsAndRuns = useCallback(async () => {
+    const [p, r] = await Promise.all([client.listProjects(), client.listRuns()]);
+    setProjects(p);
+    setRuns(r);
+    return p;
+  }, [client]);
+
+  const openProjectDir = useCallback(
+    async (dir: string, switchToChat = false) => {
+      const res = await client.openProject(dir);
+      setCurrentProject(res.project);
+      setStatuses(res.statuses);
+      setConfigSnap(res.config);
+      setLeadReady(res.leadReady);
+      setLeadError(res.leadError);
+      setTotalCostUsd(res.totalCostUsd);
+      await refreshProjectsAndRuns();
+      if (switchToChat) setActiveTab('chat');
+    },
+    [client, refreshProjectsAndRuns],
+  );
+
+  // Initial load
+  useEffect(() => {
+    if (initDone.current) return;
+    initDone.current = true;
+    void (async () => {
+      const [m, projs, rns, cfg] = await Promise.all([
+        client.getMeta(),
+        client.listProjects(),
+        client.listRuns(),
+        client.getConfig(),
+      ]);
+      setMeta(m);
+      setProjects(projs);
+      setRuns(rns);
+      setConfigSnap(cfg);
+
+      if (projs.length > 0) {
+        try {
+          await openProjectDir(projs[0]!.path, false);
+        } catch {
+          const detected = await client.detectAgents(false);
+          setStatuses(detected);
+        }
+      } else {
+        const detected = await client.detectAgents(false);
+        setStatuses(detected);
+      }
+    })();
+  }, [client, openProjectDir]);
+
+  // Subscribe to HubEvent stream
+  useEffect(() => {
+    const unsubscribe = client.onHubEvent((event: HubEvent) => {
+      switch (event.type) {
+        case 'run-start':
+          setRunId(event.runId);
+          setRunMode(event.mode);
+          setRunStartSha(event.startSha);
+          setRunWarnings([]);
+          break;
+        case 'warn':
+          setRunWarnings((prev) => [...prev, event.message]);
+          break;
+        case 'task-start':
+          setLiveTasks((prev) =>
+            prev.map((rec) =>
+              rec.task.id === event.taskId
+                ? {
+                    ...rec,
+                    agent: event.agent,
+                    reason: event.reason,
+                    status: 'running',
+                    startedAt: Date.now(),
+                  }
+                : rec,
+            ),
+          );
+          break;
+        case 'task-output':
+          setLiveTasks((prev) =>
+            prev.map((rec) =>
+              rec.task.id === event.taskId
+                ? { ...rec, output: rec.output + event.chunk }
+                : rec,
+            ),
+          );
+          break;
+        case 'task-done':
+          setLiveTasks((prev) =>
+            prev.map((rec) =>
+              rec.task.id === event.result.task.id
+                ? {
+                    ...rec,
+                    agent: event.result.agent,
+                    status: event.result.status,
+                    durationMs: event.result.durationMs,
+                    filesChanged: event.result.filesChanged,
+                    error: event.result.error,
+                    text: event.result.text,
+                    keptBranch: event.result.keptBranch,
+                  }
+                : rec,
+            ),
+          );
+          break;
+        case 'merge':
+          setLiveTasks((prev) =>
+            prev.map((rec) =>
+              rec.task.id === event.taskId
+                ? { ...rec, mergeOk: event.ok, mergeDetail: event.detail }
+                : rec,
+            ),
+          );
+          break;
+        case 'run-done':
+          setIsRunning(false);
+          break;
+        default:
+          break;
+      }
+    });
+    return unsubscribe;
+  }, [client]);
+
+  const handleSend = useCallback(
+    async (text: string) => {
+      const userMsg: ChatMessage = {
+        id: uid('user'),
+        role: 'user',
+        content: text,
+        timestamp: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, userMsg]);
+      setIsThinking(true);
+      try {
+        const turn = await client.chat(text);
+        setTotalCostUsd(turn.totalCostUsd);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: uid('lead'),
+            role: 'lead',
+            content: turn.reply,
+            timestamp: new Date().toISOString(),
+            plan: turn.plan ?? undefined,
+            planErrors: turn.planErrors.length ? turn.planErrors : undefined,
+            planDecision: turn.plan ? 'pending' : undefined,
+            costUsd: turn.costUsd,
+          },
+        ]);
+      } catch (e) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: uid('err'),
+            role: 'system',
+            content: (e as Error).message,
+            timestamp: new Date().toISOString(),
+            isError: true,
+          },
+        ]);
+      } finally {
+        setIsThinking(false);
+      }
+    },
+    [client],
+  );
+
+  const handleExecutePlan = useCallback(
+    async (msgId: string, plan: Plan) => {
+      if (!configSnap || isRunning) return;
+      const waves = groupPlanWaves(plan);
+      const avail = availableAgentSet(statuses);
+      const initialTasks: LiveTaskRecord[] = waves.flatMap((wave, waveIndex) =>
+        wave.map((task) => {
+          const assign = assignAgentPreview(task, configSnap.effective, avail);
+          return {
+            task,
+            waveIndex,
+            agent: assign.agent,
+            reason: assign.reason,
+            status: 'queued',
+            output: '',
+            filesChanged: [],
+          };
+        }),
+      );
+
+      setRunTitle(plan.summary || plan.goal);
+      setRunWarnings([]);
+      setLiveTasks(initialTasks);
+      setIsRunning(true);
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'running' } : m)),
+      );
+      setActiveTab('board');
+
+      try {
+        const res = await client.executePlan(plan);
+        setTotalCostUsd(res.totalCostUsd);
+        setMessages((prev) => {
+          const updated = prev.map((m) =>
+            m.id === msgId ? { ...m, planDecision: 'executed' as const } : m,
+          );
+          if (res.review) {
+            updated.push({
+              id: uid('review'),
+              role: 'review',
+              content: res.review,
+              timestamp: new Date().toISOString(),
+              runId: res.run.runId,
+            });
+          }
+          return updated;
+        });
+        await refreshProjectsAndRuns();
+      } catch (e) {
+        setMessages((prev) => [
+          ...prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'pending' as const } : m)),
+          {
+            id: uid('err'),
+            role: 'system',
+            content: `执行失败：${(e as Error).message}`,
+            timestamp: new Date().toISOString(),
+            isError: true,
+          },
+        ]);
+      } finally {
+        setIsRunning(false);
+      }
+    },
+    [client, configSnap, isRunning, refreshProjectsAndRuns, statuses],
+  );
+
+  const handleRevisePlan = useCallback(
+    async (msgId: string, feedback: string) => {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'revised' } : m)),
+      );
+      await handleSend(`请根据我的意见修改计划：${feedback}`);
+    },
+    [handleSend],
+  );
+
+  const handleCancelPlan = useCallback((msgId: string) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'cancelled' } : m)),
+    );
+  }, []);
+
+  const handleResetSession = useCallback(async () => {
+    await client.resetSession();
+    setMessages([]);
+  }, [client]);
+
+  const handleDetectAgents = useCallback(
+    async (ping: boolean) => {
+      const next = await client.detectAgents(ping);
+      setStatuses(next);
+      const claude = next.find((s) => s.id === 'claude');
+      if (claude && claude.installed) {
+        setLeadReady(true);
+        setLeadError(undefined);
+      }
+    },
+    [client],
+  );
+
+  const handleSaveConfig = useCallback(
+    async (scope: 'global' | 'project', data: Record<string, unknown>) => {
+      const next = await client.saveConfig(scope, data, currentProject?.path);
+      setConfigSnap(next);
+      await refreshProjectsAndRuns();
+    },
+    [client, currentProject?.path, refreshProjectsAndRuns],
+  );
+
+  const runningCount = liveTasks.filter((t) => t.status === 'running').length;
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
+      <Sidebar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        statuses={statuses}
+        runningCount={runningCount}
+        totalCostUsd={totalCostUsd}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        isElectron={isElectron}
+      />
+
+      <div className="flex-1 min-w-0 flex flex-col h-full">
+        <TitleBar
+          activeTab={activeTab}
+          project={currentProject}
+          isMock={meta?.mode === 'mock'}
+          isRunning={isRunning}
+          onStopRun={() => void client.abortExecution()}
+          onOpenProjects={() => setActiveTab('projects')}
+        />
+
+        <main className="flex-1 min-h-0 overflow-hidden bg-canvas">
+          {activeTab === 'chat' && configSnap ? (
+            <ChatView
+              messages={messages}
+              config={configSnap.effective}
+              statuses={statuses}
+              leadReady={leadReady}
+              leadError={leadError}
+              isThinking={isThinking}
+              isRunning={isRunning}
+              onSend={(t) => void handleSend(t)}
+              onExecutePlan={(id, p) => void handleExecutePlan(id, p)}
+              onRevisePlan={(id, fb) => void handleRevisePlan(id, fb)}
+              onCancelPlan={handleCancelPlan}
+              onResetSession={() => void handleResetSession()}
+              onOpenBoard={() => setActiveTab('board')}
+              onOpenAccounts={() => setActiveTab('accounts')}
+            />
+          ) : null}
+
+          {activeTab === 'board' ? (
+            <BoardView
+              runId={runId}
+              mode={runMode}
+              startSha={runStartSha}
+              planTitle={runTitle}
+              warnings={runWarnings}
+              tasks={liveTasks}
+              isRunning={isRunning}
+              onGoChat={() => setActiveTab('chat')}
+            />
+          ) : null}
+
+          {activeTab === 'projects' ? (
+            <ProjectsView
+              projects={projects}
+              currentProject={currentProject}
+              runs={runs}
+              onRefresh={() => void refreshProjectsAndRuns()}
+              onOpenProject={(dir) => openProjectDir(dir, true)}
+              onPickFolder={async () => {
+                const dir = await client.pickFolder();
+                if (dir) await openProjectDir(dir, true);
+              }}
+              onCreateProject={async (name) => {
+                const created = await client.createProject(name);
+                await openProjectDir(created.path, true);
+              }}
+              onLoadRunDetail={(id) => client.getRunDetail(id)}
+              onOpenPath={(target) => void client.openPath(target)}
+              isElectron={isElectron}
+            />
+          ) : null}
+
+          {activeTab === 'accounts' ? (
+            <AccountsView
+              statuses={statuses}
+              meta={meta}
+              onDetect={handleDetectAgents}
+              onInstall={(a: AgentId) => client.launchInstall(a)}
+              onLogin={(a: AgentId) => client.launchLogin(a)}
+            />
+          ) : null}
+
+          {activeTab === 'config' && configSnap ? (
+            <ConfigView
+              snapshot={configSnap}
+              currentProject={currentProject}
+              onSave={handleSaveConfig}
+            />
+          ) : null}
+        </main>
+      </div>
+    </div>
+  );
+}

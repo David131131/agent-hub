@@ -1,0 +1,42 @@
+import type {
+  ActionFeedback,
+  AgentId,
+  AgentSnapshot,
+  ConfigSnapshot,
+  DesktopMeta,
+  ExecuteResponse,
+  HistoricalRun,
+  HistoricalRunDetail,
+  HubEvent,
+  LeadTurnResponse,
+  OpenProjectResult,
+  Plan,
+  ProjectEntry,
+} from './types.js';
+
+export interface HubClient {
+  getMeta(): Promise<DesktopMeta>;
+  listProjects(): Promise<ProjectEntry[]>;
+  openProject(dir: string): Promise<OpenProjectResult>;
+  pickFolder(): Promise<string | null>;
+  createProject(name: string): Promise<ProjectEntry>;
+  detectAgents(ping?: boolean): Promise<AgentSnapshot[]>;
+  launchInstall(agent: AgentId): Promise<ActionFeedback>;
+  launchLogin(agent: AgentId): Promise<ActionFeedback>;
+  chat(message: string): Promise<LeadTurnResponse>;
+  resetSession(): Promise<void>;
+  executePlan(plan: Plan, opts?: { review?: boolean }): Promise<ExecuteResponse>;
+  abortExecution(): Promise<void>;
+  listRuns(filterCwd?: string): Promise<HistoricalRun[]>;
+  getRunDetail(runId: string): Promise<HistoricalRunDetail | null>;
+  getConfig(projectDir?: string): Promise<ConfigSnapshot>;
+  saveConfig(scope: 'global' | 'project', data: Record<string, unknown>, projectDir?: string): Promise<ConfigSnapshot>;
+  openPath(target: string): Promise<void>;
+  onHubEvent(cb: (event: HubEvent) => void): () => void;
+}
+
+declare global {
+  interface Window {
+    agentHub?: HubClient;
+  }
+}

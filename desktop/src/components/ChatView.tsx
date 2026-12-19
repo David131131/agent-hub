@@ -1,0 +1,324 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  AlertCircle,
+  ArrowUp,
+  CheckCircle2,
+  Loader2,
+  RotateCcw,
+  Sparkles,
+} from 'lucide-react';
+import { formatUsd } from '../shared/routing';
+import type { AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
+import { PlanCard } from './PlanCard';
+import { Button } from './ui/Button';
+import { AgentDot } from './ui/Icons';
+
+interface ChatViewProps {
+  messages: ChatMessage[];
+  config: HubConfig;
+  statuses: AgentSnapshot[];
+  leadReady: boolean;
+  leadError?: string;
+  isThinking: boolean;
+  isRunning: boolean;
+  onSend: (text: string) => void;
+  onExecutePlan: (msgId: string, plan: Plan) => void;
+  onRevisePlan: (msgId: string, feedback: string) => void;
+  onCancelPlan: (msgId: string) => void;
+  onResetSession: () => void;
+  onOpenBoard: () => void;
+  onOpenAccounts: () => void;
+}
+
+const STARTERS = [
+  '帮我做个人作品集首页，带 API 和双语简介',
+  '补充项目 README、目录说明与基础测试',
+  '介绍一下你和 Codex、Gemini 如何分工',
+];
+
+/** Safe minimal Markdown renderer (no innerHTML): supports bold, inline code, and bullet lines. */
+function renderInline(line: string): ReactNode[] {
+  const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return (
+        <strong key={idx} className="font-semibold text-ink">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return (
+        <code
+          key={idx}
+          className="font-mono text-[12px] px-1.5 py-0.5 rounded bg-hover text-ink"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function RichText({ text }: { text: string }) {
+  const lines = text.split('\n');
+  return (
+    <div className="space-y-1.5 text-[13.5px] leading-[1.65] text-ink-secondary">
+      {lines.map((line, i) => {
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={i} className="h-1.5" />;
+        if (/^[-•*]\s+/.test(trimmed)) {
+          return (
+            <div key={i} className="flex gap-2 pl-1">
+              <span className="text-ink-muted select-none">•</span>
+              <p className="m-0 flex-1">{renderInline(trimmed.replace(/^[-•*]\s+/, ''))}</p>
+            </div>
+          );
+        }
+        return (
+          <p key={i} className="m-0">
+            {renderInline(line)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ChatView({
+  messages,
+  config,
+  statuses,
+  leadReady,
+  leadError,
+  isThinking,
+  isRunning,
+  onSend,
+  onExecutePlan,
+  onRevisePlan,
+  onCancelPlan,
+  onResetSession,
+  onOpenBoard,
+  onOpenAccounts,
+}: ChatViewProps) {
+  const [input, setInput] = useState('');
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, isThinking]);
+
+  const submit = () => {
+    const trimmed = input.trim();
+    if (!trimmed || isThinking) return;
+    onSend(trimmed);
+    setInput('');
+  };
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      {/* Scrollable conversation */}
+      <div className="flex-1 overflow-y-auto px-6 py-6">
+        <div className="max-w-[780px] mx-auto space-y-6">
+          {!leadReady ? (
+            <div
+              className="rounded-xl px-4 py-3 flex items-start gap-3 text-[13px]"
+              style={{ color: 'var(--status-warn)', backgroundColor: 'var(--status-warn-soft)' }}
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="flex-1">
+                <div className="font-medium mb-0.5">Lead（Claude Code）暂未就绪</div>
+                <p className="m-0 opacity-90">{leadError ?? '请先安装并登录 Claude Code，再开始对话。'}</p>
+              </div>
+              <Button variant="secondary" size="sm" onClick={onOpenAccounts}>
+                前往账号页
+              </Button>
+            </div>
+          ) : null}
+
+          {messages.length === 0 ? (
+            <div className="pt-14 pb-8 text-center animate-fade-up">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-hover border border-line text-[11px] font-medium text-ink-secondary mb-5">
+                <AgentDot agent="claude" size="xs" />
+                <span>Claude 统筹</span>
+                <span className="text-line-strong">·</span>
+                <AgentDot agent="codex" size="xs" />
+                <span>Codex 后端</span>
+                <span className="text-line-strong">·</span>
+                <AgentDot agent="gemini" size="xs" />
+                <span>Gemini 文档</span>
+              </div>
+              <h2 className="text-[24px] font-semibold tracking-[-0.025em] text-ink mb-2">
+                直接说你想做什么
+              </h2>
+              <p className="text-[14px] text-ink-muted max-w-[460px] mx-auto leading-relaxed mb-8">
+                你只需和 Claude 对话。它会先读项目说明、拆成可并行的计划卡片；
+                <br />
+                确认后三位 agent 同时在独立 worktree 里干活。
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left max-w-[700px] mx-auto">
+                {STARTERS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    onClick={() => onSend(prompt)}
+                    className="surface-card rounded-xl p-3.5 text-left text-[12.5px] leading-relaxed text-ink-secondary hover:text-ink hover:bg-hover transition-colors cursor-pointer"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((msg) => {
+              if (msg.role === 'user') {
+                return (
+                  <div key={msg.id} className="flex justify-end animate-fade-up">
+                    <div className="max-w-[78%] rounded-2xl rounded-br-md bg-accent text-accent-ink px-4 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap">
+                      {msg.content}
+                    </div>
+                  </div>
+                );
+              }
+
+              if (msg.role === 'system') {
+                return (
+                  <div key={msg.id} className="flex justify-center animate-fade-up">
+                    <div
+                      className={`text-[12px] px-3 py-1.5 rounded-full ${
+                        msg.isError ? 'text-err bg-err-soft' : 'text-ink-muted bg-hover'
+                      }`}
+                    >
+                      {msg.content}
+                    </div>
+                  </div>
+                );
+              }
+
+              if (msg.role === 'review') {
+                return (
+                  <div key={msg.id} className="surface-card rounded-2xl p-4 animate-fade-up border-l-2" style={{ borderLeftColor: 'var(--status-ok)' }}>
+                    <div className="flex items-center gap-2 mb-2.5">
+                      <CheckCircle2 className="w-4 h-4 text-ok" />
+                      <span className="text-[12px] font-semibold text-ink">Claude 审查总结</span>
+                      {msg.runId ? (
+                        <span className="font-mono text-[10px] text-ink-muted bg-hover px-1.5 py-0.5 rounded">
+                          {msg.runId}
+                        </span>
+                      ) : null}
+                      <button
+                        onClick={onOpenBoard}
+                        className="ml-auto text-[11px] text-ink-muted hover:text-ink cursor-pointer"
+                      >
+                        打开看板 →
+                      </button>
+                    </div>
+                    <RichText text={msg.content} />
+                  </div>
+                );
+              }
+
+              return (
+                <div key={msg.id} className="animate-fade-up">
+                  <div className="flex items-center gap-2 mb-2">
+                    <AgentDot agent="claude" size="sm" />
+                    <span className="text-[12px] font-semibold text-ink">Claude</span>
+                    <span className="text-[11px] text-ink-muted">Lead</span>
+                    {msg.costUsd !== undefined ? (
+                      <span className="ml-auto font-mono text-[10px] text-ink-muted tabular-nums">
+                        {formatUsd(msg.costUsd)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="pl-4">
+                    <RichText text={msg.content} />
+
+                    {msg.planErrors?.length ? (
+                      <div
+                        className="mt-3 rounded-xl px-3.5 py-2.5 text-[12px] flex items-start gap-2"
+                        style={{ color: 'var(--status-err)', backgroundColor: 'var(--status-err-soft)' }}
+                      >
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>计划校验未通过：{msg.planErrors.join('；')}</span>
+                      </div>
+                    ) : null}
+
+                    {msg.plan ? (
+                      <PlanCard
+                        plan={msg.plan}
+                        decision={msg.planDecision ?? 'pending'}
+                        config={config}
+                        statuses={statuses}
+                        onExecute={() => onExecutePlan(msg.id, msg.plan!)}
+                        onRevise={(fb) => onRevisePlan(msg.id, fb)}
+                        onCancel={() => onCancelPlan(msg.id)}
+                        onOpenBoard={onOpenBoard}
+                      />
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })
+          )}
+
+          {isThinking ? (
+            <div className="flex items-center gap-2 text-[13px] text-ink-muted animate-fade-up">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>Claude 正在思考并查看项目…</span>
+            </div>
+          ) : null}
+
+          <div ref={bottomRef} />
+        </div>
+      </div>
+
+      {/* Bottom composer */}
+      <div className="shrink-0 border-t border-line bg-canvas px-6 py-4">
+        <div className="max-w-[780px] mx-auto">
+          <div className="surface-card rounded-2xl p-2 flex flex-col gap-1.5 focus-within:ring-1 focus-within:ring-line-strong transition-shadow">
+            <textarea
+              rows={2}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+              placeholder={
+                isRunning
+                  ? '任务执行中，可随时留言继续沟通…'
+                  : '描述你的目标，或向 Claude 提问（Enter 发送，Shift+Enter 换行）'
+              }
+              className="w-full resize-none bg-transparent px-2.5 pt-1.5 text-[13.5px] leading-relaxed text-ink placeholder:text-ink-muted focus:outline-none"
+            />
+            <div className="flex items-center justify-between px-1.5 pb-0.5">
+              <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
+                <Sparkles className="w-3 h-3" />
+                <span>Lead 只读分析 · 执行前必须经你确认</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {messages.length > 0 ? (
+                  <Button variant="ghost" size="sm" onClick={onResetSession} title="开启新对话">
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    新对话
+                  </Button>
+                ) : null}
+                <button
+                  onClick={submit}
+                  disabled={!input.trim() || isThinking || !leadReady}
+                  aria-label="发送"
+                  className="w-8 h-8 rounded-xl bg-accent text-accent-ink flex items-center justify-center hover:opacity-90 disabled:opacity-35 transition-opacity cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
