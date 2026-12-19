@@ -27,19 +27,25 @@ function clone<T>(v: T): T {
 export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps) {
   const [scope, setScope] = useState<'global' | 'project'>('global');
   const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
-  const [draft, setDraft] = useState<HubConfig>(() => clone(snapshot.effective));
+  const scopedConfig = scope === 'global' ? snapshot.globalEffective : snapshot.effective;
+  const [draft, setDraft] = useState<HubConfig>(() => clone(scopedConfig));
   const [jsonText, setJsonText] = useState('');
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
-    setDraft(clone(snapshot.effective));
+    setDraft(clone(scopedConfig));
     const raw = scope === 'global' ? snapshot.globalRaw : snapshot.projectRaw ?? {};
-    setJsonText(JSON.stringify(Object.keys(raw).length ? raw : snapshot.effective, null, 2));
-  }, [snapshot, scope]);
+    setJsonText(JSON.stringify(Object.keys(raw).length ? raw : scopedConfig, null, 2));
+  }, [snapshot, scope, scopedConfig]);
 
   const updateRouting = (type: keyof HubConfig['routing'], agent: AgentId) => {
     setDraft((prev) => ({ ...prev, routing: { ...prev.routing, [type]: agent } }));
+    setStatus(null);
+  };
+
+  const updateSmart = (patch: Partial<HubConfig['smartRouting']>) => {
+    setDraft(prev => ({...prev, smartRouting: {...prev.smartRouting, ...patch}}));
     setStatus(null);
   };
 
@@ -78,9 +84,9 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
   };
 
   const handleReset = () => {
-    setDraft(clone(snapshot.effective));
+    setDraft(clone(scopedConfig));
     const raw = scope === 'global' ? snapshot.globalRaw : snapshot.projectRaw ?? {};
-    setJsonText(JSON.stringify(Object.keys(raw).length ? raw : snapshot.effective, null, 2));
+    setJsonText(JSON.stringify(Object.keys(raw).length ? raw : scopedConfig, null, 2));
     setStatus(null);
   };
 
@@ -158,6 +164,62 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
             </div>
           ) : (
             <>
+              <section className="surface-card rounded-2xl p-5 space-y-3">
+                <label className="flex items-center justify-between gap-3 text-[14px] font-semibold text-ink">
+                  智能任务分配
+                  <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.smartRouting.enabled}
+                    onChange={e => updateSmart({enabled: e.target.checked})} />
+                </label>
+                <p className="text-[12px] text-ink-muted">
+                  优先按任务分配矩阵或 Lead 建议选人。额度达到保留线时，优先交给额度充足的 Agent。未知额度按原规则处理。
+                </p>
+                <fieldset disabled={!draft.smartRouting.enabled} className="flex flex-wrap items-center gap-x-6 gap-y-3 text-[12.5px] text-ink-secondary disabled:opacity-50">
+                  <label className="flex items-center gap-2">
+                    额度保留线
+                    <input type="number" min={0} max={100} value={draft.smartRouting.reservePercent}
+                      onChange={e => updateSmart({ reservePercent: Math.min(100, Math.max(0, Math.round(Number(e.target.value)))) })}
+                      className="w-16 h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-ink" />%
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.smartRouting.balanceLoad}
+                      onChange={e => updateSmart({balanceLoad: e.target.checked})} />
+                    优先空闲的 Agent
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.smartRouting.useHistory}
+                      onChange={e => updateSmart({useHistory: e.target.checked})} />
+                    参考本项目同类任务记录
+                  </label>
+                </fieldset>
+                {draft.smartRouting.enabled && draft.smartRouting.useHistory && (
+                  <p className="text-[11.5px] text-ink-muted">同一 Agent 至少执行过 3 次同类任务，且成功率低于 50% 时，优先考虑其他人选。</p>
+                )}
+              </section>
+              <section className="surface-card rounded-2xl p-5 space-y-3">
+                <label className="flex items-center justify-between gap-3 text-[14px] font-semibold text-ink">
+                  默认启用动态计划调整
+                  <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.adaptivePlanning.enabled}
+                    onChange={e => {
+                      setDraft({...draft, adaptivePlanning: {...draft.adaptivePlanning, enabled:e.target.checked}});
+                      setStatus(null);
+                    }} />
+                </label>
+                <p className="text-[12px] text-ink-muted leading-relaxed">
+                  Lead 根据每批结果给未开始的任务补充说明或增加依赖，保留已有任务、验收标准和手动分配。仅在 Git 隔离副本中生效，每次复核会额外调用模型。
+                </p>
+                <label className="flex items-center justify-between gap-3 text-[12.5px] text-ink-secondary">
+                  每次运行的复核上限
+                  <select className="rounded-lg border border-line px-2 py-1 bg-canvas text-ink"
+                    value={draft.adaptivePlanning.maxReviews}
+                    onChange={e => {
+                      setDraft({...draft, adaptivePlanning: {...draft.adaptivePlanning, maxReviews:Number(e.target.value)}});
+                      setStatus(null);
+                    }}>
+                    {[1,2,3,4,5].map(n=><option key={n} value={n}>{n} 次</option>)}
+                  </select>
+                </label>
+                <p className="text-[11.5px] text-ink-muted">多批次计划可在执行前单独开关，复核上限同样适用。</p>
+              </section>
               {/* Task Routing Matrix */}
               <section className="surface-card rounded-2xl overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-line">
@@ -251,6 +313,49 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
                     />
                   </div>
 
+                  <div className="space-y-1.5">
+                    <label className="flex items-center justify-between gap-2 text-[12.5px] text-ink-secondary">
+                      临时故障自动重试
+                      <select className="rounded-lg border border-line px-2 py-1 bg-canvas text-ink"
+                        value={draft.maxTaskRetries}
+                        onChange={e => {
+                          setDraft(prev => ({ ...prev, maxTaskRetries: Number(e.target.value) }));
+                          setStatus(null);
+                        }}>
+                        {[0, 1, 2, 3].map(n => <option key={n} value={n}>{n ? `最多 ${n} 次` : '关闭'}</option>)}
+                      </select>
+                    </label>
+                    <p className="text-[11.5px] leading-relaxed text-ink-muted">
+                      仅在隔离副本遇到网络中断或服务暂时不可用时续做，可能额外消耗额度。限流由其他 Agent 接力。
+                    </p>
+                  </div>
+
+                  <fieldset className="border-t border-line pt-4 space-y-3 text-[12.5px]">
+                    <label className="flex justify-between gap-2 items-center font-medium">
+                      自动验收
+                      <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.verification.enabled}
+                        onChange={e => setDraft({ ...draft, verification: { ...draft.verification, enabled: e.target.checked } })} />
+                    </label>
+                    <p className="text-[11.5px] text-ink-muted">对比修改前后的构建与测试。验收命令在本机执行，仅用于可信项目。</p>
+                    <label className="flex justify-between items-center">
+                      自动修复上限
+                      <select className="rounded-lg border border-line px-2 py-1 bg-canvas" disabled={!draft.verification.enabled}
+                        value={draft.verification.maxRepairRounds}
+                        onChange={e => setDraft({ ...draft, verification: { ...draft.verification, maxRepairRounds: Number(e.target.value) } })}>
+                        {[0,1,2,3,4,5].map(n => <option key={n} value={n}>{n ? n + ' 轮' : '不修复'}</option>)}
+                      </select>
+                    </label>
+                    <label className="flex justify-between items-center">
+                      优先修复者
+                      <select className="rounded-lg border border-line px-2 py-1 bg-canvas" disabled={!draft.verification.enabled}
+                        value={draft.verification.repairAgent ?? ''}
+                        onChange={e => setDraft({ ...draft, verification: { ...draft.verification, repairAgent: (e.target.value || undefined) as AgentId | undefined } })}>
+                        <option value="">原任务负责人</option>
+                        {AGENT_IDS.map(id => <option key={id} value={id}>{AGENT_META[id].shortName}</option>)}
+                      </select>
+                    </label>
+                    <p className="text-[11px] text-ink-muted">自定义命令与超时可在 JSON 中设置 verification.commands 和 timeoutSeconds。</p>
+                  </fieldset>
                   <div className="space-y-2.5 pt-1">
                     <label className="flex items-center justify-between gap-3 cursor-pointer">
                       <div>

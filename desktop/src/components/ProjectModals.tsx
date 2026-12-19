@@ -98,7 +98,7 @@ export function EditProjectModal({
           </label>
 
           <label className="block space-y-1.5">
-            <span className="text-[12.5px] font-medium text-ink">项目上下文（PROJECT.md）</span>
+            <span className="text-[12.5px] font-medium text-ink">本机备注（与仓库内规则共同使用）</span>
             <textarea
               rows={5}
               value={context}
@@ -199,15 +199,15 @@ export function DeleteProjectModal({
         <div className="p-5 space-y-3 text-[13px] text-ink-secondary leading-relaxed">
           <p className="m-0">
             {isTrash
-              ? `确定要将「${target.project.name}」的本地文件夹移至废纸篓吗？如需恢复，可在废纸篓中还原。`
-              : `确定将「${target.project.name}」从 Agent Hub 列表中移除吗？本地文件夹和 Git 历史不会被删除。`}
+              ? `确定要将「${target.project.name}」的本地文件夹和对话记录移至废纸篓吗？如需恢复，请在废纸篓中分别还原。`
+              : `确定将「${target.project.name}」从 Agent Hub 列表中移除吗？本地文件夹、Git 历史和对话记录都会保留。`}
           </p>
           <div className="font-mono text-[11.5px] px-3 py-2 rounded-lg bg-canvas border border-line text-ink-muted break-all">
             {target.project.path}
           </div>
           {isWorking ? (
             <div className="rounded-lg px-3 py-2 text-[12px] bg-warn-soft text-warn">
-              该项目当前有任务正在工作，请先停止执行再删除。
+              项目仍在运行，请等待结束或先停止任务。
             </div>
           ) : null}
           {error ? <p className="m-0 text-[12px] text-err">{error}</p> : null}
@@ -221,7 +221,7 @@ export function DeleteProjectModal({
             type="button"
             variant={isTrash ? 'danger' : 'primary'}
             size="sm"
-            disabled={submitting || (isTrash && isWorking)}
+            disabled={submitting || isWorking}
             onClick={() => void confirm()}
           >
             {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}

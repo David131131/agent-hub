@@ -1,22 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
-import {
-  AlertCircle,
-  ArrowUp,
-  CheckCircle2,
-  Loader2,
-  RotateCcw,
-  Sparkles,
-} from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AlertCircle, ArrowUp, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
 import { AGENT_META, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
+import { ConversationBar, type ConversationControls } from './ConversationBar';
+import { MediaControls, AssetCard, type MediaDraft } from './MediaControls';
+import { MODES, validateSelection, type MediaRequest } from '../../../src/core/mediaTypes';
+import { isElectronRuntime } from '../services';
+import { DeliveryReport } from './DeliveryReport';
 import { MeetingCard } from './MeetingCard';
 import { ModelPickerBar } from './ModelPickerBar';
+import type { LiveTaskRecord } from '../shared/types';
+import type { RoutingSignals } from '../shared/routing';
 import { PlanCard } from './PlanCard';
 import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
 import { RichText } from './ui/RichText';
 
 interface ChatViewProps {
+  input: string;
+  setInput: (value: string) => void;
   messages: ChatMessage[];
   config: HubConfig;
   catalogs: AgentModelCatalog[];
@@ -28,11 +30,20 @@ interface ChatViewProps {
   meetingEnabled: boolean;
   onToggleMeeting: () => void;
   onUpdateAgent: (agent: AgentId, patch: { model?: string; effort?: string }) => Promise<void>;
-  onSend: (text: string) => void;
+  dir: string;
+  draft: MediaDraft;
+  setMedia: (draft: MediaDraft) => void;
+  onSend: (text: string, media?: MediaRequest) => Promise<void>;
+  signals?: RoutingSignals;
+  liveTasks: LiveTaskRecord[];
+  onAdaptive?: (messageId: string, enabled: boolean) => void;
+  onAssign: (messageId: string, taskId: string, agent?: AgentId) => void;
   onExecutePlan: (msgId: string, plan: Plan) => void;
   onRevisePlan: (msgId: string, feedback: string) => void;
   onCancelPlan: (msgId: string) => void;
-  onResetSession: () => void;
+  conversation: ConversationControls;
+  target?: { messageId: string };
+  onLocated: () => void;
   onOpenBoard: () => void;
   onOpenAccounts: () => void;
 }
@@ -44,6 +55,8 @@ const STARTERS = [
 ];
 
 export function ChatView({
+  input,
+  setInput,
   messages,
   config,
   catalogs,
@@ -55,34 +68,151 @@ export function ChatView({
   meetingEnabled,
   onToggleMeeting,
   onUpdateAgent,
+  dir,
+  draft,
+  setMedia,
   onSend,
+  signals,
+  liveTasks,
+  onAdaptive,
+  onAssign,
   onExecutePlan,
   onRevisePlan,
   onCancelPlan,
-  onResetSession,
+  conversation,
+  target,
+  onLocated,
   onOpenBoard,
   onOpenAccounts,
 }: ChatViewProps) {
-  const [input, setInput] = useState('');
+  const busy = isThinking || isRunning || !leadReady;
   const bottomRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const [shown, setShown] = useState(120);
+  const [highlight, setHighlight] = useState('');
+  const matched = target ? messages.findIndex((m) => m.id === target.messageId) : -1;
+  const start = Math.max(0, messages.length - shown);
+  const offset = matched < 0 ? start : Math.min(matched, start);
+  const visible = messages.slice(offset);
+  const hitRef = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const beforeHeight = useRef(0);
+  // A search jump wins over following the latest reply on mount.
+  useLayoutEffect(() => {
+    if (!target) bottomRef.current?.scrollIntoView({ behavior: 'instant' });
   }, [messages.length, isThinking]);
 
-  const submit = () => {
+  useLayoutEffect(() => {
+    if (!target) return;
+    if (matched >= 0) {
+      if (matched < start) setShown(messages.length - matched);
+      hitRef.current?.scrollIntoView({ block: 'center' });
+      setHighlight(target.messageId);
+    }
+    onLocated();
+  }, [target]);
+  useEffect(() => {
+    if (!highlight) return;
+    const timer = window.setTimeout(() => setHighlight(''), 2400);
+    return () => window.clearTimeout(timer);
+  }, [highlight]);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && beforeHeight.current) {
+      el.scrollTop += el.scrollHeight - beforeHeight.current;
+      beforeHeight.current = 0;
+    }
+  }, [shown]);
+
+  const [token, setToken] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const enabled = isElectronRuntime();
+  const { mode, files, agent } = draft;
+  const disabled = sending || isThinking || isRunning || (mode === 'chat' && !leadReady);
+  const submitted = messages.at(-1)?.mediaMode;
+  const update = (next: MediaDraft) => {
+    setError('');
+    setMedia(next);
+  };
+  const add = (added: File[]) => {
+    if (!enabled || sending) return;
+    try {
+      const next = [...files, ...added];
+      validateSelection(next, mode);
+      update({ ...draft, files: next });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  const reuse = (f: File) => {
+    if (sending) return;
+    try {
+      const next = [...files, f];
+      validateSelection(next, mode);
+      update({ ...draft, files: next });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  const submit = async () => {
     const trimmed = input.trim();
-    if (!trimmed || isThinking) return;
-    onSend(trimmed);
-    setInput('');
+    if ((!trimmed && !files.length) || disabled) return;
+    if (mode === 'chat' && !files.length) return onSend(trimmed);
+    setSending(true);
+    setError('');
+    try {
+      validateSelection(files, mode);
+      if (!trimmed && mode !== 'chat') throw new Error('请描述想创作的内容。');
+      const uploads = await Promise.all(
+        files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })),
+      );
+      setToken('');
+      await onSend(trimmed || '请分析这些附件并总结要点。', {
+        mode,
+        agent,
+        files: uploads,
+        apiKey: token || undefined,
+      });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0">
+    <div
+      className="flex flex-col h-full min-h-0"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (e.dataTransfer.files.length) {
+          e.preventDefault();
+          add(Array.from(e.dataTransfer.files));
+        }
+      }}
+    >
+      <ConversationBar {...conversation} />
       {/* Scrollable conversation */}
-      <div className="flex-1 overflow-y-auto px-6 py-6">
+      <div ref={scroller} className="flex-1 overflow-y-auto px-6 py-6 [overflow-anchor:none]">
         <div className="max-w-[780px] mx-auto space-y-6">
-          {!leadReady ? (
+          {offset > 0 && (
+            <div className="text-center">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  beforeHeight.current = scroller.current?.scrollHeight ?? 0;
+                  setShown((n) => n + 120);
+                }}
+              >
+                显示更早的消息（还有 {offset} 条）
+              </Button>
+            </div>
+          )}
+          {!leadReady && mode === 'chat' ? (
             <div
               className="rounded-xl px-4 py-3 flex items-start gap-3 text-[13px]"
               style={{ color: 'var(--status-warn)', backgroundColor: 'var(--status-warn-soft)' }}
@@ -110,20 +240,19 @@ export function ChatView({
                 <AgentDot agent="gemini" size="xs" />
                 <span>Gemini 文档</span>
               </div>
-              <h2 className="text-[24px] font-semibold tracking-[-0.025em] text-ink mb-2">
-                直接说你想做什么
-              </h2>
+              <h2 className="text-[24px] font-semibold tracking-[-0.025em] text-ink mb-2">直接说你想做什么</h2>
               <p className="text-[14px] text-ink-muted max-w-[460px] mx-auto leading-relaxed mb-8">
                 你只需和 Claude 对话。它会先读项目说明、拆成可并行的计划卡片；
                 <br />
-                确认后三位 agent 同时在独立 worktree 里干活。
+                确认后按依赖执行，交付前检查项目改动。
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left max-w-[700px] mx-auto">
                 {STARTERS.map((prompt) => (
                   <button
                     key={prompt}
-                    onClick={() => onSend(prompt)}
+                    disabled={disabled}
+                    onClick={() => (mode !== 'chat' || files.length ? setInput(prompt) : void onSend(prompt))}
                     className="surface-card rounded-xl p-3.5 text-left text-[12.5px] leading-relaxed text-ink-secondary hover:text-ink hover:bg-hover transition-colors cursor-pointer"
                   >
                     {prompt}
@@ -132,17 +261,26 @@ export function ChatView({
               </div>
             </div>
           ) : (
-            messages.map((msg) => {
+            visible.map((msg) => {
               if (msg.role === 'user') {
                 return (
                   <div key={msg.id} className="flex justify-end animate-fade-up">
                     <div className="max-w-[78%] rounded-2xl rounded-br-md bg-accent text-accent-ink px-4 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap">
+                      {msg.mediaMode && msg.mediaMode !== 'chat' && (
+                        <div className="text-[11px] opacity-75 mb-1">{MODES[msg.mediaMode]?.label}</div>
+                      )}
                       {msg.content}
+                      {msg.files?.map((f) => (
+                        <AssetCard key={f.id} dir={dir} cid={conversation.id} asset={f} again={reuse} />
+                      ))}
                     </div>
                   </div>
                 );
               }
 
+              if (msg.artifact)
+                return <AssetCard key={msg.id} dir={dir} cid={conversation.id} asset={msg.artifact} again={reuse} />;
+              if (msg.delivery) return <DeliveryReport key={msg.id} delivery={msg.delivery} />;
               if (msg.role === 'system') {
                 return (
                   <div key={msg.id} className="flex justify-center animate-fade-up">
@@ -227,10 +365,19 @@ export function ChatView({
 
                     {msg.plan ? (
                       <PlanCard
+                        busy={busy}
                         plan={msg.plan}
                         decision={msg.planDecision ?? 'pending'}
                         config={config}
                         statuses={statuses}
+                        signals={signals}
+                        adaptive={msg.adaptive ?? config.adaptivePlanning.enabled}
+                        onAdaptive={onAdaptive ? enabled => onAdaptive(msg.id, enabled) : undefined}
+                        overrides={msg.overrides}
+                        assignments={msg.planDecision === 'running'
+                          ? Object.fromEntries(liveTasks.map(t => [t.task.id, {agent: t.agent, reason: t.reason}]))
+                          : msg.assignments}
+                        onAssign={(taskId, agent) => onAssign(msg.id, taskId, agent)}
                         onExecute={() => onExecutePlan(msg.id, msg.plan!)}
                         onRevise={(fb) => onRevisePlan(msg.id, fb)}
                         onCancel={() => onCancelPlan(msg.id)}
@@ -240,13 +387,27 @@ export function ChatView({
                   </div>
                 </div>
               );
+            }).map((element, i) => {
+              const id = visible[i].id;
+              return (
+                <div key={id} ref={target?.messageId === id ? hitRef : undefined}
+                  className={highlight === id ? 'rounded-xl ring-2 ring-gemini/40 ring-offset-4 ring-offset-canvas' : undefined}>
+                  {element}
+                </div>
+              );
             })
           )}
 
           {isThinking && !messages.some((m) => m.meetingLive) ? (
             <div className="flex items-center gap-2 text-[13px] text-ink-muted animate-fade-up">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>Claude 正在思考并查看项目…</span>
+              <span>
+                {submitted && submitted !== 'chat'
+                  ? `正在创作 · ${MODES[submitted].label}…`
+                  : submitted
+                    ? '正在分析附件…'
+                    : 'Lead 正在思考并查看项目…'}
+              </span>
             </div>
           ) : null}
 
@@ -258,7 +419,24 @@ export function ChatView({
       <div className="shrink-0 border-t border-line bg-canvas px-6 py-4">
         <div className="max-w-[780px] mx-auto">
           <div className="surface-card rounded-2xl p-2 flex flex-col gap-1.5 focus-within:ring-1 focus-within:ring-line-strong transition-shadow">
+            {enabled && (
+              <MediaControls
+                draft={draft}
+                setDraft={update}
+                disabled={sending}
+                add={add}
+                token={token}
+                setToken={setToken}
+                error={error}
+              />
+            )}
             <textarea
+              onPaste={(e) => {
+                if (enabled && e.clipboardData.files.length) {
+                  e.preventDefault();
+                  add(Array.from(e.clipboardData.files));
+                }
+              }}
               rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -270,27 +448,31 @@ export function ChatView({
               }}
               placeholder={
                 isRunning
-                  ? '任务执行中，可随时留言继续沟通…'
-                  : '描述你的目标，或向 Claude 提问（Enter 发送，Shift+Enter 换行）'
+                  ? '任务执行中，可先写草稿，结束后发送…'
+                  : mode === 'chat'
+                    ? '描述你的目标，或向 Lead 提问（Enter 发送，Shift+Enter 换行）'
+                    : `描述你想创作的内容 · ${MODES[mode].label}`
               }
               className="w-full resize-none bg-transparent px-2.5 pt-1.5 text-[13.5px] leading-relaxed text-ink placeholder:text-ink-muted focus:outline-none"
             />
             <div className="flex items-center justify-between px-1.5 pb-0.5">
               <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
                 <Sparkles className="w-3 h-3" />
-                <span>Lead 只读分析 · 执行前必须经你确认</span>
+                {isRunning ? (
+                  <button className="cursor-pointer hover:text-ink" onClick={onOpenBoard}>
+                    正在执行 · 查看看板
+                  </button>
+                ) : (
+                  <span>
+                    {mode === 'chat' ? 'Lead 只读分析 · 执行前必须经你确认' : '独立创作 · 结果保存在本次对话'}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-1.5">
-                {messages.length > 0 ? (
-                  <Button variant="ghost" size="sm" onClick={onResetSession} title="开启新对话">
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    新对话
-                  </Button>
-                ) : null}
                 <button
                   onClick={submit}
-                  disabled={!input.trim() || isThinking || !leadReady}
-                  aria-label="发送"
+                  disabled={(!input.trim() && !files.length) || disabled}
+                  aria-label={mode === 'chat' ? '发送' : '生成'}
                   className="w-8 h-8 rounded-xl bg-accent text-accent-ink flex items-center justify-center hover:opacity-90 disabled:opacity-35 transition-opacity cursor-pointer disabled:cursor-not-allowed"
                 >
                   <ArrowUp className="w-4 h-4" />

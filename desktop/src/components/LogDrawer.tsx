@@ -97,6 +97,7 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
         {record.error || record.keptBranch ? (
           <div className="px-5 py-3 bg-err-soft border-b border-line space-y-1.5 text-[12px]">
             {record.error ? <div className="text-err font-medium">{record.error}</div> : null}
+            {record.keptWorktree && <div className="break-all select-text">保留目录 · {record.keptWorktree}</div>}
             {record.keptBranch ? (
               <div className="flex items-center gap-2 text-ink-secondary font-mono text-[11px]">
                 <GitBranch className="w-3.5 h-3.5 shrink-0 text-warn" />
@@ -163,6 +164,7 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
               </p>
             </div>
 
+             {record.check && <div className="text-[12px] text-ink-secondary">任务初检 · {record.check.detail}</div>}
             {record.task.acceptance ? (
               <div>
                 <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
@@ -204,6 +206,18 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
               )}
             </div>
 
+            {record.retries?.length ? (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-ink-muted">自动重试记录</div>
+                {record.retries.map(r => (
+                  <div key={r.number} className="p-2.5 rounded-lg bg-hover text-[12px] text-ink-secondary break-words">
+                    <div>{r.agent} · {r.reason} · 第 {r.number}/{r.limit} 次</div>
+                    <div>{r.started ? `等待 ${r.delayMs / 1000} 秒后已重试` : record.status === 'running' ? '等待重试' : '未启动重试'}</div>
+                    {r.partialFiles.length > 0 && <div>保留改动 · {r.partialFiles.join('、')}</div>}
+                  </div>
+                ))}
+              </div>
+            ) : null}
             {record.handoffHistory?.length ? (
               <div>
                 <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">

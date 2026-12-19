@@ -1,0 +1,100 @@
+import { AlertCircle, CheckCircle2, ChevronDown, FolderOpen } from 'lucide-react';
+import type { Check, Delivery } from '../shared/types';
+
+const outcome = {
+  completed: '执行完成',
+  partial: '部分完成',
+  failed: '执行失败',
+  cancelled: '已取消',
+  interrupted: '运行中断',
+};
+const status = { passed: '检查通过', failed: '验收失败', unverified: '未完整验证', cancelled: '验收取消' };
+const states = { passed: '通过', failed: '失败', existing: '已有问题', skipped: '未验证' };
+
+function Checks({ checks }: { checks: Check[] }) {
+  return checks.map((c, i) => (
+    <details key={i} className="group border-b border-line last:border-0 py-2">
+      <summary className="flex items-center gap-2 cursor-pointer">
+        <span className={c.state === 'passed' ? 'text-ok' : c.state === 'failed' ? 'text-err' : 'text-warn'}>
+          {states[c.state]}
+        </span>
+        <span className="text-ink-secondary font-mono truncate flex-1" title={c.name}>
+          {c.name}
+        </span>
+        {c.durationMs !== undefined && (
+          <span className="text-ink-muted tabular-nums">{(c.durationMs / 1000).toFixed(1)}s</span>
+        )}
+        <ChevronDown className="w-3.5 h-3.5 text-ink-muted group-open:rotate-180" />
+      </summary>
+      <pre className="text-[11px] whitespace-pre-wrap break-all bg-hover p-2 rounded-lg select-text">{c.detail}</pre>
+    </details>
+  ));
+}
+
+export function DeliveryReport({ delivery: d }: { delivery: Delivery }) {
+  const v = d.verification;
+  const ok = d.outcome === 'completed' && v.status === 'passed';
+  const tone = ok ? 'text-ok' : d.outcome === 'failed' ? 'text-err' : 'text-warn';
+  const Icon = ok ? CheckCircle2 : AlertCircle;
+  return (
+    <section className="surface-card rounded-xl p-4 space-y-2 text-[12px] min-w-0">
+      <div className="flex items-center gap-2 flex-wrap">
+        <Icon className={`w-4 h-4 ${tone}`} />
+        <b className="text-[13px] text-ink">
+          {outcome[d.outcome]} · {status[v.status]}
+        </b>
+        <span className="ml-auto text-ink-muted">
+          {d.published ? '已更新项目' : d.candidate ? '候选版本未交付' : '请检查工作目录'}
+        </span>
+      </div>
+      <div className="flex gap-3 text-ink-muted items-center flex-wrap tabular-nums">
+        <span>改动 {v.files.length} 个文件</span>
+        {v.added !== undefined && (
+          <span className="font-mono">
+            <span className="text-ok">+{v.added}</span> <span className="text-err">−{v.removed}</span>
+          </span>
+        )}
+        <span>自动修复 {v.repairs.length} 轮</span>
+      </div>
+      {d.error && <div className="text-err break-words select-text">{d.error}</div>}
+      {d.candidateDir && (
+        <button
+          className="flex items-center gap-2 text-ink-secondary hover:text-ink cursor-pointer"
+          title={d.candidateDir}
+          onClick={() => void window.agentHub?.openPath(d.candidateDir!)}
+        >
+          <FolderOpen className="w-3.5 h-3.5" />
+          打开候选目录 · {d.candidate}
+        </button>
+      )}
+      {!!v.checks.length && (
+        <div>
+          <Checks checks={v.checks} />
+        </div>
+      )}
+      {!!v.repairs.length && (
+        <div className="space-y-1 text-ink-secondary">
+          {v.repairs.map((r, i) => (
+            <div className="break-all" key={i}>
+              第 {i + 1} 轮 · {r.agent} · {r.errors.join('、')} {r.error}
+            </div>
+          ))}
+        </div>
+      )}
+      {!!v.baseline.length && (
+        <details>
+          <summary className="text-ink-muted cursor-pointer">修改前的检查结果</summary>
+          <Checks checks={v.baseline} />
+        </details>
+      )}
+      {!!v.files.length && (
+        <details>
+          <summary className="text-ink-muted cursor-pointer">文件清单</summary>
+          <pre className="font-mono text-[11px] text-ink-secondary whitespace-pre-wrap break-all select-text">
+            {v.files.join('\n')}
+          </pre>
+        </details>
+      )}
+    </section>
+  );
+}

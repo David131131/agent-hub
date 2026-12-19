@@ -1,3 +1,4 @@
+import { dirname } from 'node:path';
 import { runCommand } from '../exec.js';
 import { extractJson } from '../json.js';
 import type { HubConfig } from '../config.js';
@@ -38,7 +39,7 @@ export class GeminiAdapter extends CliAdapter {
     if (r.spawnError) return { auth: 'unknown' };
     const json = extractJson(r.stdout) as AgyJson | undefined;
     if (json && typeof json === 'object') {
-      if (json.status && /success/i.test(json.status) && !json.error) {
+      if (json.status && /^success$/i.test(json.status) && !json.error) {
         return { auth: 'ok', detail: '已登录（可读取实时额度）' };
       }
       const msg = typeof json.error === 'string' ? json.error : `${r.stderr}\n${r.stdout}`;
@@ -50,9 +51,13 @@ export class GeminiAdapter extends CliAdapter {
   }
 
   buildArgs(prompt: string, opts: AgentRunOptions): string[] {
+    if (opts.images?.length)
+      prompt += `\n本轮图片请逐一用 read_file 读取，若不可用请明确说明，不得虚构内容。\n${opts.images.join('\n')}`;
     const full = opts.systemPrompt ? `${opts.systemPrompt}\n\n---\n\n${prompt}` : prompt;
     const args = ['-p', full, '--output-format', 'json'];
-    if (opts.mode === 'worker') args.push(...this.cfg.workerArgs);
+    if (opts.isolatedMedia)
+      args.push('--sandbox', '--disable-slash-commands', '--mode', opts.mode === 'worker' ? 'accept-edits' : 'plan');
+    else if (opts.mode === 'worker') args.push(...this.cfg.workerArgs);
     if (this.cfg.model) {
       // agy model IDs may encode effort (e.g. "gemini-helium-high"); avoid conflicting --effort flags.
       const hasSuffix = /-(none|low|medium|high|xhigh|max)$/i.test(this.cfg.model);
@@ -67,7 +72,9 @@ export class GeminiAdapter extends CliAdapter {
     }
     if (opts.schema) args.push('--json-schema', JSON.stringify(opts.schema));
     if (opts.resumeId) args.push('--conversation', opts.resumeId);
-    args.push(...this.cfg.extraArgs);
+    for (const dir of new Set(opts.images?.map((image) => dirname(image))))
+      if (dir !== opts.cwd) args.push('--add-dir', dir);
+    if (!opts.isolatedMedia) args.push(...this.cfg.extraArgs);
     return args;
   }
 
@@ -83,9 +90,9 @@ export class GeminiAdapter extends CliAdapter {
     if (!json || typeof json !== 'object') {
       return { ...base, ok: false, text: exec.stdout.trim(), error: this.failure(exec, 'Antigravity 没有返回结果') };
     }
-    const text = json.response ?? '';
-    const statusOk = !json.status || /success/i.test(json.status);
-    const ok = exec.exitCode === 0 && statusOk && !json.error && !exec.timedOut && !exec.aborted;
+    const text = typeof json.response === 'string' ? json.response : '';
+    const statusOk = !json.status || /^success$/i.test(json.status);
+    const ok = exec.exitCode === 0 && Boolean(text.trim() || json.structured_output) && statusOk && !json.error && !exec.timedOut && !exec.aborted;
     const errText = typeof json.error === 'string' ? json.error : json.error ? JSON.stringify(json.error) : undefined;
     return {
       ...base,
@@ -93,7 +100,7 @@ export class GeminiAdapter extends CliAdapter {
       text,
       structured: json.structured_output ?? (opts.schema && text ? extractJson(text) : undefined),
       sessionId: json.conversation_id,
-      error: ok ? undefined : errText ?? this.failure(exec, 'Antigravity 运行失败'),
+      error: ok ? undefined : exec.timedOut || exec.aborted ? this.failure(exec, '') : errText ?? (exec.exitCode === 0 && !text ? 'Antigravity 返回格式异常' : this.failure(exec, 'Antigravity 运行失败')),
     };
   }
 }

@@ -5,6 +5,7 @@ export interface ExecOptions {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   signal?: AbortSignal;
+  maxOutputChars?: number;
   onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
 }
 
@@ -32,7 +33,9 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
     let aborted = false;
     let settled = false;
 
+    const group = process.platform !== 'win32';
     const child = spawn(cmd, args, {
+      detached: group,
       cwd: opts.cwd,
       env: opts.env ?? process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -46,11 +49,17 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
       resolve({ ...r, stdout, stderr, timedOut, aborted, durationMs: Date.now() - started });
     };
 
+    const interrupt = (signal: NodeJS.Signals) => {
+      if (settled || !child.pid) return;
+      try {
+        if (group) process.kill(-child.pid, signal);
+        else child.kill(signal);
+      } catch { /* process already stopped */ }
+    };
     const stop = () => {
-      // SIGINT lets agents end their turn cleanly; escalate if they ignore it.
-      child.kill('SIGINT');
-      setTimeout(() => child.exitCode === null && child.kill('SIGTERM'), 5_000).unref();
-      setTimeout(() => child.exitCode === null && child.kill('SIGKILL'), 15_000).unref();
+      interrupt('SIGINT');
+      setTimeout(() => interrupt('SIGTERM'), 2_000).unref();
+      setTimeout(() => interrupt('SIGKILL'), 5_000).unref();
     };
 
     const timer = opts.timeoutMs
@@ -73,10 +82,12 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (d: string) => {
       stdout += d;
+      if (opts.maxOutputChars) stdout = stdout.slice(-opts.maxOutputChars);
       opts.onOutput?.(d, 'stdout');
     });
     child.stderr.on('data', (d: string) => {
       stderr += d;
+      if (opts.maxOutputChars) stderr = stderr.slice(-opts.maxOutputChars);
       opts.onOutput?.(d, 'stderr');
     });
 

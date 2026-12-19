@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { failedRetry, interrupted } from '../../src/core/recovery.js';
 import { hubHome, type Plan, type RunResult } from '../../src/core/index.js';
 import type { AgentId, HistoricalRun, HistoricalRunDetail } from '../src/shared/types.js';
 
@@ -53,7 +54,7 @@ export function listHistoricalRuns(filterCwd?: string): HistoricalRun[] {
     const cwd = planDoc.cwd ?? '';
     if (filterCwd && cwd !== filterCwd) continue;
 
-    const resultDoc = readJsonSafe<RunResult>(join(dir, 'result.json'));
+    const resultDoc = readJsonSafe<RunResult>(join(dir, 'result.json')) ?? interrupted(runId, cwd)?.data;
     const totalTasks = planDoc.plan.tasks.length;
     const doneTasks = resultDoc ? resultDoc.results.filter((r) => r.ok).length : 0;
     const failedTasks = resultDoc ? resultDoc.results.filter((r) => !r.ok).length : 0;
@@ -67,6 +68,8 @@ export function listHistoricalRuns(filterCwd?: string): HistoricalRun[] {
       summary: planDoc.plan.summary,
       mode: resultDoc?.mode ?? 'worktree',
       startSha: resultDoc?.startSha,
+      outcome: resultDoc?.delivery?.outcome,
+      verification: resultDoc?.delivery?.verification.status,
       ok: resultDoc ? resultDoc.ok : null,
       totalTasks,
       doneTasks,
@@ -91,7 +94,8 @@ export function getHistoricalRunDetail(runId: string): HistoricalRunDetail | nul
   const planDoc = readJsonSafe<{ cwd?: string; plan?: Plan }>(join(dir, 'plan.json'));
   if (!planDoc?.plan) return null;
 
-  const resultDoc = readJsonSafe<RunResult>(join(dir, 'result.json')) ?? undefined;
+  const recovery = interrupted(runId, planDoc.cwd ?? '');
+  const resultDoc = readJsonSafe<RunResult>(join(dir, 'result.json')) ?? recovery?.data;
   let review: string | undefined;
   const reviewPath = join(dir, 'review.md');
   if (existsSync(reviewPath)) {
@@ -131,6 +135,8 @@ export function getHistoricalRunDetail(runId: string): HistoricalRunDetail | nul
       summary: planDoc.plan.summary,
       mode: resultDoc?.mode ?? 'worktree',
       startSha: resultDoc?.startSha,
+      outcome: resultDoc?.delivery?.outcome,
+      verification: resultDoc?.delivery?.verification.status,
       ok: resultDoc ? resultDoc.ok : null,
       totalTasks,
       doneTasks,
@@ -140,7 +146,9 @@ export function getHistoricalRunDetail(runId: string): HistoricalRunDetail | nul
       hasReview: !!review,
       reviewer: reviewMeta?.reviewer,
     },
-    plan: planDoc.plan,
+    retryTasks: resultDoc && !resultDoc.ok && !recovery ? failedRetry(runId, cwd)?.plan.tasks.map(t => t.id) : undefined,
+    recoveryPath: recovery?.data.mode === 'worktree' ? recovery.data.worktreeRoot : recovery ? cwd : undefined,
+    plan: resultDoc?.effectivePlan ?? planDoc.plan,
     result: resultDoc,
     review,
     logs,

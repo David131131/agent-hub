@@ -1,3 +1,7 @@
+import type { Check, Delivery, TaskStatus } from '../../../src/core/index.js';
+export type { Check, Delivery, HubEvent, IsolationMode, RunResult, TaskHandoff, TaskResult, TaskStatus } from '../../../src/core/index.js';
+import type { IsolationMode, RunResult, TaskHandoff } from '../../../src/core/index.js';
+
 export const AGENT_IDS = ['claude', 'codex', 'gemini'] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
 
@@ -70,51 +74,6 @@ export interface AgentQuota {
   note?: string;
 }
 
-export type TaskStatus = 'done' | 'failed' | 'skipped' | 'merge-failed';
-
-export interface TaskHandoff {
-  fromAgent: AgentId;
-  toAgent: AgentId;
-  reason: string;
-  partialFiles: string[];
-}
-
-export interface TaskResult {
-  task: PlannedTask;
-  agent: AgentId;
-  assignReason: string;
-  ok: boolean;
-  status: TaskStatus;
-  text: string;
-  error?: string;
-  durationMs: number;
-  filesChanged: string[];
-  keptBranch?: string;
-  handoffHistory?: TaskHandoff[];
-}
-
-export type IsolationMode = 'worktree' | 'in-place';
-
-export interface RunResult {
-  runId: string;
-  mode: IsolationMode;
-  startSha?: string;
-  results: TaskResult[];
-  logDir: string;
-  ok: boolean;
-}
-
-export type HubEvent =
-  | { type: 'run-start'; runId: string; mode: IsolationMode; logDir: string; startSha?: string }
-  | { type: 'warn'; message: string }
-  | { type: 'wave-start'; index: number; total: number; tasks: { id: string; title: string; agent: AgentId }[] }
-  | { type: 'task-start'; taskId: string; title: string; agent: AgentId; reason: string }
-  | { type: 'task-output'; taskId: string; agent: AgentId; chunk: string; stream: 'stdout' | 'stderr' }
-  | { type: 'task-handoff'; taskId: string; fromAgent: AgentId; toAgent: AgentId; reason: string; partialFiles: string[] }
-  | { type: 'task-done'; result: TaskResult }
-  | { type: 'merge'; taskId: string; ok: boolean; detail: string }
-  | { type: 'run-done'; result: RunResult };
-
 export interface ClaudeAgentConfig {
   bin: string;
   model?: string;
@@ -143,12 +102,22 @@ export interface GeminiAgentConfig {
 export interface HubConfig {
   lead: 'claude';
   reviewer: AgentId;
-  routing: Record<TaskType, AgentId>;
+  routing: Partial<Record<TaskType, AgentId>>;
   trustLeadAgentChoice: boolean;
+  adaptivePlanning: import('../../../src/core/config.js').HubConfig['adaptivePlanning'];
+  smartRouting: import('../../../src/core/config.js').HubConfig['smartRouting'];
   fallbackOrder: AgentId[];
   concurrency: number;
   taskTimeoutMinutes: number;
+  maxTaskRetries: number;
   review: boolean;
+  verification: {
+    enabled: boolean;
+    maxRepairRounds: number;
+    repairAgent?: AgentId;
+    timeoutSeconds: number;
+    commands: string[][];
+  };
   projectsDir: string;
   agents: {
     claude: ClaudeAgentConfig;
@@ -206,7 +175,11 @@ export interface LeadHandoffInfo {
   reason: string;
 }
 
+export type { Asset, MediaRequest } from '../../../src/core/mediaTypes.js';
+import type { Asset, MediaMode } from '../../../src/core/mediaTypes.js';
+
 export interface LeadTurnResponse {
+  artifact?: Asset;
   reply: string;
   plan: Plan | null;
   planErrors: string[];
@@ -225,7 +198,19 @@ export interface PersistedLeadState {
   history?: { role: 'user' | 'assistant'; agent?: AgentId; text: string }[];
 }
 
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  updatedAt?: string;
+  count: number;
+  pending: number;
+  snippet: string;
+  matchId?: string;
+}
+
 export interface PersistedWorkspace {
+  conversationId?: string; // Missing in workspaces created before 0.2.5.
+  conversationTitle?: string;
   messages: ChatMessage[];
   meetingEnabled: boolean;
   runId: string | null;
@@ -233,7 +218,9 @@ export interface PersistedWorkspace {
   runStartSha?: string;
   runTitle?: string;
   runWarnings: string[];
+  planReviews?: PlanReview[];
   liveTasks: LiveTaskRecord[];
+  delivery?: Delivery;
   lastReview?: string;
   lastReviewer?: AgentId;
   lead?: PersistedLeadState;
@@ -286,6 +273,8 @@ export interface HistoricalRun {
   summary: string;
   mode: IsolationMode;
   startSha?: string;
+  outcome?: Delivery['outcome'];
+  verification?: Delivery['verification']['status'];
   ok: boolean | null;
   totalTasks: number;
   doneTasks: number;
@@ -300,11 +289,14 @@ export interface HistoricalRunDetail {
   meta: HistoricalRun;
   plan: Plan;
   result?: RunResult;
+  recoveryPath?: string;
+  retryTasks?: string[];
   review?: string;
   logs: Record<string, string>;
 }
 
 export interface ConfigSnapshot {
+  globalEffective: HubConfig;
   effective: HubConfig;
   globalRaw: Record<string, unknown>;
   projectRaw: Record<string, unknown> | null;
@@ -320,11 +312,42 @@ export interface DesktopMeta {
   enrichedPath: string;
 }
 
+export type ProjectNotice = '待确认' | '新回复' | '已完成' | '已取消' | '部分完成' | '需检查' | '失败';
+export interface WorkspaceState extends Omit<PersistedWorkspace, 'lead'> {
+  conversationId: string;
+  path: string;
+  revision: number;
+  activity: ProjectActivity;
+  jobId?: string;
+  phase: string;
+  notice?: ProjectNotice;
+  totalCostUsd: number;
+  saveError?: string;
+}
+
+export interface WorkspaceUpdate {
+  state: WorkspaceState;
+  reason: 'change' | 'run-start' | 'finished';
+}
+
+export type PlanReview = import('../../../src/core/adaptive.js').PlanReview;
+
+export type WorkspaceAction =
+  | { type: 'adaptive'; messageId: string; enabled: boolean }
+  | { type: 'toggle-meeting' }
+  | { type: 'assign'; messageId: string; taskId: string; agent?: AgentId }
+  | { type: 'cancel-plan'; messageId: string }
+  | { type: 'read'; revision: number }
+  | { type: 'reset'; from?: string }
+  | { type: 'switch-conversation'; from: string; id: string; hasDraft?: boolean }
+  | { type: 'rename-conversation'; from: string; title: string }
+  | { type: 'stop'; jobId: string };
+
 export interface OpenProjectResult {
+  workspace: WorkspaceState;
   project: ProjectEntry;
   statuses: AgentSnapshot[];
   config: ConfigSnapshot;
-  totalCostUsd: number;
   leadReady: boolean;
   leadError?: string;
 }
@@ -334,7 +357,7 @@ export interface ActionFeedback {
   message: string;
 }
 
-export type LiveTaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'skipped' | 'merge-failed';
+export type LiveTaskStatus = 'queued' | 'running' | TaskStatus;
 
 export interface LiveTaskRecord {
   task: PlannedTask;
@@ -347,16 +370,22 @@ export interface LiveTaskRecord {
   durationMs?: number;
   filesChanged: string[];
   keptBranch?: string;
+  keptWorktree?: string;
+  check?: Check;
   mergeDetail?: string;
   mergeOk?: boolean;
   startedAt?: number;
   text?: string;
   handoffHistory?: TaskHandoff[];
+  retries?: import('../../../src/core/retry.js').TaskRetry[];
 }
 
 export type PlanDecision = 'pending' | 'running' | 'executed' | 'revised' | 'cancelled';
 
 export interface ChatMessage {
+  files?: Asset[];
+  artifact?: Asset;
+  mediaMode?: MediaMode;
   id: string;
   role: 'user' | 'lead' | 'review' | 'system' | 'meeting';
   content: string;
@@ -364,6 +393,10 @@ export interface ChatMessage {
   plan?: Plan;
   planErrors?: string[];
   planDecision?: PlanDecision;
+  adaptive?: boolean;
+  overrides?: Record<string, AgentId>;
+  assignments?: Record<string, { agent: AgentId; reason: string }>;
+  delivery?: Delivery;
   costUsd?: number;
   runId?: string;
   reviewer?: AgentId;

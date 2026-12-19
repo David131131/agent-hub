@@ -30,6 +30,8 @@ type UsageResponse = Record<string, UsageLimit | null | undefined | unknown>;
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const CACHE_MS = 45_000;
 
+let pending: Promise<AgentQuota> | undefined;
+let cooldown: {until: number; quota: AgentQuota} | undefined;
 let tokenCache: OAuthCreds | undefined;
 let resultCache: { at: number; value: AgentQuota } | undefined;
 
@@ -107,6 +109,10 @@ function fail(note: string): AgentQuota {
   return { id: 'claude', supported: true, available: false, buckets: [], note };
 }
 
+function stale(note: string): AgentQuota {
+  return resultCache?.value.available ? { ...resultCache.value, note: `${note} · 上次结果` } : fail(note);
+}
+
 async function request(token: string): Promise<Response> {
   return fetch(USAGE_URL, {
     headers: {
@@ -119,9 +125,16 @@ async function request(token: string): Promise<Response> {
   });
 }
 
-export async function fetchClaudeQuota(force = false): Promise<AgentQuota> {
-  if (!force && resultCache && Date.now() - resultCache.at < CACHE_MS) return resultCache.value;
+// Project switches, window focus and job completion can all request the same account at once.
+export function fetchClaudeQuota(force = false): Promise<AgentQuota> {
+  if (pending) return pending;
+  if (cooldown && Date.now() < cooldown.until) return Promise.resolve(cooldown.quota);
+  if (!force && resultCache && Date.now() - resultCache.at < CACHE_MS) return Promise.resolve(resultCache.value);
+  pending = readUsage().finally(() => { pending = undefined; });
+  return pending;
+}
 
+async function readUsage(): Promise<AgentQuota> {
   let creds = await getCreds(false);
   if (!creds) return fail('未登录 Claude Code');
   if (isExpired(creds)) {
@@ -138,12 +151,21 @@ export async function fetchClaudeQuota(force = false): Promise<AgentQuota> {
       if (fresh && fresh.accessToken !== creds.accessToken) res = await request(fresh.accessToken);
     }
   } catch {
-    return resultCache?.value ?? fail('网络错误');
+    return stale('网络错误');
   }
 
   if (res.status === 401) return fail('登录已过期，运行一次 claude 即可');
-  if (res.status === 429) return resultCache?.value ?? fail('查询太频繁，稍后再试');
-  if (!res.ok) return resultCache?.value ?? fail(`读取失败 (${res.status})`);
+  if (res.status === 429) {
+    const retry = res.headers.get('retry-after') ?? '';
+    const delay = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+    const until = Date.now() + Math.max(60_000, Number.isFinite(delay) ? delay : 0);
+    const quota = resultCache?.value.available
+      ? { ...resultCache.value, note: '限流中 · 上次结果' }
+      : fail('查询受限，稍后自动重试');
+    cooldown = { until, quota };
+    return quota;
+  }
+  if (!res.ok) return stale(`读取失败 (${res.status})`);
 
   let data: UsageResponse;
   try {

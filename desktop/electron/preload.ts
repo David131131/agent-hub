@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { HubClient } from '../src/shared/client.js';
-import type { HubEvent, MeetingEvent } from '../src/shared/types.js';
+import type { WorkspaceUpdate } from '../src/shared/types.js';
 
 const api: HubClient = {
   getMeta: () => ipcRenderer.invoke('hub:getMeta'),
@@ -10,31 +10,30 @@ const api: HubClient = {
   createProject: (input) => ipcRenderer.invoke('hub:createProject', input),
   updateProject: (input) => ipcRenderer.invoke('hub:updateProject', input),
   deleteProject: (dir, moveToTrash) => ipcRenderer.invoke('hub:deleteProject', dir, moveToTrash),
-  detectAgents: (ping) => ipcRenderer.invoke('hub:detectAgents', ping),
-  getQuotas: (force?: boolean) => ipcRenderer.invoke('hub:getQuotas', force),
-  listModels: () => ipcRenderer.invoke('hub:listModels'),
-  launchInstall: (agent) => ipcRenderer.invoke('hub:launchInstall', agent),
-  launchLogin: (agent) => ipcRenderer.invoke('hub:launchLogin', agent),
-  chat: (message, opts) => ipcRenderer.invoke('hub:chat', message, opts),
-  resetSession: () => ipcRenderer.invoke('hub:resetSession'),
-  executePlan: (plan, opts) => ipcRenderer.invoke('hub:executePlan', plan, opts),
-  abortExecution: () => ipcRenderer.invoke('hub:abortExecution'),
+  detectAgents: (ping, dir) => ipcRenderer.invoke('hub:detectAgents', ping, dir),
+  getRouting: (dir) => ipcRenderer.invoke('hub:getRouting', dir),
+  getQuotas: (force, dir) => ipcRenderer.invoke('hub:getQuotas', force, dir),
+  listModels: (dir) => ipcRenderer.invoke('hub:listModels', dir),
+  launchInstall: (agent, dir) => ipcRenderer.invoke('hub:launchInstall', agent, dir),
+  launchLogin: (agent, dir) => ipcRenderer.invoke('hub:launchLogin', agent, dir),
+  listConversations: (dir, query) => ipcRenderer.invoke('hub:listConversations', dir, query),
+  chat: (dir, message, reviseId, conversationId, media) =>
+    ipcRenderer.invoke('hub:chat', dir, message, reviseId, conversationId, media),
+  readAsset: (dir, cid, id) => ipcRenderer.invoke('hub:readAsset', dir, cid, id),
+  saveAsset: (dir, cid, id) => ipcRenderer.invoke('hub:saveAsset', dir, cid, id),
+  executePlan: (dir, messageId, resumeId, retryId) =>
+    ipcRenderer.invoke('hub:executePlan', dir, messageId, resumeId, retryId),
+  workspaceAction: (dir, action) => ipcRenderer.invoke('hub:workspaceAction', dir, action),
+  getOpenWorkspaces: () => ipcRenderer.invoke('hub:getOpenWorkspaces'),
   listRuns: (filterCwd) => ipcRenderer.invoke('hub:listRuns', filterCwd),
   getRunDetail: (runId) => ipcRenderer.invoke('hub:getRunDetail', runId),
   getConfig: (projectDir) => ipcRenderer.invoke('hub:getConfig', projectDir),
   saveConfig: (scope, data, projectDir) => ipcRenderer.invoke('hub:saveConfig', scope, data, projectDir),
-  loadWorkspace: (projectDir) => ipcRenderer.invoke('hub:loadWorkspace', projectDir),
-  saveWorkspace: (projectDir, data) => ipcRenderer.invoke('hub:saveWorkspace', projectDir, data),
   openPath: (target) => ipcRenderer.invoke('hub:openPath', target),
-  onHubEvent: (cb) => {
-    const listener = (_e: Electron.IpcRendererEvent, event: HubEvent) => cb(event);
-    ipcRenderer.on('hub:event', listener);
-    return () => ipcRenderer.removeListener('hub:event', listener);
-  },
-  onMeetingEvent: (cb) => {
-    const listener = (_e: Electron.IpcRendererEvent, event: MeetingEvent) => cb(event);
-    ipcRenderer.on('hub:meeting-event', listener);
-    return () => ipcRenderer.removeListener('hub:meeting-event', listener);
+  onWorkspace: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, update: WorkspaceUpdate) => cb(update);
+    ipcRenderer.on('hub:workspace', listener);
+    return () => ipcRenderer.removeListener('hub:workspace', listener);
   },
 };
 

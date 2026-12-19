@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ConfigSchema, hubHome, loadConfig, userConfigPath } from '../../src/core/index.js';
-import type { ConfigSnapshot, HubConfig } from '../src/shared/types.js';
+import type { ConfigSnapshot } from '../src/shared/types.js';
 
 function readRawJson(filePath: string): Record<string, unknown> {
   if (!existsSync(filePath)) return {};
@@ -18,11 +18,12 @@ function readRawJson(filePath: string): Record<string, unknown> {
 export function getConfigSnapshot(projectDir?: string): ConfigSnapshot {
   const globalPath = userConfigPath();
   const projectPath = projectDir ? join(projectDir, '.agent-hub.json') : null;
-  const effective = loadConfig(projectDir) as HubConfig;
+  const effective = loadConfig(projectDir);
   const globalRaw = readRawJson(globalPath);
   const projectRaw = projectPath && existsSync(projectPath) ? readRawJson(projectPath) : null;
   return {
     effective,
+    globalEffective: loadConfig(),
     globalRaw,
     projectRaw,
     globalPath,
@@ -60,7 +61,8 @@ export function saveConfigLayer(
         ? readRawJson(join(projectDir, '.agent-hub.json'))
         : {};
   const merged = deepMerge(globalBase, projectBase);
-  const validated = ConfigSchema.safeParse(merged);
+  const globalResult = ConfigSchema.safeParse(globalBase);
+  const validated = globalResult.success ? ConfigSchema.safeParse(merged) : globalResult;
   if (!validated.success) {
     const issues = validated.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('；');
     throw new Error(`配置校验失败：${issues}`);

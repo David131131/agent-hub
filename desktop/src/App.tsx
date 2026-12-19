@@ -1,28 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getHubClient, isElectronRuntime } from './services';
-import { assignAgentPreview, availableAgentSet, groupPlanWaves } from './shared/routing';
+import { conversationTitle } from './shared/conversations';
+import { emptyWorkspace, mergeWorkspace } from './shared/workspace';
 import type {
   AgentId,
   AgentModelCatalog,
   AgentQuota,
   AgentSnapshot,
-  ChatMessage,
   ConfigSnapshot,
   DesktopMeta,
   HistoricalRun,
-  HubEvent,
-  IsolationMode,
-  LiveTaskRecord,
-  MeetingEvent,
   NavTab,
-  PersistedWorkspace,
-  Plan,
   ProjectActivity,
   ProjectEntry,
   UpdateProjectInput,
+  WorkspaceAction,
+  WorkspaceState,
 } from './shared/types';
 import { AccountsView } from './components/AccountsView';
 import { BoardView } from './components/BoardView';
+import type { RoutingSignals } from './shared/routing';
+import { blankMedia, type MediaDraft } from './components/MediaControls';
+import type { MediaRequest } from './shared/types';
 import { ChatView } from './components/ChatView';
 import { ConfigView } from './components/ConfigView';
 import { NewProjectModal } from './components/NewProjectModal';
@@ -30,23 +29,6 @@ import { DeleteProjectModal, EditProjectModal } from './components/ProjectModals
 import { ProjectsView } from './components/ProjectsView';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
-
-interface WorkspaceSnapshot {
-  messages: ChatMessage[];
-  meetingEnabled: boolean;
-  runId: string | null;
-  runMode: IsolationMode | null;
-  runStartSha?: string;
-  runTitle?: string;
-  runWarnings: string[];
-  liveTasks: LiveTaskRecord[];
-  lastReview?: string;
-  lastReviewer?: AgentId;
-}
-
-function uid(prefix: string) {
-  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
-}
 
 export function App() {
   const client = useMemo(() => getHubClient(), []);
@@ -70,32 +52,67 @@ export function App() {
   const [runs, setRuns] = useState<HistoricalRun[]>([]);
   const [leadReady, setLeadReady] = useState(true);
   const [leadError, setLeadError] = useState<string | undefined>();
-  const [totalCostUsd, setTotalCostUsd] = useState(0);
-
-  // Conversation & per-project workspace state
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [isThinking, setIsThinking] = useState(false);
-  const [meetingEnabled, setMeetingEnabled] = useState(true);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<ProjectEntry | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ project: ProjectEntry; mode: 'remove' | 'trash' } | null>(null);
-  const [activeJobPath, setActiveJobPath] = useState<string | null>(null);
-  const [activeJobKind, setActiveJobKind] = useState<ProjectActivity>('idle');
-  const activeMeetingIdRef = useRef<string | null>(null);
-  const workspaceMapRef = useRef<Record<string, WorkspaceSnapshot>>({});
-  const currentProjectPathRef = useRef<string | null>(null);
-  const loadedWorkspacePathRef = useRef<string | null>(null);
+  const [sessions, setSessions] = useState<Record<string, WorkspaceState>>({});
+  const [target, setTarget] = useState<{conversationId: string; messageId: string}>();
+  const [mediaDrafts, setMediaDrafts] = useState<Record<string, MediaDraft>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [error, setError] = useState('');
+  const [opening, setOpening] = useState('');
+  const currentPath = useRef<string | undefined>(undefined);
+  const openSequence = useRef(0);
+  const listSequence = useRef(0);
+  const quotaSequence = useRef(0);
+  const path = currentProject?.path;
+  const active = (path && sessions[path]) || emptyWorkspace('');
+  const draftKey = `${path}\0${active.conversationId}`;
+  const listConversations = useCallback((query: string) => client.listConversations(path!, query), [client,path]);
+  const {
+    messages,
+    meetingEnabled,
+    liveTasks,
+    delivery,
+    runId,
+    runMode,
+    runStartSha,
+    runTitle,
+    runWarnings,
+    lastReview,
+    lastReviewer,
+    totalCostUsd,
+    phase,
+    activity,
+  } = active;
+  const isThinking = activity === 'thinking' || activity === 'meeting';
+  const isRunning = activity === 'running' || activity === 'reviewing';
 
-  // Live board state
-  const [isRunning, setIsRunning] = useState(false);
-  const [runId, setRunId] = useState<string | null>(null);
-  const [runMode, setRunMode] = useState<IsolationMode | null>(null);
-  const [runStartSha, setRunStartSha] = useState<string | undefined>();
-  const [runTitle, setRunTitle] = useState<string | undefined>();
-  const [runWarnings, setRunWarnings] = useState<string[]>([]);
-  const [liveTasks, setLiveTasks] = useState<LiveTaskRecord[]>([]);
-  const [lastReview, setLastReview] = useState<string | undefined>();
-  const [lastReviewer, setLastReviewer] = useState<AgentId | undefined>();
+  const reportError = useCallback((err: unknown) => {
+    setError(
+      (err instanceof Error ? err.message : String(err)).replace(
+        /^Error invoking remote method '[^']+': (?:Error: )?/,
+        '',
+      ),
+    );
+  }, []);
+  const [routing, setRouting] = useState<{path: string; signals: RoutingSignals}>();
+  const pending = messages.some(m => m.plan && (!m.planDecision || m.planDecision === 'pending'));
+  // Only worker transitions and quota/config refreshes matter. Do not rescan history on log output.
+  const workers = Object.values(sessions).flatMap(s => s.liveTasks.filter(t => t.status === 'running').map(t => t.agent)).sort().join(',');
+  useEffect(() => {
+    if (!path || !pending || !configSnap) {
+      setRouting(undefined);
+      return;
+    }
+    let current = true;
+    client.getRouting(path).then(signals => {
+      if (current) setRouting({ path, signals });
+    }).catch(() => {
+      if (current) setRouting(undefined);
+    });
+    return () => { current = false; };
+  }, [client, path, pending, configSnap, quotas, workers]);
 
   const initDone = useRef(false);
 
@@ -123,15 +140,19 @@ export function App() {
 
   const refreshQuotas = useCallback(
     async (force = false) => {
+      const request = ++quotaSequence.current;
+      const dir = currentPath.current;
       setQuotasLoading(true);
       try {
-        const next = await client.getQuotas(force);
-        setQuotas(next);
+        const next = await client.getQuotas(force, dir);
+        if (request === quotaSequence.current && dir === currentPath.current) setQuotas(next);
+      } catch (err) {
+        if (force && request === quotaSequence.current) reportError(err);
       } finally {
-        setQuotasLoading(false);
+        if (request === quotaSequence.current) setQuotasLoading(false);
       }
     },
-    [client],
+    [client, reportError],
   );
 
   // Keep the usage panel live: poll every 60s when visible and whenever the window regains focus.
@@ -148,542 +169,148 @@ export function App() {
   }, [refreshQuotas]);
 
   const refreshProjectsAndRuns = useCallback(async () => {
+    const request = ++listSequence.current;
     const [p, r] = await Promise.all([client.listProjects(), client.listRuns()]);
-    setProjects(p);
-    setRuns(r);
+    if (request === listSequence.current) {
+      setProjects(p);
+      setRuns(r);
+      setCurrentProject((prev) => p.find((item) => item.path === prev?.path) ?? prev);
+    }
     return p;
   }, [client]);
 
   const openProjectDir = useCallback(
-    async (dir: string, switchToChat = false) => {
-      // Save outgoing project's conversation & board state so switching left sidebar projects never loses context.
-      const prevPath = currentProjectPathRef.current;
-      if (prevPath && prevPath !== dir) {
-        workspaceMapRef.current[prevPath] = {
-          messages,
-          meetingEnabled,
-          runId,
-          runMode,
-          runStartSha,
-          runTitle,
-          runWarnings,
-          liveTasks,
-          lastReview,
-          lastReviewer,
-        };
+    async (dir: string, tab?: NavTab) => {
+      const request = ++openSequence.current;
+      setOpening(dir);
+      setError('');
+      try {
+        const res = await client.openProject(dir);
+        if (request !== openSequence.current) return;
+        const path = res.project.path;
+        currentPath.current = path;
+        setSessions((prev) => mergeWorkspace(prev, res.workspace));
+        setCurrentProject(res.project);
+        setStatuses(res.statuses);
+        setConfigSnap(res.config);
+        setLeadReady(res.leadReady);
+        setLeadError(res.leadError);
+        setCatalogs([]);
+        setQuotas([]);
+        const busy = res.workspace.activity;
+        setActiveTab(tab ?? (busy === 'running' || busy === 'reviewing' ? 'board' : 'chat'));
+        void refreshProjectsAndRuns().catch(reportError);
+        void refreshQuotas();
+        void client
+          .listModels(path)
+          .then((models) => {
+            if (request === openSequence.current) setCatalogs(models);
+          })
+          .catch(reportError);
+      } catch (err) {
+        if (request === openSequence.current) reportError(err);
+      } finally {
+        if (request === openSequence.current) setOpening('');
       }
-
-      const res = await client.openProject(dir);
-      currentProjectPathRef.current = res.project.path;
-      setCurrentProject(res.project);
-      setStatuses(res.statuses);
-      setConfigSnap(res.config);
-      setLeadReady(res.leadReady);
-      setLeadError(res.leadError);
-      setTotalCostUsd(res.totalCostUsd);
-
-      if (prevPath !== res.project.path) {
-        let saved: WorkspaceSnapshot | PersistedWorkspace | null | undefined =
-          workspaceMapRef.current[res.project.path];
-        if (!saved) {
-          saved = await client.loadWorkspace(res.project.path);
-          if (saved) workspaceMapRef.current[res.project.path] = saved;
-        }
-        setMessages(saved?.messages ?? []);
-        setMeetingEnabled(saved?.meetingEnabled ?? true);
-        setRunId(saved?.runId ?? null);
-        setRunMode(saved?.runMode ?? null);
-        setRunStartSha(saved?.runStartSha);
-        setRunTitle(saved?.runTitle);
-        setRunWarnings(saved?.runWarnings ?? []);
-        setLiveTasks(saved?.liveTasks ?? []);
-        setLastReview(saved?.lastReview);
-        setLastReviewer(saved?.lastReviewer);
-        activeMeetingIdRef.current = null;
-        loadedWorkspacePathRef.current = res.project.path;
-      }
-
-      await refreshProjectsAndRuns();
-      if (switchToChat) setActiveTab('chat');
     },
-    [
-      client,
-      lastReview,
-      lastReviewer,
-      liveTasks,
-      meetingEnabled,
-      messages,
-      refreshProjectsAndRuns,
-      runId,
-      runMode,
-      runStartSha,
-      runTitle,
-      runWarnings,
-    ],
+    [client, refreshProjectsAndRuns, refreshQuotas, reportError],
   );
 
-  // Initial load
+  useEffect(
+    () =>
+      client.onWorkspace(({ state, reason }) => {
+        setSessions((prev) => mergeWorkspace(prev, state));
+        if (reason === 'run-start' && currentPath.current === state.path) setActiveTab('board');
+        if (reason === 'finished') {
+          void refreshProjectsAndRuns().catch(reportError);
+          if (currentPath.current === state.path) void refreshQuotas();
+        }
+      }),
+    [client, refreshProjectsAndRuns, refreshQuotas, reportError],
+  );
+
+  // The main process keeps working if the last window is closed on macOS.
   useEffect(() => {
     if (initDone.current) return;
     initDone.current = true;
     void (async () => {
-      const [m, projs, rns, cfg, models] = await Promise.all([
+      const [m, projs, rns, cfg, models, open] = await Promise.all([
         client.getMeta(),
         client.listProjects(),
         client.listRuns(),
         client.getConfig(),
         client.listModels(),
+        client.getOpenWorkspaces(),
       ]);
       setMeta(m);
       setProjects(projs);
       setRuns(rns);
       setConfigSnap(cfg);
       setCatalogs(models);
-      void refreshQuotas();
-
-      if (projs.length > 0) {
-        try {
-          await openProjectDir(projs[0]!.path, false);
-        } catch {
-          const detected = await client.detectAgents(false);
-          setStatuses(detected);
-        }
-      } else {
-        const detected = await client.detectAgents(false);
-        setStatuses(detected);
-      }
-    })();
-  }, [client, openProjectDir, refreshQuotas]);
-
-  // Subscribe to HubEvent stream
-  useEffect(() => {
-    const unsubscribe = client.onHubEvent((event: HubEvent) => {
-      switch (event.type) {
-        case 'run-start':
-          setRunId(event.runId);
-          setRunMode(event.mode);
-          setRunStartSha(event.startSha);
-          setRunWarnings([]);
-          break;
-        case 'warn':
-          setRunWarnings((prev) => [...prev, event.message]);
-          break;
-        case 'task-start':
-          setLiveTasks((prev) =>
-            prev.map((rec) =>
-              rec.task.id === event.taskId
-                ? {
-                    ...rec,
-                    agent: event.agent,
-                    reason: event.reason,
-                    status: 'running',
-                    startedAt: Date.now(),
-                  }
-                : rec,
-            ),
-          );
-          break;
-        case 'task-output':
-          setLiveTasks((prev) =>
-            prev.map((rec) =>
-              rec.task.id === event.taskId
-                ? { ...rec, output: rec.output + event.chunk }
-                : rec,
-            ),
-          );
-          break;
-        case 'task-handoff':
-          setLiveTasks((prev) =>
-            prev.map((rec) =>
-              rec.task.id === event.taskId
-                ? {
-                    ...rec,
-                    agent: event.toAgent,
-                    reason: `${event.fromAgent} → ${event.toAgent}（额度交接）`,
-                    handoffHistory: [
-                      ...(rec.handoffHistory ?? []),
-                      {
-                        fromAgent: event.fromAgent,
-                        toAgent: event.toAgent,
-                        reason: event.reason,
-                        partialFiles: event.partialFiles,
-                      },
-                    ],
-                    output:
-                      rec.output +
-                      `\n[handoff] ${event.fromAgent} 额度不足，已自动交接给 ${event.toAgent} 继续（保留已改动文件：${
-                        event.partialFiles.join(', ') || '无'
-                      }）\n`,
-                  }
-                : rec,
-            ),
-          );
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: uid('handoff'),
-              role: 'system',
-              content: `任务 ${event.taskId}：${event.fromAgent} 额度不足，已交接给 ${event.toAgent} 接力继续`,
-              timestamp: new Date().toISOString(),
-            },
-          ]);
-          break;
-        case 'task-done':
-          setLiveTasks((prev) =>
-            prev.map((rec) =>
-              rec.task.id === event.result.task.id
-                ? {
-                    ...rec,
-                    agent: event.result.agent,
-                    status: event.result.status,
-                    durationMs: event.result.durationMs,
-                    filesChanged: event.result.filesChanged,
-                    error: event.result.error,
-                    text: event.result.text,
-                    keptBranch: event.result.keptBranch,
-                    handoffHistory: event.result.handoffHistory ?? rec.handoffHistory,
-                  }
-                : rec,
-            ),
-          );
-          break;
-        case 'merge':
-          setLiveTasks((prev) =>
-            prev.map((rec) =>
-              rec.task.id === event.taskId
-                ? { ...rec, mergeOk: event.ok, mergeDetail: event.detail }
-                : rec,
-            ),
-          );
-          break;
-        case 'run-done':
-          setIsRunning(false);
-          break;
-        default:
-          break;
-      }
-    });
-    return unsubscribe;
-  }, [client]);
-
-  // Subscribe to kickoff meeting stream
-  useEffect(() => {
-    const unsubscribe = client.onMeetingEvent((event: MeetingEvent) => {
-      switch (event.type) {
-        case 'meeting-start': {
-          const id = uid('meeting');
-          activeMeetingIdRef.current = id;
-          setActiveJobKind('meeting');
-          setMessages((prev) => [
-            ...prev,
-            {
-              id,
-              role: 'meeting',
-              content: '',
-              timestamp: new Date().toISOString(),
-              meetingLive: {
-                goal: event.goal,
-                participants: event.participants,
-                speaking: [],
-                synthesizing: false,
-                entries: [],
-              },
-            },
-          ]);
-          break;
-        }
-        case 'meeting-speaker-start': {
-          const mid = activeMeetingIdRef.current;
-          if (!mid) break;
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === mid && m.meetingLive
-                ? {
-                    ...m,
-                    meetingLive: {
-                      ...m.meetingLive,
-                      speaking: [...new Set([...m.meetingLive.speaking, event.agent])],
-                    },
-                  }
-                : m,
-            ),
-          );
-          break;
-        }
-        case 'meeting-speaker-done': {
-          const mid = activeMeetingIdRef.current;
-          if (!mid) break;
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === mid && m.meetingLive
-                ? {
-                    ...m,
-                    meetingLive: {
-                      ...m.meetingLive,
-                      speaking: m.meetingLive.speaking.filter((a) => a !== event.entry.agent),
-                      entries: [
-                        ...m.meetingLive.entries.filter((e) => e.agent !== event.entry.agent),
-                        event.entry,
-                      ],
-                    },
-                  }
-                : m,
-            ),
-          );
-          break;
-        }
-        case 'meeting-synthesizing': {
-          const mid = activeMeetingIdRef.current;
-          if (!mid) break;
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === mid && m.meetingLive
-                ? { ...m, meetingLive: { ...m.meetingLive, synthesizing: true } }
-                : m,
-            ),
-          );
-          break;
-        }
-        case 'meeting-done': {
-          const mid = activeMeetingIdRef.current;
-          activeMeetingIdRef.current = null;
-          if (!mid) break;
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === mid
-                ? { ...m, meeting: event.result, meetingLive: undefined }
-                : m,
-            ),
-          );
-          break;
-        }
-      }
-    });
-    return unsubscribe;
-  }, [client]);
-
-  const handleSend = useCallback(
-    async (text: string, opts?: { forceSkipMeeting?: boolean }) => {
-      const userMsg: ChatMessage = {
-        id: uid('user'),
-        role: 'user',
-        content: text,
-        timestamp: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, userMsg]);
-      setIsThinking(true);
-      setActiveJobPath(currentProjectPathRef.current);
-      setActiveJobKind('thinking');
-      const shouldMeet = meetingEnabled && !opts?.forceSkipMeeting;
-      try {
-        const turn = await client.chat(text, { meeting: shouldMeet });
-        setTotalCostUsd(turn.totalCostUsd);
-        // After the kickoff meeting completes once, turn auto-meeting off so minor follow-ups stay fast.
-        if (turn.meeting) {
-          setMeetingEnabled(false);
-        }
-        setMessages((prev) => {
-          const next = [...prev];
-          if (turn.handoff) {
-            next.push({
-              id: uid('lead-handoff'),
-              role: 'system',
-              content: `负责人 ${turn.handoff.fromAgent} 额度不足，已自动交接给 ${turn.handoff.toAgent}（已同步先前对话上下文）`,
-              timestamp: new Date().toISOString(),
-            });
-          }
-          next.push({
-            id: uid('lead'),
-            role: 'lead',
-            content: turn.reply,
-            timestamp: new Date().toISOString(),
-            plan: turn.plan ?? undefined,
-            planErrors: turn.planErrors.length ? turn.planErrors : undefined,
-            planDecision: turn.plan ? 'pending' : undefined,
-            costUsd: turn.costUsd,
-            agent: turn.agent,
-            handoff: turn.handoff,
-          });
-          return next;
-        });
-      } catch (e) {
-        activeMeetingIdRef.current = null;
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: uid('err'),
-            role: 'system',
-            content: (e as Error).message,
-            timestamp: new Date().toISOString(),
-            isError: true,
-          },
-        ]);
-      } finally {
-        setIsThinking(false);
-        setActiveJobKind('idle');
-        setActiveJobPath(null);
-      }
-    },
-    [client, meetingEnabled],
-  );
-
-  const handleExecutePlan = useCallback(
-    async (msgId: string, plan: Plan) => {
-      if (!configSnap || isRunning) return;
-      const waves = groupPlanWaves(plan);
-      const avail = availableAgentSet(statuses);
-      const initialTasks: LiveTaskRecord[] = waves.flatMap((wave, waveIndex) =>
-        wave.map((task) => {
-          const assign = assignAgentPreview(task, configSnap.effective, avail);
-          return {
-            task,
-            waveIndex,
-            agent: assign.agent,
-            reason: assign.reason,
-            status: 'queued',
-            output: '',
-            filesChanged: [],
-          };
-        }),
-      );
-
-      setRunTitle(plan.summary || plan.goal);
-      setRunWarnings([]);
-      setLastReview(undefined);
-      setLastReviewer(undefined);
-      setLiveTasks(initialTasks);
-      setIsRunning(true);
-      setActiveJobPath(currentProjectPathRef.current);
-      setActiveJobKind('running');
-      setMessages((prev) =>
-        prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'running' } : m)),
-      );
-      setActiveTab('board');
-
-      try {
-        const res = await client.executePlan(plan);
-        setTotalCostUsd(res.totalCostUsd);
-        const reviewerAgent = res.reviewer ?? configSnap.effective.reviewer ?? 'gemini';
-        if (res.review) {
-          setLastReview(res.review);
-          setLastReviewer(reviewerAgent);
-        }
-        setMessages((prev) => {
-          const updated = prev.map((m) =>
-            m.id === msgId ? { ...m, planDecision: 'executed' as const } : m,
-          );
-          if (res.review) {
-            updated.push({
-              id: uid('review'),
-              role: 'review',
-              content: res.review,
-              timestamp: new Date().toISOString(),
-              runId: res.run.runId,
-              reviewer: reviewerAgent,
-            });
-          }
-          return updated;
-        });
-        await refreshProjectsAndRuns();
+      setSessions((prev) => open.reduce(mergeWorkspace, prev));
+      if (projs.length > 0) await openProjectDir(projs[0]!.path);
+      else {
         void refreshQuotas();
-      } catch (e) {
-        setMessages((prev) => [
-          ...prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'pending' as const } : m)),
-          {
-            id: uid('err'),
-            role: 'system',
-            content: `执行失败：${(e as Error).message}`,
-            timestamp: new Date().toISOString(),
-            isError: true,
-          },
-        ]);
-      } finally {
-        setIsRunning(false);
-        setActiveJobKind('idle');
-        setActiveJobPath(null);
+        const detected = await client.detectAgents(false);
+        if (!currentPath.current) setStatuses(detected);
       }
-    },
-    [client, configSnap, isRunning, refreshProjectsAndRuns, refreshQuotas, statuses],
-  );
+    })().catch(reportError);
+  }, [client, openProjectDir, refreshQuotas, reportError]);
 
-  const handleRevisePlan = useCallback(
-    async (msgId: string, feedback: string) => {
-      setMessages((prev) =>
-        prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'revised' } : m)),
-      );
-      await handleSend(`请根据我的意见修改计划：${feedback}`, { forceSkipMeeting: true });
-    },
-    [handleSend],
-  );
-
-  const handleCancelPlan = useCallback((msgId: string) => {
-    setMessages((prev) =>
-      prev.map((m) => (m.id === msgId ? { ...m, planDecision: 'cancelled' } : m)),
-    );
-  }, []);
-
-  // Persist active project's chat & board state to disk so reopening the app restores memory.
   useEffect(() => {
-    const path = currentProject?.path;
-    if (!path || loadedWorkspacePathRef.current !== path) return;
-    const snap: PersistedWorkspace = {
-      messages,
-      meetingEnabled,
-      runId,
-      runMode,
-      runStartSha,
-      runTitle,
-      runWarnings,
-      liveTasks,
-      lastReview,
-      lastReviewer,
+    if (!path || !active.notice || (activeTab !== 'chat' && activeTab !== 'board')) return;
+    if (activeTab === 'board' && (active.notice === '待确认' || active.notice === '新回复')) return;
+    const read = () => {
+      if (!document.hidden)
+        void client.workspaceAction(path, { type: 'read', revision: active.revision }).catch(reportError);
     };
-    workspaceMapRef.current[path] = snap;
-    const timer = window.setTimeout(() => {
-      void client.saveWorkspace(path, snap);
-    }, 300);
-    const onUnload = () => {
-      void client.saveWorkspace(path, snap);
-    };
-    window.addEventListener('beforeunload', onUnload);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('beforeunload', onUnload);
-    };
-  }, [
-    client,
-    currentProject?.path,
-    lastReview,
-    lastReviewer,
-    liveTasks,
-    meetingEnabled,
-    messages,
-    runId,
-    runMode,
-    runStartSha,
-    runTitle,
-    runWarnings,
-  ]);
+    read();
+    document.addEventListener('visibilitychange', read);
+    return () => document.removeEventListener('visibilitychange', read);
+  }, [client, path, active.notice, active.revision, activeTab, reportError]);
 
-  const handleResetSession = useCallback(async () => {
-    await client.resetSession();
-    if (currentProject?.path) {
-      delete workspaceMapRef.current[currentProject.path];
+  const act = (action: WorkspaceAction) => {
+    if (path) void client.workspaceAction(path, action).catch(reportError);
+  };
+
+  const handleSend = async (text: string, reviseId?: string, media?: MediaRequest) => {
+    if (!path || isRunning || isThinking || (!leadReady && (!media || media.mode === 'chat'))) return;
+    const draft = drafts[draftKey];
+    if (!reviseId && text === draft?.trim()) setDrafts((prev) => ({ ...prev, [draftKey]: '' }));
+    const prior = mediaDrafts[draftKey];
+    if (media) setMediaDrafts((prev) => ({ ...prev, [draftKey]: blankMedia }));
+    setError('');
+    try {
+      await client.chat(path, text, reviseId, active.conversationId, media);
+    } catch (err) {
+      if (draft && !reviseId) setDrafts((prev) => ({ ...prev, [draftKey]: prev[draftKey] || draft }));
+      if (media && prior) setMediaDrafts((prev) => ({ ...prev, [draftKey]: prior }));
+      reportError(err);
     }
-    setMessages([]);
-    setMeetingEnabled(true);
-    activeMeetingIdRef.current = null;
-  }, [client, currentProject?.path]);
+  };
+
+  const handleExecutePlan = (messageId: string, resumeId?: string) => {
+    if (path && !isRunning && !isThinking) void client.executePlan(path, messageId, resumeId).catch(reportError);
+  };
+
+  const handleRetry = (id: string) => {
+    if (!path || isRunning || isThinking) return;
+    setError('');
+    void client.executePlan(path, '', undefined, id).catch(reportError);
+  };
 
   const handleUpdateAgentModel = useCallback(
     async (agent: AgentId, patch: { model?: string; effort?: string }) => {
       if (!configSnap) return;
-      const projAgents = (configSnap.projectRaw?.agents as Record<string, Record<string, unknown>> | undefined)?.[agent];
+      const projAgents = (configSnap.projectRaw?.agents as Record<string, Record<string, unknown>> | undefined)?.[
+        agent
+      ];
       const useProject = !!(configSnap.projectRaw && projAgents && ('model' in projAgents || 'effort' in projAgents));
-      const baseRaw = JSON.parse(
-        JSON.stringify(useProject ? configSnap.projectRaw : configSnap.globalRaw),
-      ) as Record<string, unknown>;
-      const agentsObj = ((baseRaw.agents as Record<string, Record<string, unknown>> | undefined) ?? {});
+      const baseRaw = JSON.parse(JSON.stringify(useProject ? configSnap.projectRaw : configSnap.globalRaw)) as Record<
+        string,
+        unknown
+      >;
+      const agentsObj = (baseRaw.agents as Record<string, Record<string, unknown>> | undefined) ?? {};
       const prevAgent = agentsObj[agent] ?? {};
       const nextAgent: Record<string, unknown> = { ...prevAgent };
       if (patch.model) nextAgent.model = patch.model;
@@ -693,21 +320,25 @@ export function App() {
       agentsObj[agent] = nextAgent;
       baseRaw.agents = agentsObj;
 
-      const next = await client.saveConfig(useProject ? 'project' : 'global', baseRaw, currentProject?.path);
-      setConfigSnap(next);
+      try {
+        const next = await client.saveConfig(useProject ? 'project' : 'global', baseRaw, currentProject?.path);
+        if (currentPath.current === currentProject?.path) setConfigSnap(next);
+      } catch (err) {
+        reportError(err);
+      }
     },
-    [client, configSnap, currentProject?.path],
+    [client, configSnap, currentProject?.path, reportError],
   );
 
   const handleDetectAgents = useCallback(
     async (ping: boolean) => {
-      const next = await client.detectAgents(ping);
+      const dir = currentPath.current;
+      const next = await client.detectAgents(ping, dir);
+      if (currentPath.current !== dir) return;
       setStatuses(next);
       const claude = next.find((s) => s.id === 'claude');
-      if (claude && claude.installed) {
-        setLeadReady(true);
-        setLeadError(undefined);
-      }
+      setLeadReady(!!claude?.installed);
+      setLeadError(claude?.installed ? undefined : '请先安装 Claude Code。');
       void refreshQuotas();
     },
     [client, refreshQuotas],
@@ -716,7 +347,7 @@ export function App() {
   const handleSaveConfig = useCallback(
     async (scope: 'global' | 'project', data: Record<string, unknown>) => {
       const next = await client.saveConfig(scope, data, currentProject?.path);
-      setConfigSnap(next);
+      if (currentPath.current === currentProject?.path) setConfigSnap(next);
       await refreshProjectsAndRuns();
     },
     [client, currentProject?.path, refreshProjectsAndRuns],
@@ -734,43 +365,36 @@ export function App() {
   const handleDeleteProjectConfirm = useCallback(
     async (project: ProjectEntry, moveToTrash: boolean) => {
       await client.deleteProject(project.path, moveToTrash);
-      delete workspaceMapRef.current[project.path];
+      setSessions((prev) => {
+        const next = { ...prev };
+        delete next[project.path];
+        return next;
+      });
+      setDrafts((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => !key.startsWith(project.path + '\0'))));
+      setMediaDrafts((prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([key]) => !key.startsWith(project.path + '\0'))),
+      );
       const remaining = await refreshProjectsAndRuns();
-      if (currentProject?.path === project.path) {
-        currentProjectPathRef.current = null;
+      if (currentPath.current === project.path) {
+        currentPath.current = undefined;
         setCurrentProject(null);
-        setMessages([]);
-        setLiveTasks([]);
-        setRunId(null);
-        setRunMode(null);
-        setRunStartSha(undefined);
-        setRunTitle(undefined);
-        setRunWarnings([]);
-        setLastReview(undefined);
-        setLastReviewer(undefined);
-        if (remaining.length > 0) {
-          await openProjectDir(remaining[0]!.path, false);
-        }
+        setActiveTab('projects');
+        if (remaining.length) await openProjectDir(remaining[0]!.path);
+        else setConfigSnap(await client.getConfig());
       }
     },
-    [client, currentProject?.path, openProjectDir, refreshProjectsAndRuns],
+    [client, openProjectDir, refreshProjectsAndRuns],
   );
 
-  const handleOpenProjectConfig = useCallback(
-    async (project: ProjectEntry) => {
-      if (currentProject?.path !== project.path) {
-        await openProjectDir(project.path, false);
-      }
-      setActiveTab('config');
-    },
-    [currentProject?.path, openProjectDir],
+  const handleOpenProjectConfig = (project: ProjectEntry) => {
+    if (path !== project.path) void openProjectDir(project.path, 'config');
+    else setActiveTab('config');
+  };
+
+  const projectActivities = useMemo<Record<string, ProjectActivity>>(
+    () => Object.fromEntries(Object.values(sessions).map((s) => [s.path, s.activity])),
+    [sessions],
   );
-
-  const projectActivities = useMemo<Record<string, ProjectActivity>>(() => {
-    if (!activeJobPath || activeJobKind === 'idle') return {};
-    return { [activeJobPath]: activeJobKind };
-  }, [activeJobKind, activeJobPath]);
-
   const runningCount = liveTasks.filter((t) => t.status === 'running').length;
 
   return (
@@ -780,8 +404,10 @@ export function App() {
         onSelectTab={setActiveTab}
         projects={projects}
         currentProject={currentProject}
+        sessions={sessions}
+        opening={opening}
         projectActivities={projectActivities}
-        onSelectProject={(dir) => void openProjectDir(dir, true)}
+        onSelectProject={(dir) => void openProjectDir(dir)}
         onNewProject={() => setNewProjectOpen(true)}
         onEditProject={setEditingProject}
         onOpenProjectConfig={(p) => void handleOpenProjectConfig(p)}
@@ -804,14 +430,64 @@ export function App() {
           project={currentProject}
           projectActivity={currentProject ? (projectActivities[currentProject.path] ?? 'idle') : 'idle'}
           isMock={meta?.mode === 'mock'}
-          isRunning={isRunning}
-          onStopRun={() => void client.abortExecution()}
+          isRunning={isRunning || isThinking}
+          onStopRun={() => {
+            if (active.jobId) act({ type: 'stop', jobId: active.jobId });
+          }}
           onOpenProjects={() => setActiveTab('projects')}
         />
 
+        {(error || active.saveError) && (
+          <div role="alert" className="flex items-center justify-between gap-3 px-5 py-2 text-xs text-err bg-err-soft">
+            <span className="break-all">{error || active.saveError}</span>
+            {error && (
+              <button className="shrink-0 cursor-pointer" onClick={() => setError('')}>
+                关闭
+              </button>
+            )}
+          </div>
+        )}
         <main className="flex-1 min-h-0 overflow-hidden bg-canvas">
-          {activeTab === 'chat' && configSnap ? (
+          {activeTab === 'chat' && configSnap && !path && !opening && (
+            <div className="h-full flex flex-col justify-center items-center gap-4 text-sm text-ink-secondary">
+              <span>选择项目开始对话</span>
+              <button
+                className="px-4 py-2 bg-accent text-accent-ink rounded-xl cursor-pointer"
+                onClick={() => setNewProjectOpen(true)}
+              >
+                新建或导入项目
+              </button>
+            </div>
+          )}
+          {activeTab === 'chat' && configSnap && path ? (
             <ChatView
+              key={draftKey}
+              dir={path}
+              draft={mediaDrafts[draftKey] ?? blankMedia}
+              setMedia={(value) => setMediaDrafts((prev) => ({ ...prev, [draftKey]: value }))}
+              input={drafts[draftKey] ?? ''}
+              setInput={(value) => setDrafts((prev) => ({ ...prev, [draftKey]: value }))}
+              conversation={{
+                id: active.conversationId,
+                title: conversationTitle(active),
+                busy: isThinking || isRunning,
+                canCreate: !!(messages.length || active.conversationTitle || runId),
+                list: listConversations,
+                select: (row) => {
+                  setTarget(row.matchId ? { conversationId: row.id, messageId: row.matchId } : undefined);
+                  if (row.id !== active.conversationId)
+                    act({
+                      type: 'switch-conversation',
+                      from: active.conversationId,
+                      id: row.id,
+                      hasDraft: !!drafts[draftKey] || !!mediaDrafts[draftKey]?.files.length,
+                    });
+                },
+                create: () => act({ type: 'reset', from: active.conversationId }),
+                rename: (title) => act({ type: 'rename-conversation', from: active.conversationId, title }),
+              }}
+              target={target?.conversationId === active.conversationId ? target : undefined}
+              onLocated={() => setTarget(undefined)}
               messages={messages}
               config={configSnap.effective}
               catalogs={catalogs}
@@ -821,13 +497,18 @@ export function App() {
               isThinking={isThinking}
               isRunning={isRunning}
               meetingEnabled={meetingEnabled}
-              onToggleMeeting={() => setMeetingEnabled((v) => !v)}
+              onToggleMeeting={() => act({ type: 'toggle-meeting' })}
               onUpdateAgent={handleUpdateAgentModel}
-              onSend={(t) => void handleSend(t)}
-              onExecutePlan={(id, p) => void handleExecutePlan(id, p)}
-              onRevisePlan={(id, fb) => void handleRevisePlan(id, fb)}
-              onCancelPlan={handleCancelPlan}
-              onResetSession={() => void handleResetSession()}
+              onSend={(text, media) => handleSend(text, undefined, media)}
+              signals={routing?.path === path ? routing?.signals : undefined}
+              liveTasks={liveTasks}
+              onAdaptive={
+                isElectron ? (messageId, enabled) => act({ type: 'adaptive', messageId, enabled }) : undefined
+              }
+              onAssign={(messageId, taskId, agent) => act({ type: 'assign', messageId, taskId, agent })}
+              onExecutePlan={(id) => handleExecutePlan(id)}
+              onRevisePlan={(id, fb) => handleSend(`请根据我的意见修改计划：${fb}`, id)}
+              onCancelPlan={(id) => act({ type: 'cancel-plan', messageId: id })}
               onOpenBoard={() => setActiveTab('board')}
               onOpenAccounts={() => setActiveTab('accounts')}
             />
@@ -835,15 +516,20 @@ export function App() {
 
           {activeTab === 'board' ? (
             <BoardView
+              key={path}
               runId={runId}
               mode={runMode}
               startSha={runStartSha}
               planTitle={runTitle}
+              planReviews={active.planReviews}
               warnings={runWarnings}
+              phase={phase}
+              delivery={delivery}
               tasks={liveTasks}
               isRunning={isRunning}
               review={lastReview}
               reviewer={lastReviewer ?? configSnap?.effective.reviewer ?? 'gemini'}
+              onRetry={isElectron && !isThinking ? handleRetry : undefined}
               onGoChat={() => setActiveTab('chat')}
             />
           ) : null}
@@ -855,15 +541,19 @@ export function App() {
               projectActivities={projectActivities}
               runs={runs}
               onRefresh={() => void refreshProjectsAndRuns()}
-              onOpenProject={(dir) => openProjectDir(dir, true)}
+              onOpenProject={(dir) => openProjectDir(dir)}
               onPickFolder={async () => {
                 const dir = await client.pickFolder();
-                if (dir) await openProjectDir(dir, true);
+                if (dir) await openProjectDir(dir);
               }}
               onOpenNewProject={() => setNewProjectOpen(true)}
               onEditProject={setEditingProject}
               onOpenProjectConfig={(p) => void handleOpenProjectConfig(p)}
               onRemoveProjectRequest={(project, mode) => setDeleteTarget({ project, mode })}
+              onRetry={handleRetry}
+              onRecover={(detail) => {
+                if (detail.meta.cwd === path) handleExecutePlan('', detail.meta.runId);
+              }}
               onLoadRunDetail={(id) => client.getRunDetail(id)}
               onOpenPath={(target) => void client.openPath(target)}
               isElectron={isElectron}
@@ -872,20 +562,17 @@ export function App() {
 
           {activeTab === 'accounts' ? (
             <AccountsView
+              key={path}
               statuses={statuses}
               meta={meta}
               onDetect={handleDetectAgents}
-              onInstall={(a: AgentId) => client.launchInstall(a)}
-              onLogin={(a: AgentId) => client.launchLogin(a)}
+              onInstall={(a: AgentId) => client.launchInstall(a, path)}
+              onLogin={(a: AgentId) => client.launchLogin(a, path)}
             />
           ) : null}
 
           {activeTab === 'config' && configSnap ? (
-            <ConfigView
-              snapshot={configSnap}
-              currentProject={currentProject}
-              onSave={handleSaveConfig}
-            />
+            <ConfigView key={path} snapshot={configSnap} currentProject={currentProject} onSave={handleSaveConfig} />
           ) : null}
         </main>
       </div>
@@ -896,7 +583,7 @@ export function App() {
         onPickFolder={() => client.pickFolder()}
         onSubmit={async (input) => {
           const created = await client.createProject(input);
-          await openProjectDir(created.path, true);
+          await openProjectDir(created.path);
         }}
       />
 

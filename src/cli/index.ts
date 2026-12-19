@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 import { Command } from 'commander';
 import pc from 'picocolors';
+import { writeFile, access } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { MODES, type MediaMode, provider } from '../core/mediaTypes.js';
+import { generateMedia } from '../core/media.js';
+import { loadUploads } from '../core/attachments.js';
 import { createInterface } from 'node:readline/promises';
 import { runInteractive } from '../core/exec.js';
 import {
@@ -13,14 +18,14 @@ import {
   writeDefaultConfig,
   type AgentId,
 } from '../core/index.js';
-import { chatLoop, runOnce } from './session.js';
+import { chatLoop, retryFailedTasks, runOnce } from './session.js';
 import * as ui from './ui.js';
 
 const program = new Command();
 program
   .name('agent-hub')
   .description('和 Claude 对话，由它把任务分给 Claude Code、Codex 和 Gemini（Antigravity）。')
-  .version('0.1.0');
+  .version('0.2.6');
 
 function asAgent(name: string): AgentId {
   if (!(AGENT_IDS as readonly string[]).includes(name)) {
@@ -29,47 +34,137 @@ function asAgent(name: string): AgentId {
   return name as AgentId;
 }
 
+const attach = (cmd: Command) =>
+  cmd.option(
+    '-f, --file <path>',
+    '本轮附件，可重复指定（音视频与 Office 由 Gemini 解析）',
+    (p: string, old: string[]) => [...old, p],
+    [] as string[],
+  );
 interface SessionFlags {
+  file?: string[];
   dir: string;
   yes?: boolean;
+  inPlace?: boolean;
   verbose?: boolean;
   review?: boolean;
+  adaptive?: boolean;
   ping?: boolean;
 }
 
 const sessionFlags = (cmd: Command) =>
-  cmd
+  attach(cmd)
     .option('-d, --dir <path>', '项目目录', process.cwd())
-    .option('-y, --yes', '不确认，直接执行计划')
+    .option('-y, --yes', '信任此项目并直接执行计划及本机验收命令')
+    .option('--in-place', '允许直接修改非 Git 或有未提交改动的目录')
     .option('-v, --verbose', '实时显示 agent 的原始输出')
-    .option('--no-review', '执行完不让 Claude 审查总结')
+    .option('--adaptive', '允许 Lead 在隔离任务的批次间调整后续计划')
+    .option('--no-adaptive', '本次关闭动态计划调整')
+    .option('--no-review', '跳过执行后的审查总结')
     .option('--ping', '启动时测试每个 agent 是否已登录（会消耗少量额度）');
 
-const sessionOpts = (f: SessionFlags) => ({ yes: !!f.yes, verbose: !!f.verbose, review: f.review !== false });
+const sessionOpts = (f: SessionFlags) => ({ adaptive: f.adaptive, inPlace: !!f.inPlace, yes: !!f.yes, verbose: !!f.verbose, review: f.review !== false });
 
 sessionFlags(program.command('chat', { isDefault: true }).description('进入对话（默认命令）'))
   .argument('[message...]', '第一句话（可选）')
   .action(async (message: string[], f: SessionFlags) => {
     const hub = await Hub.open(f.dir, { ping: f.ping });
-    await chatLoop(hub, sessionOpts(f), message.join(' ') || undefined);
+    const files = await loadUploads(f.file ?? [], 'chat');
+    await chatLoop(
+      hub,
+      { ...sessionOpts(f), files },
+      message.join(' ') || (files.length ? '请分析附件并总结要点。' : undefined),
+    );
   });
 
 sessionFlags(program.command('run').description('一次性：Claude 出计划 → 你确认 → 执行'))
   .argument('<goal...>', '要做的事')
   .action(async (goal: string[], f: SessionFlags) => {
     const hub = await Hub.open(f.dir, { ping: f.ping });
-    await runOnce(hub, goal.join(' '), sessionOpts(f));
+    await runOnce(hub, goal.join(' '), { ...sessionOpts(f), files: await loadUploads(f.file ?? [], 'chat') });
   });
 
 program
-  .command('plan')
+  .command('retry')
+  .description('在新隔离副本里重跑失败及被跳过的任务，保留已交付的成果')
+  .argument('<runId>', '历史运行编号')
+  .option('-d, --dir <path>', '原项目目录', process.cwd())
+  .option('-y, --yes', '信任此项目并直接执行任务及本机验收命令')
+  .option('-v, --verbose', '实时显示 agent 的原始输出')
+  .option('--adaptive', '允许 Lead 在隔离任务的批次间调整后续计划')
+  .option('--no-adaptive', '本次关闭动态计划调整')
+  .option('--no-review', '跳过执行后的审查总结')
+  .action(async (runId: string, f: SessionFlags) => {
+    const hub = await Hub.open(f.dir);
+    await retryFailedTasks(hub, runId, { ...sessionOpts(f), review: hub.config.review && f.review !== false });
+  });
+
+attach(program.command('plan'))
   .description('只看 Claude 会怎么拆分和分配，不执行')
   .argument('<goal...>', '要做的事')
   .option('-d, --dir <path>', '项目目录', process.cwd())
-  .action(async (goal: string[], f: { dir: string }) => {
+  .action(async (goal: string[], f: { dir: string; file?: string[] }) => {
     const hub = await Hub.open(f.dir);
-    await runOnce(hub, goal.join(' '), { yes: false, verbose: false, review: false, planOnly: true });
+    await runOnce(hub, goal.join(' '), {
+      files: await loadUploads(f.file ?? [], 'chat'),
+      yes: false,
+      verbose: false,
+      review: false,
+      planOnly: true,
+    });
   });
+
+attach(program.command('create'))
+  .argument(
+    '<mode>',
+    Object.keys(MODES)
+      .filter((m) => m !== 'chat')
+      .join(' | '),
+  )
+  .argument('<prompt...>', '创作描述')
+  .description('创作图片、视频、3D 模型或音乐，默认保存到当前目录')
+  .option('--agent <name>', '本地渲染时负责设计的 Agent', 'codex')
+  .option('--confirm-api', '确认向所选 API 发送描述和参考图并单独计费')
+  .option('-o, --out <path>', '输出文件名，不覆盖现有文件')
+  .action(
+    async (
+      mode: MediaMode,
+      prompt: string[],
+      f: { agent: string; file: string[]; out?: string; confirmApi?: boolean },
+    ) => {
+      if (!Object.hasOwn(MODES, mode) || mode === 'chat')
+        throw new Error('未知创作模式，运行 agent-hub create --help 查看。');
+      if (provider(mode) && !f.confirmApi)
+        throw new Error('API 会独立计费并接收描述和参考图。确认后请加 --confirm-api。');
+      const target = f.out && resolve(f.out);
+      if (
+        target &&
+        (await access(target).then(
+          () => true,
+          () => false,
+        ))
+      )
+        throw new Error('输出文件已存在，请换个文件名。');
+      const files = await loadUploads(f.file, mode);
+      const adapters = createAdapters(loadConfig(process.cwd()));
+      const ac = new AbortController();
+      const stop = () => ac.abort();
+      process.once('SIGINT', stop);
+      try {
+        const output = await generateMedia(
+          prompt.join(' '),
+          { mode, files, agent: asAgent(f.agent), confirmApi: f.confirmApi },
+          adapters,
+          ac.signal,
+        );
+        const file = target || join(process.cwd(), `agent-hub-${Date.now()}.${output.ext}`);
+        await writeFile(file, output.bytes, { flag: 'wx', mode: 0o600 });
+        ui.ok(`${output.source} · ${file}（${output.ext}）`);
+      } finally {
+        process.off('SIGINT', stop);
+      }
+    },
+  );
 
 program
   .command('doctor')

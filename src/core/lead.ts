@@ -80,6 +80,13 @@ export class LeadSession {
     }
   }
 
+  reset(): void {
+    this.sessionId = undefined;
+    this.activeAgent = this.adapter.id;
+    this.history = [];
+    this.totalCostUsd = 0;
+  }
+
   /** Restore prior chat memory after an app restart. */
   restoreSession(state: SerializedLeadState): void {
     if (state.sessionId !== undefined) this.sessionId = state.sessionId;
@@ -106,11 +113,13 @@ export class LeadSession {
     prompt: string,
     resumeId: string | undefined,
     signal?: AbortSignal,
+    images?: string[],
   ): Promise<AgentRunResult> {
     const r = await this.adapterFor(agentId).run(prompt, {
       cwd: this.cwd,
       mode: 'readonly',
       schema: LEAD_REPLY_SCHEMA,
+      images,
       systemPrompt: this.systemPrompt,
       resumeId,
       timeoutMs: this.timeoutMs,
@@ -121,7 +130,7 @@ export class LeadSession {
     return r;
   }
 
-  async send(message: string, signal?: AbortSignal): Promise<LeadTurn> {
+  async send(message: string, signal?: AbortSignal, images?: string[]): Promise<LeadTurn> {
     const tried = new Set<AgentId>();
     let currentAgent: AgentId = this.activeAgent;
     const needsTranscript = (!this.sessionId || this.activeAgent === 'codex') && this.history.length > 0;
@@ -138,7 +147,8 @@ export class LeadSession {
     for (;;) {
       tried.add(currentAgent);
       const resumeId = currentAgent === this.activeAgent ? this.sessionId : undefined;
-      const raw = await this.callAgent(currentAgent, promptToSend, resumeId, signal);
+      const raw = await this.callAgent(currentAgent, promptToSend, resumeId, signal, images);
+      signal?.throwIfAborted();
 
       if (raw.ok) {
         if (raw.sessionId) this.sessionId = raw.sessionId;
@@ -150,8 +160,9 @@ export class LeadSession {
         let plan: Plan | null = null;
         let planErrors: string[] = [];
 
-        if (!data || typeof data !== 'object') {
-          reply = raw.text;
+        if (!data || typeof data !== 'object' || typeof data.reply !== 'string') {
+          reply = raw.text || '负责人未返回有效内容';
+          planErrors = ['负责人返回格式异常，请重新生成计划'];
         } else {
           reply = typeof data.reply === 'string' ? data.reply : raw.text;
           if (data.plan != null) {

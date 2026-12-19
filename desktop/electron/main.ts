@@ -1,28 +1,27 @@
 import { existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { readFile, writeFile, lstat } from 'node:fs/promises';
+import { MODES, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import {
   AGENT_IDS,
   createAdapters,
   createProject as coreCreateProject,
   expandHome,
+  discoverChecks,
+  pickMode,
   Hub,
   hubHome,
   loadConfig,
   type AgentId,
-  type HubEvent,
-  type MeetingEvent,
-  type Plan,
 } from '../../src/core/index.js';
 import type {
   ActionFeedback,
   AgentSnapshot,
   CreateProjectInput,
   DesktopMeta,
-  ExecuteResponse,
-  LeadTurnResponse,
   OpenProjectResult,
-  PersistedWorkspace,
+  WorkspaceAction,
   UpdateProjectInput,
 } from '../src/shared/types.js';
 import { enrichProcessPath, openInTerminal, shellQuote } from './env.js';
@@ -37,14 +36,18 @@ import {
 import { fetchAllQuotas } from './quota.js';
 import { getHistoricalRunDetail, listHistoricalRuns } from './runs.js';
 import { getConfigSnapshot, saveConfigLayer } from './settings.js';
-import { clearWorkspace, loadWorkspace, saveWorkspace } from './workspaces.js';
+import { trashWorkspace } from './workspaces.js';
+import { ProjectSessions, type Preflight } from './sessions.js';
 
 const enrichedPath = enrichProcessPath();
 
 let mainWindow: BrowserWindow | null = null;
-let currentHub: Hub | null = null;
-let currentProjectDir: string | null = null;
-let runAbortController: AbortController | null = null;
+let quitting = false;
+const sessions = new ProjectSessions((update) => {
+  const view = mainWindow?.webContents;
+  if (view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:workspace', update);
+  if (quitting && !sessions.busy) setImmediate(() => app.quit());
+});
 
 function buildAgentSnapshots(statuses: Awaited<ReturnType<typeof Hub.detect>>, dir?: string): AgentSnapshot[] {
   const adapters = createAdapters(loadConfig(dir));
@@ -60,18 +63,6 @@ function buildAgentSnapshots(statuses: Awaited<ReturnType<typeof Hub.detect>>, d
       loginCommandText,
     };
   });
-}
-
-function sendEvent(event: HubEvent) {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('hub:event', event);
-  }
-}
-
-function sendMeetingEvent(event: MeetingEvent) {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('hub:meeting-event', event);
-  }
 }
 
 function createWindow() {
@@ -150,196 +141,167 @@ function registerIpc() {
 
   ipcMain.handle('hub:createProject', async (_e, input: string | CreateProjectInput) => {
     const cfg = loadConfig();
+    const opts = typeof input === 'string' ? { name: input } : input;
+    sessions.assertFree(opts.existingDir?.trim() || join(expandHome(cfg.projectsDir), opts.name.trim()));
     const dir = await coreCreateProject(input, cfg);
+    if (typeof input !== 'string' && input.existingDir) updateProjectMeta({ dir, name: input.name });
     recordRecentProject(dir);
     return inspectProject(dir, 'projectsDir', new Date().toISOString());
   });
 
   ipcMain.handle('hub:updateProject', async (_e, input: UpdateProjectInput) => {
+    sessions.assertFree(input.dir);
     const dir = updateProjectMeta(input);
+    sessions.updateContext(dir);
     const runs = listHistoricalRuns(dir);
     const runMap = new Map([[dir, { count: runs.length, lastRunAt: runs[0]?.startedAt }]]);
     return inspectProject(dir, 'recent', new Date().toISOString(), runMap);
   });
 
   ipcMain.handle('hub:deleteProject', async (_e, dir: string, moveToTrash?: boolean) => {
-    const res = await removeProjectEntry(dir, !!moveToTrash, (target) => shell.trashItem(target));
-    const resolved = resolve(expandHome(dir));
-    if (moveToTrash) clearWorkspace(resolved);
-    if (currentProjectDir === resolved) {
-      currentProjectDir = null;
-      currentHub = null;
-    }
-    return res;
+    return sessions.remove(dir, async () => {
+      const res = await removeProjectEntry(dir, !!moveToTrash, (target) => shell.trashItem(target));
+      if (moveToTrash) await trashWorkspace(dir, (target) => shell.trashItem(target));
+      return res;
+    });
   });
 
   ipcMain.handle('hub:openProject', async (_e, dir: string): Promise<OpenProjectResult> => {
     const resolved = resolve(expandHome(dir));
-    if (!existsSync(resolved) || !statSync(resolved).isDirectory()) {
-      throw new Error(`目录不存在：${resolved}`);
-    }
-    currentProjectDir = resolved;
-    recordRecentProject(resolved);
+    if (!existsSync(resolved) || !statSync(resolved).isDirectory()) throw new Error(`目录不存在：${resolved}`);
     const config = getConfigSnapshot(resolved);
-    const adapters = createAdapters(loadConfig(resolved));
-    let leadReady = true;
-    let leadError: string | undefined;
-    let statuses: AgentSnapshot[];
-
-    try {
-      currentHub = await Hub.open(resolved);
-      const saved = loadWorkspace(resolved);
-      if (saved?.lead) {
-        currentHub.restoreLead(saved.lead);
-      }
-      statuses = buildAgentSnapshots(currentHub.statuses, resolved);
-    } catch (err) {
-      currentHub = null;
-      leadReady = false;
-      leadError = (err as Error).message;
-      const rawStatuses = await Hub.detect(adapters, false);
-      statuses = buildAgentSnapshots(rawStatuses, resolved);
-    }
-
+    recordRecentProject(resolved);
+    const session = await sessions.open(resolved);
+    const raw = session.hub?.statuses ?? (await sessions.detect(resolved));
     const runs = listHistoricalRuns(resolved);
     const runMap = new Map([[resolved, { count: runs.length, lastRunAt: runs[0]?.startedAt }]]);
     const project = await inspectProject(resolved, 'recent', new Date().toISOString(), runMap);
     return {
       project,
-      statuses,
+      statuses: buildAgentSnapshots(raw, resolved),
       config,
-      totalCostUsd: currentHub?.lead.totalCostUsd ?? 0,
-      leadReady,
-      leadError,
+      workspace: session.workspace.state,
+      leadReady: !!session.hub,
+      leadError: session.error,
     };
   });
 
-  ipcMain.handle('hub:detectAgents', async (_e, ping?: boolean): Promise<AgentSnapshot[]> => {
-    const adapters = createAdapters(loadConfig(currentProjectDir ?? undefined));
-    const raw = await Hub.detect(adapters, !!ping);
-    if (currentHub) currentHub.statuses = raw;
-    return buildAgentSnapshots(raw, currentProjectDir ?? undefined);
-  });
+  ipcMain.handle('hub:detectAgents', async (_e, ping?: boolean, dir?: string): Promise<AgentSnapshot[]> =>
+    buildAgentSnapshots(await sessions.detect(dir, !!ping), dir),
+  );
+  ipcMain.handle('hub:getRouting', (_e, dir: string) => sessions.getRouting(dir));
+  ipcMain.handle('hub:getQuotas', (_e, force?: boolean, dir?: string) => fetchAllQuotas(dir, force === true));
+  ipcMain.handle('hub:listModels', (_e, dir?: string) => listModelCatalogs(dir));
 
-  ipcMain.handle('hub:getQuotas', (_e, force?: boolean) => fetchAllQuotas(currentProjectDir ?? undefined, force === true));
-
-  ipcMain.handle('hub:listModels', () => listModelCatalogs(currentProjectDir ?? undefined));
-
-  ipcMain.handle('hub:launchInstall', async (_e, rawId: string): Promise<ActionFeedback> => {
+  ipcMain.handle('hub:launchInstall', async (_e, rawId: string, dir?: string): Promise<ActionFeedback> => {
     const id = assertAgentId(rawId);
-    const adapter = createAdapters(loadConfig(currentProjectDir ?? undefined))[id];
+    const adapter = createAdapters(loadConfig(dir))[id];
     return openInTerminal(adapter.installCommand);
   });
 
-  ipcMain.handle('hub:launchLogin', async (_e, rawId: string): Promise<ActionFeedback> => {
+  ipcMain.handle('hub:launchLogin', async (_e, rawId: string, dir?: string): Promise<ActionFeedback> => {
     const id = assertAgentId(rawId);
-    const adapter = createAdapters(loadConfig(currentProjectDir ?? undefined))[id];
+    const adapter = createAdapters(loadConfig(dir))[id];
     const login = adapter.loginCommand();
     const cmd = [login.cmd, ...login.args.map(shellQuote)].join(' ');
     return openInTerminal(cmd);
   });
 
-  ipcMain.handle('hub:chat', async (_e, message: string, opts?: { meeting?: boolean }): Promise<LeadTurnResponse> => {
-    if (!currentHub) {
-      throw new Error('请先打开项目并确认 Claude Code 已安装（用于 Lead 对话）。');
-    }
-    const { turn, meeting } = await currentHub.chatWithMeeting(message, {
-      meeting: !!opts?.meeting,
-      onMeetingEvent: sendMeetingEvent,
-    });
-    // Persist lead session memory immediately so restarts keep conversation context.
-    if (currentProjectDir) {
-      const existing = loadWorkspace(currentProjectDir);
-      if (existing) {
-        saveWorkspace(currentProjectDir, { ...existing, lead: currentHub.serializeLead() });
-      }
-    }
-    return {
-      reply: turn.reply,
-      plan: turn.plan,
-      planErrors: turn.planErrors,
-      costUsd: turn.raw.costUsd,
-      totalCostUsd: currentHub.lead.totalCostUsd,
-      sessionId: currentHub.lead.sessionId,
-      agent: turn.agent,
-      handoff: turn.handoff,
-      meeting,
-    };
-  });
-
-  ipcMain.handle('hub:resetSession', async () => {
-    if (currentProjectDir) {
-      clearWorkspace(currentProjectDir);
-      currentHub = await Hub.open(currentProjectDir);
-    }
-  });
-
+  ipcMain.handle('hub:getOpenWorkspaces', () => sessions.states);
+  ipcMain.handle('hub:workspaceAction', (_e, dir: string, action: WorkspaceAction) => sessions.action(dir, action));
+  ipcMain.handle('hub:listConversations', (_e, dir: string, query: string) => sessions.conversations(dir, query));
   ipcMain.handle(
-    'hub:executePlan',
-    async (_e, plan: Plan, opts?: { review?: boolean }): Promise<ExecuteResponse> => {
-      if (!currentHub) {
-        throw new Error('请先打开项目并确认 Lead（Claude Code）已就绪。');
-      }
-      if (runAbortController) {
-        throw new Error('当前已有计划正在执行，请等待完成或先停止。');
-      }
-      const ac = new AbortController();
-      runAbortController = ac;
-      try {
-        const { run, review, reviewer } = await currentHub.execute(plan, {
-          onEvent: sendEvent,
-          signal: ac.signal,
-          review: opts?.review,
+    'hub:chat',
+    async (_e, dir: string, message: string, reviseId?: string, conversationId?: string, media?: MediaRequest) => {
+      if (quitting) throw new Error('正在退出。');
+      if (media && Object.hasOwn(MODES, media.mode) && provider(media.mode)) {
+        const answer = await dialog.showMessageBox(mainWindow!, {
+          type: 'question',
+          message: `使用 ${MODES[media.mode].label} 生成？`,
+          detail: `描述和 ${media.files.length} 个参考文件将发送给 ${provider(media.mode)}，由 API 单独计费。停止本机等待可能无法取消计费。\n\n${message.slice(0, 200)}`,
+          buttons: ['取消', '确认生成'],
+          cancelId: 0,
+          defaultId: 0,
         });
-        return { run, review, reviewer, totalCostUsd: currentHub.lead.totalCostUsd };
-      } finally {
-        runAbortController = null;
+        if (answer.response !== 1 || quitting) throw new Error('已取消 API 生成，没有发出请求。');
+        media = { ...media, confirmApi: true };
       }
+      return sessions.chat(dir, message, reviseId, conversationId, media);
     },
   );
+  const assetData = async (dir: string, cid: string, id: string) => {
+    const { path, asset } = sessions.asset(dir, cid, id);
+    const info = await lstat(path);
+    if (!info.isFile() || info.size !== asset.size || info.size > 72 * 1024 * 1024)
+      throw new Error('文件已改变或无法读取。');
+    return { asset, bytes: await readFile(path) };
+  };
+  ipcMain.handle(
+    'hub:readAsset',
+    async (_e, dir: string, cid: string, id: string) => (await assetData(dir, cid, id)).bytes,
+  );
+  ipcMain.handle('hub:saveAsset', async (_e, dir: string, cid: string, id: string) => {
+    const { asset, bytes } = await assetData(dir, cid, id);
+    const result = await dialog.showSaveDialog(mainWindow!, { title: '另存为', defaultPath: asset.name });
+    if (!result.canceled && result.filePath) await writeFile(result.filePath, bytes);
+  });
 
-  ipcMain.handle('hub:abortExecution', () => {
-    runAbortController?.abort();
+  const confirmRun: Preflight = async (hub, signal, resumeId, retryPlan, reviewLimit) => {
+    let reason = '';
+    const isolation = await pickMode(hub.cwd, 'auto', (message) => {
+      reason = message;
+    });
+    signal.throwIfAborted();
+    const settings = hub.config.verification;
+    const commands = discoverChecks(hub.cwd, settings);
+    if ((resumeId || retryPlan) && isolation !== 'worktree') throw new Error('恢复需要干净的 Git 工作区。');
+    if (reason || settings.enabled || resumeId || retryPlan || reviewLimit) {
+      const warning = [
+        hub.cwd,
+        reason
+          ? reason + ' 改动会直接写入当前目录，失败或取消不会自动回退。可返回并先自行提交改动。'
+          : '在独立副本中执行。验收失败会保留候选版本，不更新原项目。',
+        resumeId ? '恢复上一次成功提交并重新执行未完成的任务。' : '',
+        retryPlan ? `保留原失败现场。已交付任务不会重跑，以下任务将按当前配置在新副本中执行。\n${retryPlan.tasks.map(t => '• ' + t.id + ' ' + t.title).join('\n')}` : '',
+        reviewLimit ? isolation === 'worktree'
+          ? `动态计划调整已开启。Lead 最多额外复核 ${reviewLimit} 次，可为未开始的任务补充说明和前置依赖。`
+          : '原目录执行会跳过动态计划调整。' : '',
+        isolation === 'worktree' && hub.config.maxTaskRetries ? `网络或服务故障时每项任务最多自动重试 ${hub.config.maxTaskRetries} 次，可能额外消耗额度。` : '',
+        settings.enabled
+          ? `在本机执行项目检查（含新生成的脚本），最多自动修复 ${settings.maxRepairRounds} 轮。请仅对可信项目继续。`
+          : '自动验收已关闭。',
+        ...commands.map((c) => '• ' + c.name),
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+      const answer = await dialog.showMessageBox({
+        type: reason ? 'warning' : 'question',
+        message: retryPlan ? '确认重跑未完成任务' : reason ? '直接在原目录执行？' : '确认执行与验收',
+        detail: warning,
+        buttons: [retryPlan ? '重跑任务' : reason ? '在原目录执行' : '执行并验收', retryPlan ? '取消' : '返回计划'],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      if (answer.response !== 0) throw new Error('已返回计划，未运行任务。');
+    }
+    return isolation;
+  };
+  ipcMain.handle('hub:executePlan', (_e, dir: string, messageId: string, resumeId?: string, retryId?: string) => {
+    if (quitting) throw new Error('正在退出。');
+    return sessions.execute(dir, messageId, resumeId, confirmRun, retryId);
   });
 
   ipcMain.handle('hub:listRuns', (_e, filterCwd?: string) => listHistoricalRuns(filterCwd));
   ipcMain.handle('hub:getRunDetail', (_e, runId: string) => getHistoricalRunDetail(runId));
 
-  ipcMain.handle('hub:getConfig', (_e, projectDir?: string) =>
-    getConfigSnapshot(projectDir ?? currentProjectDir ?? undefined),
-  );
-
+  ipcMain.handle('hub:getConfig', (_e, projectDir?: string) => getConfigSnapshot(projectDir));
   ipcMain.handle(
     'hub:saveConfig',
-    async (_e, scope: 'global' | 'project', data: Record<string, unknown>, projectDir?: string) => {
-      const targetDir = projectDir ?? currentProjectDir ?? undefined;
-      const snap = saveConfigLayer(scope, data, targetDir);
-      // Reload active Hub config/adapters while preserving the ongoing lead sessionId and cost
-      if (currentProjectDir) {
-        const nextCfg = loadConfig(currentProjectDir);
-        const nextAdapters = createAdapters(nextCfg);
-        if (currentHub) {
-          currentHub.updateRuntime(nextCfg, nextAdapters);
-        } else {
-          try {
-            currentHub = await Hub.open(currentProjectDir);
-          } catch {
-            currentHub = null;
-          }
-        }
-      }
-      return snap;
+    (_e, scope: 'global' | 'project', data: Record<string, unknown>, projectDir?: string) => {
+      if (scope === 'project' && projectDir) sessions.assertFree(projectDir);
+      return saveConfigLayer(scope, data, projectDir);
     },
   );
-
-  ipcMain.handle('hub:loadWorkspace', (_e, projectDir: string) => loadWorkspace(projectDir));
-  ipcMain.handle('hub:saveWorkspace', (_e, projectDir: string, data: PersistedWorkspace) => {
-    const merged: PersistedWorkspace =
-      currentHub && currentProjectDir === resolve(expandHome(projectDir))
-        ? { ...data, lead: currentHub.serializeLead() }
-        : data;
-    saveWorkspace(projectDir, merged);
-  });
 
   ipcMain.handle('hub:openPath', async (_e, target: string) => {
     await shell.openPath(expandHome(target));
@@ -356,4 +318,24 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('before-quit', (event) => {
+  if (!sessions.busy) return;
+  event.preventDefault();
+  if (quitting) return;
+  const count = sessions.states.filter((s) => s.activity !== 'idle').length;
+  const choice = dialog.showMessageBoxSync({
+    type: 'warning',
+    message: `还有 ${count} 个项目正在运行`,
+    detail: '关闭窗口可以让任务继续在后台运行。退出应用会停止所有任务，原目录中的改动会保留。',
+    buttons: ['继续运行', '停止所有任务并退出'],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  if (choice === 1) {
+    quitting = true;
+    sessions.stopAll();
+    if (!sessions.busy) setImmediate(() => app.quit());
+  }
 });

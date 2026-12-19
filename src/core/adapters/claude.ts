@@ -1,3 +1,4 @@
+import { dirname } from 'node:path';
 import { runCommand } from '../exec.js';
 import { extractJson } from '../json.js';
 import type { HubConfig } from '../config.js';
@@ -57,6 +58,8 @@ export class ClaudeAdapter extends CliAdapter {
   }
 
   buildArgs(prompt: string, opts: AgentRunOptions): string[] {
+    if (opts.images?.length)
+      prompt += `\n本轮图片请逐一用 Read 读取，若不可用请明确说明，不得虚构内容。\n${opts.images.join('\n')}`;
     const args = ['-p', prompt, '--output-format', 'json'];
     if (opts.mode === 'worker') {
       args.push('--permission-mode', this.cfg.workerPermissionMode);
@@ -70,7 +73,9 @@ export class ClaudeAdapter extends CliAdapter {
     if (opts.schema) args.push('--json-schema', JSON.stringify(opts.schema));
     if (opts.systemPrompt) args.push('--append-system-prompt', opts.systemPrompt);
     if (opts.resumeId) args.push('--resume', opts.resumeId);
-    args.push(...this.cfg.extraArgs);
+    for (const dir of new Set(opts.images?.map((image) => dirname(image))))
+      if (dir !== opts.cwd) args.push('--add-dir', dir);
+    if (!opts.isolatedMedia) args.push(...this.cfg.extraArgs);
     return args;
   }
 
@@ -84,11 +89,11 @@ export class ClaudeAdapter extends CliAdapter {
     const base = { exitCode: exec.exitCode, durationMs: exec.durationMs, stdout: exec.stdout, stderr: exec.stderr };
     const json = extractJson(exec.stdout) as ClaudeJson | undefined;
 
-    if (!json || typeof json !== 'object') {
-      return { ...base, ok: false, text: exec.stdout.trim(), error: this.failure(exec, 'Claude 没有返回结果') };
+    if (!json || typeof json !== 'object' || (typeof json.result !== 'string' && !json.structured_output)) {
+      return { ...base, ok: false, text: exec.stdout.trim(), error: exec.exitCode === 0 && !exec.aborted && !exec.timedOut ? 'Claude 返回格式异常' : this.failure(exec, 'Claude 没有返回结果') };
     }
-    const text = json.result ?? '';
-    const ok = exec.exitCode === 0 && !json.is_error && !exec.timedOut && !exec.aborted;
+    const text = typeof json.result === 'string' ? json.result : '';
+    const ok = exec.exitCode === 0 && Boolean(text.trim() || json.structured_output) && !json.is_error && !exec.timedOut && !exec.aborted;
     return {
       ...base,
       ok,
@@ -96,7 +101,7 @@ export class ClaudeAdapter extends CliAdapter {
       structured: json.structured_output,
       sessionId: json.session_id,
       costUsd: json.total_cost_usd,
-      error: ok ? undefined : text || this.failure(exec, 'Claude 运行失败'),
+      error: ok ? undefined : exec.timedOut || exec.aborted ? this.failure(exec, '') : text || this.failure(exec, 'Claude 运行失败'),
     };
   }
 }

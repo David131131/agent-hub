@@ -3,10 +3,9 @@ import { truncate } from './json.js';
 import type { AgentId } from './types.js';
 
 const QUOTA_PATTERNS = [
-  /\bquota\b/i,
-  /\brate[ _-]?limit(?:ed|s)?\b/i,
-  /\busage[ _-]?limit\b/i,
-  /\blimit reached\b/i,
+  /^(?:quota|rate[ _-]?limit|usage[ _-]?limit)$/i,
+  /\b(?:quota|rate[ _-]?limit|usage[ _-]?limit)(?: has been| is)?[ _-]?(?:reached|exceeded|exhausted|depleted)\b/i,
+  /\brate[ _-]?limited\b/i,
   /\bhit (?:your|the) (?:usage |rate |daily |weekly |5[- ]?hour )?limit\b/i,
   /\bout of (?:usage|credits|quota|tokens)\b/i,
   /\binsufficient[ _-]?(?:quota|credits|balance)\b/i,
@@ -23,7 +22,8 @@ const QUOTA_PATTERNS = [
 
 /** Detect whether an agent run failed due to exhausted quota, credits, or rate limits. */
 export function isQuotaOrRateLimitError(error?: string, text?: string): boolean {
-  const sample = `${error ?? ''}\n${text ?? ''}`;
+  const sample = error?.trim() || text?.trim() || '';
+  if (/\b(?:disk|storage|filesystem) quota\b/i.test(sample)) return false;
   if (!sample.trim()) return false;
   return QUOTA_PATTERNS.some((re) => re.test(sample));
 }

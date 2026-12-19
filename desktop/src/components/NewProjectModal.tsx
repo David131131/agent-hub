@@ -40,6 +40,7 @@ export function NewProjectModal({
     const dir = await onPickFolder();
     if (!dir) return;
     setExistingDir(dir);
+    setInitGit(false);
     if (!name.trim()) {
       const folderName = dir.split('/').filter(Boolean).pop() ?? '';
       setName(folderName);
@@ -131,7 +132,7 @@ export function NewProjectModal({
               <input
                 type="text"
                 value={existingDir}
-                onChange={(e) => setExistingDir(e.target.value)}
+                onChange={(e) => { setExistingDir(e.target.value); setInitGit(!e.target.value.trim()); }}
                 placeholder="留空则自动新建到默认项目目录下"
                 className="flex-1 h-9 px-3 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink placeholder:text-ink-muted placeholder:font-sans focus:outline-none focus:border-line-strong"
               />
@@ -148,7 +149,7 @@ export function NewProjectModal({
           {/* Context -> PROJECT.md */}
           <label className="block space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-[12.5px] font-medium text-ink">项目上下文（写入 PROJECT.md）</span>
+              <span className="text-[12.5px] font-medium text-ink">{existingDir.trim() ? '项目备注（仅存本机）' : '项目上下文（写入 PROJECT.md）'}</span>
               <span className="text-[11px] text-ink-muted">会分发给 Claude / Codex / Gemini</span>
             </div>
             <textarea
@@ -168,7 +169,7 @@ export function NewProjectModal({
               onChange={(e) => setInitGit(e.target.checked)}
               className="w-4 h-4 accent-current"
             />
-            <span>若目标目录不是 Git 仓库，自动初始化 Git（推荐，支持并行 worktree）</span>
+            <span>{existingDir.trim() ? '非 Git 目录初始化 Git 并提交所有未忽略文件' : '初始化 Git，支持并行工作'}</span>
           </label>
 
           {error ? <p className="m-0 text-[12px] text-err">{error}</p> : null}

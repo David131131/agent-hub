@@ -63,13 +63,32 @@ export const ConfigSchema = z.object({
     }),
   /** If routing respects the lead's own pick of agent over the table above. */
   trustLeadAgentChoice: z.boolean().default(false),
+  adaptivePlanning: z.object({
+    enabled: z.boolean().default(false),
+    maxReviews: z.number().int().min(1).max(5).default(2),
+  }).default({}),
+  smartRouting: z.object({
+    enabled: z.boolean().default(true),
+    reservePercent: z.number().int().min(0).max(100).default(10),
+    balanceLoad: z.boolean().default(true),
+    useHistory: z.boolean().default(true),
+  }).default({}),
   /** Order to try when the assigned agent is not installed or not signed in. */
   fallbackOrder: z.array(agentId).default(['claude', 'codex', 'gemini']),
   /** Max tasks running at once. */
   concurrency: z.number().int().min(1).max(8).default(3),
   taskTimeoutMinutes: z.number().positive().default(30),
+  /** Additional worker attempts for transient failures in isolated copies only. */
+  maxTaskRetries: z.number().int().min(0).max(3).default(1),
   /** Ask Claude to review all results and write a final summary. */
   review: z.boolean().default(true),
+  verification: z.object({
+    enabled: z.boolean().default(true),
+    maxRepairRounds: z.number().int().min(0).max(5).default(2),
+    repairAgent: agentId.optional(),
+    timeoutSeconds: z.number().int().min(1).max(3600).default(180),
+    commands: z.array(z.array(z.string().min(1)).min(1)).max(12).default([]),
+  }).default({}),
   /** Where `agent-hub new` creates projects. */
   projectsDir: z.string().default('~/AgentHub/projects'),
   agents: z

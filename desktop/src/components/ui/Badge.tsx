@@ -51,7 +51,9 @@ export function TaskStatusPill({ status }: { status: LiveTaskStatus }) {
     done: { label: '已完成', color: 'var(--status-ok)', bg: 'var(--status-ok-soft)' },
     failed: { label: '失败', color: 'var(--status-err)', bg: 'var(--status-err-soft)' },
     skipped: { label: '已跳过', color: 'var(--text-muted)', bg: 'var(--bg-hover)' },
-    'merge-failed': { label: '合并冲突', color: 'var(--status-warn)', bg: 'var(--status-warn-soft)' },
+    held: { label: '待处理', color: 'var(--status-warn)', bg: 'var(--status-warn-soft)' },
+    cancelled: { label: '已取消', color: 'var(--text-muted)', bg: 'var(--bg-hover)' },
+    'merge-failed': { label: '合并失败', color: 'var(--status-warn)', bg: 'var(--status-warn-soft)' },
   };
   const cfg = map[status];
   return (

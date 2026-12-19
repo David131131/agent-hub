@@ -46,6 +46,10 @@ export interface LeadReply {
 export type RunMode = 'worker' | 'readonly';
 
 export interface AgentRunOptions {
+  /** Only images selected for this turn, copied into a private temporary folder. */
+  images?: string[];
+  /** A standalone media turn in a new temporary folder, with separate tool permissions. */
+  isolatedMedia?: boolean;
   cwd: string;
   /** worker: may edit files in cwd. readonly: may read, must not change anything. */
   mode: RunMode;
