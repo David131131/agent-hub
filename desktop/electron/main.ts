@@ -212,7 +212,7 @@ function registerIpc() {
     return sessions.chat(dir, message, reviseId);
   });
 
-  const confirmRun: Preflight = async (hub, signal, resumeId) => {
+  const confirmRun: Preflight = async (hub, signal, resumeId, retryPlan) => {
     let reason = '';
     const isolation = await pickMode(hub.cwd, 'auto', (message) => {
       reason = message;
@@ -220,14 +220,16 @@ function registerIpc() {
     signal.throwIfAborted();
     const settings = hub.config.verification;
     const commands = discoverChecks(hub.cwd, settings);
-    if (resumeId && isolation !== 'worktree') throw new Error('恢复需要干净的 Git 工作区。');
-    if (reason || settings.enabled || resumeId) {
+    if ((resumeId || retryPlan) && isolation !== 'worktree') throw new Error('恢复需要干净的 Git 工作区。');
+    if (reason || settings.enabled || resumeId || retryPlan) {
       const warning = [
         hub.cwd,
         reason
           ? reason + ' 改动会直接写入当前目录，失败或取消不会自动回退。可返回并先自行提交改动。'
           : '在独立副本中执行。验收失败会保留候选版本，不更新原项目。',
         resumeId ? '恢复上一次成功提交并重新执行未完成的任务。' : '',
+        retryPlan ? `保留原失败现场。已交付任务不会重跑，以下任务将按当前配置在新副本中执行。\n${retryPlan.tasks.map(t => '• ' + t.id + ' ' + t.title).join('\n')}` : '',
+        isolation === 'worktree' && hub.config.maxTaskRetries ? `网络或服务故障时每项任务最多自动重试 ${hub.config.maxTaskRetries} 次，可能额外消耗额度。` : '',
         settings.enabled
           ? `在本机执行项目检查（含新生成的脚本），最多自动修复 ${settings.maxRepairRounds} 轮。请仅对可信项目继续。`
           : '自动验收已关闭。',
@@ -237,9 +239,9 @@ function registerIpc() {
         .join('\n\n');
       const answer = await dialog.showMessageBox({
         type: reason ? 'warning' : 'question',
-        message: reason ? '直接在原目录执行？' : '确认执行与验收',
+        message: retryPlan ? '确认重跑未完成任务' : reason ? '直接在原目录执行？' : '确认执行与验收',
         detail: warning,
-        buttons: [reason ? '在原目录执行' : '执行并验收', '返回计划'],
+        buttons: [retryPlan ? '重跑任务' : reason ? '在原目录执行' : '执行并验收', retryPlan ? '取消' : '返回计划'],
         defaultId: 1,
         cancelId: 1,
       });
@@ -247,9 +249,9 @@ function registerIpc() {
     }
     return isolation;
   };
-  ipcMain.handle('hub:executePlan', (_e, dir: string, messageId: string, resumeId?: string) => {
+  ipcMain.handle('hub:executePlan', (_e, dir: string, messageId: string, resumeId?: string, retryId?: string) => {
     if (quitting) throw new Error('正在退出。');
-    return sessions.execute(dir, messageId, resumeId, confirmRun);
+    return sessions.execute(dir, messageId, resumeId, confirmRun, retryId);
   });
 
   ipcMain.handle('hub:listRuns', (_e, filterCwd?: string) => listHistoricalRuns(filterCwd));

@@ -349,6 +349,10 @@ export class ProjectWorkspace {
         return;
       }
       const stopped = controller.signal.aborted;
+      if (!started && !stopped && !messageId) {
+        this.finish(undefined, {});
+        throw err;
+      }
       const messages = decision(this.current.messages, messageId, started ? 'executed' : 'pending');
       messages.push(message('system', stopped ? '已停止执行。' : '执行失败：' + error, { isError: !stopped }));
       const liveTasks = this.current.liveTasks.map((t) =>
@@ -385,6 +389,21 @@ export class ProjectWorkspace {
           })),
         });
         break;
+      case 'task-retry': {
+        const { retry } = e;
+        const action = retry.started ? '开始重试' : `${retry.reason}，${retry.delayMs / 1000} 秒后重试`;
+        this.update(
+          {
+            liveTasks: task(e.taskId, (t) => ({
+              ...t,
+              retries: [...(t.retries ?? []).filter((r) => r.number !== retry.number), retry],
+              output: (t.output + `\n${action}（${retry.number}/${retry.limit}）\n`).slice(-25000),
+            })),
+          },
+          true,
+        );
+        break;
+      }
       case 'task-output':
         // Coalesce output bursts before crossing the IPC bridge. Full output stays in the run log.
         this.current = {

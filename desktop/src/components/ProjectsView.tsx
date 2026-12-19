@@ -34,6 +34,7 @@ interface ProjectsViewProps {
   projectActivities: Record<string, ProjectActivity>;
   runs: HistoricalRun[];
   onRefresh: () => void;
+  onRetry: (runId: string) => void;
   onRecover: (detail: HistoricalRunDetail) => void;
   onOpenProject: (dir: string) => Promise<void>;
   onPickFolder: () => Promise<void>;
@@ -53,6 +54,7 @@ export function ProjectsView({
   runs,
   onRefresh,
   onRecover,
+  onRetry,
   onOpenProject,
   onPickFolder,
   onOpenNewProject,
@@ -334,6 +336,21 @@ export function ProjectsView({
 
                 <div className="flex-1 overflow-y-auto p-5 space-y-5">
                   {detail.result?.delivery && <DeliveryReport delivery={detail.result.delivery} />}
+                  {detail.result?.retryOf && (
+                    <p className="text-[12px] text-ink-muted">本次重跑来自 {detail.result.retryOf}</p>
+                  )}
+                  {detail.retryTasks?.length && isElectron ? (
+                    <section className="space-y-2 text-[12px] text-ink-secondary rounded-xl border border-line bg-canvas p-3">
+                      <p>重跑失败和被跳过的任务（{detail.retryTasks.join('、')}）。已交付任务会保留，失败现场仍可单独查看。</p>
+                      {currentProject?.path === detail.meta.cwd ? (
+                        <Button variant="primary" size="sm"
+                          disabled={(projectActivities[detail.meta.cwd] ?? 'idle') !== 'idle'}
+                          onClick={() => { setDetail(null); onRetry(detail.meta.runId); }}>
+                          重跑未完成任务（{detail.retryTasks.length}）
+                        </Button>
+                      ) : <p>请先打开对应项目，再从历史记录重跑。</p>}
+                    </section>
+                  ) : null}
                   {detail.recoveryPath && <section className="space-y-2 text-xs text-ink-secondary">
                     <p>{detail.meta.mode === 'worktree'
                       ? '中断时的现场已保留。打开原项目后可恢复已记录的提交，并在新副本里重新执行未完成的任务。'
@@ -376,6 +393,11 @@ export function ProjectsView({
                         </div>
                         <div className="text-[13px] font-medium text-ink">{r.task.title}</div>
                         {r.assignReason && <div className="mt-1 text-[11px] text-ink-muted">{r.assignReason === 'lead' ? '按 Lead 建议' : r.assignReason === 'routing' ? '按任务类型分配' : r.assignReason}</div>}
+                        {r.retries?.map(a => (
+                          <div key={a.number} className="text-[11.5px] text-ink-secondary">
+                            {AGENT_META[a.agent].shortName} · {a.reason} · {a.started ? `第 ${a.number} 次自动重试` : '等待结束前已停止'}
+                          </div>
+                        ))}
                         {r.error ? <div className="text-[12px] text-err">{r.error}</div> : null}
                         {r.keptWorktree && <button className="cursor-pointer text-ink-muted break-all" onClick={() => onOpenPath(r.keptWorktree!)}>打开保留目录 · {r.keptWorktree}</button>}
                         {r.filesChanged.length > 0 ? (

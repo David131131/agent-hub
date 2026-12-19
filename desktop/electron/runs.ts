@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { interrupted } from '../../src/core/recovery.js';
+import { failedRetry, interrupted } from '../../src/core/recovery.js';
 import { hubHome, type Plan, type RunResult } from '../../src/core/index.js';
 import type { AgentId, HistoricalRun, HistoricalRunDetail } from '../src/shared/types.js';
 
@@ -146,6 +146,7 @@ export function getHistoricalRunDetail(runId: string): HistoricalRunDetail | nul
       hasReview: !!review,
       reviewer: reviewMeta?.reviewer,
     },
+    retryTasks: resultDoc && !resultDoc.ok && !recovery ? failedRetry(runId, cwd)?.plan.tasks.map(t => t.id) : undefined,
     recoveryPath: recovery?.data.mode === 'worktree' ? recovery.data.worktreeRoot : recovery ? cwd : undefined,
     plan: planDoc.plan,
     result: resultDoc,

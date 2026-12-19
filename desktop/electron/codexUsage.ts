@@ -102,7 +102,7 @@ function readQuota(bin: string): Promise<AgentQuota> {
         finish(parseCodexQuota(msg.result));
       }
     });
-    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'agent_hub', title: 'Agent Hub', version: '0.2.2' } } });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'agent_hub', title: 'Agent Hub', version: '0.2.3' } } });
   }).catch(() => fail('启动失败'));
 }
 

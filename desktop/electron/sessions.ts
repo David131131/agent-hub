@@ -4,7 +4,7 @@ import { createAdapters, expandHome, Hub, loadConfig, pickMode, RoutingPool, typ
 import type { WorkspaceAction, WorkspaceUpdate } from '../src/shared/types.js';
 import { ProjectWorkspace } from '../src/shared/workspace.js';
 import { loadWorkspace, saveWorkspace } from './workspaces.js';
-import { interrupted } from '../../src/core/recovery.js';
+import { failedRetry, interrupted } from '../../src/core/recovery.js';
 
 interface Session {
   workspace: ProjectWorkspace;
@@ -21,7 +21,12 @@ function overlaps(a: string, b: string) {
   return a === b || a === sep || b === sep || a.startsWith(b + sep) || b.startsWith(a + sep);
 }
 
-export type Preflight = (hub: Hub, signal: AbortSignal, resumeId?: string) => Promise<'worktree' | 'in-place'>;
+export type Preflight = (
+  hub: Hub,
+  signal: AbortSignal,
+  resumeId?: string,
+  retryPlan?: Plan,
+) => Promise<'worktree' | 'in-place'>;
 
 export class ProjectSessions {
   private readonly routing = new RoutingPool();
@@ -171,9 +176,13 @@ export class ProjectSessions {
     });
   }
 
-  execute(dir: string, messageId: string, resumeId: string | undefined, preflight: Preflight) {
+  execute(dir: string, messageId: string, resumeId: string | undefined, preflight: Preflight, retryId?: string) {
     const { hub, workspace } = this.forJob(dir);
-    const plan: Plan | undefined = resumeId ? interrupted(resumeId, hub.cwd)?.plan : workspace.pendingPlan(messageId);
+    if (retryId && (resumeId || messageId)) throw new Error('重跑时无法同时执行其他计划。');
+    const retry = retryId ? failedRetry(retryId, hub.cwd) : undefined;
+    if (retryId && !retry) throw new Error('该记录没有可重跑的任务，请核对项目和交付记录。');
+    const plan: Plan | undefined =
+      retry?.plan ?? (resumeId ? interrupted(resumeId, hub.cwd)?.plan : workspace.pendingPlan(messageId));
     if (!plan) throw new Error('检查点不存在或不属于这个项目。');
     return workspace.execute(
       messageId,
@@ -181,11 +190,12 @@ export class ProjectSessions {
       hub.config,
       hub.statuses,
       async ({ signal, emit, signals, overrides }) => {
-        const isolation = await preflight(hub, signal, resumeId);
+        const isolation = await preflight(hub, signal, resumeId, retry?.plan);
         signal.throwIfAborted();
         const result = await hub.execute(plan, {
           isolation,
           resumeRunId: resumeId,
+          retryRunId: retryId,
           onEvent: emit,
           signal,
           routingPool: this.routing,

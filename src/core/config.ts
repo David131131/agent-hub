@@ -74,6 +74,8 @@ export const ConfigSchema = z.object({
   /** Max tasks running at once. */
   concurrency: z.number().int().min(1).max(8).default(3),
   taskTimeoutMinutes: z.number().positive().default(30),
+  /** Additional worker attempts for transient failures in isolated copies only. */
+  maxTaskRetries: z.number().int().min(0).max(3).default(1),
   /** Ask Claude to review all results and write a final summary. */
   review: z.boolean().default(true),
   verification: z.object({

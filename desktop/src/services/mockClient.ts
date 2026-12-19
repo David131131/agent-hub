@@ -47,6 +47,7 @@ const DEFAULT_CONFIG: HubConfig = {
   fallbackOrder: ['claude', 'codex', 'gemini'],
   concurrency: 3,
   taskTimeoutMinutes: 30,
+  maxTaskRetries: 1,
   review: true,
   verification: { enabled: true, maxRepairRounds: 2, timeoutSeconds: 180, commands: [] },
   projectsDir: '~/AgentHub/projects',

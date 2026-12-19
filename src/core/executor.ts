@@ -4,7 +4,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { AdapterMap } from './adapters/index.js';
 import { hubHome, type HubConfig } from './config.js';
 import * as G from './git.js';
-import { interrupted } from './recovery.js';
+import { assertRetryBase, failedRetry, interrupted } from './recovery.js';
+import { runWithRetries, type TaskRetry } from './retry.js';
 import { baseline, emptyReport, validateCandidate, type Delivery } from './delivery.js';
 import { changes, snapshot, taskCheck, type Check } from './verification.js';
 import { normalizePlan, planWaves } from './plan.js';
@@ -39,6 +40,7 @@ export interface TaskResult {
   check?: Check;
   /** Recorded when the task was handed off mid-run due to quota/rate limits. */
   handoffHistory?: TaskHandoff[];
+  retries?: TaskRetry[];
 }
 
 export type IsolationMode = 'worktree' | 'in-place';
@@ -48,6 +50,9 @@ export interface RunResult {
   mode: IsolationMode;
   /** Commit before the run, for comparison and recovery. */
   startSha?: string;
+  ref?: string;
+  publishedSha?: string;
+  retryOf?: string;
   results: TaskResult[];
   logDir: string;
   ok: boolean;
@@ -60,6 +65,7 @@ export type HubEvent =
   | { type: 'warn'; message: string }
   | { type: 'wave-start'; index: number; total: number; tasks: { id: string; title: string; agent: AgentId }[] }
   | { type: 'task-start'; taskId: string; title: string; agent: AgentId; reason: string }
+  | { type: 'task-retry'; taskId: string; retry: TaskRetry }
   | { type: 'task-output'; taskId: string; agent: AgentId; chunk: string; stream: 'stdout' | 'stderr' }
   | {
       type: 'task-handoff';
@@ -83,6 +89,7 @@ export interface ExecuteOptions {
   /** "auto" picks worktrees when cwd is a clean git repo with at least one commit. */
   isolation?: 'auto' | IsolationMode;
   resumeRunId?: string;
+  retryRunId?: string;
   routingPool?: RoutingPool;
   routingHistory?: RoutingSignals['history'];
   overrides?: Record<string, AgentId>;
@@ -142,6 +149,10 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   plan = validation.plan;
   const { cwd, config, adapters, available, signal } = opts;
   const emit = (e: HubEvent) => opts.onEvent?.(e);
+  const retry = opts.retryRunId ? failedRetry(opts.retryRunId, cwd) : undefined;
+  if (opts.retryRunId && (opts.resumeRunId || !retry || JSON.stringify(retry.plan) !== JSON.stringify(plan))) {
+    throw new Error('失败任务记录无效，或计划已改变。请从项目历史检查原运行。');
+  }
   const recovering = opts.resumeRunId ? interrupted(opts.resumeRunId, cwd) : undefined;
   if (opts.resumeRunId && (!recovering || JSON.stringify(recovering.plan) !== JSON.stringify(plan))) {
     throw new Error('运行记录无效、仍在运行或计划已改变。');
@@ -163,15 +174,17 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const mode = await pickMode(cwd, opts.isolation ?? 'auto', (message) => {
     warning = message;
   });
-  mkdirSync(logDir, { recursive: true });
-  writeFileSync(join(logDir, 'plan.json'), JSON.stringify({ cwd, plan }, null, 2));
   const startSha = mode === 'worktree' ? await G.headSha(cwd) : undefined;
+  const ref = await G.branchRef(cwd);
+  if (retry) assertRetryBase(retry, mode, startSha, ref);
+  let publishedSha: string | undefined;
+  mkdirSync(logDir, { recursive: true });
+  writeFileSync(join(logDir, 'plan.json'), JSON.stringify({ cwd, plan, retryOf: opts.retryRunId }, null, 2));
   const repoKey = `${basename(cwd)}-${createHash('sha1').update(cwd).digest('hex').slice(0, 8)}`;
   const worktreeRoot = join(hubHome(), 'worktrees', repoKey, runId);
   emit({ type: 'run-start', runId, mode, logDir, startSha });
 
   if (warning) emit({ type: 'warn', message: warning });
-  const ref = await G.branchRef(cwd);
   const candidate = `agent-hub/${runId}/_delivery`;
   const target = mode === 'worktree' ? join(worktreeRoot, '_delivery') : cwd;
   const delivery: Delivery = { outcome: 'failed', published: false, verification: emptyReport() };
@@ -316,6 +329,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         }
 
         const handoffHistory: TaskHandoff[] = [];
+        const retries: TaskRetry[] = [];
+        let totalDurationMs = 0;
         let currentAgent: AgentId = agent;
         const assignment = () => ({
           agent: currentAgent,
@@ -323,6 +338,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             ? `${reason} · ${handoffHistory.map((h) => h.fromAgent).join(' → ')} → ${currentAgent}（额度交接）`
             : reason,
           handoffHistory: handoffHistory.length ? handoffHistory : undefined,
+          retries: retries.length ? retries : undefined,
         });
         try {
           emit({ type: 'task-start', taskId: task.id, title: task.title, agent, reason });
@@ -340,22 +356,37 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           const before = mode === 'in-place' ? snapshot(cwd) : undefined;
           const tried = new Set<AgentId>();
           let currentPrompt = originalPrompt;
-          let totalDurationMs = 0;
           let run!: Awaited<ReturnType<AdapterMap[AgentId]['run']>>;
 
           for (;;) {
             tried.add(currentAgent);
             let streamedOut = '';
-            run = await adapters[currentAgent].run(currentPrompt, {
-              cwd: workDir,
-              mode: 'worker',
+            run = await runWithRetries({
+              agent: currentAgent,
+              prompt: currentPrompt,
               timeoutMs,
               signal,
-              onOutput: (chunk, stream) => {
-                streamedOut = (streamedOut + chunk).slice(-5000);
-                appendFileSync(logFile, chunk);
-                emit({ type: 'task-output', taskId: task.id, agent: currentAgent, chunk, stream });
+              limit: branch ? config.maxTaskRetries : 0,
+              retries,
+              dirtyFiles: () => safeDirty(workDir),
+              onRetry: (retry, diagnostic) => {
+                if (diagnostic) appendFileSync(logFile, `\n## Error\n${diagnostic}\n`);
+                const action = retry.started ? '开始重试' : `${retry.reason}，${retry.delayMs / 1000} 秒后重试`;
+                appendFileSync(logFile, `\n\n## ${action}（${retry.agent} · ${retry.number}/${retry.limit}）\n`);
+                emit({ type: 'task-retry', taskId: task.id, retry });
               },
+              run: (prompt, remaining) =>
+                adapters[currentAgent].run(prompt, {
+                  cwd: workDir,
+                  mode: 'worker',
+                  timeoutMs: remaining,
+                  signal,
+                  onOutput: (chunk, stream) => {
+                    streamedOut = (streamedOut + chunk).slice(-5000);
+                    appendFileSync(logFile, chunk);
+                    emit({ type: 'task-output', taskId: task.id, agent: currentAgent, chunk, stream });
+                  },
+                }),
             });
             totalDurationMs += run.durationMs;
             appendFileSync(
@@ -435,7 +466,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             status: signal?.aborted ? 'cancelled' : 'failed',
             text: '',
             error,
-            durationMs: 0,
+            durationMs: totalDurationMs,
             branch,
             worktree: branch ? workDir : undefined,
             filesChanged: await safeDirty(workDir),
@@ -511,6 +542,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           const verified = await G.headSha(target);
           if (!verified || !(await G.isClean(target))) throw new Error('候选版本仍有未提交内容，已暂停交付');
           await G.publish(cwd, startSha, ref, verified);
+          publishedSha = verified;
         }
         delivery.published = true;
         delivery.outcome = tasks.every((t) => t.ok) ? 'completed' : 'partial';
@@ -565,6 +597,9 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     runId,
     mode,
     startSha,
+    ref,
+    publishedSha,
+    retryOf: opts.retryRunId,
     results: ordered,
     logDir,
     ok: delivery.outcome === 'completed',

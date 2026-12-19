@@ -13,14 +13,14 @@ import {
   writeDefaultConfig,
   type AgentId,
 } from '../core/index.js';
-import { chatLoop, runOnce } from './session.js';
+import { chatLoop, retryFailedTasks, runOnce } from './session.js';
 import * as ui from './ui.js';
 
 const program = new Command();
 program
   .name('agent-hub')
   .description('和 Claude 对话，由它把任务分给 Claude Code、Codex 和 Gemini（Antigravity）。')
-  .version('0.2.2');
+  .version('0.2.3');
 
 function asAgent(name: string): AgentId {
   if (!(AGENT_IDS as readonly string[]).includes(name)) {
@@ -61,6 +61,19 @@ sessionFlags(program.command('run').description('一次性：Claude 出计划 �
   .action(async (goal: string[], f: SessionFlags) => {
     const hub = await Hub.open(f.dir, { ping: f.ping });
     await runOnce(hub, goal.join(' '), sessionOpts(f));
+  });
+
+program
+  .command('retry')
+  .description('在新隔离副本里重跑失败及被跳过的任务，保留已交付的成果')
+  .argument('<runId>', '历史运行编号')
+  .option('-d, --dir <path>', '原项目目录', process.cwd())
+  .option('-y, --yes', '信任此项目并直接执行任务及本机验收命令')
+  .option('-v, --verbose', '实时显示 agent 的原始输出')
+  .option('--no-review', '跳过执行后的审查总结')
+  .action(async (runId: string, f: SessionFlags) => {
+    const hub = await Hub.open(f.dir);
+    await retryFailedTasks(hub, runId, { ...sessionOpts(f), review: hub.config.review && f.review !== false });
   });
 
 program

@@ -288,6 +288,23 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
                     />
                   </div>
 
+                  <div className="space-y-1.5">
+                    <label className="flex items-center justify-between gap-2 text-[12.5px] text-ink-secondary">
+                      临时故障自动重试
+                      <select className="rounded-lg border border-line px-2 py-1 bg-canvas text-ink"
+                        value={draft.maxTaskRetries}
+                        onChange={e => {
+                          setDraft(prev => ({ ...prev, maxTaskRetries: Number(e.target.value) }));
+                          setStatus(null);
+                        }}>
+                        {[0, 1, 2, 3].map(n => <option key={n} value={n}>{n ? `最多 ${n} 次` : '关闭'}</option>)}
+                      </select>
+                    </label>
+                    <p className="text-[11.5px] leading-relaxed text-ink-muted">
+                      仅在隔离副本遇到网络中断或服务暂时不可用时续做，可能额外消耗额度。限流由其他 Agent 接力。
+                    </p>
+                  </div>
+
                   <fieldset className="border-t border-line pt-4 space-y-3 text-[12.5px]">
                     <label className="flex justify-between gap-2 items-center font-medium">
                       自动验收

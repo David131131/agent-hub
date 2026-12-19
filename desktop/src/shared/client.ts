@@ -34,7 +34,7 @@ export interface HubClient {
   launchInstall(agent: AgentId, dir?: string): Promise<ActionFeedback>;
   launchLogin(agent: AgentId, dir?: string): Promise<ActionFeedback>;
   chat(dir: string, message: string, reviseId?: string): Promise<void>;
-  executePlan(dir: string, messageId: string, resumeRunId?: string): Promise<void>;
+  executePlan(dir: string, messageId: string, resumeRunId?: string, retryRunId?: string): Promise<void>;
   workspaceAction(dir: string, action: WorkspaceAction): Promise<void>;
   getOpenWorkspaces(): Promise<WorkspaceState[]>;
   onWorkspace(cb: (update: WorkspaceUpdate) => void): () => void;

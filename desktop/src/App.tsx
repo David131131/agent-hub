@@ -280,6 +280,12 @@ export function App() {
     if (path && !isRunning && !isThinking) void client.executePlan(path, messageId, resumeId).catch(reportError);
   };
 
+  const handleRetry = (id: string) => {
+    if (!path || isRunning || isThinking) return;
+    setError('');
+    void client.executePlan(path, '', undefined, id).catch(reportError);
+  };
+
   const handleUpdateAgentModel = useCallback(
     async (agent: AgentId, patch: { model?: string; effort?: string }) => {
       if (!configSnap) return;
@@ -484,6 +490,7 @@ export function App() {
               isRunning={isRunning}
               review={lastReview}
               reviewer={lastReviewer ?? configSnap?.effective.reviewer ?? 'gemini'}
+              onRetry={isElectron && !isThinking ? handleRetry : undefined}
               onGoChat={() => setActiveTab('chat')}
             />
           ) : null}
@@ -504,6 +511,7 @@ export function App() {
               onEditProject={setEditingProject}
               onOpenProjectConfig={(p) => void handleOpenProjectConfig(p)}
               onRemoveProjectRequest={(project, mode) => setDeleteTarget({ project, mode })}
+              onRetry={handleRetry}
               onRecover={(detail) => {
                 if (detail.meta.cwd === path) handleExecutePlan('', detail.meta.runId);
               }}

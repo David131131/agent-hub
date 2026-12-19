@@ -108,6 +108,7 @@ export interface HubConfig {
   fallbackOrder: AgentId[];
   concurrency: number;
   taskTimeoutMinutes: number;
+  maxTaskRetries: number;
   review: boolean;
   verification: {
     enabled: boolean;
@@ -271,6 +272,7 @@ export interface HistoricalRunDetail {
   plan: Plan;
   result?: RunResult;
   recoveryPath?: string;
+  retryTasks?: string[];
   review?: string;
   logs: Record<string, string>;
 }
@@ -351,6 +353,7 @@ export interface LiveTaskRecord {
   startedAt?: number;
   text?: string;
   handoffHistory?: TaskHandoff[];
+  retries?: import('../../../src/core/retry.js').TaskRetry[];
 }
 
 export type PlanDecision = 'pending' | 'running' | 'executed' | 'revised' | 'cancelled';

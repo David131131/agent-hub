@@ -132,6 +132,7 @@ export class Hub {
       signal: opts.signal,
       isolation: opts.isolation,
       resumeRunId: opts.resumeRunId,
+      retryRunId: opts.retryRunId,
       routingPool: opts.routingPool,
       routingHistory: opts.routingHistory,
       overrides: opts.overrides,

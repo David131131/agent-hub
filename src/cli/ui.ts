@@ -71,6 +71,12 @@ export function eventPrinter(verbose: boolean) {
       case 'task-output':
         if (verbose) process.stdout.write(pc.dim(e.chunk));
         break;
+      case 'task-retry': {
+        const r = e.retry;
+        const action = r.started ? '开始重试' : `${r.reason}，${r.delayMs / 1000} 秒后重试`;
+        warn(`${e.taskId} · ${r.agent} · ${action}（${r.number}/${r.limit}）`);
+        break;
+      }
       case 'task-handoff':
         warn(`${e.taskId}：${e.fromAgent} 额度不足，已交接给 ${e.toAgent} 接力继续`);
         break;
@@ -105,6 +111,9 @@ export function printRunSummary(run: RunResult) {
   const done = run.results.filter((r) => r.ok).length;
   console.log();
   (run.ok ? ok : warn)(`${done}/${run.results.length} 个任务完成`);
+  const retries = run.results.reduce((n,r) => n + (r.retries?.filter(a => a.started).length ?? 0), 0);
+  if (retries) info(`本次共自动重试 ${retries} 次`);
+  if (run.retryOf) info(`本次重跑来自 ${run.retryOf}`);
   for (const r of run.results.filter((r) => r.keptBranch)) info(`  ${r.task.id} 的改动保留在分支 ${r.keptBranch}`);
   for (const r of run.results) if (r.keptWorktree) info('保留目录 · ' + r.keptWorktree);
   if (run.delivery) {

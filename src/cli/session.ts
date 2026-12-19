@@ -1,6 +1,6 @@
 import { createInterface, type Interface } from 'node:readline/promises';
 import pc from 'picocolors';
-import { availableAgents, discoverChecks, pickMode, type Hub, type Plan } from '../core/index.js';
+import { availableAgents, discoverChecks, failedRetry, pickMode, type Hub, type Plan } from '../core/index.js';
 import * as ui from './ui.js';
 
 export interface SessionOptions {
@@ -12,7 +12,7 @@ export interface SessionOptions {
 }
 
 /** Runs one plan with Ctrl+C cancelling the run (not the whole program). */
-export async function executeWithUi(hub: Hub, plan: Plan, opts: SessionOptions) {
+export async function executeWithUi(hub: Hub, plan: Plan, opts: SessionOptions, retryRunId?: string) {
   const ac = new AbortController();
   const onSigint = () => {
     if (ac.signal.aborted) process.exit(130);
@@ -22,12 +22,14 @@ export async function executeWithUi(hub: Hub, plan: Plan, opts: SessionOptions) 
   process.on('SIGINT', onSigint);
   try {
     const { run, review, reviewer } = await hub.execute(plan, {
-      isolation: opts.inPlace ? 'auto' : 'worktree',
+      isolation: opts.inPlace && !retryRunId ? 'auto' : 'worktree',
+      retryRunId,
       onEvent: ui.eventPrinter(opts.verbose),
       signal: ac.signal,
       review: opts.review,
     });
     ui.printRunSummary(run);
+    if (!run.ok && failedRetry(run.runId, hub.cwd)) ui.info(`在此项目目录重跑未完成任务：agent-hub retry ${run.runId}`);
     if (review) {
       console.log(pc.bold(`\n${pc.yellow('[' + (reviewer ?? hub.config.reviewer) + ']')} 审查总结：`));
       console.log(review);
@@ -42,6 +44,7 @@ async function confirmPlan(rl: Interface, hub: Hub, plan: Plan): Promise<'run' |
   const mode = await pickMode(hub.cwd, 'auto', ui.warn);
   await ui.printPlan(plan, hub.config, availableAgents(hub.statuses), hub.cwd, mode);
   if (mode === 'in-place') ui.warn('将直接写入原目录，失败不会自动回退。可取消并先提交已有改动。');
+  if (mode === 'worktree' && hub.config.maxTaskRetries) ui.info(`网络或服务故障时每项任务最多自动重试 ${hub.config.maxTaskRetries} 次，可能额外消耗额度。`);
   const settings = hub.config.verification;
   if (settings.enabled) {
     ui.info(`将在本机运行项目验收命令（包含新生成的脚本），仅适用于可信项目。自动修复上限 ${settings.maxRepairRounds} 轮。`);
@@ -51,6 +54,29 @@ async function confirmPlan(rl: Interface, hub: Hub, plan: Plan): Promise<'run' |
   if (/^(y|yes|是|好|执行|ok)$/i.test(answer)) return mode === 'worktree' ? 'run' : 'in-place';
   if (!answer || /^(n|no|否|取消)$/i.test(answer)) return 'cancel';
   return { feedback: answer };
+}
+
+export async function retryFailedTasks(hub: Hub, runId: string, opts: SessionOptions) {
+  const retry = failedRetry(runId, hub.cwd);
+  if (!retry) throw new Error('没有可重跑的失败任务，请核对运行编号、项目目录和交付记录。');
+  await pickMode(hub.cwd, 'worktree', ui.warn);
+  ui.info(`新建隔离副本，保留 ${runId} 的失败现场。按当前配置重新分配下面的任务，已交付的任务不会重跑。`);
+  await ui.printPlan(retry.plan, hub.config, availableAgents(hub.statuses), hub.cwd, 'worktree');
+  if (!opts.yes) {
+    if (hub.config.verification.enabled) {
+      ui.warn('会在本机运行项目检查，包含新生成的脚本。请只对可信项目执行。');
+      for (const command of discoverChecks(hub.cwd, hub.config.verification)) ui.info('  · ' + command.name);
+    }
+    ui.info(`网络或服务故障时每项任务最多自动重试 ${hub.config.maxTaskRetries} 次。`);
+    const rl = createInterface({input: process.stdin, output: process.stdout});
+    try {
+      const answer = await rl.question('确认重跑以上任务吗？[y/N] ');
+      if (!/^(y|yes|是|好|执行)$/i.test(answer.trim())) return;
+    } finally {
+      rl.close();
+    }
+  }
+  if (!(await executeWithUi(hub, retry.plan, opts, runId)).ok) process.exitCode = 1;
 }
 
 async function think(hub: Hub, message: string) {

@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { hubHome, type HubConfig } from './config.js';
+import { transientFailure } from './retry.js';
 import { isQuotaOrRateLimitError } from './quota.js';
 import type { RunResult } from './executor.js';
 import type { AgentNumbers, RoutingSignals } from './router.js';
@@ -99,6 +100,7 @@ export async function projectHistory(cwd: string): Promise<RoutingSignals['histo
         if (r.status === 'failed' && r.ok === false) {
           if (!r.check && !(r.durationMs > 0)) continue;
           if (
+            transientFailure(r.error) ||
             isQuotaOrRateLimitError(r.error, r.text) ||
             /unauthori[sz]ed|authenticat|login|sign in|ENOENT|EACCES|登录|鉴权/i.test(r.error ?? '')
           )

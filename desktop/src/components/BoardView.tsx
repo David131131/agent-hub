@@ -36,6 +36,7 @@ interface BoardViewProps {
   review?: string;
   reviewer?: AgentId;
   onGoChat: () => void;
+  onRetry?: (id: string) => void;
 }
 
 function TaskCard({
@@ -82,6 +83,13 @@ function TaskCard({
         </div>
       </div>
 
+      {rec.retries?.length ? (
+        <div className="rounded-lg px-2.5 py-1.5 text-[11.5px] bg-hover text-ink-secondary">
+          {rec.status === 'running' && !rec.retries.at(-1)?.started
+            ? `${rec.retries.at(-1)?.reason} · 等待第 ${rec.retries.length} 次重试`
+            : rec.retries.some(r => r.started) ? `已自动重试 ${rec.retries.filter(r => r.started).length} 次` : '重试前已停止'}
+        </div>
+      ) : null}
       {rec.handoffHistory?.length ? (
         <div
           className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[10.5px] truncate"
@@ -122,6 +130,7 @@ export function BoardView({
   review,
   reviewer = 'gemini',
   onGoChat,
+  onRetry,
 }: BoardViewProps) {
   const [groupMode, setGroupMode] = useState<GroupMode>('waves');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -147,6 +156,10 @@ export function BoardView({
     );
   }
 
+  const retryCount = tasks.filter(t => ['failed', 'merge-failed', 'skipped'].includes(t.status)).length;
+  const canRetry = !isRunning && mode === 'worktree' && retryCount > 0 && !delivery?.error &&
+    (delivery?.outcome === 'failed' || delivery?.outcome === 'partial') &&
+    !tasks.some(t => t.status === 'held' || t.status === 'cancelled');
   const doneCount = tasks.filter((t) => t.status === 'done').length;
   const failCount = tasks.filter((t) => t.status === 'failed' || t.status === 'held' || t.status === 'merge-failed').length;
   const pct = Math.round(((doneCount + failCount + tasks.filter((t) => (t.status === 'skipped' || t.status === 'cancelled')).length) / tasks.length) * 100);
@@ -210,6 +223,11 @@ export function BoardView({
           </div>
 
           <div className="flex items-center gap-2">
+            {canRetry && runId && onRetry && (
+              <Button variant="primary" size="sm" onClick={() => onRetry(runId)}>
+                重跑未完成任务（{retryCount}）
+              </Button>
+            )}
             {diffCmd ? (
               <button
                 onClick={copyDiff}
