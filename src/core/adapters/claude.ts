@@ -23,7 +23,79 @@ interface ClaudeAuthStatus {
   planTier?: string;
 }
 
-/** Claude Code, driven with `claude -p … --output-format json`. */
+// Verbose stream events may contain credentials, tool inputs or private reasoning.
+// Only forward coarse activity and the public result. Bound incomplete lines and
+// resynchronize on the following newline when a tool returns a very large payload.
+function workerStream(send: NonNullable<AgentRunOptions['onOutput']>) {
+  let pending = '',
+    overflow = false,
+    result: ClaudeJson | undefined;
+  const tools: Record<string, string> = {
+    Read: '读取文件',
+    Grep: '搜索代码',
+    Glob: '查找文件',
+    Write: '写入文件',
+    Edit: '修改文件',
+    Bash: '执行命令',
+    WebFetch: '读取网页',
+    WebSearch: '搜索资料',
+    TodoWrite: '更新计划',
+  };
+  function line(raw: string) {
+    let event;
+    try {
+      event = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!event || typeof event !== 'object') return;
+    if (event.type === 'result' || (!event.type && typeof event.result === 'string')) {
+      result = event;
+      if (typeof event.result === 'string' && event.result) send(event.result + '\n', 'stdout');
+      return;
+    }
+    if (event.type === 'system' && event.subtype === 'init') send('Claude 已启动\n', 'stdout');
+    if (!Array.isArray(event.message?.content)) return;
+    for (const part of event.message.content) {
+      if (event.type === 'assistant' && part?.type === 'tool_use' && typeof part.name === 'string') {
+        const activity = Object.hasOwn(tools, part.name) ? tools[part.name] : '使用工具';
+        send(`Claude · ${activity}\n`, 'stdout');
+      }
+      if (
+        event.type === 'user' &&
+        part?.type === 'tool_result' &&
+        typeof part.content === 'string' &&
+        part.content.includes('Electron.app/Contents/MacOS/Electron exited with signal SIGABRT')
+      ) {
+        send('Electron.app/Contents/MacOS/Electron exited with signal SIGABRT\n', 'stderr');
+      }
+    }
+  }
+  return {
+    onOutput(chunk: string, stream: 'stdout' | 'stderr') {
+      if (stream === 'stderr') {
+        send(chunk, stream);
+        return;
+      }
+      const lines = (pending + chunk).split('\n');
+      pending = lines.pop()!;
+      for (const text of lines) {
+        if (!overflow) line(text);
+        overflow = false;
+      }
+      if (pending.length > 2_000_000) {
+        pending = '';
+        overflow = true;
+      }
+    },
+    finish() {
+      if (!overflow && pending) line(pending);
+      return result;
+    },
+  };
+}
+
+/** Use streaming output for live workers only. Lead and structured calls retain JSON. */
 export class ClaudeAdapter extends CliAdapter {
   readonly id = 'claude' as const;
   readonly name = 'Claude Code';
@@ -57,10 +129,20 @@ export class ClaudeAdapter extends CliAdapter {
     return { auth: 'unknown' };
   }
 
+  private streams(opts: AgentRunOptions) {
+    return (
+      opts.mode === 'worker' &&
+      !!opts.onOutput &&
+      !opts.schema &&
+      !this.cfg.extraArgs.some((v) => v.startsWith('--output-format'))
+    );
+  }
+
   buildArgs(prompt: string, opts: AgentRunOptions): string[] {
     if (opts.images?.length)
       prompt += `\n本轮图片请逐一用 Read 读取，若不可用请明确说明，不得虚构内容。\n${opts.images.join('\n')}`;
-    const args = ['-p', prompt, '--output-format', 'json'];
+    const args = ['-p', prompt, '--output-format', this.streams(opts) ? 'stream-json' : 'json'];
+    if (this.streams(opts)) args.push('--verbose');
     if (opts.mode === 'worker') {
       args.push('--permission-mode', this.cfg.workerPermissionMode);
       if (this.cfg.allowedTools.length) args.push('--allowedTools', this.cfg.allowedTools.join(','));
@@ -80,20 +162,36 @@ export class ClaudeAdapter extends CliAdapter {
   }
 
   async run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
+    const stream = this.streams(opts) ? workerStream(opts.onOutput!) : undefined;
     const exec = await runCommand(this.bin, this.buildArgs(prompt, opts), {
       cwd: opts.cwd,
       timeoutMs: opts.timeoutMs,
       signal: opts.signal,
-      onOutput: opts.onOutput,
+      onOutput: stream?.onOutput ?? opts.onOutput,
+      maxOutputChars: stream ? 64000 : undefined,
     });
+    const json = stream ? stream.finish() : (extractJson(exec.stdout) as ClaudeJson | undefined);
+    if (stream) exec.stdout = json ? JSON.stringify(json) : '';
     const base = { exitCode: exec.exitCode, durationMs: exec.durationMs, stdout: exec.stdout, stderr: exec.stderr };
-    const json = extractJson(exec.stdout) as ClaudeJson | undefined;
 
     if (!json || typeof json !== 'object' || (typeof json.result !== 'string' && !json.structured_output)) {
-      return { ...base, ok: false, text: exec.stdout.trim(), error: exec.exitCode === 0 && !exec.aborted && !exec.timedOut ? 'Claude 返回格式异常' : this.failure(exec, 'Claude 没有返回结果') };
+      return {
+        ...base,
+        ok: false,
+        text: exec.stdout.trim(),
+        error:
+          exec.exitCode === 0 && !exec.aborted && !exec.timedOut
+            ? 'Claude 返回格式异常'
+            : this.failure(exec, 'Claude 没有返回结果'),
+      };
     }
     const text = typeof json.result === 'string' ? json.result : '';
-    const ok = exec.exitCode === 0 && Boolean(text.trim() || json.structured_output) && !json.is_error && !exec.timedOut && !exec.aborted;
+    const ok =
+      exec.exitCode === 0 &&
+      Boolean(text.trim() || json.structured_output) &&
+      !json.is_error &&
+      !exec.timedOut &&
+      !exec.aborted;
     return {
       ...base,
       ok,
@@ -101,7 +199,11 @@ export class ClaudeAdapter extends CliAdapter {
       structured: json.structured_output,
       sessionId: json.session_id,
       costUsd: json.total_cost_usd,
-      error: ok ? undefined : exec.timedOut || exec.aborted ? this.failure(exec, '') : text || this.failure(exec, 'Claude 运行失败'),
+      error: ok
+        ? undefined
+        : exec.timedOut || exec.aborted
+          ? this.failure(exec, '')
+          : text || this.failure(exec, 'Claude 运行失败'),
     };
   }
 }

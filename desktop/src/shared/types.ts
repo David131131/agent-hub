@@ -357,7 +357,7 @@ export interface ActionFeedback {
   message: string;
 }
 
-export type LiveTaskStatus = 'queued' | 'running' | TaskStatus;
+export type LiveTaskStatus = 'queued' | 'running' | 'merging' | TaskStatus;
 
 export interface LiveTaskRecord {
   task: PlannedTask;
@@ -375,6 +375,7 @@ export interface LiveTaskRecord {
   mergeDetail?: string;
   mergeOk?: boolean;
   startedAt?: number;
+  lastOutputAt?: number;
   text?: string;
   handoffHistory?: TaskHandoff[];
   retries?: import('../../../src/core/retry.js').TaskRetry[];

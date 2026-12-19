@@ -66,6 +66,8 @@ export interface AgentRunOptions {
 
 export interface AgentRunResult {
   ok: boolean;
+  /** A macOS Electron GUI check could not run inside this worker. */
+  guiDeferred?: boolean;
   /** The agent's final message. */
   text: string;
   /** Parsed structured output when a schema was given. */

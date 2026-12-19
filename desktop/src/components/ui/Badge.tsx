@@ -48,6 +48,7 @@ export function TaskStatusPill({ status }: { status: LiveTaskStatus }) {
   const map: Record<LiveTaskStatus, { label: string; color: string; bg: string; dotPulse?: boolean }> = {
     queued: { label: '待执行', color: 'var(--text-muted)', bg: 'var(--bg-hover)' },
     running: { label: '执行中', color: 'var(--agent-gemini)', bg: 'var(--agent-gemini-soft)', dotPulse: true },
+    merging: { label: '待合并', color: 'var(--status-warn)', bg: 'var(--status-warn-soft)' },
     done: { label: '已完成', color: 'var(--status-ok)', bg: 'var(--status-ok-soft)' },
     failed: { label: '失败', color: 'var(--status-err)', bg: 'var(--status-err-soft)' },
     skipped: { label: '已跳过', color: 'var(--text-muted)', bg: 'var(--bg-hover)' },

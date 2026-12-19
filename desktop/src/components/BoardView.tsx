@@ -12,7 +12,8 @@ import {
   Loader2,
   MessageSquare,
 } from 'lucide-react';
-import { AGENT_META, formatDuration } from '../shared/routing';
+import { TaskActivity } from './TaskActivity';
+import { AGENT_META } from '../shared/routing';
 import type { AgentId, PlanReview, Delivery, IsolationMode, LiveTaskRecord } from '../shared/types';
 import { AGENT_IDS } from '../shared/types';
 import { LogDrawer } from './LogDrawer';
@@ -41,13 +42,7 @@ interface BoardViewProps {
   onRetry?: (id: string) => void;
 }
 
-function TaskCard({
-  rec,
-  onClick,
-}: {
-  rec: LiveTaskRecord;
-  onClick: () => void;
-}) {
+function TaskCard({ rec, waiting, onClick }: { rec: LiveTaskRecord; waiting?: string; onClick: () => void }) {
   return (
     <button
       onClick={onClick}
@@ -55,17 +50,13 @@ function TaskCard({
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="font-mono text-[11px] font-semibold text-ink-muted shrink-0">
-            {rec.task.id}
-          </span>
+          <span className="font-mono text-[11px] font-semibold text-ink-muted shrink-0">{rec.task.id}</span>
           <AgentBadge agent={rec.agent} pulse={rec.status === 'running'} />
         </div>
         <TaskStatusPill status={rec.status} />
       </div>
 
-      <div className="text-[13.5px] font-medium text-ink leading-snug line-clamp-2">
-        {rec.task.title}
-      </div>
+      <div className="text-[13.5px] font-medium text-ink leading-snug line-clamp-2">{rec.task.title}</div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-ink-muted">
         <div className="flex items-center gap-1.5">
@@ -81,15 +72,25 @@ function TaskCard({
               {rec.filesChanged.length}
             </span>
           ) : null}
-          {rec.durationMs !== undefined ? <span>{formatDuration(rec.durationMs)}</span> : null}
+          {rec.status === 'running' || rec.durationMs !== undefined ? <TaskActivity record={rec} /> : null}
         </div>
       </div>
 
+      {waiting && <div className="text-[11px] text-ink-muted">{waiting}</div>}
+      {rec.status === 'running' &&
+        rec.agent === 'claude' &&
+        rec.output.trim().split('\n').at(-1)?.startsWith('Claude · ') && (
+          <div className="text-[11px] text-ink-secondary truncate">
+            {rec.output.trim().split('\n').at(-1)?.slice(0, 45)}
+          </div>
+        )}
       {rec.retries?.length ? (
         <div className="rounded-lg px-2.5 py-1.5 text-[11.5px] bg-hover text-ink-secondary">
           {rec.status === 'running' && !rec.retries.at(-1)?.started
             ? `${rec.retries.at(-1)?.reason} · 等待第 ${rec.retries.length} 次重试`
-            : rec.retries.some(r => r.started) ? `已自动重试 ${rec.retries.filter(r => r.started).length} 次` : '重试前已停止'}
+            : rec.retries.some((r) => r.started)
+              ? `已自动重试 ${rec.retries.filter((r) => r.started).length} 次`
+              : '重试前已停止'}
         </div>
       ) : null}
       {rec.handoffHistory?.length ? (
@@ -159,6 +160,18 @@ export function BoardView({
     );
   }
 
+  const running = tasks.filter((t) => t.status === 'running');
+  const merging = tasks.filter((t) => t.status === 'merging');
+  function waitReason(t: LiveTaskRecord) {
+    if (!isRunning || t.status !== 'queued') return;
+    const deps = t.task.dependsOn.filter((id) => !tasks.some((r) => r.task.id === id && r.status === 'done'));
+    if (deps.length) return '等待前置任务 ' + deps.join('、');
+    if (running.some((r) => r.waveIndex === t.waveIndex))
+      return mode === 'in-place' ? '原目录串行，等待 ' + running[0].task.id + ' 结束' : '等待空闲执行名额';
+    if (merging.length) return '等待本批合并';
+    if (running.length) return '等待前一批结束';
+    return '等待调度';
+  }
   const retryCount = tasks.filter(t => ['failed', 'merge-failed', 'skipped'].includes(t.status)).length;
   const canRetry = !isRunning && mode === 'worktree' && retryCount > 0 && !delivery?.error &&
     (delivery?.outcome === 'failed' || delivery?.outcome === 'partial') &&
@@ -183,8 +196,13 @@ export function BoardView({
   }));
 
   const statusGroups = [
-    { key: 'queued', label: '待执行', sub: '等待依赖', items: tasks.filter((t) => t.status === 'queued') },
-    { key: 'running', label: '执行中', sub: '并发工作中', items: tasks.filter((t) => t.status === 'running') },
+    { key: 'queued', label: '待执行', sub: '排队或等待依赖', items: tasks.filter((t) => t.status === 'queued') },
+    {
+      key: 'running',
+      label: '执行中',
+      sub: merging.length ? `${merging.length} 项待合并` : mode === 'in-place' ? '依次执行' : '独立执行',
+      items: [...running, ...merging],
+    },
     {
       key: 'finished',
       label: '已结束',
@@ -212,7 +230,7 @@ export function BoardView({
               <span className="font-mono text-[11px] text-ink-muted">{runId ?? '执行中'}</span>
               {mode ? (
                 <span className="text-[11px] text-ink-muted bg-hover px-2 py-0.5 rounded-full">
-                  {mode === 'worktree' ? 'worktree 并行隔离' : '原目录串行'}
+                  {mode === 'worktree' ? 'worktree 并行隔离' : '原目录串行 · 同时执行 1 项'}
                 </span>
               ) : null}
               <span className="text-[11px] font-medium tabular-nums text-ink-secondary">
@@ -220,9 +238,7 @@ export function BoardView({
                 {failCount > 0 ? <span className="text-err ml-1.5">{failCount} 异常</span> : null}
               </span>
             </div>
-            <h2 className="text-[15px] font-semibold text-ink truncate">
-              {planTitle || '当前执行计划'}
-            </h2>
+            <h2 className="text-[15px] font-semibold text-ink truncate">{planTitle || '当前执行计划'}</h2>
           </div>
 
           <div className="flex items-center gap-2">
@@ -255,9 +271,7 @@ export function BoardView({
                   key={item.id}
                   onClick={() => setGroupMode(item.id)}
                   className={`px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer ${
-                    groupMode === item.id
-                      ? 'bg-surface text-ink shadow-xs'
-                      : 'text-ink-muted hover:text-ink'
+                    groupMode === item.id ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   {item.label}
@@ -267,9 +281,18 @@ export function BoardView({
           </div>
         </div>
 
-        {isRunning && <div className="flex items-center gap-2 text-[12px] text-ink-secondary">
-          <Loader2 className="w-3.5 h-3.5 animate-spin" />{phase || '准备执行'}
-        </div>}
+        {isRunning && (
+          <div className="flex items-center gap-2 text-[12px] text-ink-secondary">
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            {phase || '准备执行'}
+            {running.length > 0 && (
+              <span className="truncate text-ink">
+                · {running.map((t) => t.task.id + ' ' + AGENT_META[t.agent].shortName).join('、')} 正在执行
+              </span>
+            )}
+            {!!merging.length && <span className="text-warn">· {merging.map((t) => t.task.id).join('、')} 待合并</span>}
+          </div>
+        )}
 
         {/* Thin progress track */}
         <div className="h-1.5 w-full rounded-full bg-hover overflow-hidden">
@@ -277,7 +300,11 @@ export function BoardView({
             className="h-full rounded-full transition-all duration-300"
             style={{
               width: `${Math.max(pct, isRunning ? 6 : 0)}%`,
-              backgroundColor: failCount > 0 || (delivery && (delivery.outcome !== 'completed' || delivery.verification.status !== 'passed')) ? 'var(--status-warn)' : 'var(--status-ok)',
+              backgroundColor:
+                failCount > 0 ||
+                (delivery && (delivery.outcome !== 'completed' || delivery.verification.status !== 'passed'))
+                  ? 'var(--status-warn)'
+                  : 'var(--status-ok)',
             }}
           />
         </div>
@@ -303,7 +330,10 @@ export function BoardView({
         {delivery && <DeliveryReport delivery={delivery} />}
         <PlanReviews reviews={planReviews} />
         {review ? (
-          <div className="surface-card rounded-2xl p-4 border-l-2 space-y-2 animate-fade-up" style={{ borderLeftColor: `var(--agent-${reviewer})` }}>
+          <div
+            className="surface-card rounded-2xl p-4 border-l-2 space-y-2 animate-fade-up"
+            style={{ borderLeftColor: `var(--agent-${reviewer})` }}
+          >
             <div className="flex items-center gap-2">
               <AgentDot agent={reviewer} size="sm" />
               <span className="text-[13px] font-semibold text-ink">
@@ -338,7 +368,12 @@ export function BoardView({
               <div className="space-y-2.5">
                 {col.items.length ? (
                   col.items.map((rec) => (
-                    <TaskCard key={rec.task.id} rec={rec} onClick={() => setSelectedId(rec.task.id)} />
+                    <TaskCard
+                      key={rec.task.id}
+                      rec={rec}
+                      waiting={waitReason(rec)}
+                      onClick={() => setSelectedId(rec.task.id)}
+                    />
                   ))
                 ) : (
                   <div className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-[12px] text-ink-muted">
@@ -351,7 +386,11 @@ export function BoardView({
         </div>
       </div>
 
-      <LogDrawer record={selectedRecord} onClose={() => setSelectedId(null)} />
+      <LogDrawer
+        record={selectedRecord}
+        waiting={selectedRecord ? waitReason(selectedRecord) : undefined}
+        onClose={() => setSelectedId(null)}
+      />
     </div>
   );
 }

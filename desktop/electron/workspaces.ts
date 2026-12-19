@@ -26,8 +26,8 @@ function sanitizeWorkspace(ws: PersistedWorkspace): PersistedWorkspace {
   const liveTasks = (ws.liveTasks ?? []).map((t) => ({
     ...t,
     output: t.output.length > 25_000 ? t.output.slice(-25_000) : t.output,
-    status: t.status === 'running' || t.status === 'queued' ? ('failed' as const) : t.status,
-    error: t.status === 'running' || t.status === 'queued' ? '上次运行中断，请查看项目历史并从检查点恢复。' : t.error,
+    status: t.status === 'running' || t.status === 'queued' || t.status === 'merging' ? ('failed' as const) : t.status,
+    error: t.status === 'running' || t.status === 'queued' || t.status === 'merging' ? '上次运行中断，请查看项目历史并从检查点恢复。' : t.error,
   }));
   return {
     ...ws,

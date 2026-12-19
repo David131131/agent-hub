@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, FileCode2, GitBranch, Terminal, X } from 'lucide-react';
-import { formatDuration } from '../shared/routing';
+import { TaskActivity } from './TaskActivity';
 import type { LiveTaskRecord } from '../shared/types';
 import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
 import { Button } from './ui/Button';
 
 interface LogDrawerProps {
   record: LiveTaskRecord | null;
+  waiting?: string;
   onClose: () => void;
 }
 
-export function LogDrawer({ record, onClose }: LogDrawerProps) {
+export function LogDrawer({ record, waiting, onClose }: LogDrawerProps) {
   const [tab, setTab] = useState<'output' | 'detail'>('output');
   const [copied, setCopied] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
@@ -52,7 +53,7 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
               <AgentBadge agent={record.agent} pulse={record.status === 'running'} />
               <TaskStatusPill status={record.status} />
               <span className="font-mono text-[11px] text-ink-muted tabular-nums ml-auto">
-                {formatDuration(record.durationMs)}
+                <TaskActivity record={record} />
               </span>
             </div>
             <h3 className="text-[15px] font-semibold text-ink leading-snug">{record.task.title}</h3>
@@ -72,9 +73,7 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
           <button
             onClick={() => setTab('output')}
             className={`pb-2.5 text-[12.5px] font-medium border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
-              tab === 'output'
-                ? 'border-accent text-ink'
-                : 'border-transparent text-ink-muted hover:text-ink'
+              tab === 'output' ? 'border-accent text-ink' : 'border-transparent text-ink-muted hover:text-ink'
             }`}
           >
             <Terminal className="w-3.5 h-3.5" />
@@ -83,9 +82,7 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
           <button
             onClick={() => setTab('detail')}
             className={`pb-2.5 text-[12.5px] font-medium border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
-              tab === 'detail'
-                ? 'border-accent text-ink'
-                : 'border-transparent text-ink-muted hover:text-ink'
+              tab === 'detail' ? 'border-accent text-ink' : 'border-transparent text-ink-muted hover:text-ink'
             }`}
           >
             <FileCode2 className="w-3.5 h-3.5" />
@@ -131,11 +128,13 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
             >
               {record.output ||
                 (record.status === 'queued'
-                  ? '等待前序批次完成…'
-                  : record.text || '（暂无原始输出日志）')}
+                  ? waiting || '等待调度…'
+                  : record.status === 'running'
+                    ? '任务已启动，等待 Agent 输出。部分工具会在结束时集中返回结果。'
+                    : record.text || '（暂无原始输出日志）')}
             </pre>
             {record.text ? (
-              <div className="rounded-xl border border-line bg-canvas p-3 text-[12px]">
+              <div className="max-h-[35%] shrink-0 overflow-auto rounded-xl border border-line bg-canvas p-3 text-[12px]">
                 <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
                   Agent 最终汇报
                 </div>
@@ -148,7 +147,8 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
             <div className="flex flex-wrap gap-2">
               <TaskTypeBadge type={record.task.type} />
               <span className="text-[11px] text-ink-muted bg-hover px-2 py-0.5 rounded">
-                分配原因：{record.reason === 'routing' ? '类型路由表' : record.reason === 'lead' ? 'Lead 建议' : record.reason}
+                分配原因：
+                {record.reason === 'routing' ? '类型路由表' : record.reason === 'lead' ? 'Lead 建议' : record.reason}
               </span>
               <span className="text-[11px] text-ink-muted bg-hover px-2 py-0.5 rounded font-mono">
                 Wave {record.waveIndex + 1}
@@ -156,15 +156,11 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
             </div>
 
             <div>
-              <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
-                执行说明
-              </div>
-              <p className="m-0 text-ink-secondary leading-relaxed whitespace-pre-wrap">
-                {record.task.instructions}
-              </p>
+              <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">执行说明</div>
+              <p className="m-0 text-ink-secondary leading-relaxed whitespace-pre-wrap">{record.task.instructions}</p>
             </div>
 
-             {record.check && <div className="text-[12px] text-ink-secondary">任务初检 · {record.check.detail}</div>}
+            {record.check && <div className="text-[12px] text-ink-secondary">任务初检 · {record.check.detail}</div>}
             {record.task.acceptance ? (
               <div>
                 <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
@@ -209,10 +205,18 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
             {record.retries?.length ? (
               <div className="space-y-1.5">
                 <div className="text-[11px] font-medium text-ink-muted">自动重试记录</div>
-                {record.retries.map(r => (
+                {record.retries.map((r) => (
                   <div key={r.number} className="p-2.5 rounded-lg bg-hover text-[12px] text-ink-secondary break-words">
-                    <div>{r.agent} · {r.reason} · 第 {r.number}/{r.limit} 次</div>
-                    <div>{r.started ? `等待 ${r.delayMs / 1000} 秒后已重试` : record.status === 'running' ? '等待重试' : '未启动重试'}</div>
+                    <div>
+                      {r.agent} · {r.reason} · 第 {r.number}/{r.limit} 次
+                    </div>
+                    <div>
+                      {r.started
+                        ? `等待 ${r.delayMs / 1000} 秒后已重试`
+                        : record.status === 'running'
+                          ? '等待重试'
+                          : '未启动重试'}
+                    </div>
                     {r.partialFiles.length > 0 && <div>保留改动 · {r.partialFiles.join('、')}</div>}
                   </div>
                 ))}
@@ -250,9 +254,7 @@ export function LogDrawer({ record, onClose }: LogDrawerProps) {
                 <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
                   合并状态
                 </div>
-                <p className={`m-0 text-[12.5px] ${record.mergeOk ? 'text-ok' : 'text-warn'}`}>
-                  {record.mergeDetail}
-                </p>
+                <p className={`m-0 text-[12.5px] ${record.mergeOk ? 'text-ok' : 'text-warn'}`}>{record.mergeDetail}</p>
               </div>
             ) : null}
           </div>

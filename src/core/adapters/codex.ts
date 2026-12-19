@@ -1,6 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { electronGuiScripts } from '../verification.js';
 import { runCommand } from '../exec.js';
 import { extractJson } from '../json.js';
 import type { HubConfig } from '../config.js';
@@ -8,6 +9,49 @@ import type { AgentRunOptions, AgentRunResult, AuthState } from '../types.js';
 import { CliAdapter } from './base.js';
 
 type CodexConfig = HubConfig['agents']['codex'];
+
+// Only the sandboxed worker inherits this npm guard. Do not edit the project or
+// change the shell used by the user's own terminal and approved delivery checks.
+export function guiGuard(cwd: string, dir: string, platform = process.platform) {
+  const names = electronGuiScripts(cwd, platform);
+  if (!names.length || process.env.npm_config_script_shell || process.env.NPM_CONFIG_SCRIPT_SHELL) return;
+  // Preserve project/user shell overrides. No credentials from npm config are forwarded.
+  for (const file of [
+    join(cwd, '.npmrc'),
+    process.env.NPM_CONFIG_USERCONFIG || process.env.npm_config_userconfig || join(homedir(), '.npmrc'),
+  ]) {
+    if (!existsSync(file)) continue;
+    try {
+      if (/^\s*script-shell\s*=/im.test(readFileSync(file, 'utf8'))) return;
+    } catch {
+      return;
+    }
+  }
+  const shell = join(dir, 'npm-worker-sh');
+  // Script names are restricted to alphanumerics, underscore, colon, dot and dash.
+  // Re-check the package as well so similarly named scripts in dependencies still run.
+  writeFileSync(
+    shell,
+    `#!/bin/sh
+if [ "$npm_package_json" -ef "$AGENT_HUB_GUI_PACKAGE" ] && [ "$ELECTRON_RUN_AS_NODE" != "1" ]; then
+  case "$npm_lifecycle_event/$npm_lifecycle_script" in
+    ${names.map((name) => name + '/*').join('|')}|*/"electron ."*)
+      printf '%s\\n' 'Agent Hub: Electron GUI check deferred. Use non-GUI tests and report the pending desktop check.' >&2
+      mkdir "$AGENT_HUB_GUI_NOTICE" 2>/dev/null || true
+      exit 78 ;;
+  esac
+fi
+exec /bin/sh "$@"
+`,
+    { mode: 0o700, flag: 'wx' },
+  );
+  return {
+    ...process.env,
+    npm_config_script_shell: shell,
+    AGENT_HUB_GUI_PACKAGE: join(cwd, 'package.json'),
+    AGENT_HUB_GUI_NOTICE: join(dir, 'gui-deferred'),
+  };
+}
 
 /** OpenAI Codex, driven with `codex exec`. The final message is read from `-o <file>`. */
 export class CodexAdapter extends CliAdapter {
@@ -66,7 +110,12 @@ export class CodexAdapter extends CliAdapter {
       writeFileSync(files.schema, JSON.stringify(opts.schema));
     }
     try {
+      const env =
+        opts.mode === 'worker' && !opts.isolatedMedia && this.cfg.workerSandbox !== 'danger-full-access'
+          ? guiGuard(opts.cwd, dir)
+          : undefined;
       const exec = await runCommand(this.bin, this.buildArgs(prompt, opts, files), {
+        env,
         cwd: opts.cwd,
         timeoutMs: opts.timeoutMs,
         signal: opts.signal,
@@ -84,6 +133,7 @@ export class CodexAdapter extends CliAdapter {
       const error = succeeded ? 'Codex 返回格式异常或内容为空' : this.failure(exec, 'Codex 运行失败');
       return {
         ok,
+        guiDeferred: env && existsSync(env.AGENT_HUB_GUI_NOTICE),
         text,
         structured,
         exitCode: exec.exitCode,

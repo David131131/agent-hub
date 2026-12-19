@@ -103,6 +103,16 @@ export async function validateCandidate(input: {
         state: 'failed',
         detail: '以下任务的改动在最终版本中全部消失，请人工核对：' + missing.map((t) => t.task.title).join('、'),
       });
+    for (const task of tasks) {
+      if (!task.electronIssue) continue;
+      checks.push({
+        name: task.task.id + ' · Electron 界面测试',
+        state: 'skipped',
+        detail:
+          (task.electronIssue === 'aborted' ? '项目测试进程异常退出（SIGABRT）' : '沙盒内未启动图形测试') +
+          '，需在桌面环境单独复核。',
+      });
+    }
     report.checks = checks;
     report.status = checkStatus(checks);
     log(JSON.stringify(checks));

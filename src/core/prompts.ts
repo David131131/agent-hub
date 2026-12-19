@@ -63,11 +63,15 @@ export function taskPrompt(opts: {
   agent: AgentId;
   deps: { task: PlannedTask; agent: AgentId; text: string }[];
   projectContext: string;
+  guiScripts?: string[];
 }): string {
   const { plan, task, deps, projectContext } = opts;
   const depText = deps.length
     ? deps
-        .map((d) => `### ${d.task.id}：${d.task.title}（由 ${d.agent} 完成）\n${truncate(d.text || '（没有文字说明）', 2_500)}`)
+        .map(
+          (d) =>
+            `### ${d.task.id}：${d.task.title}（由 ${d.agent} 完成）\n${truncate(d.text || '（没有文字说明）', 2_500)}`,
+        )
         .join('\n\n')
     : '（无）';
   return `你是一个团队里的一员，正在完成一个大目标中的一项任务。请直接动手完成，不要反问。
@@ -87,6 +91,7 @@ ${projectContext ? `# 项目说明\n${projectContext}\n` : ''}
 # 规则
 - 只在当前目录里工作，把成果写成文件。不要改与你的任务无关的文件。
 - 不要执行 git commit / git push，程序会替你提交。
+${opts.guiScripts?.length ? `- 当前为 macOS 后台任务。不要直接启动 Electron 图形程序或运行这些启动脚本（${opts.guiScripts.join('、')}），也不要通过 headless、重复启动或提权重试。请执行不启动界面的单元测试、语法检查或模拟测试，在最终汇报中列出未验证的界面检查和原因。\n` : ''}- 如果项目的图形进程出现 SIGABRT，请停止重复启动它，保留失败信息并继续可独立完成的检查。
 - 做完后，最后一条消息用下面的格式简短汇报（使用总目标所用的语言）：
   做了什么：…
   改动的文件：…

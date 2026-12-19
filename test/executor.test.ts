@@ -63,6 +63,12 @@ describe('executePlan in a git repo (worktrees)', () => {
     expect(git(repo, 'status', '--porcelain')).toBe('');
     expect(run.startSha).toMatch(/^[0-9a-f]{40}$/);
     expect(events.filter((e) => e.type === 'wave-start')).toHaveLength(2);
+    const prepared=events.findIndex(e=>e.type==='task-prepared'&&e.taskId==='api');
+    const merged=events.findIndex(e=>e.type==='merge'&&e.taskId==='api');
+    const done=events.findIndex(e=>e.type==='task-done'&&e.result.task.id==='api');
+    expect(prepared).toBeGreaterThan(-1);
+    expect(merged).toBeGreaterThan(prepared);
+    expect(done).toBeGreaterThan(merged);
   });
 
   it('skips blocked tasks and preserves failed worktrees while delivering independent work', async () => {

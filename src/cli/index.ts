@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { printProgress } from './progress.js';
 import { Command } from 'commander';
 import pc from 'picocolors';
 import { writeFile, access } from 'node:fs/promises';
@@ -25,7 +26,7 @@ const program = new Command();
 program
   .name('agent-hub')
   .description('和 Claude 对话，由它把任务分给 Claude Code、Codex 和 Gemini（Antigravity）。')
-  .version('0.2.6');
+  .version('0.2.7');
 
 function asAgent(name: string): AgentId {
   if (!(AGENT_IDS as readonly string[]).includes(name)) {
@@ -179,6 +180,12 @@ program
     ui.printStatuses(statuses, hints);
     ui.info(`\n配置文件：${userConfigPath()}（agent-hub config --init 生成）`);
   });
+
+program
+  .command('progress [runId]')
+  .description('查看运行记录，默认显示最近一次执行')
+  .option('-w, --watch', '每 3 秒刷新，退出查看不会停止任务')
+  .action((id: string | undefined, opts: { watch?: boolean }) => printProgress(id, !!opts.watch));
 
 program
   .command('login')

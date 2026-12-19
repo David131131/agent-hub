@@ -90,6 +90,9 @@ export function eventPrinter(verbose: boolean) {
       case 'task-handoff':
         warn(`${e.taskId}：${e.fromAgent} 额度不足，已交接给 ${e.toAgent} 接力继续`);
         break;
+      case 'task-prepared':
+        info(`${e.taskId} 已完成修改，等待合并`);
+        break;
       case 'task-done':
         printTaskDone(e.result);
         break;

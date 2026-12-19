@@ -472,7 +472,7 @@ export class ProjectWorkspace {
       const messages = decision(this.current.messages, messageId, started ? 'executed' : 'pending');
       messages.push(message('system', stopped ? '已停止执行。' : '执行失败：' + error, { isError: !stopped }));
       const liveTasks = this.current.liveTasks.map((t) =>
-        started && (t.status === 'queued' || t.status === 'running')
+        started && (t.status === 'queued' || t.status === 'running' || t.status === 'merging')
           ? { ...t, status: stopped ? ('cancelled' as const) : ('failed' as const), error }
           : t,
       );
@@ -524,7 +524,11 @@ export class ProjectWorkspace {
         // Coalesce output bursts before crossing the IPC bridge. Full output stays in the run log.
         this.current = {
           ...s,
-          liveTasks: task(e.taskId, (t) => ({ ...t, output: (t.output + e.chunk).slice(-25000) })),
+          liveTasks: task(e.taskId, (t) => ({
+            ...t,
+            lastOutputAt: Date.now(),
+            output: (t.output + e.chunk).slice(-25000),
+          })),
         };
         this.outputTimer ??= setTimeout(() => this.update({}), 150);
         break;
@@ -546,6 +550,16 @@ export class ProjectWorkspace {
         );
         break;
       }
+      case 'task-prepared':
+        this.update({
+          liveTasks: task(e.taskId, (t) => ({
+            ...t,
+            status: 'merging',
+            durationMs: e.durationMs,
+            filesChanged: e.filesChanged,
+          })),
+        });
+        break;
       case 'task-done':
         this.update(
           { liveTasks: task(e.result.task.id, (t) => ({ ...t, ...e.result, reason: e.result.assignReason })) },

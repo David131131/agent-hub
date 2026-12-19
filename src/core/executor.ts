@@ -8,7 +8,7 @@ import * as G from './git.js';
 import { assertRetryBase, failedRetry, interrupted } from './recovery.js';
 import { runWithRetries, type TaskRetry } from './retry.js';
 import { baseline, emptyReport, validateCandidate, type Delivery } from './delivery.js';
-import { changes, snapshot, taskCheck, type Check } from './verification.js';
+import { changes, snapshot, taskCheck, electronGuiScripts, type Check } from './verification.js';
 import { normalizePlan, planWaves } from './plan.js';
 import { conflictPrompt, readProjectContext, taskPrompt } from './prompts.js';
 import { isQuotaOrRateLimitError, pickNextAgent, workerHandoffPrompt } from './quota.js';
@@ -39,6 +39,7 @@ export interface TaskResult {
   keptBranch?: string;
   keptWorktree?: string;
   check?: Check;
+  electronIssue?: 'aborted' | 'deferred';
   /** Recorded when the task was handed off mid-run due to quota/rate limits. */
   handoffHistory?: TaskHandoff[];
   retries?: TaskRetry[];
@@ -87,6 +88,7 @@ export type HubEvent =
       reason: string;
       partialFiles: string[];
     }
+  | { type: 'task-prepared'; taskId: string; durationMs: number; filesChanged: string[] }
   | { type: 'task-done'; result: TaskResult }
   | { type: 'merge'; taskId: string; ok: boolean; detail: string }
   | { type: 'run-done'; result: RunResult };
@@ -251,6 +253,11 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     );
     renameSync(file + '.tmp', file);
   };
+  const recordTask = (result: TaskResult, phase: string) => {
+    results.set(result.task.id, result);
+    checkpoint(phase);
+    emit({ type: 'task-done', result });
+  };
   const progress = (message: string) => {
     checkpoint(message);
     emit({ type: 'progress', message });
@@ -300,7 +307,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       // Every worktree in this wave starts from the project as it is now (earlier waves merged).
       const waveBase = mode === 'worktree' ? await G.headSha(target) : undefined;
       if (mode === 'worktree' && !waveBase) throw new Error('无法获取候选版本提交');
-      progress(`执行第 ${index + 1}/${waves.length} 批任务`);
+      const wavePhase = `执行第 ${index + 1}/${waves.length} 批任务`;
+      progress(wavePhase);
       const limit = mode === 'worktree' ? config.concurrency : 1;
       const pending = wave.filter((task) => !results.has(task.id));
       const preview = previewAssignments(
@@ -365,12 +373,14 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           }
         }
 
+        let electronIssue: TaskResult['electronIssue'];
         const handoffHistory: TaskHandoff[] = [];
         const retries: TaskRetry[] = [];
         let totalDurationMs = 0;
         let currentAgent: AgentId = agent;
         const assignment = () => ({
           agent: currentAgent,
+          electronIssue,
           assignReason: handoffHistory.length
             ? `${reason} · ${handoffHistory.map((h) => h.fromAgent).join(' → ')} → ${currentAgent}（额度交接）`
             : reason,
@@ -384,7 +394,14 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             const r = results.get(d)!;
             return { task: r.task, agent: r.agent, text: r.text };
           });
-          const originalPrompt = taskPrompt({ plan, task, agent, deps, projectContext });
+          const originalPrompt = taskPrompt({
+            plan,
+            task,
+            agent,
+            deps,
+            projectContext,
+            guiScripts: electronGuiScripts(workDir),
+          });
           writeFileSync(
             logFile,
             `# ${task.id} ${task.title} → ${agent}\n${reason}\n\n## Prompt\n${originalPrompt}\n\n## Output\n`,
@@ -419,12 +436,28 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                   timeoutMs: remaining,
                   signal,
                   onOutput: (chunk, stream) => {
+                    if (
+                      electronIssue !== 'aborted' &&
+                      /Electron\.app\/Contents\/MacOS\/Electron exited with signal SIGABRT/.test(
+                        streamedOut.slice(-100) + chunk,
+                      )
+                    ) {
+                      electronIssue = 'aborted';
+                      emit({
+                        type: 'warn',
+                        message: `${task.id} 启动的项目 Electron 测试异常退出。Agent Hub 仍在运行，请在交付后复核界面测试。`,
+                      });
+                    }
                     streamedOut = (streamedOut + chunk).slice(-5000);
                     appendFileSync(logFile, chunk);
                     emit({ type: 'task-output', taskId: task.id, agent: currentAgent, chunk, stream });
                   },
                 }),
             });
+            if (run.guiDeferred && !electronIssue) {
+              electronIssue = 'deferred';
+              emit({ type: 'warn', message: `${task.id} 已阻止在沙盒启动 Electron 图形测试，界面行为待桌面复核。` });
+            }
             totalDurationMs += run.durationMs;
             appendFileSync(
               logFile,
@@ -526,35 +559,47 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         };
         try {
           if (!choice.noneAvailable && !job.failedDep && !signal?.aborted) reserve(choice.agent);
-          return await runJob({ task: job.task, failedDep: job.failedDep, ...choice }, reserve);
+          const result = await runJob({ task: job.task, failedDep: job.failedDep, ...choice }, reserve);
+          // In-place runs have no merge barrier. Record the result before starting the next task.
+          if (mode === 'in-place') {
+            recordTask(result, wavePhase);
+          } else if (result.ok && result.branch) {
+            emit({
+              type: 'task-prepared',
+              taskId: result.task.id,
+              durationMs: result.durationMs,
+              filesChanged: result.filesChanged,
+            });
+          }
+          return result;
         } finally {
           release?.();
         }
       });
-      for (const r of waveResults) {
-        if (signal?.aborted && r.ok) Object.assign(r, { ok: false, status: 'cancelled', error: '已取消' });
-        if (r.branch && r.worktree) {
-          if (r.ok) {
-            const merged = await mergeBranch(target, r.branch, r.task, adapters, available, timeoutMs, signal);
-            emit({ type: 'merge', taskId: r.task.id, ok: merged.ok, detail: merged.detail });
-            if (!merged.ok) {
-              r.ok = false;
-              r.status = signal?.aborted ? 'cancelled' : 'merge-failed';
-              r.error = merged.detail;
+      if (mode === 'worktree') {
+        for (const r of waveResults) {
+          if (signal?.aborted && r.ok) Object.assign(r, { ok: false, status: 'cancelled', error: '已取消' });
+          if (r.branch && r.worktree) {
+            if (r.ok) {
+              const merged = await mergeBranch(target, r.branch, r.task, adapters, available, timeoutMs, signal);
+              emit({ type: 'merge', taskId: r.task.id, ok: merged.ok, detail: merged.detail });
+              if (!merged.ok) {
+                r.ok = false;
+                r.status = signal?.aborted ? 'cancelled' : 'merge-failed';
+                r.error = merged.detail;
+              }
+            }
+            if (r.ok) {
+              resumeSha = await G.headSha(target);
+              await cleanup(r.worktree, r.branch);
+            } else {
+              r.keptBranch = r.branch;
+              r.keptWorktree = r.worktree;
             }
           }
-          if (r.ok) {
-            resumeSha = await G.headSha(target);
-            await cleanup(r.worktree, r.branch);
-          } else {
-            r.keptBranch = r.branch;
-            r.keptWorktree = r.worktree;
-          }
+          const { branch: _b, worktree: _w, ...clean } = r;
+          recordTask(clean, wavePhase);
         }
-        const { branch: _b, worktree: _w, ...clean } = r;
-        results.set(r.task.id, clean);
-        checkpoint('任务已记录');
-        emit({ type: 'task-done', result: clean });
       }
 
       if (

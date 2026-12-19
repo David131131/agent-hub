@@ -51,6 +51,24 @@ function manifest(dir: string) {
   }
 }
 
+// In a macOS worker sandbox a GUI launch can abort before the app even reaches JS.
+// Match direct Electron launches, not electron-builder or the Node-only Electron runtime.
+export function electronGuiScripts(dir: string, platform = process.platform) {
+  if (platform !== 'darwin') return [];
+  return Object.entries(manifest(dir))
+    .filter(
+      ([key, cmd]) =>
+        /^[\w:.-]+$/.test(key) &&
+        typeof cmd === 'string' &&
+        !/\bELECTRON_RUN_AS_NODE=1\b/.test(cmd) &&
+        /(?:^|[;&|])\s*(?:cross-env\s+)?(?:\w+=\S+\s+)*(?:[.\w/-]*\/)?electron\s+(?:\.|[.\w/-]+\.[cm]?js\b|--(?:smoke|mobile)-test\b)/.test(
+          cmd.trim(),
+        ),
+    )
+    .map(([key]) => key)
+    .slice(0, 20);
+}
+
 export function discoverChecks(dir: string, settings: Settings): CheckCommand[] {
   if (!settings.enabled) return [];
   const commands: CheckCommand[] = [];
