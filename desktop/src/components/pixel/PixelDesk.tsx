@@ -1,3 +1,4 @@
+import { requestStatus, statusColor, toneClass } from '../assistance/displayState';
 import { formatDuration, agentMeta } from '../../shared/routing';
 import { AgentSprite } from './AgentSprite';
 import { getMascotProfile, type MascotVisualState } from './registry';
@@ -27,6 +28,7 @@ export function PixelDesk({
   onOpenTask,
 }: PixelDeskProps) {
   const { agent, task, seated, status, activeCount, totalTasks, doneCount, waitingText, quietSeconds } = slot;
+  const help = slot.request && requestStatus(slot.request);
   const profile = getMascotProfile(agent);
   const name = agentMeta(agent).shortName;
   const persona = profile?.persona ?? name;
@@ -38,7 +40,7 @@ export function PixelDesk({
   const isQuiet = isRunning && quietSeconds !== undefined && quietSeconds >= 90;
 
   let displayState: MascotVisualState = slot.visualState;
-  if (pokeKind === 'spam') {
+  if (help) { displayState = slot.visualState; } else if (pokeKind === 'spam') {
     displayState = 'error';
   } else if (pokeKind === 'hop') {
     displayState = isRunning ? 'working' : 'done';
@@ -71,7 +73,7 @@ export function PixelDesk({
         ? formatDuration(task.durationMs)
         : undefined;
 
-  const statusTag = isRunning
+  const statusTag = help ? (slot.requestCount!>1 ? slot.requestCount+' 项请求' : help.label) : isRunning
     ? elapsed
       ? `${elapsed}`
       : '工作中'
@@ -110,7 +112,7 @@ export function PixelDesk({
     `${name} · ${persona}`,
     `${task.task.id} · ${task.task.title}`,
     waitingText || (isQuiet ? `${Math.floor((quietSeconds ?? 0) / 60)} 分钟无输出` : statusTag),
-    '点击角色互动，点击下方标签看日志',
+    help ? '点击查看协助请求' : '点击角色互动，点击下方标签看日志',
   ]
     .filter(Boolean)
     .join('\n');
@@ -120,7 +122,9 @@ export function PixelDesk({
       {/* Stage scene */}
       <div className="relative w-[138px] h-[98px] flex items-end justify-center">
         {/* Speech bubble */}
-        {bubble ? (
+        {help ? <button type="button" onClick={onOpenTask} className={'absolute -top-2 z-50 rounded-full text-[11px] font-medium py-1 px-2.5 cursor-pointer '+toneClass[help.tone]}>
+            {help.label} →
+          </button> : bubble ? (
           <div
             role="status"
             aria-live="polite"
@@ -133,7 +137,7 @@ export function PixelDesk({
         ) : null}
 
         {/* Celebration sparkles */}
-        {(celebrating || (pokeKind === 'hop' && !isRunning)) && (
+        {!help && (celebrating || (pokeKind === 'hop' && !isRunning)) && (
           <div className="absolute top-6 right-1 z-35 pointer-events-none flex flex-col gap-1.5" aria-hidden="true">
             <span className="studio-sparkle text-[11px] leading-none" style={{ color: `var(--agent-${agentMeta(agent).color})` }}>
               ✦
@@ -158,7 +162,7 @@ export function PixelDesk({
           type="button"
           onClick={onPoke}
           title={tooltip}
-          aria-label={`与 ${name}（${persona}）互动`}
+          aria-label={help ? '处理 '+name+' 的协助请求' : `与 ${name}（${persona}）互动`}
           className={`studio-character absolute bottom-[6px] left-1/2 -ml-[32px] cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-line-strong ${
             seated ? 'z-10' : 'z-30'
           }`}
@@ -262,7 +266,7 @@ export function PixelDesk({
         <span
           className="w-1.5 h-1.5 rounded-full shrink-0"
           style={{
-            backgroundColor: isRunning
+            backgroundColor: slot.request ? statusColor(slot.request) : isRunning
               ? 'var(--status-active)'
               : isDone
                 ? 'var(--status-ok)'
@@ -272,7 +276,7 @@ export function PixelDesk({
           }}
         />
         <span className="font-medium text-ink truncate">{name}</span>
-        <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0">{statusTag}</span>
+        <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0">{help && slot.requestCount===1 ? '查看请求' : statusTag}</span>
       </button>
       <div className="text-[10px] text-ink-muted truncate max-w-[126px] leading-tight">
         {waitingText

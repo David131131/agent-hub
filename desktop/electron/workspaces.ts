@@ -24,15 +24,31 @@ function sanitizeWorkspace(ws: PersistedWorkspace): PersistedWorkspace {
     planDecision: m.planDecision === 'running' ? ('executed' as const) : m.planDecision,
     meetingLive: undefined, // Never persist transient "live speaking" state across restarts.
   }));
-  const waiting = new Set(ws.requests?.flatMap(card => card.participants.map(p => p.taskId)));
+  const waiting = new Set(ws.requests?.flatMap((card) => card.participants.map((p) => p.taskId)));
   const liveTasks = (ws.liveTasks ?? []).map((t) => ({
     ...t,
     output: t.output.length > 25_000 ? t.output.slice(-25_000) : t.output,
-    status: waiting.has(t.task.id) ? ('queued' as const) : t.status === 'running' || t.status === 'queued' || t.status === 'merging' ? ('failed' as const) : t.status,
-    error: waiting.has(t.task.id) ? undefined : t.status === 'running' || t.status === 'queued' || t.status === 'merging' ? '上次运行中断，请查看项目历史并从检查点恢复。' : t.error,
+    status: waiting.has(t.task.id)
+      ? ('queued' as const)
+      : t.status === 'running' || t.status === 'queued' || t.status === 'merging'
+        ? ('failed' as const)
+        : t.status,
+    error: waiting.has(t.task.id)
+      ? undefined
+      : t.status === 'running' || t.status === 'queued' || t.status === 'merging'
+        ? '上次运行中断，请查看项目历史并从检查点恢复。'
+        : t.error,
   }));
   return {
     ...ws,
+    ...(ws.requests?.length
+      ? {
+          requests: ws.requests.map(({ autoVerify, verified, verification, info, recovery, ...card }) => ({
+            ...card,
+            phase: 'interrupted' as const,
+          })),
+        }
+      : {}),
     messages,
     liveTasks,
     lead: ws.lead
@@ -49,22 +65,30 @@ function sanitizeWorkspace(ws: PersistedWorkspace): PersistedWorkspace {
 }
 
 // A decision can be made from project history while a different conversation is active.
-function reconcileReviews(projectDir:string,ws:PersistedWorkspace){
-  const lookup=new Map<string,typeof ws.delivery>();
-  function current(id?: string|null, fallback?:typeof ws.delivery) {
-    if(!id||(!fallback?.comparison && !fallback?.undoKey) || !['pending','completed','partial','failed','cancelled'].includes(fallback.outcome))return fallback;
-    if(!lookup.has(id)){
+function reconcileReviews(projectDir: string, ws: PersistedWorkspace) {
+  const lookup = new Map<string, typeof ws.delivery>();
+  function current(id?: string | null, fallback?: typeof ws.delivery) {
+    if (
+      !id ||
+      (!fallback?.comparison && !fallback?.undoKey) ||
+      !['pending', 'completed', 'partial', 'failed', 'cancelled'].includes(fallback.outcome)
+    )
+      return fallback;
+    if (!lookup.has(id)) {
       try {
-        const {d,cwd}=deliveryRecord(id);
-        if(cwd===projectDir) lookup.set(id,d);
-      }catch{ /* Keep the report visible when the underlying project is offline. */ }
+        const { d, cwd } = deliveryRecord(id);
+        if (cwd === projectDir) lookup.set(id, d);
+      } catch {
+        /* Keep the report visible when the underlying project is offline. */
+      }
     }
-    return lookup.get(id)??fallback;
+    return lookup.get(id) ?? fallback;
   }
-  const latest=current(ws.runId,ws.delivery);
-  if(ws.lead && latest && ws.delivery?.outcome!==latest.outcome)ws.lead.lastDelivery='上次执行 '+ws.runId+' · '+latest.outcome;
-  ws.delivery=latest;
-  for(const m of ws.messages??[])if(m.delivery)m.delivery=current(m.runId,m.delivery);
+  const latest = current(ws.runId, ws.delivery);
+  if (ws.lead && latest && ws.delivery?.outcome !== latest.outcome)
+    ws.lead.lastDelivery = '上次执行 ' + ws.runId + ' · ' + latest.outcome;
+  ws.delivery = latest;
+  for (const m of ws.messages ?? []) if (m.delivery) m.delivery = current(m.runId, m.delivery);
   return ws;
 }
 

@@ -1,4 +1,7 @@
-import {AssistancePanel} from './components/AssistancePanel';
+import { AssistancePanel } from './components/AssistancePanel';
+import { useAssistance } from './components/assistance/useAssistance';
+import { byTask, preferred, requestSummary, shortSummary, taskGroups, requestStatus, toneClass } from './components/assistance/displayState';
+import type { NotificationTarget } from './shared/notifications';
 import { DEFAULT_REVIEWER, memberStatuses, providerId } from './shared/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
@@ -112,6 +115,15 @@ export function App() {
   const active = (path && sessions[path]) || emptyWorkspace('');
   const draftKey = `${path}\0${active.conversationId}`;
   const openPreview=client.projectPreviews?(first?:string)=>setPreview({key:draftKey,first,pendingId:delivery?.outcome==='pending'?runId??undefined:undefined}):undefined;
+  const assistance = useAssistance(client, sessions, active);
+  const firstRequest = preferred(assistance.cards);
+  const helpTone = firstRequest && toneClass[requestStatus(firstRequest).tone];
+  const openRequest = (id?:string) => {
+    const card = id ? assistance.cards.find(c=>c.id===id) : firstRequest;
+    if (!card) return setError('这项请求已经处理或失效。');
+    setActiveTab('chat');
+    assistance.select(active, card);
+  };
   const listConversations = useCallback((query: string) => client.listConversations(path!, query), [client,path]);
   const {
     messages,
@@ -284,7 +296,7 @@ export function App() {
         setCatalogs([]);
         setQuotas([]);
         const busy = res.workspace.activity;
-        setActiveTab(tab ?? (busy === 'running' || busy === 'reviewing' ? 'board' : 'chat'));
+        setActiveTab(tab ?? (res.workspace.requests?.length ? 'chat' : busy === 'running' || busy === 'reviewing' ? 'board' : 'chat'));
         void refreshProjectsAndRuns().catch(reportError);
         void refreshQuotas();
         void client
@@ -306,7 +318,6 @@ export function App() {
     () =>
       client.onWorkspace(({ state, reason }) => {
         setSessions((prev) => mergeWorkspace(prev, state));
-        if (reason === 'assistance' && currentPath.current===state.path) setActiveTab(tab=>tab==='board'?'chat':tab);
         if (reason === 'run-start' && currentPath.current === state.path) setActiveTab('board');
         if (reason === 'finished') {
           void refreshProjectsAndRuns().catch(reportError);
@@ -353,17 +364,63 @@ export function App() {
     })().catch(reportError).finally(()=>setInitialized(true));
   }, [client, openProjectDir, refreshQuotas, reportError]);
 
-  useEffect(()=>{
-    if(!initialized||!client.takeNotification)return;
-    const navigate=()=>void client.takeNotification!().then(target=>{
-      if(!target)return;
-      if(currentPath.current===target.path)setActiveTab(target.tab);
-      else void openProjectDir(target.path,target.tab);
-    }).catch(reportError);
-    const off=client.onNotification?.(navigate);
-    navigate();
-    return off;
-  },[client,initialized,openProjectDir,reportError]);
+  // Native clicks are explicit navigation. Passive assistance events never switch tabs.
+  const latest = useRef({ sessions, drafts, mediaDrafts });
+  latest.current = { sessions, drafts, mediaDrafts };
+  const selectRequest = assistance.select;
+  useEffect(() => {
+    if (!initialized || !client.takeNotification) return;
+    let alive = true;
+    let navigating = false;
+    let again = false;
+    async function navigate() {
+      if (navigating) { again = true; return; }
+      navigating = true;
+      try {
+        do {
+          again = false;
+          const dest: (NotificationTarget & { requestId?: string }) | undefined = await client.takeNotification!();
+          if (!alive || !dest) continue;
+          if (currentPath.current !== dest.path) await openProjectDir(dest.path, dest.tab);
+          if (!alive || currentPath.current !== dest.path) continue;
+          const sequence = openSequence.current;
+          const read = async () => {
+            const open = await client.getOpenWorkspaces();
+            return open.find(s => s.path === dest.path);
+          };
+          let ws = await read();
+          if (!alive || !ws || sequence !== openSequence.current) continue;
+          if (ws.conversationId !== dest.conversationId) {
+            if (ws.activity !== 'idle') {
+              setError('当前对话正在执行，结束后可从对话历史打开通知对应的对话。');
+              continue;
+            }
+            const key = ws.path + '\0' + ws.conversationId;
+            await client.workspaceAction(ws.path, {type:'switch-conversation', from:ws.conversationId,
+              id:dest.conversationId, hasDraft:!!latest.current.drafts[key] || !!latest.current.mediaDrafts[key]?.files.length});
+            ws = await read();
+          }
+          if (!alive || !ws || sequence !== openSequence.current || ws.conversationId !== dest.conversationId) continue;
+          const updated = latest.current.sessions[ws.path];
+          if (updated?.revision > ws.revision) ws = updated;
+          if (ws.conversationId !== dest.conversationId) continue;
+          const resolved = ws;
+          setSessions(prev => mergeWorkspace(prev, resolved));
+          setError('');
+          setTarget(undefined);
+          setActiveTab(dest.requestId ? 'chat' : dest.tab);
+          const request = dest.requestId ? ws.requests?.find(c=>c.id===dest.requestId) : preferred(ws.requests ?? []);
+          if (request) selectRequest(ws,request);
+          else if (dest.requestId) setError('通知中的协助请求已处理或失效。');
+        } while (alive && again);
+      } catch (err) {
+        if (alive) reportError(err);
+      } finally { navigating = false; }
+    }
+    const off = client.onNotification?.(navigate);
+    void navigate();
+    return () => { alive = false; off?.(); };
+  }, [client, initialized, openProjectDir, reportError, selectRequest]);
 
   useEffect(() => {
     if (guide || !path || !active.notice || (activeTab !== 'chat' && activeTab !== 'board')) return;
@@ -502,7 +559,8 @@ export function App() {
     () => Object.fromEntries(Object.values(sessions).map((s) => [s.path, s.activity])),
     [sessions],
   );
-  const runningCount = activity==='running'?liveTasks.filter((t)=>t.status==='running'||t.status==='merging').length:0;
+  const groups = taskGroups(liveTasks, byTask(active.requests, runId));
+  const runningCount = activity === 'running' ? groups.running.length + groups.merging.length : 0;
 
   if (isElectron && (!meta||!initialized) && !error) return (
     <main className="app-drag h-screen flex flex-col items-center justify-center bg-canvas text-ink gap-3" role="status">
@@ -520,7 +578,8 @@ export function App() {
         onPermissionChange={async (mode) => {
           if (path) await client.setPermissionMode(path, mode).catch(reportError);
         }}
-        updateBlocker={updateBlocker(Object.values(sessions).some(s => s.activity !== 'idle'),drafts,mediaDrafts,configDirty)}
+        updateBlocker={updateBlocker(Object.values(sessions).some(s => s.activity !== 'idle'),drafts,mediaDrafts,configDirty)
+          || (assistance.dirty ? '还有未提交的协助回答，请先处理。' : '')}
         activeTab={activeTab}
         onSelectTab={(tab)=>{if(tab==='config')setConfigScope('global');setActiveTab(tab);}}
         projects={projects}
@@ -528,7 +587,7 @@ export function App() {
         sessions={sessions}
         opening={opening}
         projectActivities={projectActivities}
-        onSelectProject={(dir) => void openProjectDir(dir)}
+        onSelectProject={(dir) => dir===path && firstRequest ? openRequest() : void openProjectDir(dir)}
         onNewProject={() => setNewProjectOpen(true)}
         onEditProject={setEditingProject}
         onOpenProjectConfig={(p) => void handleOpenProjectConfig(p)}
@@ -573,7 +632,9 @@ export function App() {
             /> : undefined}
           activeTab={activeTab}
           project={currentProject}
-          needsHelp={!!active.requests?.length}
+          helpLabel={shortSummary(assistance.cards)}
+          helpTone={helpTone}
+          onRequest={() => openRequest()}
           projectActivity={currentProject ? (projectActivities[currentProject.path] ?? 'idle') : 'idle'}
           isMock={meta?.mode === 'mock'}
           isRunning={isRunning || isThinking}
@@ -588,14 +649,14 @@ export function App() {
             Node.js 和 npm 未就绪，点此前往「账号」重试。已安装的独立 CLI 仍可使用。
           </button>}
         {configSnap && activeTab!=='board' && active.jobId && activity !== 'idle' &&
-          <LiveActivity key={active.jobId} state={active} config={configSnap.effective}
+          <LiveActivity onRequest={openRequest} key={active.jobId} state={active} config={configSnap.effective}
             openBoard={()=>setActiveTab('board')}/>}
-        {activeTab!=='chat' && !!active.requests?.length &&
-          <button className="shrink-0 mx-4 my-2 px-4 py-2.5 flex gap-2 items-center rounded-xl text-warn bg-warn-soft text-xs cursor-pointer"
-            onClick={()=>setActiveTab('chat')}>
-            <span className="font-medium shrink-0">{active.requests.length} 项请求等待你处理</span>
-            <span className="min-w-0 truncate opacity-80">{active.requests[0].query.question}</span>
-            <span className="ml-auto shrink-0">处理请求 →</span>
+        {activeTab!=='chat' && firstRequest &&
+          <button className={'shrink-0 mx-4 my-2 px-4 py-2.5 flex gap-2 items-center rounded-xl text-xs cursor-pointer '+helpTone}
+            onClick={()=>openRequest()}>
+            <span className="font-medium truncate max-w-[45%]">{requestSummary(assistance.cards)}</span>
+            <span className="min-w-0 truncate opacity-80">{firstRequest.query.question}</span>
+            <span className="ml-auto shrink-0">{firstRequest.phase==='interrupted'?'查看恢复':'查看请求'} →</span>
           </button>}
         {(error || active.saveError) && (
           <div role="alert" className="flex items-center justify-between gap-3 px-5 py-2 text-xs text-err bg-err-soft">
@@ -623,12 +684,8 @@ export function App() {
           )}
           {activeTab === 'chat' && configSnap && path ? (
             <ChatView
-              assistance={active.requests?.length ? <AssistancePanel
-                cards={active.requests}
-                full={active.permissionMode==='full'}
-                recoverable={!!active.runMode}
-                respond={answer=>client.respond(path,active.conversationId,answer)}
-              /> : undefined}
+              assistance={assistance.card ? <AssistancePanel ui={assistance}
+                full={active.permissionMode==='full'} recoverable={!!active.runMode}/> : undefined}
               onPreview={openPreview}
               key={draftKey}
               dir={path}
@@ -696,6 +753,7 @@ export function App() {
           {activeTab === 'board' ? (
             <BoardView
               requests={active.requests}
+              onRequest={openRequest}
               key={draftKey+'-'+runId}
               runId={runId}
               mode={runMode}
@@ -718,6 +776,7 @@ export function App() {
               projects={projects}
               currentProject={currentProject}
               projectActivities={projectActivities}
+              sessions={sessions}
               runs={runs}
               onRefresh={() => void refreshProjectsAndRuns()}
               onOpenProject={(dir) => openProjectDir(dir)}
@@ -731,7 +790,10 @@ export function App() {
               onRemoveProjectRequest={(project, mode) => setDeleteTarget({ project, mode })}
               onRetry={handleRetry}
               onRecover={(detail) => {
-                if (detail.meta.cwd === path) handleExecutePlan('', detail.meta.runId);
+                if (detail.meta.cwd !== path) return;
+                const request = active.requests?.find(c=>c.phase==='interrupted' && c.runId===detail.meta.runId);
+                if (request) openRequest(request.id);
+                else handleExecutePlan('', detail.meta.runId);
               }}
               onLoadRunDetail={(id) => client.getRunDetail(id)}
               onOpenPath={(target) => void client.openPath(target).catch(reportError)}

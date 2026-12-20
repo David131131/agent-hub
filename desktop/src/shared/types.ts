@@ -1,4 +1,4 @@
-export type {HelpCard, HelpResponse} from '../../../src/core/assistance.js';
+export type { HelpCard, HelpResponse, HelpVerification, HelpRecovery, AssistanceHistory, Participant, Question } from '../../../src/core/assistance.js';
 import type { Check, Delivery, TaskStatus } from '../../../src/core/index.js';
 export type { Check, Delivery, HubEvent, IsolationMode, RunResult, TaskHandoff, TaskResult, TaskStatus } from '../../../src/core/index.js';
 import type { IsolationMode, RunResult, TaskHandoff } from '../../../src/core/index.js';
@@ -116,6 +116,8 @@ export interface PersistedLeadState {
 }
 
 export interface ConversationSummary {
+  pendingAssistance?: number;
+  interruptedAssistance?: number;
   id: string;
   title: string;
   updatedAt?: string;
@@ -323,6 +325,7 @@ export interface LiveTaskRecord {
 export type PlanDecision = 'pending' | 'running' | 'executed' | 'revised' | 'cancelled';
 
 export interface ChatMessage {
+  assistance?: import('../../../src/core/assistance.js').AssistanceHistory;
   direct?: boolean;
   files?: Asset[];
   artifact?: Asset;

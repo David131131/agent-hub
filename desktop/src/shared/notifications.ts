@@ -1,15 +1,31 @@
 import type { WorkspaceUpdate } from './types.js';
 
 export interface NotificationTarget {
+  requestId?: string;
   path: string;
   conversationId: string;
   tab: 'chat' | 'board';
 }
 
+export function notificationKey(target: NotificationTarget) {
+  return JSON.stringify([target.path, target.conversationId, target.requestId ?? null]);
+}
+
+export function notificationIsCurrent(target: NotificationTarget, state: WorkspaceUpdate['state']) {
+  if (target.path !== state.path || target.conversationId !== state.conversationId) return false;
+  if (!target.requestId) return state.activity === 'idle';
+  return !!state.requests?.some((r) => r.id === target.requestId && r.phase !== 'resuming');
+}
+
 // Only new requests and transitions out of a job can signal the user.
 export function taskNotice({ state, reason, completedActivity }: WorkspaceUpdate) {
   if (reason === 'assistance' && state.requests?.length) {
-    const target: NotificationTarget = { path: state.path, conversationId: state.conversationId, tab: 'chat' };
+    const target: NotificationTarget = {
+      requestId: state.requests.at(-1)?.id,
+      path: state.path,
+      conversationId: state.conversationId,
+      tab: 'chat',
+    };
     return {
       title: state.requests.at(-1)?.query.kind === 'github' ? '需要你协助登录 GitHub' : '任务正在等待你的协助',
       target,

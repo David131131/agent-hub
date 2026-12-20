@@ -1,3 +1,4 @@
+import { byTask, dependency, requestStatus, taskGroups, toneClass } from './assistance/displayState';
 import { PlanReviews } from './PlanReviews';
 import { ResultsGallery } from './ResultsGallery';
 import { DeliveryReport } from './DeliveryReport';
@@ -32,32 +33,37 @@ interface BoardViewProps {
   review?: string;
   reviewer?: AgentId;
   onGoChat: () => void;
+  onRequest: (id:string) => void;
   onRetry?: (id: string) => void;
 }
 
 function TaskCard({ rec, waiting, help, onClick }: { rec: LiveTaskRecord; help?:import('../shared/types').HelpCard; waiting?: string; onClick: () => void }) {
   const mascotMode = useMascotMode();
+  const dependencyWait = !!waiting && !!rec.task.dependsOn.length && waiting.startsWith('等待前置任务');
   const isActive = !help && (rec.status === 'running' || rec.status === 'merging');
-  const showSprite = shouldShowMascot(mascotMode, isActive);
+  const showSprite = shouldShowMascot(mascotMode, isActive || !!help);
+  const status = help && requestStatus(help);
   return (
     <button
       onClick={onClick}
-      className="w-full text-left surface-card rounded-xl p-3.5 hover:bg-hover/70 transition-colors cursor-pointer space-y-2.5"
+      data-task={rec.task.id}
+      className="w-full [overflow-wrap:anywhere] text-left surface-card rounded-xl p-3.5 hover:bg-hover/70 transition-colors cursor-pointer space-y-2.5"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
           {showSprite ? (
             <AgentSprite
               agent={rec.agent}
-              state={help ? 'idle' : visualStateForTaskStatus(rec.status)}
+              state={help ? status?.tone==='err'?'error':'thinking' : visualStateForTaskStatus(rec.status)}
               size={30}
               shadow={isActive}
             />
           ) : null}
-          <span className="font-mono text-[11px] font-semibold text-ink-muted shrink-0">{rec.task.id}</span>
+          <span className="font-mono text-[11px] font-semibold text-ink-muted truncate">{rec.task.id}</span>
           <AgentBadge agent={rec.agent} pulse={!help && rec.status === 'running'} />
         </div>
-        {help ? <span className="text-[11px] rounded-md text-warn bg-warn-soft px-2 py-1">{help.phase==='checking'?'正在验证':help.phase==='resuming'?'继续执行':'等待协助'}</span> : <TaskStatusPill status={rec.status} />}
+        {status ? <span className={'text-[11px] rounded-md px-2 py-1 shrink-0 '+toneClass[status.tone]}>{status.label}</span>
+          : dependencyWait ? <span className="text-xs text-ink-secondary">等待前置任务</span> : <TaskStatusPill status={rec.status} />}
       </div>
 
       <div className="text-[13.5px] font-medium text-ink leading-snug line-clamp-2">{rec.task.title}</div>
@@ -136,9 +142,15 @@ export function BoardView({
   review,
   reviewer = 'gemini',
   onGoChat,
+  onRequest,
   onRetry,
 }: BoardViewProps) {
-  const assistance = (id:string) => requests?.find(r=>r.participants.some(p=>p.taskId===id));
+  const requestMap = byTask(requests,runId);
+  const selectTask = (id:string) => {
+    const request = requestMap.get(id);
+    if (request) onRequest(request.id);
+    else setSelectedId(id);
+  };
   const mascotMode = useMascotMode();
   const [section, setSection] = useState<'tasks' | 'report' | 'results'>('tasks');
   const hasReport = !!(delivery || review || planReviews?.length);
@@ -167,12 +179,11 @@ export function BoardView({
     );
   }
 
-  const running = tasks.filter((t) => t.status === 'running' && !assistance(t.task.id));
-  const merging = tasks.filter((t) => t.status === 'merging');
+  const { help, queued, running, merging, finished } = taskGroups(tasks, requestMap);
   function waitReason(t: LiveTaskRecord) {
-    if (!isRunning || t.status !== 'queued') return;
-    const deps = t.task.dependsOn.filter((id) => !tasks.some((r) => r.task.id === id && r.status === 'done'));
-    if (deps.length) return '等待前置任务 ' + deps.join('、');
+    if (!isRunning || t.status !== 'queued' || requestMap.has(t.task.id)) return;
+    const deps = dependency(t,tasks);
+    if (deps) return deps;
     if (running.some((r) => r.waveIndex === t.waveIndex))
       return mode === 'in-place' ? '原目录串行，等待 ' + running[0].task.id + ' 结束' : '等待空闲执行名额';
     if (merging.length) return '等待本批合并';
@@ -206,7 +217,8 @@ export function BoardView({
   }));
 
   const statusGroups = [
-    { key: 'queued', label: '待执行', sub: '排队或等待依赖', items: tasks.filter((t) => t.status === 'queued') },
+    ...(help.length ? [{ key:'help', label:'协助请求', sub:help.length+' 项任务',items:help }] : []),
+    { key: 'queued', label: '待执行', sub: '排队或等待依赖', items: queued },
     {
       key: 'running',
       label: '执行中',
@@ -217,7 +229,7 @@ export function BoardView({
       key: 'finished',
       label: '已结束',
       sub: '完成 / 异常 / 跳过',
-      items: tasks.filter((t) => ['done', 'failed', 'skipped', 'cancelled', 'held', 'merge-failed'].includes(t.status)),
+      items: finished,
     },
   ];
 
@@ -240,7 +252,7 @@ export function BoardView({
           >
             {planTitle || '当前执行计划'}
           </h2>
-          {isRunning && phase && (
+          {isRunning && phase && !help.length && (
             <span className="text-xs text-activity truncate max-w-[32%]" role="status">
               {phase}
             </span>
@@ -400,11 +412,12 @@ export function BoardView({
           ))}
         {page === 'tasks' && (
           <div className="space-y-4">
-            {shouldShowMascot(mascotMode, isRunning || running.length > 0 || merging.length > 0) && (
+            {shouldShowMascot(mascotMode, isRunning || help.length>0 || running.length > 0 || merging.length > 0) && (
               <PixelBoardStudio
-                tasks={requests?.length ? tasks.map(t => assistance(t.task.id) ? { ...t, status: 'queued' } : t) : tasks}
-                waitReason={t => assistance(t.task.id) ? '等待你的协助' : waitReason(t)}
-                onSelectTask={(taskId) => assistance(taskId) ? onGoChat() : setSelectedId(taskId)}
+                tasks={tasks}
+                requests={requestMap}
+                waitReason={waitReason}
+                onSelectTask={selectTask}
               />
             )}
             <div
@@ -433,8 +446,8 @@ export function BoardView({
                         key={rec.task.id}
                         rec={rec}
                         waiting={waitReason(rec)}
-                        help={assistance(rec.task.id)}
-                        onClick={() => assistance(rec.task.id) ? onGoChat() : setSelectedId(rec.task.id)}
+                        help={requestMap.get(rec.task.id)}
+                        onClick={() => selectTask(rec.task.id)}
                       />
                     ))
                   ) : (

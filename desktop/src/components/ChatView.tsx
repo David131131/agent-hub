@@ -3,6 +3,8 @@ import { AlertCircle, ArrowUp, CheckCircle2, Loader2, Terminal, UsersRound, X } 
 import { DEFAULT_LEAD, DEFAULT_REVIEWER } from '../shared/types';
 import { agentMeta, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
+import { AssistanceHistory } from './assistance/AssistanceHistory';
+import { historyEntry } from './assistance/displayState';
 import { ConversationBar, type ConversationControls } from './ConversationBar';
 import {previewCommand} from '../shared/previews';
 import { MediaControls, AssetCard, type MediaDraft } from './MediaControls';
@@ -219,13 +221,13 @@ export function ChatView({
       onDrop={(e) => {
         if (e.dataTransfer.files.length) {
           e.preventDefault();
-          add(Array.from(e.dataTransfer.files));
+          if (!assistance) add(Array.from(e.dataTransfer.files));
         }
       }}
     >
       <ConversationBar {...conversation} />
       {/* Scrollable conversation */}
-      <div ref={scroller} className="flex-1 overflow-y-auto px-6 py-6 [overflow-anchor:none]">
+      <div ref={scroller} className="flex-1 min-h-0 overflow-y-auto px-6 py-6 [overflow-anchor:none]">
         <div className="max-w-[780px] mx-auto space-y-6">
           {offset > 0 && (
             <div className="text-center">
@@ -386,6 +388,8 @@ export function ChatView({
               if (msg.artifact)
                 return <AssetCard key={msg.id} dir={dir} cid={conversation.id} asset={msg.artifact} again={reuse} enlarge={onPreview} />;
               if (msg.delivery) return <DeliveryReport key={msg.id} delivery={msg.delivery} runId={msg.runId} />;
+              const history = historyEntry(msg);
+              if (history) return <AssistanceHistory key={msg.id} entry={history}/>;
               if (msg.role === 'system') {
                 return (
                   <div key={msg.id} className="flex justify-center animate-fade-up">

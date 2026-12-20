@@ -16,6 +16,9 @@ function searchableText(message: ChatMessage) {
   const plan = message.plan;
   return [
     message.content,
+    message.assistance?.question,
+    message.assistance?.decision,
+    message.assistance?.result,
     message.artifact?.name,
     message.artifact?.source,
     ...(message.files?.map((f) => f.name) ?? []),
@@ -59,6 +62,8 @@ export function describeConversation(chat: PersistedWorkspace, query: string): C
     matchId,
     updatedAt: chat.messages.at(-1)?.timestamp,
     count: chat.messages.length,
+    pendingAssistance: chat.requests?.filter((r) => r.phase !== 'interrupted').length ?? 0,
+    interruptedAssistance: chat.requests?.filter((r) => r.phase === 'interrupted').length ?? 0,
     pending: chat.messages.filter((m) => m.plan && (!m.planDecision || m.planDecision === 'pending')).length,
   };
 }

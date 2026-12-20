@@ -349,3 +349,19 @@ aside[data-mac] { --sidebar-inset: 18px; }
   .studio-sparkle { animation: sparkle-float-kf 1.1s ease-out infinite; }
   .team-picker-highlight { animation: team-picker-pulse-kf 1.4s ease-in-out infinite; }
 }
+
+/* Keep actions reachable while the request and its attachments scroll. */
+.help-panel {
+  max-height: min(68vh, 82%);
+  flex: 0 1 auto;
+}
+.help-panel :is(button,summary):focus-visible,
+.help-option:has(:focus-visible) {
+  outline: 2px solid var(--status-active);
+  outline-offset: -2px;
+}
+.help-panel :disabled { cursor: not-allowed; }
+@media (max-height: 720px) {
+  .help-panel { padding-block: 4px 8px; }
+  .help-panel article > div:first-child { padding-block: 10px; }
+}

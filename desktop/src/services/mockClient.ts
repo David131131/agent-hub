@@ -1,7 +1,7 @@
-import { ProjectWorkspace } from '../shared/workspace';
-import type { HubClient } from '../shared/client';
-import { AGENT_IDS, DEFAULT_AGENT_IDS, DSH_MODELS, DSH_PACKAGE, agentMeta, effortOptions, memberStatuses, providerId } from '../shared/types';
-import { availableAgentSet, previewAssignments, groupPlanWaves, type RoutingSignals } from '../shared/routing';
+import { ProjectWorkspace } from '../shared/workspace.js';
+import type { HubClient } from '../shared/client.js';
+import { AGENT_IDS, DEFAULT_AGENT_IDS, DSH_MODELS, DSH_PACKAGE, agentMeta, effortOptions, memberStatuses, providerId } from '../shared/types.js';
+import { availableAgentSet, previewAssignments, groupPlanWaves, type RoutingSignals } from '../shared/routing.js';
 import type {
   ActionFeedback,
   AgentId,
@@ -27,7 +27,7 @@ import type {
   ProjectEntry,
   RunResult,
   TaskResult,
-} from '../shared/types';
+} from '../shared/types.js';
 
 const DEFAULT_CONFIG: HubConfig = {
   lead: 'claude',
@@ -484,7 +484,7 @@ export function createMockClient(): HubClient {
     },
   ];
 
-  const teams = new Map<string, import('../shared/types').TeamSettings>();
+  const teams = new Map<string, import('../shared/types.js').TeamSettings>();
   const buildConfig = (dir?: string): ConfigSnapshot => {
     const pRaw = dir && projectRaws.has(dir) ? clone(projectRaws.get(dir)!) : null;
     const merged = deepMerge(deepMerge(clone(DEFAULT_CONFIG) as unknown as Record<string, unknown>, globalRaw), pRaw ?? {});
@@ -1090,7 +1090,9 @@ export function createMockClient(): HubClient {
     async previewFile(){throw new Error('请使用桌面版查看项目文件。');},
     async revealFile(){},
     async saveTeam(dir, team) {
-      if (team) teams.set(dir, team); else teams.delete(dir);
+      // Match desktop JSON persistence: absent overrides must not erase inherited settings.
+      if (team) teams.set(dir, clone(team));
+      else teams.delete(dir);
       return buildConfig(dir);
     },
     async getConfig(projectDir?: string) {

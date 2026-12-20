@@ -2,6 +2,15 @@ import { useEffect, useState } from 'react';
 import { ArrowUpRight, ChevronDown, GitMerge } from 'lucide-react';
 import type { AgentId, HubConfig, WorkspaceState } from '../shared/types';
 import { agentMeta, formatDuration } from '../shared/routing';
+import {
+  byTask,
+  dependency,
+  preferred,
+  requestStatus,
+  requestSummary,
+  statusColor,
+  taskGroups,
+} from './assistance/displayState';
 import { LogDrawer } from './LogDrawer';
 import { AgentSprite } from './pixel/AgentSprite';
 import { PixelHandoffCue } from './pixel/PixelStage';
@@ -9,7 +18,7 @@ import { useMascotMode } from './pixel/registry';
 
 export function Signal({ agent }: { agent: AgentId }) {
   return (
-    <span className="work-signal" style={{ color: 'var(--agent-' + agent + ')' }} aria-hidden>
+    <span className="work-signal" style={{ color: 'var(--agent-' + agentMeta(agent).color + ')' }} aria-hidden>
       <i />
       <i />
       <i />
@@ -22,10 +31,12 @@ export function LiveActivity({
   state,
   config,
   openBoard,
+  onRequest,
 }: {
   state: WorkspaceState;
   config: HubConfig;
   openBoard?: () => void;
+  onRequest: (id: string) => void;
 }) {
   const mascotMode = useMascotMode();
   const [now, setNow] = useState(Date.now);
@@ -40,19 +51,17 @@ export function LiveActivity({
   const tasks = execution ? liveTasks : [];
   const done = tasks.filter((t) => t.status === 'done').length;
   const pending = state.requests ?? [];
-  const paused = new Set(pending.flatMap((r) => r.participants.map((p) => p.taskId)));
-  const active = tasks.filter((t) => !paused.has(t.task.id) && (t.status === 'running' || t.status === 'merging'));
+  const requests = byTask(pending, state.runId);
+  const groups = taskGroups(tasks, requests);
+  const active = [...groups.running, ...groups.merging];
+  const first = preferred(pending);
   const meeting = messages.at(-1)?.meetingLive;
   const media = messages.at(-1)?.mediaMode;
   const creating = media && media !== 'chat';
   const lead = state.activeAgent ?? (activity === 'reviewing' ? config.reviewer : config.lead);
   const speakers = meeting?.speaking.length ? meeting.speaking : [lead];
   const label = pending.length
-    ? (pending.some((r) => r.phase === 'checking')
-        ? '正在验证'
-        : pending.some((r) => r.phase === 'resuming')
-          ? '继续执行'
-          : '等待你的协助') + (active.length ? ' · 另有 ' + active.length + ' 项执行中' : '')
+    ? requestSummary(pending) + (active.length ? ' · ' + active.length + ' 项执行中' : '')
     : activity === 'thinking'
       ? creating
         ? '生成作品'
@@ -80,9 +89,38 @@ export function LiveActivity({
           )}
           实时进度
         </button>
-        <span className="truncate text-ink-secondary max-w-[45%]" title={label} role="status">
-          {label}
-        </span>
+        {first ? (
+          <button
+            className="truncate max-w-[45%] cursor-pointer hover:underline text-ink-secondary"
+            title={label}
+            onClick={() => onRequest(first.id)}
+          >
+            {label}
+          </button>
+        ) : (
+          <span className="truncate text-ink-secondary max-w-[45%]" title={label} role="status">
+            {label}
+          </span>
+        )}
+        {mascotMode !== 'off' &&
+          pending.slice(0, 3).map(
+            (c) =>
+              c.participants[0] && (
+                <button
+                  key={c.id}
+                  className="cursor-pointer shrink-0"
+                  title={c.query.question}
+                  aria-label={'查看 ' + agentMeta(c.participants[0].agent).shortName + ' 的请求'}
+                  onClick={() => onRequest(c.id)}
+                >
+                  <AgentSprite
+                    agent={c.participants[0].agent}
+                    size={24}
+                    state={requestStatus(c).tone === 'err' ? 'error' : 'thinking'}
+                  />
+                </button>
+              ),
+          )}
         {!active.length &&
           !pending.length &&
           (activity !== 'running' || phase.includes('Lead')) &&
@@ -111,24 +149,29 @@ export function LiveActivity({
           </span>
         )}
         <div className="flex-1 min-w-0 flex gap-1 overflow-hidden">
-          {tasks.map((t) => (
-            <span
-              key={t.task.id}
-              className="h-1.5 rounded-full flex-1 bg-active"
-              title={t.task.id + ' · ' + t.task.title}
-              style={{
-                backgroundColor:
-                  t.status === 'done'
-                    ? 'var(--status-ok)'
-                    : t.status === 'queued'
-                      ? undefined
-                      : t.status === 'running' || t.status === 'merging'
-                        ? 'var(--agent-' + t.agent + ')'
-                        : 'var(--status-warn)',
-                opacity: t.status === 'running' ? 0.6 : 1,
-              }}
-            />
-          ))}
+          {tasks.map((t) => {
+            const help = requests.get(t.task.id);
+            const state = help && requestStatus(help);
+            return (
+              <span
+                key={t.task.id}
+                className="h-1.5 rounded-full flex-1 bg-active"
+                title={[t.task.id, t.task.title, state?.label ?? dependency(t, tasks)].filter(Boolean).join(' · ')}
+                style={{
+                  backgroundColor: help
+                    ? statusColor(help)
+                    : t.status === 'done'
+                      ? 'var(--status-ok)'
+                      : t.status === 'queued'
+                        ? undefined
+                        : t.status === 'running' || t.status === 'merging'
+                          ? 'var(--agent-' + agentMeta(t.agent).color + ')'
+                          : 'var(--status-warn)',
+                  opacity: !help && t.status === 'running' ? 0.6 : 1,
+                }}
+              />
+            );
+          })}
         </div>
         {!!total && (
           <span className="font-medium tabular-nums">
@@ -155,7 +198,7 @@ export function LiveActivity({
                 key={t.task.id}
                 onClick={() => setSelected(t.task.id)}
                 className="text-left overflow-hidden border border-line hover:border-line-strong rounded-xl py-2 px-3 cursor-pointer flex items-center gap-2.5"
-                style={{ backgroundColor: 'var(--agent-' + t.agent + '-soft)' }}
+                style={{ backgroundColor: 'var(--agent-' + agentMeta(t.agent).color + '-soft)' }}
               >
                 {mascotMode !== 'off' ? (
                   lastHandoff && !merging ? (

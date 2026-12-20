@@ -54,7 +54,7 @@ function HistoryDialog({
   const ref = useRef<HTMLDialogElement>(null);
   const selected = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
-  const [rows, setRows] = useState<ConversationSummary[]>([]);
+  const [rows, setRows] = useState<(ConversationSummary & {pendingAssistance?:number;interruptedAssistance?:number})[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [cursor, setCursor] = useState(0);
@@ -171,6 +171,8 @@ function HistoryDialog({
                         当前
                       </span>
                     )}
+                    {!!row.pendingAssistance && <span className="text-warn shrink-0 text-[11px]">待协助 {row.pendingAssistance}</span>}
+                    {!!row.interruptedAssistance && <span className="text-warn shrink-0 text-[11px]">待恢复 {row.interruptedAssistance}</span>}
                     {row.pending > 0 && (
                       <span className="shrink-0 text-[10.5px] rounded-md bg-warn-soft text-warn px-1.5">
                         {row.pending} 项待确认
