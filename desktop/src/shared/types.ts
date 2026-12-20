@@ -1,4 +1,4 @@
-export type { HelpCard, HelpResponse, HelpVerification, HelpRecovery, AssistanceHistory, Participant, Question } from '../../../src/core/assistance.js';
+export type { HelpRecipient, HelpCard, HelpResponse, HelpVerification, HelpRecovery, AssistanceHistory, Participant, Question } from '../../../src/core/assistance.js';
 import type { Check, Delivery, TaskStatus } from '../../../src/core/index.js';
 export type { Check, Delivery, HubEvent, IsolationMode, RunResult, TaskHandoff, TaskResult, TaskStatus } from '../../../src/core/index.js';
 import type { IsolationMode, RunResult, TaskHandoff } from '../../../src/core/index.js';

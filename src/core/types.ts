@@ -69,6 +69,9 @@ export interface AgentRunOptions {
 
 export interface AgentRunResult {
   ok: boolean;
+  /** Only an explicit false releases the budget reservation for a rejected preflight. */
+  dispatched?: boolean;
+  errorKind?: 'rate-limit' | 'auth' | 'service';
   /** A macOS Electron GUI check could not run inside this worker. */
   guiDeferred?: boolean;
   /** The agent's final message. */
@@ -96,6 +99,8 @@ export interface AgentStatus {
   auth: AuthState;
   /** Only set by an explicit successful inference probe, never a login check. */
   pingPassed?: boolean;
+  pingTarget?: AgentId;
+  pingModel?: string;
   detail?: string;
 }
 

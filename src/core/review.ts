@@ -114,8 +114,7 @@ export async function decideReview(cwd: string, id: string, head: string, action
       try {
         if (canonicalPath(run.logDir) !== join(canonicalPath(hubHome()), 'runs', id))
           throw new Error('恢复点位置已变化。');
-        const recovery = (d as { recovery?: { undoFiles: string[] } }).recovery;
-        await restoreDirect(root, run.logDir, recovery?.undoFiles ?? d.verification.files, head);
+        await restoreDirect(root, run.logDir, d.recovery?.undoFiles ?? d.verification.files, head);
         d.published = false;
         d.outcome = 'reverted';
         run.ok = false;

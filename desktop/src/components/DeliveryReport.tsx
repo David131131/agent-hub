@@ -1,4 +1,5 @@
 import { agentShortName } from '../shared/routing';
+import { useReviewRecovery } from './useReviewRecovery';
 import { ReviewDialog } from './ReviewDialog';
 import { Button } from './ui/Button';
 import { FileDiff, RotateCcw, Trash2 } from 'lucide-react';
@@ -53,6 +54,9 @@ export function DeliveryReport({
   const [showDiff, setShowDiff] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = d.outcome === 'pending';
+  const { recovery, recheck } = useReviewRecovery(runId, !!d.comparison && (pending || d.published));
+  const restore = recovery?.actions.includes('undo');
+  const partialUndo = !!d.recovery && !!d.undoKey;
   const undoKey = d.undoKey ?? d.comparison?.head;
   const canUndo =
     (d.published || !!d.undoKey) &&
@@ -63,8 +67,9 @@ export function DeliveryReport({
     setBusy(true);
     setOpenError('');
     try {
-      if (await window.agentHub!.decideReview!(runId, undoKey, pending ? 'discard' : 'undo')) onChanged?.();
+      if (await window.agentHub!.decideReview!(runId, undoKey, pending && !restore ? 'discard' : 'undo')) onChanged?.();
     } catch (e) {
+      recheck();
       setOpenError((e as Error).message);
     } finally {
       setBusy(false);
@@ -99,26 +104,65 @@ export function DeliveryReport({
         {pending && reviewAction}
         <ViewResults runId={runId} delivery={d} />
         {!pending && reviewAction}
-        {(canUndo || pending) && runId && undoKey && window.agentHub?.decideReview && (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void reverse()}>
-            {pending ? <Trash2 size={14} /> : <RotateCcw size={14} />}
-            {busy ? '等待确认…' : pending ? '丢弃本次改动' : '撤销本次改动'}
-          </Button>
-        )}
+        {(canUndo || pending) &&
+          (!recovery || restore || recovery.actions.includes('discard')) &&
+          runId &&
+          undoKey &&
+          window.agentHub?.decideReview && (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void reverse()}>
+              {pending && !restore ? <Trash2 size={14} /> : <RotateCcw size={14} />}
+              {busy
+                ? '等待确认…'
+                : restore
+                  ? '恢复原文件'
+                  : pending
+                    ? '丢弃本次改动'
+                    : partialUndo
+                      ? '撤销恢复后的改动'
+                      : '撤销本次改动'}
+            </Button>
+          )}
         <span className="ml-auto text-ink-muted">
-          {pending
-            ? '等待你采纳 · 原项目未更新'
-            : d.outcome === 'discarded'
-              ? '原项目未更新'
-              : d.outcome === 'reverted'
-                ? '已恢复至执行前'
-                : d.published
-                  ? '已更新项目'
-                  : d.candidate
-                    ? '候选版本未交付'
-                    : '请检查工作目录'}
+          {recovery
+            ? '采纳状态待核对'
+            : pending
+              ? '等待你采纳'
+              : d.outcome === 'discarded'
+                ? '原项目未更新'
+                : d.outcome === 'reverted'
+                  ? d.recovery
+                    ? '已撤销恢复后的改动'
+                    : '已恢复至执行前'
+                  : d.published
+                    ? '已更新项目'
+                    : d.candidate
+                      ? '候选版本未交付'
+                      : '请检查工作目录'}
         </span>
       </div>
+      {recovery && (
+        <div role="status" className="text-warn break-words">
+          {recovery.reason}
+          <button className="ml-2 underline" disabled={busy} onClick={recheck}>
+            重新核对
+          </button>
+        </div>
+      )}
+      {!!d.reviewTaskIds?.length && (
+        <p role="alert" className="text-warn">
+          待复核任务 {d.reviewTaskIds.join('、')}。合并后未能确认这些改动，请核对保留的任务分支。
+        </p>
+      )}
+      {d.recovery && (
+        <details className="text-ink-secondary break-all">
+          <summary className="cursor-pointer">
+            中断前记录了 {d.recovery.beforeFiles.length} 个文件，{d.recovery.incomplete && '旧记录不完整，请手动复核。'}
+            {partialUndo ? '仅可撤销恢复后的 ' + d.recovery.undoFiles.length + ' 个文件。' : '请核对中断前后的改动。'}
+          </summary>
+          <p>中断前 · {d.recovery.beforeFiles.join('、') || '无记录'}</p>
+          <p>恢复后 · {d.recovery.undoFiles.join('、') || '无记录'}</p>
+        </details>
+      )}
       <div className="flex gap-3 text-ink-muted items-center flex-wrap tabular-nums">
         {canUndo && !undoKey && !d.cleanupWarning && <span className="text-warn">没有完整恢复点，无法安全撤销。</span>}
         <span>改动 {v.files.length} 个文件</span>
@@ -129,13 +173,21 @@ export function DeliveryReport({
         )}
         <span>自动修复 {v.repairs.length} 轮</span>
       </div>
-      {pending && d.comparison && (
+      {!recovery && pending && d.comparison && (
         <p className="text-ink-secondary">
           {d.comparison.incomplete ? '部分任务未完成，请检查可交付的改动。' : '采纳或丢弃前，候选版本会保存在本机。'}
         </p>
       )}
       {showDiff && runId && (
-        <ReviewDialog id={runId} delivery={d} close={() => setShowDiff(false)} onChanged={onChanged} />
+        <ReviewDialog
+          id={runId}
+          delivery={d}
+          close={() => {
+            setShowDiff(false);
+            recheck();
+          }}
+          onChanged={onChanged}
+        />
       )}
       {d.cleanupWarning && (
         <div role="alert" className="text-warn break-all select-text">

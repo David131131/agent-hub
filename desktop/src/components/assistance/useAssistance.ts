@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HubClient } from '../../shared/client';
-import type { HelpResponse, WorkspaceState } from '../../shared/types';
+import type { HelpResponse, HelpRecipient, WorkspaceState } from '../../shared/types';
 import { identity, preferred, type Action, type Card } from './displayState';
 
 export type Draft = {
@@ -79,8 +79,32 @@ export function useAssistance(client: HubClient, sessions: Record<string, Worksp
   const id = key + card?.id;
   const recoveryKey = key + 'recovery';
   const lock = card?.phase === 'interrupted' ? recoveryKey : id;
+  const previewId = card?.phase === 'interrupted' && card.planning && client.helpRecipient ? card.id : undefined;
+  const [preview, setPreview] = useState<{ key: string; value?: HelpRecipient; failed?: boolean }>();
+  const [attempt, retry] = useState(0);
+  const previewKey = id + '\0' + attempt;
+  useEffect(() => {
+    if (!previewId || !client.helpRecipient) {
+      setPreview(undefined);
+      return;
+    }
+    let stale = false;
+    void client.helpRecipient(active.path, active.conversationId, previewId).then(
+      (value) => {
+        if (!stale) setPreview({ key: previewKey, value });
+      },
+      () => {
+        if (!stale) setPreview({ key: previewKey, failed: true });
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [client, active.path, active.conversationId, previewId, previewKey]);
+  const recipient = previewId && preview?.key === previewKey ? preview.value : undefined;
   async function send(action: Action) {
     if (!card || locks.current.has(lock)) return;
+    if (action === 'resume' && previewId && !recipient?.candidate) return;
     locks.current.add(lock);
     if (action === 'resume') {
       for (const target of cards) {
@@ -95,8 +119,14 @@ export function useAssistance(client: HubClient, sessions: Record<string, Worksp
       const { text, selection, file } = draft;
       // Only the current host ID can be submitted, even after a stable-ID restore.
       const response = { id: card.id, action, ...(action === 'answer' && editable ? { text, selection, file } : {}) };
-      await client.respond(active.path, active.conversationId, response as HelpResponse);
+      await client.respond(
+        active.path,
+        active.conversationId,
+        response as HelpResponse,
+        action === 'resume' ? recipient?.confirmation : undefined,
+      );
     } catch (error) {
+      if (action === 'resume' && previewId) retry((n) => n + 1);
       const message = (error instanceof Error ? error.message : String(error)).replace(
         /^Error invoking remote method '[^']+': (?:Error: )?/,
         '',
@@ -114,6 +144,10 @@ export function useAssistance(client: HubClient, sessions: Record<string, Worksp
   return {
     cards,
     card,
+    recipient,
+    recipientPending: !!previewId && preview?.key !== previewKey,
+    recipientFailed: !!previewId && preview?.key === previewKey && !!preview.failed,
+    checkRecipient: () => retry((n) => n + 1),
     draft,
     edit,
     send,

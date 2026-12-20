@@ -1132,6 +1132,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           if (!verified || !(await G.isClean(target))) throw new Error('候选版本仍有未提交内容，已暂停交付');
           if (reviewRoot) {
             if (!delivery.comparison) throw new Error('没有可供审阅的文件改动。');
+            await G.rememberCandidateIgnored(target, logDir, delivery.comparison.head);
             delivery.outcome = 'pending';
             progress('候选版本已保存，等待人工审阅');
           } else {

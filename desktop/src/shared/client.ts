@@ -43,6 +43,7 @@ export interface HubClient {
   onPageExit?(fn:(token:string,error:string)=>void):()=>void;
   changeList?(id: string, task?: string): Promise<import('../../electron/diff.js').ChangeList>;
   filePatch?(id: string, name: string, task?: string): Promise<import('../../electron/diff.js').FilePatch>;
+  reviewRecovery?(id: string): Promise<import('../../../src/core/review.js').ReviewRecovery | undefined>;
   decideReview?(
     id: string,
     head: string,
@@ -85,7 +86,8 @@ export interface HubClient {
   launchLogin(agent: AgentId, dir?: string): Promise<ActionFeedback>;
   listConversations(dir: string, query: string): Promise<ConversationSummary[]>;
   setPermissionMode(dir: string, mode: WorkspaceState['permissionMode']): Promise<void>;
-  respond(dir:string,conversationId:string,input:import('./types.js').HelpResponse):Promise<void>;
+  helpRecipient?(dir: string, cid: string, id: string): Promise<import('./types.js').HelpRecipient>;
+  respond(dir:string,conversationId:string,input:import('./types.js').HelpResponse, confirmation?:string):Promise<void>;
   direct(dir: string, message: string, conversationId: string): Promise<void>;
   chat(dir: string, message: string, reviseId?: string, conversationId?: string, media?: MediaRequest): Promise<void>;
   readAsset?(dir: string, conversationId: string, id: string): Promise<Uint8Array>;

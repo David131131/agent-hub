@@ -22,7 +22,7 @@ import type { PageRequest, PreviewBounds, PreviewSource } from '../src/shared/pr
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { previewType } from '../src/shared/previews.js';
-import { deliveryRecord, reviewRecord, type ReviewAction } from '../../src/core/review.js';
+import { deliveryRecord, reviewRecord, reviewRecovery, type ReviewAction } from '../../src/core/review.js';
 import { changeList, filePatch } from './diff.js';
 import { stopHubCommands } from '../../src/core/exec.js';
 import { stopQuotaServers } from './codexUsage.js';
@@ -76,7 +76,8 @@ import {
 import { fetchAllQuotas } from './quota.js';
 import { getHistoricalRunDetail, listHistoricalRuns, readRunLog } from './runs.js';
 import { getConfigSnapshot, saveConfigLayer } from './settings.js';
-import { prepareMemoryTrash, trashWorkspace } from './workspaces.js';
+import { offerMigration, openWithRecovery } from './projectDialogs.js';
+import { prepareMemoryTrash, prepareWorkspaceTrash } from './workspaces.js';
 import type { PermissionMode } from '../../src/core/permissions.js';
 import { ProjectSessions, type PermissionDialog, type Preflight } from './sessions.js';
 
@@ -572,10 +573,11 @@ function registerIpc() {
       throw new Error('请先导入此项目。');
     const removed = await sessions.remove(dir, async () => {
       const trash = (target: string) => shell.trashItem(target);
+      const trashChats = moveToTrash ? prepareWorkspaceTrash(dir) : undefined;
       const trashMemory = moveToTrash ? prepareMemoryTrash(dir) : undefined;
       const res = await removeProjectEntry(dir, !!moveToTrash, trash);
       if (moveToTrash) {
-        await trashWorkspace(dir, trash);
+        await trashChats?.(trash);
         await trashMemory?.(trash);
       }
       return res;
@@ -589,12 +591,13 @@ function registerIpc() {
     const resolved = resolve(expandHome(dir));
     if (!existsSync(resolved) || !statSync(resolved).isDirectory()) throw new Error(`目录不存在：${resolved}`);
     if (!known(resolved)) throw new Error('请通过文件夹选择器打开或导入项目。');
+    await offerMigration(mainWindow!, resolved);
     await reviewConfig(resolved);
     if (quitting) throw new Error('正在退出。');
     const config = getConfigSnapshot(resolved);
     recordRecentProject(resolved);
     picked.delete(resolved);
-    const session = await sessions.open(resolved);
+    const session = await openWithRecovery(mainWindow!, sessions, resolved);
     desktop?.changed();
     const changed =
       session.hub &&
@@ -813,10 +816,14 @@ function registerIpc() {
     }
     return isolation;
   };
-  handle('hub:respond',(_e,dir:string,cid:string,input:import('../src/shared/types.js').HelpResponse)=>{
+  handle('hub:helpRecipient',(_e,dir:string,cid:string,id:string) => {
+    assertOpenProject(dir);
+    return sessions.helpRecipient(dir,cid,id);
+  });
+  handle('hub:respond',(_e,dir:string,cid:string,input:import('../src/shared/types.js').HelpResponse,confirmation?:string)=>{
     if(quitting)throw new Error('正在退出。');
     assertOpenProject(dir);
-    return sessions.respond(dir,cid,input,confirmRun);
+    return sessions.respond(dir,cid,input,confirmRun,confirmation);
   });
   handle('hub:executePlan', (_e, dir: string, messageId: string, resumeId?: string, retryId?: string) => {
     if (quitting) throw new Error('正在退出。');
@@ -829,6 +836,11 @@ function registerIpc() {
     if (!known(record.cwd)) throw new Error('请先重新打开这次任务的项目。');
     return record;
   };
+  handle('hub:reviewRecovery', (_e, id: string) => {
+    const record = deliveryRecord(id);
+    if (!known(record.cwd)) throw new Error('请先重新打开这次任务的项目。');
+    return reviewRecovery(id);
+  });
   handle('hub:changeList', (_e, id: string, task?: string) => changeList(reviewFor(id), task));
   handle('hub:filePatch', (_e, id: string, file: string, task?: string) => filePatch(reviewFor(id), file, task));
   const decisionFor = (id: string, action: ReviewAction) => {
@@ -844,11 +856,14 @@ function registerIpc() {
     const { cwd, range, d, run } = decisionFor(id, action);
     if (head !== range.head) throw new Error('版本已经变化，请重新打开审阅。');
     sessions.assertFree(cwd);
+    const recovery = await reviewRecovery(id);
+    if (recovery && !recovery.actions.includes(action)) throw new Error(recovery.reason);
+    const files = action === 'undo' && d.recovery ? d.recovery.undoFiles : d.verification.files;
     const label = { accept: '采纳', discard: '丢弃', undo: '撤销' }[action];
     const detail = [
       cwd,
-      id + ' · ' + d.verification.files.length + ' 个文件 · ' + range.head.slice(0, 10),
-      action === 'accept'
+      id + ' · ' + files.length + ' 个文件 · ' + range.head.slice(0, 10),
+      recovery ? recovery.reason : action === 'accept'
         ? [
             run.results.some((r) => !r.ok) ? '有任务未完成，只会应用候选版本中的成功改动。' : '',
             d.verification.status !== 'passed' ? '本次改动未通过完整验证，请确认已检查相关文件。' : '',
@@ -859,9 +874,10 @@ function registerIpc() {
         : action === 'discard'
           ? '丢弃本次候选版本。原项目不变，失败任务的独立目录会保留。'
           : run.mode === 'in-place'
-            ? '将恢复原文件并移除本次新增的文件。运行期间你或其他程序做的修改也可能被撤销。交付后文件若有变化，撤销将停止。\n\n' +
-              d.verification.files.slice(0, 6).join('\n') +
-              (d.verification.files.length > 6 ? '\n…' : '')
+            ? (d.recovery ? '仅撤销最近一次恢复执行后的改动。中断前的改动会保留。' : '将恢复原文件并移除本次新增的文件。') +
+              '运行期间你或其他程序做的修改也可能被撤销。交付后文件若有变化，撤销将停止。\n\n' +
+              files.slice(0, 6).join('\n') +
+              (files.length > 6 ? '\n…' : '')
             : run.mode === 'snapshot'
               ? '反向应用本次差异，保留原来的未提交内容和暂存区。'
               : '新增一条恢复提交，文件将回到这次执行前的状态。已有 Git 历史会保留。',

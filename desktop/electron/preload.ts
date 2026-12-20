@@ -28,6 +28,7 @@ const api: HubClient = {
   },
   changeList: (id, task) => ipcRenderer.invoke('hub:changeList', id, task),
   filePatch: (id, file, task) => ipcRenderer.invoke('hub:filePatch', id, file, task),
+  reviewRecovery: id => ipcRenderer.invoke('hub:reviewRecovery', id),
   decideReview: (id, head, action) => ipcRenderer.invoke('hub:decideReview', id, head, action),
   projectPreviews:source=>ipcRenderer.invoke('hub:projectPreviews',source),
   projectMedia:(source,name)=>ipcRenderer.invoke('hub:projectMedia',source,name),
@@ -80,7 +81,8 @@ const api: HubClient = {
   launchLogin: (agent, dir) => ipcRenderer.invoke('hub:launchLogin', agent, dir),
   listConversations: (dir, query) => ipcRenderer.invoke('hub:listConversations', dir, query),
   setPermissionMode: (dir, mode) => ipcRenderer.invoke('hub:setPermissionMode', dir, mode),
-  respond:(dir,cid,input)=>ipcRenderer.invoke('hub:respond',dir,cid,input),
+  helpRecipient:(dir,cid,id)=>ipcRenderer.invoke('hub:helpRecipient',dir,cid,id),
+  respond:(dir,cid,input,confirmation)=>ipcRenderer.invoke('hub:respond',dir,cid,input,confirmation),
   direct: (dir, message, cid) => ipcRenderer.invoke('hub:direct', dir, message, cid),
   chat: (dir, message, reviseId, conversationId, media) =>
     ipcRenderer.invoke('hub:chat', dir, message, reviseId, conversationId, media),

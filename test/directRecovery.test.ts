@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigSchema, executePlan, normalizePlan, type ExecuteOptions } from '../src/core/index.js';
-import { restoreDirect } from '../src/core/directUndo.js';
+import { decideReview } from '../src/core/review.js';
 import { MockAdapter, tempDir } from './helpers.js';
 
 beforeEach(() => {
@@ -75,7 +75,8 @@ it('verifies the entire in-place run but only restores edits made after the last
   expect(readFileSync(file, 'utf8')).toBe(paused);
   await expect(resume()).rejects.toThrow();
   expect(agent.calls).toHaveLength(3);
-  await restoreDirect(cwd, run.logDir, d.recovery!.undoFiles, d.undoKey!);
+  const decision = await decideReview(cwd, run.runId, d.undoKey!, 'undo');
+  expect(decision.delivery?.outcome).toEqual('reverted');
   expect(existsSync(join(cwd, 'C.txt'))).toBe(false);
   expect(readFileSync(join(cwd, 'A.txt'), 'utf8')).toBe('private-file-body-A');
   expect(readFileSync(join(cwd, 'B.txt'), 'utf8')).toBe('private-file-body-B');

@@ -1,3 +1,4 @@
+import { useReviewRecovery } from './useReviewRecovery';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -123,6 +124,7 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const pending = d.outcome === 'pending';
+  const { recovery, recheck } = useReviewRecovery(id, pending || d.published);
   const range = d.comparison!;
   useEffect(() => {
     const el = dialog.current!;
@@ -174,6 +176,7 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
         close();
       }
     } catch (e) {
+      recheck();
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -342,6 +345,8 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
           <div className="flex-1 text-ink-secondary">
             {task ? (
               '当前只显示这个任务合并时产生的改动。'
+            ) : recovery ? (
+              <span className="text-warn">{recovery.reason}</span>
             ) : pending ? (
               <>
                 {d.verification.status !== 'passed' && <strong className="text-warn mr-2">未完整验证</strong>}
@@ -358,6 +363,28 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
           </div>
           {task ? (
             <Button onClick={() => switchTask()}>返回全部改动</Button>
+          ) : recovery ? (
+            <>
+              <Button disabled={busy} onClick={recheck}>
+                重新核对
+              </Button>
+              {recovery.actions.map((action) => (
+                <Button
+                  key={action}
+                  variant={action === 'accept' ? 'primary' : 'secondary'}
+                  disabled={busy}
+                  onClick={() => void decide(action)}
+                >
+                  {action === 'accept'
+                    ? recovery.actions.includes('undo')
+                      ? '补记采纳'
+                      : '重新采纳'
+                    : action === 'undo'
+                      ? '恢复原文件'
+                      : '丢弃候选版本'}
+                </Button>
+              ))}
+            </>
           ) : pending ? (
             <>
               <Button variant="danger" disabled={busy} onClick={() => void decide('discard')}>

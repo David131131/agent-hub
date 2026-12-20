@@ -39,6 +39,10 @@ function Request({ card, ui, full, recoverable }: Props & { card: Card }) {
   const mode = useMascotMode();
   const status = requestStatus(card);
   const interrupted = phase === 'interrupted';
+  const to = ui.recipient;
+  const transfer = !!to?.requiresConfirmation;
+  const recipientName =
+    to?.candidate && [agentMeta(to.candidate).name, to.candidateModel, to.candidateService].filter(Boolean).join(' · ');
   const github = q.kind === 'github';
   const busy =
     !!pending || phase === 'checking' || phase === 'resuming' || (!interrupted && verification?.status === 'checking');
@@ -53,10 +57,12 @@ function Request({ card, ui, full, recoverable }: Props & { card: Card }) {
     busy ||
     reading ||
     (interrupted
-      ? !scope.canResume
+      ? !scope.canResume || ui.recipientPending || ui.recipientFailed || (!!to && !to.candidate)
       : (q.kind === 'choice' || q.kind === 'input') && (!hasInput(draft) || (draft.custom && !draft.text.trim())));
   const mainLabel = interrupted
-    ? '恢复任务'
+    ? transfer
+      ? '确认接收方'
+      : '恢复任务'
     : github
       ? confirmAccount
         ? '确认继续'
@@ -160,9 +166,11 @@ function Request({ card, ui, full, recoverable }: Props & { card: Card }) {
   }
   const confirmation =
     confirm === 'resume'
-      ? '恢复' +
-        (scope.resumeCount > 1 ? '这 ' + scope.resumeCount + ' 项请求' : '此任务') +
-        '？将先核对现场，之前的临时授权不会恢复。'
+      ? transfer
+        ? '确认把这次规划转交给 ' + recipientName + '？恢复后会再次显示问题，回答和附件需另行提交。'
+        : '恢复' +
+          (scope.resumeCount > 1 ? '这 ' + scope.resumeCount + ' 项请求' : '此任务') +
+          '？将先核对现场，之前的临时授权不会恢复。'
       : confirm === 'decline'
         ? stopLabel + '？相关任务将停止，其他独立任务可以继续。'
         : (confirm === 'dismissAll' ? '放弃本次运行全部 ' + scope.allCount + ' 项恢复' : dismissLabel) +
@@ -265,6 +273,27 @@ function Request({ card, ui, full, recoverable }: Props & { card: Card }) {
                   ? '恢复时将核对工作目录和原任务，再重新显示待处理的问题。'
                   : '暂时无法自动恢复，请在项目历史中检查保留的现场。')}
             </p>
+            {ui.recipientPending && <p role="status">正在核对接收方…</p>}
+            {(ui.recipientFailed || (to && !to.candidate)) && (
+              <p role="status">
+                暂时无法确认可接收的成员。可以稍后恢复，也可以放弃。
+                <button className="ml-2 underline" disabled={busy} onClick={ui.checkRecipient}>
+                  重新核对
+                </button>
+              </p>
+            )}
+            {to && recipientName && (
+              <p className="mt-1 break-words">
+                {transfer && (
+                  <>
+                    原提问方 · {agentMeta(to.original).name} {to.originalModel}
+                    <br />
+                  </>
+                )}
+                {transfer ? '待确认的接收方' : '接收方'} · <strong>{recipientName}</strong>
+                {transfer && '。确认前不会交给其他成员。'}
+              </p>
+            )}
             {card.recovery?.taskIds.length ? (
               <p className="font-mono mt-1">{card.recovery.taskIds.join(' · ')}</p>
             ) : null}
@@ -347,7 +376,7 @@ function Request({ card, ui, full, recoverable }: Props & { card: Card }) {
                 region.current?.focus();
               }}
             >
-              取消
+              {confirm === 'resume' && transfer ? '暂不转交' : '取消'}
             </Button>
             <Button
               size="sm"
@@ -358,7 +387,13 @@ function Request({ card, ui, full, recoverable }: Props & { card: Card }) {
                 void send(confirm);
               }}
             >
-              {confirm === 'resume' ? '确认恢复' : confirm === 'decline' ? '确认停止' : '确认放弃'}
+              {confirm === 'resume'
+                ? transfer
+                  ? '确认转交'
+                  : '确认恢复'
+                : confirm === 'decline'
+                  ? '确认停止'
+                  : '确认放弃'}
             </Button>
           </>
         ) : (
