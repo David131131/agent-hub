@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { diagnoseTaskFailure } from '../src/core/retry.js';
 import { TaskControls, taskCommandSchema } from '../src/core/taskControl.js';
 
 it('only accepts the displayed task action once, with the intended run and recipient', () => {
@@ -21,4 +22,23 @@ it('only accepts the displayed task action once, with the intended run and recip
   expect(() => controls.dispatch(command)).toThrow();
   expect(accept).toHaveBeenCalledOnce();
   revoke();
+});
+
+it.each([
+  ['login', 'authentication failed (401)'],
+  ['dependency', "Cannot find module 'left-pad'"],
+  ['dependency', 'zsh: command not found: vite'],
+  ['network', 'fetch failed with ECONNRESET'],
+  ['offline', 'connect ECONNREFUSED 127.0.0.1:17771'],
+  ['offline', 'HTTP 503 Service Unavailable'],
+  ['quota', 'HTTP 429'],
+  ['permission', 'EACCES: permission denied'],
+  ['budget', '本项目今日调用预算不足'],
+  ['failure', 'unexpected worker error'],
+])('classifies a failed worker as %s without copying diagnostics to its card', (kind, error) => {
+  const issue = diagnoseTaskFailure({ ok: false, error, text: 'private output', stderr: 'api_key=private-value' });
+  expect(issue?.kind).toBe(kind);
+  expect(issue?.detail.length).toBeGreaterThan(8);
+  expect(JSON.stringify(issue)).not.toContain('private');
+  expect(diagnoseTaskFailure({ ok: true, error, text: '', stderr: error })).toBeUndefined();
 });

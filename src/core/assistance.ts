@@ -174,6 +174,7 @@ export async function assistedRun(
   ask: Ask | undefined,
   run: (text: string, opts: AgentRunOptions) => Promise<AgentRunResult>,
   restored?: Interaction,
+  controlled = false,
 ) {
   if (!ask || !options.signal) return run(prompt, options);
   const { signal } = options;
@@ -260,7 +261,10 @@ export async function assistedRun(
         ? undefined
         : requestedHelp({ ...result, text: value });
     if (planning && query?.kind === 'permission') throw new Error('规划阶段只读。请先确认计划再执行。');
-    if (!query) return { ...result, durationMs };
+    // A failed CLI login is retriable on the task board. Explicit worker
+    // questions and GitHub's shared verification still use normal assistance.
+    if (!query || (controlled && query.kind === 'login' && !result.ok && !value.trim().startsWith('AGENT_HUB_REQUEST')))
+      return { ...result, durationMs };
     if (
       query.kind === 'github' &&
       history.length &&

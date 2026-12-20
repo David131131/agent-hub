@@ -20,7 +20,14 @@ export class ApprovalDenied extends Error {
 export async function runWorker(
   policy: WorkerPolicy | undefined,
   adapter: AgentAdapter,
-  action: { title: string; detail: string; taskId?: string; restored?: Interaction },
+  action: {
+    title: string;
+    detail: string;
+    taskId?: string;
+    restored?: Interaction;
+    controlled?: boolean;
+    beforeDispatch?: () => Promise<void>;
+  },
   prompt: string,
   options: Omit<AgentRunOptions, 'mode' | 'workerAccess'>,
 ) {
@@ -43,9 +50,14 @@ export async function runWorker(
         signal?.throwIfAborted();
         if (!allowed) throw new ApprovalDenied();
       }
+      if (action.beforeDispatch) {
+        await action.beforeDispatch();
+        signal?.throwIfAborted();
+      }
       return adapter.run(text, opts);
     },
     restored,
+    action.controlled,
   );
 }
 
