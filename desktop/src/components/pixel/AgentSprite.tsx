@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { AgentId } from '../../shared/types.js';
+import { providerId, type AgentId } from '../../shared/types.js';
 import { AgentDot } from '../ui/Icons';
 import { getMascotProfile, poseForState, type MascotVisualState } from './registry.js';
 
@@ -40,7 +40,8 @@ export function AgentSprite({
   title,
 }: AgentSpriteProps) {
   const [frame, setFrame] = useState<0 | 1>(0);
-  const useTyping = seatedTyping && (state === 'working' || state === 'thinking');
+  const profile = getMascotProfile(agent);
+  const useTyping = !!profile && seatedTyping && (state === 'working' || state === 'thinking');
 
   useEffect(() => {
     if (!useTyping) {
@@ -84,12 +85,12 @@ export function AgentSprite({
     };
   }, [useTyping, slowTyping, agent]);
 
-  const profile = getMascotProfile(agent);
-  if (!profile) {
+  // No licensed official Doubao artwork is bundled. Keep its identity text-only.
+  const provider: string = providerId(agent);
+  if (!profile && provider !== 'doubao') {
     return <AgentDot agent={agent} size={size >= 40 ? 'md' : 'sm'} pulse={state === 'working' || state === 'thinking'} />;
   }
   const pose = useTyping ? (frame === 0 ? 'typing1' : 'typing2') : poseForState(state);
-  const src = profile.sprites[pose];
   // Seated typing already animates via alternating frames — keep body bob super subtle instead of tilting hands off keyboard.
   const anim = useTyping ? (slowTyping ? 'mascot-anim-idle' : '') : ANIMATION_CLASS[state];
 
@@ -97,8 +98,8 @@ export function AgentSprite({
     <span
       className={`relative inline-flex shrink-0 items-end justify-center select-none ${className}`}
       style={{ width: size, height: size }}
-      title={title ?? `${profile.persona} · ${profile.roleLine}`}
-      aria-label={profile.persona}
+      title={title ?? (profile ? `${profile.persona} · ${profile.roleLine}` : '豆包')}
+      aria-label={`${profile?.persona ?? '豆包'}${state === 'error' ? ' · 异常' : ''}`}
     >
       {bubble ? (
         <span
@@ -107,8 +108,16 @@ export function AgentSprite({
         >
           {bubble}
         </span>
+      ) : state === 'error' ? (
+        <span
+          aria-hidden="true"
+          className="absolute top-0 right-0 z-10 inline-flex items-center justify-center rounded-full bg-err text-canvas font-bold leading-none"
+          style={{ width: '25%', height: '25%', minWidth: 11, minHeight: 11, fontSize: Math.max(9, Math.round(size * 0.18)) }}
+        >
+          !
+        </span>
       ) : null}
-      {shadow ? (
+      {profile && shadow ? (
         <span
           className="absolute bottom-[2px] left-1/2 -translate-x-1/2 rounded-full pointer-events-none"
           style={{
@@ -119,15 +128,26 @@ export function AgentSprite({
           aria-hidden="true"
         />
       ) : null}
-      <img
-        src={src}
-        alt={profile.persona}
-        width={size}
-        height={size}
-        draggable={false}
-        className={`pixelated-sprite relative z-[1] w-full h-full object-contain object-bottom ${anim}`}
-        style={flipX ? { transform: 'scaleX(-1)' } : undefined}
-      />
+      {profile ? (
+        <img
+          src={profile.sprites[pose]}
+          alt={profile.persona}
+          width={size}
+          height={size}
+          draggable={false}
+          className={`pixelated-sprite relative z-[1] w-full h-full object-contain object-bottom ${anim}`}
+          style={flipX ? { transform: 'scaleX(-1)' } : undefined}
+        />
+      ) : (
+        <span
+          role="img"
+          aria-label="豆包"
+          className="inline-flex self-center items-center justify-center rounded-full border border-line bg-surface font-semibold text-ink leading-none"
+          style={{ width: '80%', height: '80%', fontSize: Math.round(size * 0.44) }}
+        >
+          豆
+        </span>
+      )}
     </span>
   );
 }

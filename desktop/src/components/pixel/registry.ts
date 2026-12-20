@@ -12,14 +12,36 @@ export interface MascotProfile {
   sprites: Record<MascotPose, string>;
 }
 
+function profile(id: string, persona: string, roleLine: string): MascotProfile {
+  const sprite = (pose: MascotPose) => `./mascots/${id}-${pose}.png`;
+  return {
+    id, persona, roleLine,
+    sprites: {
+      idle: sprite('idle'),
+      working: sprite('working'),
+      happy: sprite('happy'),
+      thinking: sprite('thinking'),
+      typing1: sprite('typing1'),
+      typing2: sprite('typing2'),
+    },
+  };
+}
+
+// Artwork is independent of provider availability. getMascotProfile still checks the shared registry.
+const reviewMascots = {
+  qwen: profile('qwen', '千问蝶姬', '梳理问题与规划步骤'),
+  minimax: profile('minimax', '赤焰兔娘', '提炼重点与对比方案'),
+  glm: profile('glm', '黑狐娘', '推敲逻辑与复核细节'),
+  grok: profile('grok', '黑曜血姬', '审视假设与寻找反例'),
+};
+
 /**
  * Extensible mascot registry keyed by built-in provider ID.
  * Named team members (e.g. `claude@设计师`, `codex@后端`) automatically inherit
  * their provider's mascot via `providerId(id)`.
- * Future slots (grok 黑曜血姬 / kimi 月光书姬 / glm 黑狐娘) can be added here
- * directly once their adapters land.
  */
 export const MASCOT_REGISTRY: Partial<Record<ProviderId, MascotProfile>> = {
+  ...reviewMascots,
   claude: {
     id: 'claude',
     persona: '花火学者',

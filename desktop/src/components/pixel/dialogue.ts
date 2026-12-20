@@ -17,7 +17,57 @@ export type DialogueMood =
 
 type LineBank = Record<DialogueMood, readonly string[]>;
 
+// These members discuss, plan and review. Don't imply they can edit files or run tests.
+const reviewLines: LineBank = {
+  working: ['我来看看', '在整理思路了'],
+  done: ['整理好了，看看吧', '这份回答写好了'],
+  idlePoke: ['在呢，想聊什么？', '随时可以开始'],
+  workingPoke: ['还在琢磨呢', '我再理一理'],
+  donePoke: ['点下面看详情吧', '还有哪里想聊聊？'],
+  errorPoke: ['看看哪里中断了', '先看一下错误提示吧'],
+  spam: ['慢一点，我在呢', '收到啦，收到啦'],
+  handoff: ['接下来我看看', '交给下一位啦'],
+  workingMutter: ['先看看有哪些条件', '换个角度再想想'],
+  quietMutter: ['还在等回复…', '暂时没有新内容'],
+  idleMutter: ['等轮到我', '随时可以开始'],
+  doneMutter: ['回答在这里', '这一项完成了'],
+  errorMutter: ['这一项没能完成', '遇到一点问题了'],
+};
+
+const reviewDialogue = {
+  qwen: {
+    ...reviewLines,
+    idlePoke: ['蝴蝶停稳啦，你说', '有新的问题吗？'],
+    workingMutter: ['把大问题拆成小问题', '这两步谁先谁后呢？', '先理清前提，再排顺序'],
+    idleMutter: ['翅膀晒晒太阳', '小蝴蝶也在等呢'],
+    done: ['想法落在纸上啦', '这一页写好了'],
+  },
+  minimax: {
+    ...reviewLines,
+    idlePoke: ['耳朵竖好啦！', '说吧，我听着呢'],
+    workingMutter: ['先圈出重点', '两个方案放一起比比', '哪一句最能说明白呢？'],
+    idleMutter: ['耳朵动了一下', '铅笔削尖啦'],
+    done: ['回答送到啦！', '呼，写好啦！'],
+  },
+  glm: {
+    ...reviewLines,
+    idlePoke: ['听见啦，狐耳很灵的', '有细节要一起看看吗？'],
+    workingMutter: ['这里的推论成立吗？', '让我对照一下前后文', '还有遗漏的条件吗？'],
+    idleMutter: ['把尾巴收一收', '卷轴摊好啦'],
+    done: ['请看这卷笔记', '理清楚啦，请过目'],
+  },
+  grok: {
+    ...reviewLines,
+    idlePoke: ['想听听另一种看法吗？', '夜色正好，说来听听'],
+    workingMutter: ['反过来想会怎样？', '找找有没有反例', '这个假设值得推敲'],
+    idleMutter: ['给玫瑰换点水', '书签还夹在这里'],
+    done: ['这一页，留给你看', '我的看法写好了'],
+  },
+  doubao: reviewLines,
+};
+
 const DIALOGUE_BY_PROVIDER: Partial<Record<ProviderId, LineBank>> = {
+  ...reviewDialogue,
   claude: {
     working: ['开工啦～', '认真梳理中…', '我来接这一步啦'],
     done: ['任务已完成～请过目', '整理妥当啦', '这一页写完咯 ✓'],
