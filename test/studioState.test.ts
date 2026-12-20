@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { LiveTaskRecord } from '../desktop/src/shared/types.js';
+import { AGENT_IDS, memberId, type HelpCard, type LiveTaskRecord } from '../desktop/src/shared/types.js';
+import { getMascotProfile, MASCOT_REGISTRY } from '../desktop/src/components/pixel/profiles.js';
 import { pickDialogue } from '../desktop/src/components/pixel/dialogue.js';
 import {
   findNewlyCompletedAgents,
@@ -102,22 +104,62 @@ describe('PixelBoardStudio state derivation', () => {
     expect(findNewlyCompletedAgents(prev, nextSlots)).toEqual(['codex']);
   });
 
-  it('avoids repeating the exact same dialogue line when multiple options exist', () => {
-    const first = pickDialogue('claude', 'idlePoke');
-    for (let i = 0; i < 6; i++) {
-      expect(pickDialogue('claude', 'idlePoke', first)).not.toBe(first);
-    }
+  it('stops only the blocked member and resumes typing when the request clears', () => {
+    const tasks = [
+      makeTask('read', 'kimi@阅读', 'running'),
+      makeTask('plan', 'qwen@规划', 'running'),
+      makeTask('review', 'kimi@复核', 'running'),
+    ];
+    const request: HelpCard = {
+      id: 'help', created: 1000, phase: 'waiting',
+      participants: [{ agent: 'kimi@阅读', title: '阅读', taskId: 'read' }],
+      query: { kind: 'input', question: '需要参考哪一份资料？' },
+    };
+    const slots = studioSlotsForTasks(tasks, 3000, undefined, new Map([['read', request]]));
+    expect(slots[0]).toMatchObject({ request, seated: false, visualState: 'thinking' });
+    expect(slots.slice(1).every(slot => slot.seated && slot.visualState === 'working')).toBe(true);
+    expect(studioSlotsForTasks(tasks, 4000)[0]).toMatchObject({ seated: true, visualState: 'working' });
   });
 
-  it('provides cute mutter lines for all 4 active providers across every mood', () => {
-    const agents = ['claude', 'codex', 'gemini', 'dsh'] as const;
-    const moods = ['workingMutter', 'quietMutter', 'idleMutter', 'doneMutter', 'errorMutter'] as const;
-    for (const agent of agents) {
+  it('provides non-repeating dialogue for providers and their named members', () => {
+    const moods = [
+      'working', 'done', 'idlePoke', 'workingPoke', 'donePoke', 'errorPoke', 'spam', 'handoff',
+      'workingMutter', 'quietMutter', 'idleMutter', 'doneMutter', 'errorMutter',
+    ] as const;
+    for (const agent of AGENT_IDS) {
+      const member = memberId(agent, '评审');
       for (const mood of moods) {
         const line = pickDialogue(agent, mood);
         expect(line.length).toBeGreaterThan(2);
-        expect(pickDialogue(agent, mood, line)).not.toBe(line);
+        expect(pickDialogue(member, mood, line)).not.toBe(line);
       }
+    }
+  });
+
+  it('keeps Doubao text-only, including named members', () => {
+    expect(getMascotProfile('doubao')).toBeUndefined();
+    expect(getMascotProfile('doubao@规划')).toBeUndefined();
+    expect(MASCOT_REGISTRY).not.toHaveProperty('doubao');
+  });
+
+  it('ships six 192px RGBA sprites for each illustrated provider and reuses them for members', () => {
+    const poses = ['idle', 'working', 'happy', 'thinking', 'typing1', 'typing2'] as const;
+    const illustrated = AGENT_IDS.filter(id => id !== 'doubao');
+    expect(Object.keys(MASCOT_REGISTRY).sort()).toEqual(illustrated.slice().sort());
+    for (const id of illustrated) {
+      const profile = MASCOT_REGISTRY[id];
+      expect(profile.id).toBe(id);
+      expect(getMascotProfile(memberId(id, '规划'))).toBe(profile);
+      const images = new Set<string>();
+      for (const pose of poses) {
+        const src = profile.sprites[pose];
+        expect(src).toBe(`./mascots/${id}-${pose}.png`);
+        const png = readFileSync(new URL('../desktop/public/' + src, import.meta.url));
+        expect(png.subarray(0, 8).toString('hex'), src).toBe('89504e470d0a1a0a');
+        expect([png.readUInt32BE(16), png.readUInt32BE(20), png[24], png[25]], src).toEqual([192, 192, 8, 6]);
+        images.add(png.toString('base64'));
+      }
+      expect(images.size, id).toBe(poses.length);
     }
   });
 });
