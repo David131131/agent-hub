@@ -31,6 +31,7 @@ import { ProjectsView } from './components/ProjectsView';
 import { Sidebar } from './components/Sidebar';
 import { LiveActivity } from './components/LiveActivity';
 import { TeamPicker, projectSettings } from './components/TeamPicker';
+import {ProjectPreviewDialog} from './components/ProjectPreview';
 import { TitleBar } from './components/TitleBar';
 
 export function App() {
@@ -43,6 +44,7 @@ export function App() {
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
 
+  const [preview,setPreview]=useState<{key:string;first?:string}>();
   const [configScope,setConfigScope]=useState<'project'|'global'>('global');
   const [activeTab, setActiveTab] = useState<NavTab>('chat');
   const [meta, setMeta] = useState<DesktopMeta | null>(null);
@@ -72,6 +74,7 @@ export function App() {
   const path = currentProject?.path;
   const active = (path && sessions[path]) || emptyWorkspace('');
   const draftKey = `${path}\0${active.conversationId}`;
+  const openPreview=client.projectPreviews?(first?:string)=>setPreview({key:draftKey,first}):undefined;
   const listConversations = useCallback((query: string) => client.listConversations(path!, query), [client,path]);
   const {
     messages,
@@ -421,7 +424,12 @@ export function App() {
       />
 
       <div className="flex-1 min-w-0 flex flex-col h-full">
+        {preview?.key===draftKey && path && currentProject &&
+          <ProjectPreviewDialog key={draftKey} dir={path} title={currentProject.name} cid={active.conversationId}
+            first={preview.first} pendingId={delivery?.outcome==='pending'?runId??undefined:undefined}
+            artifacts={messages.flatMap(m=>m.artifact?[m.artifact]:[])} close={()=>setPreview(undefined)}/>}
         <TitleBar
+          onPreview={path && openPreview && (activeTab==='chat'||activeTab==='board')?()=>openPreview():undefined}
           team={configSnap && path && (activeTab==='board'||activeTab==='chat') ?
             <TeamPicker key={path} snapshot={configSnap} statuses={statuses} busy={isRunning || isThinking} save={saveTeam}/> : undefined}
           activeTab={activeTab}
@@ -462,6 +470,7 @@ export function App() {
           )}
           {activeTab === 'chat' && configSnap && path ? (
             <ChatView
+              onPreview={openPreview}
               key={draftKey}
               dir={path}
               draft={mediaDrafts[draftKey] ?? blankMedia}

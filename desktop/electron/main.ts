@@ -1,3 +1,6 @@
+import { PageView } from './pageView.js';
+import { scheme, projectPreviews, projectMedia, resolvePreviewRoot } from './projectPreview.js';
+import type { PageRequest, PreviewBounds, PreviewSource } from '../src/shared/previews.js';
 import { reviewRecord, type ReviewAction } from '../../src/core/review.js';
 import { changeList, filePatch } from './diff.js';
 import { stopHubCommands } from '../../src/core/exec.js';
@@ -11,7 +14,7 @@ import { existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { readFile, writeFile, lstat } from 'node:fs/promises';
 import { MODES, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell, protocol } from 'electron';
 import {
   AGENT_IDS,
   createAdapters,
@@ -49,6 +52,9 @@ import { getHistoricalRunDetail, listHistoricalRuns } from './runs.js';
 import { getConfigSnapshot, saveConfigLayer } from './settings.js';
 import { trashWorkspace } from './workspaces.js';
 import { ProjectSessions, type Preflight } from './sessions.js';
+
+protocol.registerSchemesAsPrivileged([{ scheme, privileges: { standard: true, secure: true, corsEnabled: true } }]);
+const pageView = new PageView();
 
 const enrichedPath = enrichProcessPath();
 
@@ -118,7 +124,10 @@ function createWindow() {
     void mainWindow.loadFile(join(import.meta.dirname, '../dist/index.html'));
   }
 
+  mainWindow.webContents.on('did-start-loading', () => pageView.close());
+  mainWindow.webContents.on('render-process-gone', () => pageView.close());
   mainWindow.on('closed', () => {
+    pageView.close();
     mainWindow = null;
   });
 }
@@ -454,6 +463,17 @@ function registerIpc() {
   });
   handle('hub:getRunDetail', (_e, runId: string) => getHistoricalRunDetail(runId));
 
+  const resolveSource = ({ dir, runId }: PreviewSource) => resolvePreviewRoot(sessions.previewRoot(dir), runId);
+  handle('hub:projectPreviews', async (_e, source: PreviewSource) => projectPreviews(await resolveSource(source)));
+  handle('hub:projectMedia', async (_e, source: PreviewSource, name: string) =>
+    projectMedia(await resolveSource(source), name),
+  );
+  handle('hub:openPage', (_e, request: PageRequest) =>
+    pageView.open(mainWindow!, request, () => resolveSource(request)),
+  );
+  handle('hub:resizePage', (_e, token: string, bounds: PreviewBounds) => pageView.resize(token, bounds));
+  handle('hub:closePage', (_e, token: string) => pageView.close(token));
+  handle('hub:savePage', (_e, token: string) => pageView.save(token));
   handle('hub:previewFile', (_e, id: string, file: string) => previewFile(id, file));
   handle('hub:revealFile', async (_e, id: string, file: string) =>
     shell.showItemInFolder((await deliveryFile(id, file)).path),

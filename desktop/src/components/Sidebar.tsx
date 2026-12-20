@@ -168,7 +168,7 @@ export function Sidebar({
       <div className={`app-drag flex items-center gap-2 px-4 ${isElectron ? 'pt-11 pb-4' : 'pt-5 pb-4'}`}>
         <HubLogo className="w-5 h-5 text-ink" />
         <span className="text-[14px] font-semibold tracking-[-0.015em] text-ink">Agent Hub</span>
-        <span className="ml-auto text-[10px] font-mono text-ink-muted bg-hover px-1.5 py-0.5 rounded">v0.3.2</span>
+        <span className="ml-auto text-[10px] font-mono text-ink-muted bg-hover px-1.5 py-0.5 rounded">v0.3.3</span>
       </div>
 
       {/* Primary navigation */}

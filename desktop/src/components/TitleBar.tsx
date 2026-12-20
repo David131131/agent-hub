@@ -1,4 +1,4 @@
-import { FolderOpen, GitBranch, Square } from 'lucide-react';
+import { PanelsTopLeft, FolderOpen, GitBranch, Square } from 'lucide-react';
 import type { NavTab, ProjectActivity, ProjectEntry } from '../shared/types';
 import { Button } from './ui/Button';
 
@@ -19,6 +19,7 @@ const TAB_TITLES: Record<NavTab, string> = {
 
 interface TitleBarProps {
   team?: React.ReactNode;
+  onPreview?:()=>void;
   activeTab: NavTab;
   project: ProjectEntry | null;
   projectActivity: ProjectActivity;
@@ -30,6 +31,7 @@ interface TitleBarProps {
 
 export function TitleBar({
   team,
+  onPreview,
   activeTab,
   project,
   projectActivity,
@@ -82,6 +84,7 @@ export function TitleBar({
       </div>
 
       <div className="ml-auto flex items-center gap-2">
+        {onPreview&&<Button size="sm" onClick={onPreview} title="预览项目和生成的图片 · /preview" className="whitespace-nowrap"><PanelsTopLeft size={14}/>预览</Button>}
         {team}
         {isMock ? (
           <span

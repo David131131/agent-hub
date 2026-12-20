@@ -6,6 +6,17 @@ const api: HubClient = {
   changeList: (id, task) => ipcRenderer.invoke('hub:changeList', id, task),
   filePatch: (id, file, task) => ipcRenderer.invoke('hub:filePatch', id, file, task),
   decideReview: (id, head, action) => ipcRenderer.invoke('hub:decideReview', id, head, action),
+  projectPreviews:source=>ipcRenderer.invoke('hub:projectPreviews',source),
+  projectMedia:(source,name)=>ipcRenderer.invoke('hub:projectMedia',source,name),
+  openPage:req=>ipcRenderer.invoke('hub:openPage',req),
+  resizePage:(token,bounds)=>ipcRenderer.invoke('hub:resizePage',token,bounds),
+  closePage:token=>ipcRenderer.invoke('hub:closePage',token),
+  savePage:token=>ipcRenderer.invoke('hub:savePage',token),
+  onPageExit:fn=>{
+    const listener=(_e:Electron.IpcRendererEvent,token:string,error:string)=>fn(token,error);
+    ipcRenderer.on('hub:pageExit',listener);
+    return ()=>ipcRenderer.removeListener('hub:pageExit',listener);
+  },
   previewFile: (id, file) => ipcRenderer.invoke('hub:previewFile', id, file),
   revealFile: (id, file) => ipcRenderer.invoke('hub:revealFile', id, file),
   saveTeam: (dir, team) => ipcRenderer.invoke('hub:saveTeam', dir, team),

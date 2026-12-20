@@ -1,6 +1,6 @@
 {
   "name": "agent-hub",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Personal multi-agent hub: Claude leads, and dispatches work to Claude Code, Codex and Antigravity (Gemini).",
   "private": true,
   "type": "module",

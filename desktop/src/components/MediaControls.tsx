@@ -159,11 +159,13 @@ export function AssetCard({
   dir,
   cid,
   again,
+  enlarge,
 }: {
   asset: Asset;
   dir: string;
   cid: string;
   again?: (f: File) => void;
+  enlarge?:(id:string)=>void;
 }) {
   const Icon = icons[asset.kind] ?? FileText;
   const model = asset.kind === 'model' && !!asset.source;
@@ -224,6 +226,7 @@ export function AssetCard({
             {fileSize(asset.size)}
           </div>
         </div>
+        {enlarge && canPreview && <button className="cursor-pointer hover:underline shrink-0" onClick={()=>enlarge(asset.id)}>{asset.kind==='image'?'大图预览':'大窗预览'}</button>}
         {canPreview && (
           <button
             className="cursor-pointer hover:underline shrink-0"
@@ -256,7 +259,9 @@ export function AssetCard({
       {open &&
         url &&
         (asset.kind === 'image' ? (
-          <img src={url} alt={asset.name} className="mt-2 max-h-72 object-contain rounded-lg" onError={failed} />
+          <button type="button" className={enlarge?'block cursor-zoom-in':'block'} disabled={!enlarge} aria-label={'放大 '+asset.name} onClick={()=>enlarge?.(asset.id)}>
+            <img src={url} alt={asset.name} className="mt-2 max-h-72 object-contain rounded-lg" onError={failed} />
+          </button>
         ) : asset.kind === 'audio' ? (
           <audio src={url} controls preload="metadata" className="w-full mt-2" onError={failed} />
         ) : (

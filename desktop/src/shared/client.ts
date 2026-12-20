@@ -20,7 +20,15 @@ import type {
   UpdateProjectInput,
 } from './types.js';
 
+import type {PageRequest,PreviewBounds,PreviewIndex,PreviewSource} from './previews.js';
 export interface HubClient {
+  projectPreviews?(source:PreviewSource):Promise<PreviewIndex>;
+  projectMedia?(source:PreviewSource,name:string):Promise<Uint8Array>;
+  openPage?(request:PageRequest):Promise<void>;
+  resizePage?(token:string,bounds:PreviewBounds):Promise<void>;
+  closePage?(token:string):Promise<void>;
+  savePage?(token:string):Promise<boolean>;
+  onPageExit?(fn:(token:string,error:string)=>void):()=>void;
   changeList?(id: string, task?: string): Promise<import('../../electron/diff.js').ChangeList>;
   filePatch?(id: string, name: string, task?: string): Promise<import('../../electron/diff.js').FilePatch>;
   decideReview?(

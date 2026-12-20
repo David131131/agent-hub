@@ -158,6 +158,12 @@ export class ProjectSessions {
     return session;
   }
 
+  previewRoot(dir:string){
+    const session=this.get(dir);
+    if (session.root!==realpathSync(pathFor(dir))) throw new Error('项目的实际路径已改变，请重新打开项目。');
+    return session.root;
+  }
+
   private forJob(dir: string) {
     const session = this.get(dir);
     const { hub, workspace } = session;

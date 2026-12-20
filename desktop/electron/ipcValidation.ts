@@ -11,6 +11,10 @@ const agent = z.enum(AGENT_IDS);
 const context = z.string().optional();
 const messageId = id;
 const runId = z.string().regex(/^\d{8}-\d{6}-[a-f0-9]{4}$/);
+const source = z.object({ dir: path, runId: runId.optional() }).strict();
+const token = z.string().uuid();
+const coord = z.number().finite().min(0).max(32768);
+const bounds = z.object({ x: coord, y: coord, width: coord.positive(), height: coord.positive() }).strict();
 const action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('adaptive'), messageId, enabled: z.boolean() }),
   z.object({ type: z.literal('toggle-meeting') }),
@@ -59,6 +63,12 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   changeList: [runId, id.optional()],
   filePatch: [runId, path, id.optional()],
   decideReview: [runId, z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/), z.enum(['accept', 'discard', 'undo'])],
+  projectPreviews: [source],
+  projectMedia: [source, path],
+  openPage: [source.extend({ token, name: path, interactive: z.boolean(), bounds })],
+  closePage: [token],
+  resizePage: [token, bounds],
+  savePage: [token],
   previewFile: [id, path],
   revealFile: [id, path],
   saveTeam: [path, z.object({}).passthrough().nullable()],

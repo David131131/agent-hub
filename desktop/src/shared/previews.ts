@@ -10,6 +10,10 @@ const types: Record<string, string> = {
   jpeg: 'image/jpeg',
   gif: 'image/gif',
   webp: 'image/webp',
+  avif: 'image/avif',
+  mov: 'video/quicktime',
+  flac: 'audio/flac',
+  aac: 'audio/aac',
   mp4: 'video/mp4',
   webm: 'video/webm',
   wav: 'audio/wav',
@@ -42,4 +46,37 @@ export interface ProjectPreview {
   body: string;
   truncated?: boolean;
   resources?: Record<string, string>;
+}
+
+export interface PreviewSource {
+  dir: string;
+  runId?: string;
+}
+export interface PreviewEntry {
+  name: string;
+  type: string;
+  size: number;
+  modified: number;
+}
+export interface PreviewIndex {
+  entries: PreviewEntry[];
+  limited: boolean;
+  electron: boolean;
+}
+export interface PreviewBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface PageRequest extends PreviewSource {
+  token: string;
+  name: string;
+  interactive: boolean;
+  bounds: PreviewBounds;
+}
+export function previewCommand(input: string) {
+  return /^(?:\/preview|(?:请|帮我|给我)?(?:预览(?:一下|下)?(?:这个|当前)?(?:项目|应用|网页|页面|效果|成果)?|看看(?:效果|预览)|打开预览))[！!。？?]*$/i.test(
+    input.trim(),
+  );
 }

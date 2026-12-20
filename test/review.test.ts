@@ -1,3 +1,5 @@
+import { resolvePreviewRoot, projectMedia } from '../desktop/electron/projectPreview.js';
+import { realpathSync } from 'node:fs';
 import { diffLines } from '../desktop/src/shared/diffLines.js';
 import { validateIpc } from '../desktop/electron/ipcValidation.js';
 import { beforeEach, it, expect } from 'vitest';
@@ -49,6 +51,12 @@ it('pins a per-task diff, accepts after reload, and restores the tree with a for
   expect(record.d.published).toBe(false);
   expect(read(cwd)).toBe('# test\n');
   expect((await previewFile(id, 'README.md')).body).toBe('changed\n');
+  const root = realpathSync(cwd);
+  await expect(resolvePreviewRoot(realpathSync(makeRepo()), id)).rejects.toThrow();
+  expect(new TextDecoder().decode(await projectMedia(await resolvePreviewRoot(root, id), 'README.md'))).toBe(
+    'changed\n',
+  );
+  expect(new TextDecoder().decode(await projectMedia(await resolvePreviewRoot(root), 'README.md'))).toBe('# test\n');
   const list = await changeList(record);
   expect(list.tasks[0].id).toBe('write');
   expect(list.files.find((f) => f.name === 'bin.dat')?.binary).toBe(true);
@@ -63,6 +71,7 @@ it('pins a per-task diff, accepts after reload, and restores the tree with a for
   await expect(decideReview(cwd, id, base, 'accept')).rejects.toThrow();
   const accepted = await act('accept');
   expect(accepted.ok).toBe(true);
+  await expect(resolvePreviewRoot(root, id)).rejects.toThrow();
   expect(read(cwd)).toBe('changed\n');
   expect(existsSync(record.target)).toBe(false);
   await expect(act('accept')).rejects.toThrow();

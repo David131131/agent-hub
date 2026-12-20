@@ -31,7 +31,7 @@ async function safeFile(root: string, name: string) {
   if (!st.isFile() || st.nlink > 1) throw new Error('仅支持普通文件。');
   return { path, st };
 }
-async function bounded(root: string, name: string, limit: number, allowPartial = false) {
+export async function bounded(root: string, name: string, limit: number, allowPartial = false) {
   const { path, st } = await safeFile(root, name);
   if (st.size > limit && !allowPartial) throw new Error('文件较大，请在文件夹中查看。');
   const f = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));

@@ -3,6 +3,7 @@ import { AlertCircle, ArrowUp, CheckCircle2, Loader2, Sparkles } from 'lucide-re
 import { AGENT_META, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
 import { ConversationBar, type ConversationControls } from './ConversationBar';
+import {previewCommand} from '../shared/previews';
 import { MediaControls, AssetCard, type MediaDraft } from './MediaControls';
 import { MODES, validateSelection, type MediaRequest } from '../../../src/core/mediaTypes';
 import { isElectronRuntime } from '../services';
@@ -33,6 +34,7 @@ interface ChatViewProps {
   dir: string;
   draft: MediaDraft;
   setMedia: (draft: MediaDraft) => void;
+  onPreview?:(assetId?:string)=>void;
   onSend: (text: string, media?: MediaRequest) => Promise<void>;
   signals?: RoutingSignals;
   liveTasks: LiveTaskRecord[];
@@ -72,6 +74,7 @@ export function ChatView({
   draft,
   setMedia,
   onSend,
+  onPreview,
   signals,
   liveTasks,
   onAdaptive,
@@ -130,7 +133,8 @@ export function ChatView({
   const enabled = isElectronRuntime();
   const { mode, files } = draft;
   const agent = config.enabledAgents.includes(draft.agent) ? draft.agent : config.lead;
-  const disabled = sending || isThinking || isRunning || (mode === 'chat' && !leadReady);
+  const localPreview=!!onPreview && mode==='chat' && !files.length && previewCommand(input);
+  const disabled = sending || (!localPreview && (isThinking || isRunning || (mode === 'chat' && !leadReady)));
   const submitted = messages.at(-1)?.mediaMode;
   const update = (next: MediaDraft) => {
     setError('');
@@ -159,6 +163,7 @@ export function ChatView({
   const submit = async () => {
     const trimmed = input.trim();
     if ((!trimmed && !files.length) || disabled) return;
+    if(localPreview){setInput('');setError('');onPreview?.();return;}
     if (mode === 'chat' && !files.length) return onSend(trimmed);
     setSending(true);
     setError('');
@@ -276,7 +281,7 @@ export function ChatView({
               }
 
               if (msg.artifact)
-                return <AssetCard key={msg.id} dir={dir} cid={conversation.id} asset={msg.artifact} again={reuse} />;
+                return <AssetCard key={msg.id} dir={dir} cid={conversation.id} asset={msg.artifact} again={reuse} enlarge={onPreview} />;
               if (msg.delivery) return <DeliveryReport key={msg.id} delivery={msg.delivery} runId={msg.runId} />;
               if (msg.role === 'system') {
                 return (
@@ -349,6 +354,7 @@ export function ChatView({
                   </div>
                   <div className="pl-4">
                     <RichText text={msg.content} />
+                    {onPreview && /预览|截图|界面效果/.test(msg.content)&&<Button size="sm" className="mt-2" onClick={()=>onPreview()}>在 Agent Hub 预览</Button>}
 
                     {msg.planErrors?.length ? (
                       <div
@@ -456,7 +462,7 @@ export function ChatView({
             <div className="flex items-center justify-between px-1.5 pb-0.5">
               <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
                 <Sparkles className="w-3 h-3" />
-                {isRunning ? (
+                {localPreview?<span>本地预览 · 不发送给模型</span>:isRunning ? (
                   <button className="cursor-pointer hover:text-ink" onClick={onOpenBoard}>
                     正在执行 · 查看看板
                   </button>
