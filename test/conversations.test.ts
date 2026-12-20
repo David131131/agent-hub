@@ -65,7 +65,6 @@ describe('project conversations', () => {
     const { a, create, sessions, claude } = setup();
     const { workspace: w, hub } = await sessions.open(a);
     const first = w.state.conversationId;
-    sessions.action(a, { type: 'toggle-meeting' });
     await sessions.chat(a, '接口');
     const messageId = w.state.messages.at(-1)!.id;
     sessions.action(a, { type: 'assign', messageId, taskId: 'api', agent: 'gemini' });
@@ -75,10 +74,9 @@ describe('project conversations', () => {
     const second = w.state.conversationId;
     expect(second).not.toBe(first);
     expect(w.state.messages).toEqual([]);
-    expect(w.state.meetingEnabled).toBe(true);
+    expect(w.state.meetingEnabled).toBe(false);
     expect(hub?.lead.sessionId).toBeUndefined();
     expect(() => w.pendingPlan(messageId)).toThrow();
-    sessions.action(a, { type: 'toggle-meeting' });
     await sessions.chat(a, '排版');
     expect(claude.calls.at(-1)!.opts.resumeId).toBeUndefined();
     const rows = await sessions.conversations(a, '');

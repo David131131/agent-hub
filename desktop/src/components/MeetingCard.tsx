@@ -5,7 +5,7 @@ import type { AgentId, MeetingEntry, MeetingResult } from '../shared/types';
 import { AgentDot } from './ui/Icons';
 
 const ROLE_FALLBACK: Record<AgentId, string> = {
-  claude: 'Lead · 前端 / 设计与统筹',
+  claude: '前端 / 设计与统筹',
   codex: '后端 / 架构与测试',
   gemini: '文档 / 调研与文案',
 };
@@ -184,7 +184,7 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
           {synthesizing ? (
             <div className="px-4 py-3 bg-canvas/70 flex items-center gap-2 text-[12px] text-ink-secondary">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-claude" />
-              <span>Claude 正在汇总各位意见，调整分工与依赖并生成最终计划…</span>
+              <span>Lead 正在汇总各位意见，调整分工与依赖并生成最终计划…</span>
             </div>
           ) : null}
         </div>

@@ -1,3 +1,5 @@
+import { deliveryFile, previewFile } from './preview.js';
+import { canSnapshot } from '../../src/core/snapshotRun.js';
 import { existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { readFile, writeFile, lstat } from 'node:fs/promises';
@@ -13,6 +15,7 @@ import {
   Hub,
   hubHome,
   loadConfig,
+  saveTeam,
   type AgentId,
 } from '../../src/core/index.js';
 import type {
@@ -181,7 +184,7 @@ function registerIpc() {
       statuses: buildAgentSnapshots(raw, resolved),
       config,
       workspace: session.workspace.state,
-      leadReady: !!session.hub,
+      leadReady: !!session.hub && raw.some(s=>s.id===config.effective.lead && s.installed && s.auth!=='missing'),
       leadError: session.error,
     };
   });
@@ -246,7 +249,7 @@ function registerIpc() {
     if (!result.canceled && result.filePath) await writeFile(result.filePath, bytes);
   });
 
-  const confirmRun: Preflight = async (hub, signal, resumeId, retryPlan, reviewLimit) => {
+  const confirmRun: Preflight = async (hub, signal, resumeId, retryPlan, reviewLimit, parallel) => {
     let reason = '';
     const isolation = await pickMode(hub.cwd, 'auto', (message) => {
       reason = message;
@@ -255,10 +258,11 @@ function registerIpc() {
     const settings = hub.config.verification;
     const commands = discoverChecks(hub.cwd, settings);
     if ((resumeId || retryPlan) && isolation !== 'worktree') throw new Error('恢复需要干净的 Git 工作区。');
+    const offerSnapshot = !!reason && parallel && await canSnapshot(hub.cwd);
     if (reason || settings.enabled || resumeId || retryPlan || reviewLimit) {
       const warning = [
         hub.cwd,
-        reason
+        offerSnapshot ? '选择「快照并行」将复制 Git 项目当前文件，跳过未跟踪的忽略项、.env 和常见密钥、数据库文件。每个任务使用独立副本，验收后仅回写差异，保留暂存区。期间检测到改动会暂停回写。选择「原目录串行」则依次执行。' : reason
           ? reason + ' 改动会直接写入当前目录，失败或取消不会自动回退。可返回并先自行提交改动。'
           : '在独立副本中执行。验收失败会保留候选版本，不更新原项目。',
         resumeId ? '恢复上一次成功提交并重新执行未完成的任务。' : '',
@@ -276,12 +280,14 @@ function registerIpc() {
         .join('\n\n');
       const answer = await dialog.showMessageBox({
         type: reason ? 'warning' : 'question',
-        message: retryPlan ? '确认重跑未完成任务' : reason ? '直接在原目录执行？' : '确认执行与验收',
+        message: offerSnapshot ? '有未提交改动，选择执行方式' : retryPlan ? '确认重跑未完成任务' : reason ? '直接在原目录执行？' : '确认执行与验收',
         detail: warning,
-        buttons: [retryPlan ? '重跑任务' : reason ? '在原目录执行' : '执行并验收', retryPlan ? '取消' : '返回计划'],
+        buttons: offerSnapshot ? ['快照并行', '返回计划', '原目录串行'] : [retryPlan ? '重跑任务' : reason ? '在原目录执行' : '执行并验收', retryPlan ? '取消' : '返回计划'],
         defaultId: 1,
         cancelId: 1,
       });
+      if (offerSnapshot && answer.response === 0) return 'snapshot';
+      if (offerSnapshot && answer.response === 2) return 'in-place';
       if (answer.response !== 0) throw new Error('已返回计划，未运行任务。');
     }
     return isolation;
@@ -294,6 +300,18 @@ function registerIpc() {
   ipcMain.handle('hub:listRuns', (_e, filterCwd?: string) => listHistoricalRuns(filterCwd));
   ipcMain.handle('hub:getRunDetail', (_e, runId: string) => getHistoricalRunDetail(runId));
 
+  ipcMain.handle('hub:previewFile', (_e, id:string, file:string)=> previewFile(id,file));
+  ipcMain.handle('hub:revealFile', async (_e, id:string, file:string)=> shell.showItemInFolder((await deliveryFile(id,file)).path));
+  ipcMain.handle('hub:saveTeam', async (_e, dir: string, team: unknown) => {
+    const resolved = resolve(expandHome(dir));
+    const session = await sessions.open(resolved);
+    sessions.assertFree(resolved);
+    saveTeam(resolved, team);
+    const config = loadConfig(resolved);
+    if (session.hub) session.hub.updateRuntime(config, createAdapters(config));
+    else await sessions.open(resolved);
+    return getConfigSnapshot(resolved);
+  });
   ipcMain.handle('hub:getConfig', (_e, projectDir?: string) => getConfigSnapshot(projectDir));
   ipcMain.handle(
     'hub:saveConfig',

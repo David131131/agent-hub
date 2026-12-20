@@ -12,7 +12,7 @@ interface LogDrawerProps {
 }
 
 export function LogDrawer({ record, waiting, onClose }: LogDrawerProps) {
-  const [tab, setTab] = useState<'output' | 'detail'>('output');
+  const [tab, setTab] = useState<'output' | 'detail' | 'steps'>('output');
   const [copied, setCopied] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
   const preRef = useRef<HTMLPreElement>(null);
@@ -88,6 +88,15 @@ export function LogDrawer({ record, waiting, onClose }: LogDrawerProps) {
             <FileCode2 className="w-3.5 h-3.5" />
             任务详情 & 改动 ({record.filesChanged.length})
           </button>
+          <button
+            onClick={() => setTab('steps')}
+            className={
+              'cursor-pointer pb-2.5 text-[12.5px] border-b-2 ' +
+              (tab === 'steps' ? 'border-accent' : 'border-transparent text-ink-muted')
+            }
+          >
+            活动与交接
+          </button>
         </div>
 
         {/* Warnings / Merge status */}
@@ -105,7 +114,46 @@ export function LogDrawer({ record, waiting, onClose }: LogDrawerProps) {
         ) : null}
 
         {/* Content */}
-        {tab === 'output' ? (
+        {tab === 'steps' ? (
+          <div className="flex-1 p-5 overflow-auto text-xs space-y-3 select-text">
+            <div className="font-semibold">前置任务 · {record.task.dependsOn.join('、') || '无'}</div>
+            {record.promptChars !== undefined && (
+              <div className="text-ink-muted">
+                任务提示共 {record.promptChars.toLocaleString()} 字符，含重试和接力，不含工具返回与模型内部上下文。
+              </div>
+            )}
+            {record.steps?.length ? (
+              <ol className="border-l border-line ml-1 pl-4 space-y-3">
+                {record.steps.map((s, i) => (
+                  <li key={i} className="relative">
+                    <span
+                      className="absolute -left-[20px] top-1 size-2 rounded-full"
+                      style={{ background: 'var(--agent-' + s.agent + ')' }}
+                    />
+                    <span className="font-mono text-ink-muted">
+                      {new Date(s.time).toLocaleTimeString()} · {s.agent}
+                    </span>
+                    　{s.label}
+                    {s.files?.map((f) => (
+                      <div key={f} className="font-mono text-ink-secondary break-all">
+                        {f}
+                      </div>
+                    ))}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="text-ink-muted">尚无分步记录</p>
+            )}
+            {record.text && (
+              <div className="rounded-xl border border-line p-3 whitespace-pre-wrap leading-relaxed">
+                <b>交接汇报</b>
+                {'\n'}
+                {record.text}
+              </div>
+            )}
+          </div>
+        ) : tab === 'output' ? (
           <div className="flex-1 min-h-0 flex flex-col p-4 gap-2.5">
             <div className="flex items-center justify-between text-[11px] text-ink-muted">
               <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">

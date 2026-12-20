@@ -128,7 +128,8 @@ export function ChatView({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const enabled = isElectronRuntime();
-  const { mode, files, agent } = draft;
+  const { mode, files } = draft;
+  const agent = config.enabledAgents.includes(draft.agent) ? draft.agent : config.lead;
   const disabled = sending || isThinking || isRunning || (mode === 'chat' && !leadReady);
   const submitted = messages.at(-1)?.mediaMode;
   const update = (next: MediaDraft) => {
@@ -219,8 +220,8 @@ export function ChatView({
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="flex-1">
-                <div className="font-medium mb-0.5">Lead（Claude Code）暂未就绪</div>
-                <p className="m-0 opacity-90">{leadError ?? '请先安装并登录 Claude Code，再开始对话。'}</p>
+                <div className="font-medium mb-0.5">Lead（{AGENT_META[config.lead].name}）暂未就绪</div>
+                <p className="m-0 opacity-90">{leadError ?? '请在项目团队切换负责人，或先安装并登录。'}</p>
               </div>
               <Button variant="secondary" size="sm" onClick={onOpenAccounts}>
                 前往账号页
@@ -231,18 +232,14 @@ export function ChatView({
           {messages.length === 0 ? (
             <div className="pt-14 pb-8 text-center animate-fade-up">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-hover border border-line text-[11px] font-medium text-ink-secondary mb-5">
-                <AgentDot agent="claude" size="xs" />
-                <span>Claude 统筹</span>
-                <span className="text-line-strong">·</span>
-                <AgentDot agent="codex" size="xs" />
-                <span>Codex 后端</span>
-                <span className="text-line-strong">·</span>
-                <AgentDot agent="gemini" size="xs" />
-                <span>Gemini 文档</span>
+                {config.enabledAgents.map(id=><span key={id} className="flex items-center gap-1">
+                  <AgentDot agent={id} size="xs"/>{AGENT_META[id].shortName}
+                  {id===config.lead?' 负责':''}{config.review && id===config.reviewer?' 总结':''}
+                </span>)}
               </div>
               <h2 className="text-[24px] font-semibold tracking-[-0.025em] text-ink mb-2">直接说你想做什么</h2>
               <p className="text-[14px] text-ink-muted max-w-[460px] mx-auto leading-relaxed mb-8">
-                你只需和 Claude 对话。它会先读项目说明、拆成可并行的计划卡片；
+                {AGENT_META[config.lead].shortName} 会先读项目说明，按依赖拆分任务。
                 <br />
                 确认后按依赖执行，交付前检查项目改动。
               </p>
@@ -280,7 +277,7 @@ export function ChatView({
 
               if (msg.artifact)
                 return <AssetCard key={msg.id} dir={dir} cid={conversation.id} asset={msg.artifact} again={reuse} />;
-              if (msg.delivery) return <DeliveryReport key={msg.id} delivery={msg.delivery} />;
+              if (msg.delivery) return <DeliveryReport key={msg.id} delivery={msg.delivery} runId={msg.runId} />;
               if (msg.role === 'system') {
                 return (
                   <div key={msg.id} className="flex justify-center animate-fade-up">
@@ -421,7 +418,8 @@ export function ChatView({
           <div className="surface-card rounded-2xl p-2 flex flex-col gap-1.5 focus-within:ring-1 focus-within:ring-line-strong transition-shadow">
             {enabled && (
               <MediaControls
-                draft={draft}
+                enabledAgents={config.enabledAgents}
+                draft={{ ...draft, agent }}
                 setDraft={update}
                 disabled={sending}
                 add={add}
@@ -485,6 +483,7 @@ export function ChatView({
             catalogs={catalogs}
             meetingEnabled={meetingEnabled}
             onToggleMeeting={onToggleMeeting}
+            disabled={isRunning || isThinking}
             onUpdateAgent={onUpdateAgent}
           />
         </div>

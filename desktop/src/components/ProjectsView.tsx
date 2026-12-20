@@ -280,7 +280,7 @@ export function ProjectsView({
                     <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-ink-muted font-mono">
                       <span>{run.runId}</span>
                       <span>·</span>
-                      <span>{run.mode === 'worktree' ? 'worktree 并行' : '原目录串行'}</span>
+                      <span>{run.mode === 'snapshot' ? '快照并行' : run.mode === 'worktree' ? 'worktree 并行' : '原目录串行'}</span>
                       <span>·</span>
                       <span className="tabular-nums">
                         {run.doneTasks}/{run.totalTasks} 项完成
@@ -336,7 +336,7 @@ export function ProjectsView({
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-5 space-y-5">
-                  {detail.result?.delivery && <DeliveryReport delivery={detail.result.delivery} />}
+                  {detail.result?.delivery && <DeliveryReport delivery={detail.result.delivery} runId={detail.meta.runId} />}
                   <PlanReviews reviews={detail.result?.planReviews} />
                   {detail.result?.retryOf && (
                     <p className="text-[12px] text-ink-muted">本次重跑来自 {detail.result.retryOf}</p>
@@ -356,7 +356,7 @@ export function ProjectsView({
                   {detail.recoveryPath && <section className="space-y-2 text-xs text-ink-secondary">
                     <p>{detail.meta.mode === 'worktree'
                       ? '中断时的现场已保留。打开原项目后可恢复已记录的提交，并在新副本里重新执行未完成的任务。'
-                      : '本次任务直接在原目录运行。请先检查已有改动，再决定是否重新执行。'}</p>
+                      : detail.meta.mode === 'snapshot' ? '快照执行中断，请检查保留的副本与原项目状态。' : '本次任务直接在原目录运行。请先检查已有改动，再决定是否重新执行。'}</p>
                     <div className="flex gap-2">
                       <Button variant="secondary" size="sm" onClick={() => onOpenPath(detail.recoveryPath!)}>查看现场</Button>
                       {detail.meta.mode === 'worktree' && currentProject?.path === detail.meta.cwd &&

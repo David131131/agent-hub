@@ -9,7 +9,6 @@ import {
   GitBranch,
   KanbanSquare,
   Layers,
-  Loader2,
   MessageSquare,
 } from 'lucide-react';
 import { TaskActivity } from './TaskActivity';
@@ -77,13 +76,9 @@ function TaskCard({ rec, waiting, onClick }: { rec: LiveTaskRecord; waiting?: st
       </div>
 
       {waiting && <div className="text-[11px] text-ink-muted">{waiting}</div>}
-      {rec.status === 'running' &&
-        rec.agent === 'claude' &&
-        rec.output.trim().split('\n').at(-1)?.startsWith('Claude · ') && (
-          <div className="text-[11px] text-ink-secondary truncate">
-            {rec.output.trim().split('\n').at(-1)?.slice(0, 45)}
-          </div>
-        )}
+      {rec.status === 'running' && rec.steps?.length ? (
+        <div className="text-[11px] text-ink-secondary truncate">{rec.steps.at(-1)?.label} · {rec.steps.at(-1)?.files?.[0] ?? rec.workerId}</div>
+      ) : null}
       {rec.retries?.length ? (
         <div className="rounded-lg px-2.5 py-1.5 text-[11.5px] bg-hover text-ink-secondary">
           {rec.status === 'running' && !rec.retries.at(-1)?.started
@@ -125,7 +120,6 @@ export function BoardView({
   mode,
   startSha,
   delivery,
-  phase,
   planTitle,
   warnings,
   planReviews,
@@ -148,7 +142,7 @@ export function BoardView({
         <EmptyState
           icon={<KanbanSquare className="w-5 h-5" />}
           title="还没有正在执行或完成的任务"
-          description="先在「对话」中告诉 Claude 你想做什么，确认计划卡片后，所有并行批次与实时日志都会汇总到这里。"
+          description="先在「对话」中告诉 Lead 你想做什么，确认计划卡片后，所有并行批次与实时日志都会汇总到这里。"
           action={
             <Button variant="primary" size="sm" onClick={onGoChat}>
               <MessageSquare className="w-3.5 h-3.5" />
@@ -230,7 +224,7 @@ export function BoardView({
               <span className="font-mono text-[11px] text-ink-muted">{runId ?? '执行中'}</span>
               {mode ? (
                 <span className="text-[11px] text-ink-muted bg-hover px-2 py-0.5 rounded-full">
-                  {mode === 'worktree' ? 'worktree 并行隔离' : '原目录串行 · 同时执行 1 项'}
+                  {mode === 'snapshot' ? '快照并行隔离' : mode === 'worktree' ? 'worktree 并行隔离' : '原目录串行 · 同时执行 1 项'}
                 </span>
               ) : null}
               <span className="text-[11px] font-medium tabular-nums text-ink-secondary">
@@ -281,25 +275,12 @@ export function BoardView({
           </div>
         </div>
 
-        {isRunning && (
-          <div className="flex items-center gap-2 text-[12px] text-ink-secondary">
-            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-            {phase || '准备执行'}
-            {running.length > 0 && (
-              <span className="truncate text-ink">
-                · {running.map((t) => t.task.id + ' ' + AGENT_META[t.agent].shortName).join('、')} 正在执行
-              </span>
-            )}
-            {!!merging.length && <span className="text-warn">· {merging.map((t) => t.task.id).join('、')} 待合并</span>}
-          </div>
-        )}
-
-        {/* Thin progress track */}
-        <div className="h-1.5 w-full rounded-full bg-hover overflow-hidden">
+        {/* The live strip above the board already shows every running slot. */}
+        {!isRunning && <div className="h-1.5 w-full rounded-full bg-hover overflow-hidden">
           <div
             className="h-full rounded-full transition-all duration-300"
             style={{
-              width: `${Math.max(pct, isRunning ? 6 : 0)}%`,
+              width: `${pct}%`,
               backgroundColor:
                 failCount > 0 ||
                 (delivery && (delivery.outcome !== 'completed' || delivery.verification.status !== 'passed'))
@@ -307,7 +288,7 @@ export function BoardView({
                   : 'var(--status-ok)',
             }}
           />
-        </div>
+        </div>}
 
         {warnings.length > 0 ? (
           <div className="space-y-1">
@@ -327,7 +308,7 @@ export function BoardView({
 
       {/* Board columns + post-run summary */}
       <div className="flex-1 overflow-auto p-6 space-y-6">
-        {delivery && <DeliveryReport delivery={delivery} />}
+        {delivery && <DeliveryReport delivery={delivery} runId={runId ?? undefined} expanded />}
         <PlanReviews reviews={planReviews} />
         {review ? (
           <div

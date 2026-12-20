@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { unlinkSync, renameSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { AGENT_IDS, TASK_TYPES } from './types.js';
 
@@ -43,36 +44,43 @@ const GeminiConfig = z.object({
 });
 
 export const ConfigSchema = z.object({
-  /** Which agent you talk to. Only Claude is supported as lead for now. */
-  lead: z.literal('claude').default('claude'),
+  lead: agentId.default('claude'),
+  enabledAgents: z
+    .array(agentId)
+    .nonempty()
+    .default([...AGENT_IDS]),
+  parallelWorkers: z.boolean().default(true),
+  compactContext: z.boolean().default(true),
   /** Which agent summarizes completed runs (what was done, what remains, next steps). */
   reviewer: agentId.default('gemini'),
   /** Task type → agent. Edit this to change who does what. */
-  routing: z
-    .record(z.enum(TASK_TYPES), agentId)
-    .default({
-      backend: 'codex',
-      devops: 'codex',
-      testing: 'codex',
-      frontend: 'claude',
-      design: 'claude',
-      general: 'claude',
-      data: 'gemini',
-      writing: 'gemini',
-      research: 'gemini',
-    }),
+  routing: z.record(z.enum(TASK_TYPES), agentId).default({
+    backend: 'codex',
+    devops: 'codex',
+    testing: 'codex',
+    frontend: 'claude',
+    design: 'claude',
+    general: 'claude',
+    data: 'gemini',
+    writing: 'gemini',
+    research: 'gemini',
+  }),
   /** If routing respects the lead's own pick of agent over the table above. */
   trustLeadAgentChoice: z.boolean().default(false),
-  adaptivePlanning: z.object({
-    enabled: z.boolean().default(false),
-    maxReviews: z.number().int().min(1).max(5).default(2),
-  }).default({}),
-  smartRouting: z.object({
-    enabled: z.boolean().default(true),
-    reservePercent: z.number().int().min(0).max(100).default(10),
-    balanceLoad: z.boolean().default(true),
-    useHistory: z.boolean().default(true),
-  }).default({}),
+  adaptivePlanning: z
+    .object({
+      enabled: z.boolean().default(false),
+      maxReviews: z.number().int().min(1).max(5).default(2),
+    })
+    .default({}),
+  smartRouting: z
+    .object({
+      enabled: z.boolean().default(true),
+      reservePercent: z.number().int().min(0).max(100).default(10),
+      balanceLoad: z.boolean().default(true),
+      useHistory: z.boolean().default(true),
+    })
+    .default({}),
   /** Order to try when the assigned agent is not installed or not signed in. */
   fallbackOrder: z.array(agentId).default(['claude', 'codex', 'gemini']),
   /** Max tasks running at once. */
@@ -80,15 +88,20 @@ export const ConfigSchema = z.object({
   taskTimeoutMinutes: z.number().positive().default(30),
   /** Additional worker attempts for transient failures in isolated copies only. */
   maxTaskRetries: z.number().int().min(0).max(3).default(1),
-  /** Ask Claude to review all results and write a final summary. */
+  /** Ask the reviewer for a final summary. */
   review: z.boolean().default(true),
-  verification: z.object({
-    enabled: z.boolean().default(true),
-    maxRepairRounds: z.number().int().min(0).max(5).default(2),
-    repairAgent: agentId.optional(),
-    timeoutSeconds: z.number().int().min(1).max(3600).default(180),
-    commands: z.array(z.array(z.string().min(1)).min(1)).max(12).default([]),
-  }).default({}),
+  verification: z
+    .object({
+      enabled: z.boolean().default(true),
+      maxRepairRounds: z.number().int().min(0).max(5).default(2),
+      repairAgent: agentId.optional(),
+      timeoutSeconds: z.number().int().min(1).max(3600).default(180),
+      commands: z
+        .array(z.array(z.string().min(1)).min(1))
+        .max(12)
+        .default([]),
+    })
+    .default({}),
   /** Where `agent-hub new` creates projects. */
   projectsDir: z.string().default('~/AgentHub/projects'),
   agents: z
@@ -99,6 +112,43 @@ export const ConfigSchema = z.object({
     })
     .default({}),
 });
+
+// Personal selections never dirty the repository or carry executable CLI parameters.
+const model = z.object({ model: z.string().max(200).optional(), effort: z.string().max(32).optional() }).strict();
+export const TeamSchema = ConfigSchema.pick({
+  enabledAgents: true,
+  lead: true,
+  reviewer: true,
+  review: true,
+  compactContext: true,
+  parallelWorkers: true,
+  concurrency: true,
+})
+  .extend({ agents: z.record(agentId, model).optional() })
+  .strict()
+  .refine(
+    (t) => t.enabledAgents.includes(t.lead) && (!t.review || t.enabledAgents.includes(t.reviewer)),
+    '负责人和总结人必须是已启用的成员',
+  );
+export type TeamSettings = z.infer<typeof TeamSchema>;
+function teamFile(dir: string) {
+  return join(hubHome(), 'teams', createHash('sha256').update(resolve(dir)).digest('hex') + '.json');
+}
+export function saveTeam(dir: string, input: unknown) {
+  const path = teamFile(dir);
+  if (input === null) {
+    if (existsSync(path)) unlinkSync(path);
+    return;
+  }
+  const data = TeamSchema.parse(input);
+  mkdirSync(join(hubHome(), 'teams'), { recursive: true, mode: 0o700 });
+  const tmp = path + '.' + process.pid + '.tmp';
+  writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600, flag: 'wx' });
+  renameSync(tmp, path);
+}
+export function localTeam(dir: string) {
+  return existsSync(teamFile(dir)) ? TeamSchema.parse(readJson(teamFile(dir))) : undefined;
+}
 
 export type HubConfig = z.infer<typeof ConfigSchema>;
 
@@ -136,15 +186,20 @@ function deepMerge(a: Record<string, unknown>, b: Record<string, unknown>): Reco
 }
 
 /** Defaults ← ~/.agent-hub/config.json ← <project>/.agent-hub.json */
-export function loadConfig(projectDir?: string): HubConfig {
+export function loadConfig(projectDir?: string, includeTeam = true): HubConfig {
   let raw = readJson(userConfigPath());
   if (projectDir) raw = deepMerge(raw, readJson(join(projectDir, '.agent-hub.json')));
+  const team = includeTeam && projectDir && localTeam(projectDir);
+  if (team) raw = deepMerge(raw, team);
   const parsed = ConfigSchema.safeParse(raw);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`配置有误：\n${issues}`);
   }
-  return parsed.data;
+  const cfg = parsed.data;
+  if (!cfg.enabledAgents.includes(cfg.lead)) cfg.lead = cfg.enabledAgents[0];
+  if (!cfg.enabledAgents.includes(cfg.reviewer)) cfg.reviewer = cfg.lead;
+  return cfg;
 }
 
 /** Write a starter config with every default spelled out, so it is easy to edit. */

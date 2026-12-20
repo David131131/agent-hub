@@ -1,9 +1,12 @@
+import { prepareSnapshot } from './snapshotRun.js';
+import { rm } from 'node:fs/promises';
 import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { adjustableTasks, reviewNextWave, type PlanReview } from './adaptive.js';
 import type { AdapterMap } from './adapters/index.js';
 import { hubHome, type HubConfig } from './config.js';
+import { handoff, runJournal, toolActivity, trackEdits, type WorkStep } from './journal.js';
 import * as G from './git.js';
 import { assertRetryBase, failedRetry, interrupted } from './recovery.js';
 import { runWithRetries, type TaskRetry } from './retry.js';
@@ -12,7 +15,7 @@ import { changes, snapshot, taskCheck, electronGuiScripts, type Check } from './
 import { normalizePlan, planWaves } from './plan.js';
 import { conflictPrompt, readProjectContext, taskPrompt } from './prompts.js';
 import { isQuotaOrRateLimitError, pickNextAgent, workerHandoffPrompt } from './quota.js';
-import { assignAgent, chooseAgent, overrideFor, previewAssignments, type RoutingSignals } from './router.js';
+import { assignAgent, chooseAgent, overrideFor, previewAssignments, sameModel, type RoutingSignals } from './router.js';
 import { RoutingPool } from './routingSignals.js';
 import type { AgentId, Plan, PlannedTask } from './types.js';
 
@@ -43,9 +46,11 @@ export interface TaskResult {
   /** Recorded when the task was handed off mid-run due to quota/rate limits. */
   handoffHistory?: TaskHandoff[];
   retries?: TaskRetry[];
+  workerId?: string;
+  promptChars?: number;
 }
 
-export type IsolationMode = 'worktree' | 'in-place';
+export type IsolationMode = 'worktree' | 'snapshot' | 'in-place';
 
 export interface RunResult {
   runId: string;
@@ -77,7 +82,9 @@ export type HubEvent =
   | { type: 'warn'; message: string }
   | { type: 'plan-review'; plan: Plan; review: PlanReview }
   | { type: 'wave-start'; index: number; total: number; tasks: { id: string; title: string; agent: AgentId }[] }
-  | { type: 'task-start'; taskId: string; title: string; agent: AgentId; reason: string }
+  | { type: 'review-start'; agent: AgentId }
+  | { type: 'task-step'; taskId: string; step: WorkStep }
+  | { type: 'task-start'; workerId?: string; taskId: string; title: string; agent: AgentId; reason: string }
   | { type: 'task-retry'; taskId: string; retry: TaskRetry }
   | { type: 'task-output'; taskId: string; agent: AgentId; chunk: string; stream: 'stdout' | 'stderr' }
   | {
@@ -124,7 +131,7 @@ export async function pickMode(
   wanted: ExecuteOptions['isolation'],
   warn: (m: string) => void,
 ): Promise<IsolationMode> {
-  if (wanted === 'in-place') return 'in-place';
+  if (wanted === 'in-place' || wanted === 'snapshot') return wanted;
   const repo = await G.isGitRepo(cwd);
   const head = repo ? await G.headSha(cwd) : undefined;
   const root = repo && (await G.atRepoRoot(cwd));
@@ -163,6 +170,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const validation = normalizePlan(plan);
   if (!validation.plan) throw new Error(validation.errors.join('；'));
   plan = validation.plan;
+  opts = { ...opts, available: new Set([...opts.available].filter((id) => opts.config.enabledAgents.includes(id))) };
   const { cwd, config, adapters, available, signal } = opts;
   const emit = (e: HubEvent) => opts.onEvent?.(e);
   const retry = opts.retryRunId ? failedRetry(opts.retryRunId, cwd) : undefined;
@@ -179,9 +187,16 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const exhausted = new Set<AgentId>();
   const eligible = () => new Set([...available].filter((id) => !exhausted.has(id)));
   const initial = routing.signals(config, history);
+  const initialWaves = planWaves(plan);
   for (const task of plan.tasks) {
     if (!recovering?.data.results.some((r) => r.ok && r.task.id === task.id)) {
-      assignAgent(task, config, available, initial, overrideFor(overrides, task.id));
+      assignAgent(
+        task,
+        config,
+        available,
+        { ...initial, sameModel: sameModel(initialWaves.find((w) => w.includes(task)) ?? [], task) },
+        overrideFor(overrides, task.id),
+      );
     }
   }
   const runId = newRunId();
@@ -190,7 +205,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const mode = await pickMode(cwd, opts.isolation ?? 'auto', (message) => {
     warning = message;
   });
-  const startSha = mode === 'worktree' ? await G.headSha(cwd) : undefined;
+  let startSha = mode === 'worktree' ? await G.headSha(cwd) : undefined;
   const ref = await G.branchRef(cwd);
   if (retry) assertRetryBase(retry, mode, startSha, ref);
   let publishedSha: string | undefined;
@@ -201,22 +216,25 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   );
   const repoKey = `${basename(cwd)}-${createHash('sha1').update(cwd).digest('hex').slice(0, 8)}`;
   const worktreeRoot = join(hubHome(), 'worktrees', repoKey, runId);
+  const repository = mode === 'snapshot' ? join(worktreeRoot, '_source.git-copy') : cwd;
+  let publishSnapshot: Awaited<ReturnType<typeof prepareSnapshot>> | undefined;
   emit({ type: 'run-start', runId, mode, logDir, startSha, planReviews: recovering?.data.planReviews });
 
   if (warning) emit({ type: 'warn', message: warning });
   const candidate = `agent-hub/${runId}/_delivery`;
-  const target = mode === 'worktree' ? join(worktreeRoot, '_delivery') : cwd;
+  const target = mode !== 'in-place' ? join(worktreeRoot, '_delivery') : cwd;
   const delivery: Delivery = { outcome: 'failed', published: false, verification: emptyReport() };
   const report = delivery.verification;
-  const projectContext = readProjectContext(cwd);
+  const journal = runJournal(logDir, (message) => emit({ type: 'warn', message }));
+  const projectContext = readProjectContext(cwd, config.compactContext ? 2800 : undefined);
   const timeoutMs = config.taskTimeoutMinutes * 60_000;
   const results = new Map<string, TaskResult>();
-  let waves = planWaves(plan);
+  let waves = initialWaves;
   const planner = opts.planningAgent ?? config.lead;
   const reviews: PlanReview[] = [...(recovering?.data.planReviews ?? [])];
   const requested = opts.adaptive ?? config.adaptivePlanning.enabled;
   const reviewLimit =
-    mode !== 'worktree'
+    mode === 'in-place'
       ? 0
       : recovering
         ? Math.min(config.adaptivePlanning.maxReviews, recovering.data.reviewLimit ?? 0)
@@ -255,6 +273,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   };
   const recordTask = (result: TaskResult, phase: string) => {
     results.set(result.task.id, result);
+    journal.save(result);
     checkpoint(phase);
     emit({ type: 'task-done', result });
   };
@@ -264,15 +283,21 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   };
   const cleanup = async (path: string, branch: string) => {
     try {
-      await G.removeWorktree(cwd, path);
-      await G.deleteBranch(cwd, branch);
+      await G.removeWorktree(repository, path);
+      await G.deleteBranch(repository, branch);
     } catch (err) {
       emit({ type: 'warn', message: (err as Error).message });
     }
   };
   try {
     const beforeRun = mode === 'in-place' ? snapshot(cwd) : undefined;
-    if (mode === 'worktree') {
+    if (mode === 'snapshot') {
+      progress('创建隔离快照，保留未提交的改动');
+      mkdirSync(worktreeRoot, { recursive: true, mode: 0o700 });
+      publishSnapshot = await prepareSnapshot(cwd, repository, signal);
+      startSha = resumeSha = await G.headSha(repository);
+    }
+    if (mode !== 'in-place') {
       if (!startSha) throw new Error('无法获取项目起始提交');
       mkdirSync(worktreeRoot, { recursive: true });
       if (recovering) {
@@ -293,11 +318,11 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           emit({ type: 'task-done', result });
         }
       }
-      await G.addWorktree(cwd, target, candidate, resumeSha!);
+      await G.addWorktree(repository, target, candidate, resumeSha!);
       delivery.candidate = candidate;
       delivery.candidateDir = target;
     }
-    if (recovering && !startSha) throw new Error('原目录运行无法安全恢复，请检查现场后重新执行。');
+    if (recovering && mode !== 'worktree') throw new Error('原目录运行无法安全恢复，请检查现场后重新执行。');
     progress('检查执行环境');
     const commands = await baseline(opts, recovering ? cwd : target, report, progress);
     for (let index = 0; index < waves.length; index++) {
@@ -305,11 +330,11 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       const wave = waves[index];
       if (wave.every((task) => results.has(task.id))) continue;
       // Every worktree in this wave starts from the project as it is now (earlier waves merged).
-      const waveBase = mode === 'worktree' ? await G.headSha(target) : undefined;
-      if (mode === 'worktree' && !waveBase) throw new Error('无法获取候选版本提交');
+      const waveBase = mode !== 'in-place' ? await G.headSha(target) : undefined;
+      if (mode !== 'in-place' && !waveBase) throw new Error('无法获取候选版本提交');
       const wavePhase = `执行第 ${index + 1}/${waves.length} 批任务`;
       progress(wavePhase);
-      const limit = mode === 'worktree' ? config.concurrency : 1;
+      const limit = mode !== 'in-place' ? config.concurrency : 1;
       const pending = wave.filter((task) => !results.has(task.id));
       const preview = previewAssignments(
         [pending],
@@ -336,7 +361,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         transfer: (id: AgentId) => void,
       ): Promise<TaskResult & { branch?: string; worktree?: string }> => {
         const { task, agent, reason, failedDep } = job;
-        const base = { task, agent, assignReason: reason, filesChanged: [] as string[] };
+        const workerId = agent + ' · ' + task.id;
+        const base = { task, agent, workerId, assignReason: reason, filesChanged: [] as string[] };
         if (job.noneAvailable && !failedDep && !signal?.aborted) {
           return { ...base, ok: false, status: 'failed', text: '', error: reason, durationMs: 0 };
         }
@@ -354,12 +380,12 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
 
         let workDir = cwd;
         let branch: string | undefined;
-        if (mode === 'worktree') {
+        if (mode !== 'in-place') {
           branch = `agent-hub/${runId}/${task.id}`;
           workDir = join(worktreeRoot, task.id);
           mkdirSync(worktreeRoot, { recursive: true });
           try {
-            await G.addWorktree(cwd, workDir, branch, waveBase!);
+            await G.addWorktree(repository, workDir, branch, waveBase!);
           } catch (e) {
             const r: TaskResult = {
               ...base,
@@ -378,7 +404,16 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         const retries: TaskRetry[] = [];
         let totalDurationMs = 0;
         let currentAgent: AgentId = agent;
+        let promptChars = 0;
+        let stopTracking: (() => void) | undefined;
+        const step = (label: string, files?: string[]) => {
+          const row = { time: Date.now(), agent: currentAgent, label, files: files?.slice(0, 20) };
+          journal.step(task.id, row);
+          emit({ type: 'task-step', taskId: task.id, step: row });
+        };
         const assignment = () => ({
+          workerId: currentAgent + ' · ' + task.id,
+          promptChars,
           agent: currentAgent,
           electronIssue,
           assignReason: handoffHistory.length
@@ -388,11 +423,17 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           retries: retries.length ? retries : undefined,
         });
         try {
-          emit({ type: 'task-start', taskId: task.id, title: task.title, agent, reason });
+          emit({ type: 'task-start', taskId: task.id, title: task.title, agent, reason, workerId });
+          step(task.dependsOn.length ? '读取交接 · ' + task.dependsOn.join('、') : '开始执行');
+          stopTracking = trackEdits(workDir, (files) => step('文件发生变化', files));
           const logFile = join(logDir, `${task.id}-${agent}.log`);
           const deps = task.dependsOn.map((d) => {
             const r = results.get(d)!;
-            return { task: r.task, agent: r.agent, text: r.text };
+            return {
+              task: r.task,
+              agent: r.agent,
+              text: handoff(r, config.compactContext ? Math.min(900, Math.floor(3500 / task.dependsOn.length)) : 2400),
+            };
           });
           const originalPrompt = taskPrompt({
             plan,
@@ -400,6 +441,11 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             agent,
             deps,
             projectContext,
+            compact: config.compactContext,
+            peers: wave
+              .filter((t) => t !== task)
+              .slice(0, 8)
+              .map((t) => t.id + ' · ' + t.title.slice(0, 80)),
             guiScripts: electronGuiScripts(workDir),
           });
           writeFileSync(
@@ -427,10 +473,12 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                 if (diagnostic) appendFileSync(logFile, `\n## Error\n${diagnostic}\n`);
                 const action = retry.started ? '开始重试' : `${retry.reason}，${retry.delayMs / 1000} 秒后重试`;
                 appendFileSync(logFile, `\n\n## ${action}（${retry.agent} · ${retry.number}/${retry.limit}）\n`);
+                step(action);
                 emit({ type: 'task-retry', taskId: task.id, retry });
               },
-              run: (prompt, remaining) =>
-                adapters[currentAgent].run(prompt, {
+              run: (prompt, remaining) => {
+                promptChars += prompt.length;
+                return adapters[currentAgent].run(prompt, {
                   cwd: workDir,
                   mode: 'worker',
                   timeoutMs: remaining,
@@ -448,11 +496,14 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                         message: `${task.id} 启动的项目 Electron 测试异常退出。Agent Hub 仍在运行，请在交付后复核界面测试。`,
                       });
                     }
+                    const activity = toolActivity(chunk);
+                    if (activity) step(activity);
                     streamedOut = (streamedOut + chunk).slice(-5000);
                     appendFileSync(logFile, chunk);
                     emit({ type: 'task-output', taskId: task.id, agent: currentAgent, chunk, stream });
                   },
-                }),
+                });
+              },
             });
             if (run.guiDeferred && !electronIssue) {
               electronIssue = 'deferred';
@@ -499,9 +550,12 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               partialOutput: run.text || streamedOut || run.stdout,
               partialFiles,
             });
+            step('交接给 ' + next, partialFiles);
             currentAgent = next;
           }
 
+          stopTracking();
+          stopTracking = undefined;
           let filesChanged: string[] = [];
           let error = signal?.aborted ? '已取消' : run.ok ? undefined : run.error || 'Agent 执行失败';
           if (branch && !error) {
@@ -512,6 +566,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           }
           const check = !error ? taskCheck(workDir, filesChanged) : undefined;
           if (check?.state === 'failed' && (!filesChanged.length || !config.verification.enabled)) error = check.detail;
+          step(error ? '执行未通过' : branch ? '等待合并' : '已写入项目', filesChanged);
           const r = {
             ...base,
             ...assignment(),
@@ -541,6 +596,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             worktree: branch ? workDir : undefined,
             filesChanged: await safeDirty(workDir),
           };
+        } finally {
+          stopTracking?.();
         }
       };
 
@@ -549,7 +606,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           job.task,
           config,
           eligible(),
-          routing.signals(config, history),
+          { ...routing.signals(config, history), sameModel: sameModel(pending, job.task) },
           overrideFor(overrides, job.task.id),
         );
         let release: (() => void) | undefined;
@@ -576,12 +633,21 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           release?.();
         }
       });
-      if (mode === 'worktree') {
+      if (mode !== 'in-place') {
         for (const r of waveResults) {
           if (signal?.aborted && r.ok) Object.assign(r, { ok: false, status: 'cancelled', error: '已取消' });
           if (r.branch && r.worktree) {
             if (r.ok) {
-              const merged = await mergeBranch(target, r.branch, r.task, adapters, available, timeoutMs, signal);
+              const merged = await mergeBranch(
+                target,
+                r.branch,
+                r.task,
+                adapters,
+                eligible(),
+                timeoutMs,
+                signal,
+                config.lead,
+              );
               emit({ type: 'merge', taskId: r.task.id, ok: merged.ok, detail: merged.detail });
               if (!merged.ok) {
                 r.ok = false;
@@ -668,8 +734,11 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           progress('更新原项目');
           const verified = await G.headSha(target);
           if (!verified || !(await G.isClean(target))) throw new Error('候选版本仍有未提交内容，已暂停交付');
-          await G.publish(cwd, startSha, ref, verified);
-          publishedSha = verified;
+          if (publishSnapshot) await publishSnapshot(target, verified);
+          else {
+            await G.publish(cwd, startSha, ref, verified);
+            publishedSha = verified;
+          }
         }
         delivery.published = true;
         delivery.outcome = tasks.every((t) => t.ok) ? 'completed' : 'partial';
@@ -683,6 +752,12 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       await cleanup(target, candidate);
       delete delivery.candidate;
       delete delivery.candidateDir;
+      if (mode === 'snapshot' && delivery.published && tasks.every((t) => t.ok) && !existsSync(target)) {
+        await rm(repository, { recursive: true, force: true }).catch(() =>
+          emit({ type: 'warn', message: '快照副本已保留' }),
+        );
+        await rm(join(worktreeRoot, 'delivery.patch'), { force: true }).catch(() => {});
+      }
     }
   } catch (err) {
     delivery.error = (err as Error).message;
@@ -723,7 +798,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const result: RunResult = {
     runId,
     mode,
-    startSha,
+    startSha: mode === 'snapshot' ? undefined : startSha,
     ref,
     publishedSha,
     retryOf: opts.retryRunId,
@@ -733,6 +808,10 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     ok: delivery.outcome === 'completed',
     delivery,
   };
+  for (const r of ordered) {
+    journal.save(r);
+    journal.step(r.task.id, { time: Date.now(), agent: r.agent, label: '交付状态 · ' + r.status });
+  }
   const file = join(logDir, 'result.json');
   writeFileSync(file + '.tmp', JSON.stringify(result, null, 2));
   renameSync(file + '.tmp', file);
@@ -744,7 +823,7 @@ async function safeDirty(cwd: string): Promise<string[]> {
   return (await G.isGitRepo(cwd)) ? G.dirtyFiles(cwd) : [];
 }
 
-/** Merge a task branch; on conflict let Claude resolve it, otherwise abort and keep the branch. */
+/** Let an enabled resolver try a conflict once, then abort and preserve both branches. */
 async function mergeBranch(
   cwd: string,
   branch: string,
@@ -752,7 +831,8 @@ async function mergeBranch(
   adapters: AdapterMap,
   available: Set<AgentId>,
   timeoutMs: number,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  lead: AgentId,
 ): Promise<{ ok: boolean; detail: string }> {
   const m = await G.merge(cwd, branch, `agent-hub: merge ${task.id} ${task.title}`);
   if (m.ok) return { ok: true, detail: '已合入候选版本' };
@@ -760,15 +840,16 @@ async function mergeBranch(
     await G.abortMerge(cwd);
     return { ok: false, detail: `合并失败：${m.error}` };
   }
-  if (available.has('claude') && !signal?.aborted) {
-    const resolution = await adapters.claude.run(conflictPrompt(branch, m.conflicts), {
+  const resolver = available.has(lead) ? lead : available.values().next().value;
+  if (resolver && !signal?.aborted) {
+    const resolution = await adapters[resolver].run(conflictPrompt(branch, m.conflicts), {
       cwd,
       mode: 'worker',
       timeoutMs,
       signal,
     });
     if (resolution.ok && !signal?.aborted && !(await G.unmergedFiles(cwd)).length && (await G.finishMerge(cwd))) {
-      return { ok: true, detail: `有冲突（${m.conflicts.join(', ')}），已由 Claude 解决并合入候选版本` };
+      return { ok: true, detail: `有冲突（${m.conflicts.join(', ')}），已由 ${resolver} 解决并合入候选版本` };
     }
   }
   await G.abortMerge(cwd);

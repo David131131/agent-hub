@@ -35,10 +35,10 @@ export function pickNextAgent(
   available: Set<AgentId>,
 ): AgentId | undefined {
   for (const id of config.fallbackOrder) {
-    if (!tried.has(id) && available.has(id)) return id;
+    if (!tried.has(id) && config.enabledAgents.includes(id) && available.has(id)) return id;
   }
   for (const id of available) {
-    if (!tried.has(id)) return id;
+    if (!tried.has(id) && config.enabledAgents.includes(id)) return id;
   }
   return undefined;
 }
@@ -55,7 +55,7 @@ export function workerHandoffPrompt(opts: {
   partialFiles: string[];
 }): string {
   const files = opts.partialFiles.length
-    ? opts.partialFiles.map((f) => `- ${f}`).join('\n')
+    ? opts.partialFiles.slice(0, 24).map((f) => `- ${f}`).join('\n')
     : '（暂未检测到新改动文件，请先检查目录现状）';
   const snippet = opts.partialOutput.trim()
     ? truncate(opts.partialOutput.trim().slice(-3_500), 3_500)
@@ -90,11 +90,12 @@ export function leadHandoffPrompt(opts: {
   reason: string;
   history: { role: 'user' | 'assistant'; agent?: AgentId; text: string }[];
   latestMessage: string;
+  compact?: boolean;
 }): string {
   const transcript = opts.history.length
     ? opts.history
-        .slice(-16)
-        .map((m) => `### ${m.role === 'user' ? '用户' : m.agent ?? opts.previousAgent}\n${truncate(m.text, 1_800)}`)
+        .slice(opts.compact ? -8 : -16)
+        .map((m) => `### ${m.role === 'user' ? '用户' : m.agent ?? opts.previousAgent}\n${truncate(m.text, opts.compact ? 750 : 1_800)}`)
         .join('\n\n')
     : '（无更早对话）';
 

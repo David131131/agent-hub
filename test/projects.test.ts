@@ -76,6 +76,8 @@ describe('desktop background projects', () => {
   it('runs two repositories with identical task ids, stops one and saves the other after switching away', async () => {
     const { a, b, sessions, started, release, workers, updates, agents, factory } = setup();
     const [{ workspace: wa }, { workspace: wb }] = await Promise.all([sessions.open(a), sessions.open(b)]);
+    sessions.action(a, {type:'toggle-meeting'});
+    sessions.action(b, {type:'toggle-meeting'});
     await Promise.all([sessions.chat(a, 'alpha request'), sessions.chat(b, 'beta request')]);
     const idA = wa.state.messages.at(-1)!.id,
       idB = wb.state.messages.at(-1)!.id;
@@ -215,7 +217,7 @@ describe('desktop background projects', () => {
     expect(b1.hub?.lead.sessionId).toBe('BETA');
     expect(loadWorkspace(b)?.messages.length).toBeGreaterThan(0);
     await sessions.chat(a, 'fresh');
-    expect(agents[0].calls.at(-2)?.opts.resumeId).toBeFalsy();
+    expect(agents[0].calls.at(-1)?.opts.resumeId).toBeFalsy();
   });
 
   it('keeps an active job on its original configuration while another project is opened', async () => {

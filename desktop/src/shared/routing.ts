@@ -14,7 +14,7 @@ export const AGENT_META: Record<AgentId, AgentMeta> = {
     id: 'claude',
     name: 'Claude Code',
     shortName: 'Claude',
-    role: 'Lead · 前端 / 设计 / 综合',
+    role: '前端 / 设计 / 综合',
     provider: 'Anthropic',
     cli: 'claude',
   },

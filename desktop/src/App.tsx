@@ -28,6 +28,8 @@ import { NewProjectModal } from './components/NewProjectModal';
 import { DeleteProjectModal, EditProjectModal } from './components/ProjectModals';
 import { ProjectsView } from './components/ProjectsView';
 import { Sidebar } from './components/Sidebar';
+import { LiveActivity } from './components/LiveActivity';
+import { TeamPicker, projectSettings } from './components/TeamPicker';
 import { TitleBar } from './components/TitleBar';
 
 export function App() {
@@ -299,36 +301,22 @@ export function App() {
     void client.executePlan(path, '', undefined, id).catch(reportError);
   };
 
-  const handleUpdateAgentModel = useCallback(
-    async (agent: AgentId, patch: { model?: string; effort?: string }) => {
-      if (!configSnap) return;
-      const projAgents = (configSnap.projectRaw?.agents as Record<string, Record<string, unknown>> | undefined)?.[
-        agent
-      ];
-      const useProject = !!(configSnap.projectRaw && projAgents && ('model' in projAgents || 'effort' in projAgents));
-      const baseRaw = JSON.parse(JSON.stringify(useProject ? configSnap.projectRaw : configSnap.globalRaw)) as Record<
-        string,
-        unknown
-      >;
-      const agentsObj = (baseRaw.agents as Record<string, Record<string, unknown>> | undefined) ?? {};
-      const prevAgent = agentsObj[agent] ?? {};
-      const nextAgent: Record<string, unknown> = { ...prevAgent };
-      if (patch.model) nextAgent.model = patch.model;
-      else delete nextAgent.model;
-      if (patch.effort) nextAgent.effort = patch.effort;
-      else delete nextAgent.effort;
-      agentsObj[agent] = nextAgent;
-      baseRaw.agents = agentsObj;
+  const saveTeam = async (team: import('./shared/types').TeamSettings | null) => {
+    if (!path) return;
+    const next = await client.saveTeam(path, team);
+    if (currentPath.current !== path) return;
+    setConfigSnap(next);
+    const lead = statuses.find(s=>s.id===next.effective.lead);
+    setLeadReady(!!lead?.installed && lead.auth!=='missing');
+    setLeadError(undefined);
+  };
 
-      try {
-        const next = await client.saveConfig(useProject ? 'project' : 'global', baseRaw, currentProject?.path);
-        if (currentPath.current === currentProject?.path) setConfigSnap(next);
-      } catch (err) {
-        reportError(err);
-      }
-    },
-    [client, configSnap, currentProject?.path, reportError],
-  );
+  const handleUpdateAgentModel = async (agent: AgentId, patch:{model?:string;effort?:string}) => {
+    if (!configSnap) return;
+    const settings = projectSettings(configSnap);
+    settings.agents = {...settings.agents, [agent]:{model: patch.model || '',effort:patch.effort || ''}};
+    try {await saveTeam(settings);} catch (err) {reportError(err);}
+  };
 
   const handleDetectAgents = useCallback(
     async (ping: boolean) => {
@@ -336,21 +324,26 @@ export function App() {
       const next = await client.detectAgents(ping, dir);
       if (currentPath.current !== dir) return;
       setStatuses(next);
-      const claude = next.find((s) => s.id === 'claude');
-      setLeadReady(!!claude?.installed);
-      setLeadError(claude?.installed ? undefined : '请先安装 Claude Code。');
+      const lead = next.find(s => s.id === configSnap?.effective.lead);
+      setLeadReady(!!lead?.installed && lead.auth!=='missing');
+      setLeadError(lead?.installed ? undefined : '请先安装所选负责人，或切换项目团队。');
       void refreshQuotas();
     },
-    [client, refreshQuotas],
+    [client, refreshQuotas, configSnap],
   );
 
   const handleSaveConfig = useCallback(
     async (scope: 'global' | 'project', data: Record<string, unknown>) => {
       const next = await client.saveConfig(scope, data, currentProject?.path);
-      if (currentPath.current === currentProject?.path) setConfigSnap(next);
+      if (currentPath.current === currentProject?.path) {
+        setConfigSnap(next);
+        if (currentProject && next.effective.lead !== configSnap?.effective.lead) {
+          await openProjectDir(currentProject.path, 'config');
+        }
+      }
       await refreshProjectsAndRuns();
     },
-    [client, currentProject?.path, refreshProjectsAndRuns],
+    [client, currentProject?.path, refreshProjectsAndRuns, configSnap?.effective.lead, openProjectDir],
   );
 
   const handleEditProjectSave = useCallback(
@@ -413,7 +406,7 @@ export function App() {
         onOpenProjectConfig={(p) => void handleOpenProjectConfig(p)}
         onOpenProjectFinder={(p) => void client.openPath(p.path)}
         onRemoveProjectRequest={(project, mode) => setDeleteTarget({ project, mode })}
-        statuses={statuses}
+        statuses={statuses.filter(s=>!path||!configSnap||configSnap.effective.enabledAgents.includes(s.id))}
         quotas={quotas}
         quotasLoading={quotasLoading}
         onRefreshQuotas={() => void refreshQuotas(true)}
@@ -426,6 +419,8 @@ export function App() {
 
       <div className="flex-1 min-w-0 flex flex-col h-full">
         <TitleBar
+          team={configSnap && path && (activeTab==='board'||activeTab==='chat') ?
+            <TeamPicker key={path} snapshot={configSnap} statuses={statuses} busy={isRunning || isThinking} save={saveTeam}/> : undefined}
           activeTab={activeTab}
           project={currentProject}
           projectActivity={currentProject ? (projectActivities[currentProject.path] ?? 'idle') : 'idle'}
@@ -437,6 +432,9 @@ export function App() {
           onOpenProjects={() => setActiveTab('projects')}
         />
 
+        {configSnap && active.jobId && activity !== 'idle' &&
+          <LiveActivity key={active.jobId} state={active} config={configSnap.effective}
+            openBoard={activeTab==='board'?undefined:()=>setActiveTab('board')}/>}
         {(error || active.saveError) && (
           <div role="alert" className="flex items-center justify-between gap-3 px-5 py-2 text-xs text-err bg-err-soft">
             <span className="break-all">{error || active.saveError}</span>

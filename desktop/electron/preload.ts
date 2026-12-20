@@ -3,6 +3,9 @@ import type { HubClient } from '../src/shared/client.js';
 import type { WorkspaceUpdate } from '../src/shared/types.js';
 
 const api: HubClient = {
+  previewFile: (id, file) => ipcRenderer.invoke('hub:previewFile',id,file),
+  revealFile: (id, file) => ipcRenderer.invoke('hub:revealFile',id,file),
+  saveTeam: (dir, team) => ipcRenderer.invoke('hub:saveTeam', dir, team),
   getMeta: () => ipcRenderer.invoke('hub:getMeta'),
   listProjects: () => ipcRenderer.invoke('hub:listProjects'),
   openProject: (dir) => ipcRenderer.invoke('hub:openProject', dir),

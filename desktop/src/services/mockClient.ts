@@ -30,6 +30,7 @@ import type {
 
 const DEFAULT_CONFIG: HubConfig = {
   lead: 'claude',
+  enabledAgents: ['claude','codex','gemini'], parallelWorkers: true, compactContext: true,
   reviewer: 'gemini',
   routing: {
     backend: 'codex',
@@ -476,11 +477,13 @@ export function createMockClient(): HubClient {
     },
   ];
 
+  const teams = new Map<string, import('../shared/types').TeamSettings>();
   const buildConfig = (dir?: string): ConfigSnapshot => {
     const pRaw = dir && projectRaws.has(dir) ? clone(projectRaws.get(dir)!) : null;
     const merged = deepMerge(deepMerge(clone(DEFAULT_CONFIG) as unknown as Record<string, unknown>, globalRaw), pRaw ?? {});
     return {
-      effective: merged as unknown as HubConfig,
+      team: dir ? teams.get(dir) : undefined,
+      effective: deepMerge(merged, dir ? teams.get(dir) ?? {} : {}) as unknown as HubConfig,
       globalEffective: deepMerge(clone(DEFAULT_CONFIG) as unknown as Record<string, unknown>, globalRaw) as unknown as HubConfig,
       globalRaw: clone(globalRaw),
       projectRaw: pRaw,
@@ -1058,6 +1061,12 @@ export function createMockClient(): HubClient {
       return found ? clone(found) : null;
     },
 
+    async previewFile(){throw new Error('请使用桌面版查看项目文件。');},
+    async revealFile(){},
+    async saveTeam(dir, team) {
+      if (team) teams.set(dir, team); else teams.delete(dir);
+      return buildConfig(dir);
+    },
     async getConfig(projectDir?: string) {
       return buildConfig(projectDir);
     },

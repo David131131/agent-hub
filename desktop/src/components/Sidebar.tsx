@@ -22,6 +22,7 @@ const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
   reviewing: '总结中',
 };
 
+import { Signal } from './LiveActivity';
 interface SidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
@@ -165,7 +166,7 @@ export function Sidebar({
       <div className={`app-drag flex items-center gap-2 px-4 ${isElectron ? 'pt-11 pb-4' : 'pt-5 pb-4'}`}>
         <HubLogo className="w-5 h-5 text-ink" />
         <span className="text-[14px] font-semibold tracking-[-0.015em] text-ink">Agent Hub</span>
-        <span className="ml-auto text-[10px] font-mono text-ink-muted bg-hover px-1.5 py-0.5 rounded">v0.2.7</span>
+        <span className="ml-auto text-[10px] font-mono text-ink-muted bg-hover px-1.5 py-0.5 rounded">v0.3.0</span>
       </div>
 
       {/* Primary navigation */}
@@ -301,6 +302,7 @@ export function Sidebar({
           </div>
           <div className="space-y-1.5">
             {statuses.map((s) => {
+              const count = Object.values(sessions).reduce((n, ws) => n + (ws.activity === 'running' ? ws.liveTasks.filter(t => t.status === 'running' && t.agent === s.id).length : ws.activeAgent === s.id ? 1 : 0), 0);
               const ready = s.installed && s.auth === 'ok';
               const maybe = s.installed && s.auth === 'unknown';
               return (
@@ -309,7 +311,7 @@ export function Sidebar({
                   onClick={() => onSelectTab('accounts')}
                   className="w-full flex items-center gap-2 text-left py-1 px-1.5 -mx-1.5 rounded-md hover:bg-hover transition-colors cursor-pointer"
                 >
-                  <AgentDot agent={s.id} size="sm" />
+                  {count ? <Signal agent={s.id}/> : <AgentDot agent={s.id} size="sm" />}
                   <span className="text-[12px] text-ink-secondary truncate flex-1">
                     {s.id === 'claude' ? 'Claude Code' : s.id === 'codex' ? 'Codex' : 'Gemini'}
                   </span>
@@ -319,7 +321,7 @@ export function Sidebar({
                       color: ready ? 'var(--status-ok)' : maybe ? 'var(--status-warn)' : 'var(--status-err)',
                     }}
                   >
-                    {!s.installed ? '未装' : s.auth === 'ok' ? '就绪' : s.auth === 'missing' ? '未登' : '待验'}
+                    {count ? '工作中 × ' + count : !s.installed ? '未装' : s.auth === 'ok' ? '就绪' : s.auth === 'missing' ? '未登' : '待验'}
                   </span>
                 </button>
               );

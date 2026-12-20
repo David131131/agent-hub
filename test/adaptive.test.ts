@@ -269,7 +269,7 @@ describe('adaptive execution', () => {
       (dir) => Hub.open(dir, { adapters }),
     );
     const { workspace } = await sessions.open(cwd);
-    sessions.action(cwd, { type: 'toggle-meeting' });
+    expect(workspace.state.meetingEnabled).toBe(false);
     await sessions.chat(cwd, 'draft');
     const messageId = workspace.state.messages.at(-1)!.id;
     sessions.action(cwd, { type: 'adaptive', messageId, enabled: true });

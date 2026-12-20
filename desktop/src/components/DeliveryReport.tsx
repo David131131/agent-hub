@@ -1,4 +1,5 @@
 import { AlertCircle, CheckCircle2, ChevronDown, FolderOpen } from 'lucide-react';
+import { ResultsGallery } from './ResultsGallery';
 import type { Check, Delivery } from '../shared/types';
 
 const outcome = {
@@ -31,7 +32,7 @@ function Checks({ checks }: { checks: Check[] }) {
   ));
 }
 
-export function DeliveryReport({ delivery: d }: { delivery: Delivery }) {
+export function DeliveryReport({ delivery: d, runId, expanded }: { delivery: Delivery; runId?: string; expanded?: boolean }) {
   const v = d.verification;
   const ok = d.outcome === 'completed' && v.status === 'passed';
   const tone = ok ? 'text-ok' : d.outcome === 'failed' ? 'text-err' : 'text-warn';
@@ -56,6 +57,7 @@ export function DeliveryReport({ delivery: d }: { delivery: Delivery }) {
         )}
         <span>自动修复 {v.repairs.length} 轮</span>
       </div>
+      {runId && d.published && <ResultsGallery key={runId} runId={runId} files={v.files} expanded={expanded}/>}
       {d.error && <div className="text-err break-words select-text">{d.error}</div>}
       {d.candidateDir && (
         <button

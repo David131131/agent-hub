@@ -37,6 +37,8 @@ function sanitizeWorkspace(ws: PersistedWorkspace): PersistedWorkspace {
       ? {
           sessionId: ws.lead.sessionId,
           activeAgent: ws.lead.activeAgent,
+          configuredLead: ws.lead.configuredLead,
+          lastDelivery: ws.lead.lastDelivery,
           totalCostUsd: ws.lead.totalCostUsd,
           history: (ws.lead.history ?? []).slice(-40),
         }

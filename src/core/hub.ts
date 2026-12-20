@@ -43,8 +43,12 @@ export class Hub {
     return new LeadSession(this.adapters[this.config.lead], this.cwd, this.systemPrompt(), {
       adapters: this.adapters,
       config: this.config,
-      getAvailable: () => availableAgents(this.statuses),
+      getAvailable: () => this.available(),
     });
+  }
+
+  private available() {
+    return availableAgents(this.statuses.filter((s) => this.config.enabledAgents.includes(s.id)));
   }
 
   restoreLead(state: SerializedLeadState): void {
@@ -60,18 +64,16 @@ export class Hub {
     if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new Error(`目录不存在：${cwd}`);
     const config = opts.config ?? loadConfig(cwd);
     const adapters = opts.adapters ?? createAdapters(config);
-    const statuses = await Hub.detect(adapters, opts.ping);
-    const lead = statuses.find((s) => s.id === config.lead)!;
-    if (!lead.installed) {
-      throw new Error(
-        `没有找到 Claude Code（${lead.detail ?? ''}）。它是负责和你对话的 lead，请先安装：agent-hub install claude`,
-      );
+    const statuses = await Hub.detect(adapters, opts.ping, config.enabledAgents);
+    const lead = statuses.find((s) => s.id === config.lead);
+    if (!lead?.installed || lead.auth === 'missing' || !config.enabledAgents.includes(config.lead)) {
+      throw new Error('负责人 ' + config.lead + ' 尚未就绪，请在「项目团队」切换成员，或在账号页完成安装和登录。');
     }
     return new Hub(cwd, config, adapters, statuses);
   }
 
-  static detect(adapters: AdapterMap, ping = false): Promise<AgentStatus[]> {
-    return Promise.all(AGENT_IDS.map((id) => adapters[id].detect({ ping })));
+  static detect(adapters: AdapterMap, ping = false, enabled: readonly AgentId[] = AGENT_IDS): Promise<AgentStatus[]> {
+    return Promise.all(AGENT_IDS.map((id) => adapters[id].detect({ ping: ping && enabled.includes(id) })));
   }
 
   private systemPrompt(): string {
@@ -80,8 +82,12 @@ export class Hub {
 
   /** Talk to the lead. The reply may carry a plan for you to approve. */
   chat(message: string, signal?: AbortSignal, files: Upload[] = []): Promise<LeadTurn> {
-    return withChatFiles(files, this.adapters, signal, (context, images) =>
-      this.lead.send(message + context, signal, images),
+    return withChatFiles(
+      files,
+      this.adapters,
+      signal,
+      (context, images) => this.lead.send(message + context, signal, images),
+      this.config.enabledAgents,
     );
   }
 
@@ -103,13 +109,15 @@ export class Hub {
     if (!opts.meeting || !initial.plan || initial.planErrors.length) {
       return { turn: initial, meeting: null };
     }
-    const available = availableAgents(this.statuses);
-    const hasPeers = AGENT_IDS.some((id) => id !== this.config.lead && available.has(id));
+    const available = this.available();
+    const hasPeers = AGENT_IDS.some((id) => id !== initial.agent && available.has(id));
     if (!hasPeers) return { turn: initial, meeting: null };
     return runKickoffMeeting({
       goal: message,
       initialTurn: initial,
-      leadAgent: this.config.lead,
+      leadAgent: initial.agent,
+      enabled: this.config.enabledAgents,
+      compact: this.config.compactContext,
       lead: this.lead,
       cwd: this.cwd,
       adapters: this.adapters,
@@ -135,7 +143,7 @@ export class Hub {
       review?: boolean;
     } = {},
   ): Promise<{ run: RunResult; review?: string; reviewer?: AgentId }> {
-    const available = availableAgents(this.statuses);
+    const available = this.available();
     const run = await executePlan(plan, {
       cwd: this.cwd,
       config: this.config,
@@ -152,6 +160,7 @@ export class Hub {
       routingHistory: opts.routingHistory,
       overrides: opts.overrides,
     });
+    this.lead.rememberDelivery(run);
     const wantReview = opts.review ?? this.config.review;
     if (!wantReview || opts.signal?.aborted) return { run };
 
@@ -161,7 +170,7 @@ export class Hub {
       ? preferred
       : pickNextAgent(tried, this.config, available);
     const basePrompt =
-      reviewPrompt(run.effectivePlan ?? plan, run.results) +
+      reviewPrompt(run.effectivePlan ?? plan, run.results, this.config.compactContext) +
       (run.delivery
         ? `\n\n系统交付结果：${deliverySummary(run.delivery)}。${run.delivery.error ?? ''}\n${run.delivery.verification.checks.map((c) => c.name + ' · ' + c.state).join('\n')}`
         : '');
@@ -170,22 +179,20 @@ export class Hub {
     while (candidate) {
       tried.add(candidate);
       try {
-        let review: string;
-        const handoffNote = lastError
-          ? `（上一位负责总结的 agent 不可用或额度不足：${lastError}，请你接手完成以下工作总结。）\n\n`
-          : '';
-        if (candidate === this.lead.activeAgent) {
-          review = (await this.lead.send(`${handoffNote}${basePrompt}`, opts.signal)).reply;
-        } else {
-          const res = await this.adapters[candidate].run(`${handoffNote}${basePrompt}`, {
-            cwd: this.cwd,
-            mode: 'readonly',
-            timeoutMs: 3 * 60_000,
-            signal: opts.signal,
-          });
-          if (!res.ok) throw new Error(res.error ?? '总结失败');
-          review = res.text.trim();
-        }
+        opts.onEvent?.({ type: 'review-start', agent: candidate });
+        const handoffNote = lastError ? '上一位总结人额度不足或不可用，请接手。\n' : '';
+        // A standalone read-only call avoids re-sending the entire lead conversation
+        // and prevents a reviewer from accidentally producing a second plan.
+        const res = await this.adapters[candidate].run(handoffNote + basePrompt, {
+          cwd: this.cwd,
+          mode: 'readonly',
+          timeoutMs: 3 * 60_000,
+          signal: opts.signal,
+        });
+        if (!res.ok) throw new Error(res.error ?? '总结失败');
+        const reply = (res.structured as { reply?: string } | undefined)?.reply;
+        const review = (reply || res.text).trim();
+        if (!review) throw new Error('总结为空');
         writeFileSync(join(run.logDir, 'review.md'), review);
         writeFileSync(join(run.logDir, 'review-meta.json'), JSON.stringify({ reviewer: candidate }, null, 2));
         return { run, review, reviewer: candidate };

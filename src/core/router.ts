@@ -14,6 +14,8 @@ export interface RoutingSignals {
   active?: AgentNumbers;
   /** Estimated slots for the next run. In-place execution is always sequential. */
   slotLimit?: number;
+  snapshotAvailable?: boolean;
+  sameModel?: boolean;
   history?: Partial<Record<TaskType, Partial<Record<AgentId, { ok: number; total: number }>>>>;
 }
 
@@ -34,7 +36,7 @@ export function chooseAgent(
   manual?: AgentId,
 ): Assignment {
   const names = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
-  const lead = config.trustLeadAgentChoice && task.agent;
+  const lead = (config.trustLeadAgentChoice || (config.parallelWorkers && signals.sameModel)) && task.agent;
   const preferred = manual || lead || config.routing[task.type] || task.agent || 'claude';
   const { enabled, balanceLoad, useHistory, reservePercent } = config.smartRouting;
   const remaining = enabled ? signals.remaining : undefined;
@@ -51,7 +53,7 @@ export function chooseAgent(
   };
   const history = (id: AgentId) => `同类任务近期成功 ${stats![id]!.ok}/${stats![id]!.total}`;
   const order = manual ? [manual] : [...new Set([preferred, ...config.fallbackOrder])];
-  const installed = order.filter((id) => available.has(id));
+  const installed = order.filter((id) => available.has(id) && config.enabledAgents.includes(id));
   let candidates = installed.filter((id) => remaining?.[id] !== 0);
   if (!candidates.length) {
     const reason = manual
@@ -78,7 +80,9 @@ export function chooseAgent(
       if (unreliable(candidates[0])) reasons.push(`${names[candidates[0]]} ${history(candidates[0])}`);
       candidates = reliable;
     }
-    if (balanceLoad) {
+    // Explicit model assignments and matching lead suggestions can share a provider.
+    // Keep ordinary cross-project load balancing when the plan has no such preference.
+    if (balanceLoad && !(config.parallelWorkers && task.agent === candidates[0])) {
       const min = Math.min(...candidates.map(load));
       if (load(candidates[0]) > min) reasons.push(`${names[candidates[0]]} 正在执行 ${load(candidates[0])} 项任务`);
       candidates = candidates.filter((id) => load(id) === min);
@@ -86,6 +90,7 @@ export function chooseAgent(
   }
 
   const agent = candidates[0];
+  if (config.parallelWorkers && load(agent) > 0) reasons.push('同模型独立子任务');
   if (agent !== preferred) reasons.push(`改派给 ${names[agent]}`);
   else reasons.push(manual ? '本次手动指定' : lead || !config.routing[task.type] ? '按 Lead 建议' : '按任务类型分配');
   if (enabled) reasons.push(percent(agent));
@@ -105,6 +110,10 @@ export function assignAgent(
   return choice;
 }
 
+export function sameModel(wave: PlannedTask[], task: PlannedTask) {
+  return !!task.agent && wave.some((peer) => peer.id !== task.id && peer.agent === task.agent);
+}
+
 /** Estimate simultaneous slots, resetting the simulated load between dependency waves. */
 export function previewAssignments(
   waves: PlannedTask[][],
@@ -119,7 +128,13 @@ export function previewAssignments(
     let active: AgentNumbers = {};
     for (const [index, task] of wave.entries()) {
       if (index % limit === 0) active = { ...signals.active };
-      const choice = chooseAgent(task, config, available, { ...signals, active }, overrideFor(overrides, task.id));
+      const choice = chooseAgent(
+        task,
+        config,
+        available,
+        { ...signals, active, sameModel: sameModel(wave, task) },
+        overrideFor(overrides, task.id),
+      );
       assignments.set(task.id, choice);
       if (!choice.noneAvailable) active[choice.agent] = (active[choice.agent] ?? 0) + 1;
     }

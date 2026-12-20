@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { ConfigSchema, hubHome, loadConfig, userConfigPath } from '../../src/core/index.js';
+import { ConfigSchema, localTeam, hubHome, loadConfig, userConfigPath } from '../../src/core/index.js';
 import type { ConfigSnapshot } from '../src/shared/types.js';
 
 function readRawJson(filePath: string): Record<string, unknown> {
@@ -23,6 +23,8 @@ export function getConfigSnapshot(projectDir?: string): ConfigSnapshot {
   const projectRaw = projectPath && existsSync(projectPath) ? readRawJson(projectPath) : null;
   return {
     effective,
+    projectEffective: loadConfig(projectDir, false),
+    team: projectDir ? localTeam(projectDir) : undefined,
     globalEffective: loadConfig(),
     globalRaw,
     projectRaw,

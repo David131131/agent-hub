@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { normalizePlan, planWaves } from './plan.js';
 import { applyProposal, PlanReviewsSchema } from './adaptive.js';
-import { truncate } from './json.js';
+import { handoff } from './journal.js';
 import { hubHome } from './config.js';
 import type { RunResult } from './executor.js';
 import type { AgentId, Plan } from './types.js';
@@ -126,7 +126,7 @@ export function failedRetry(runId: string, cwd: string): FailedRetry | undefined
           .filter((id) => done.has(id))
           .map((id) => {
             const dep = results.get(id)!;
-            return `${id}（${dep.task.title}）\n${truncate(dep.text || '已完成', 2500)}`;
+            return `${id}（${dep.task.title}）\n${handoff(dep, 900)}`;
           });
         return {
           ...task,

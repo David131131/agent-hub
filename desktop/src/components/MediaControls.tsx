@@ -27,6 +27,7 @@ export function MediaControls({
   draft,
   setDraft,
   disabled,
+  enabledAgents,
   add,
   token,
   setToken,
@@ -35,6 +36,7 @@ export function MediaControls({
   draft: MediaDraft;
   setDraft: (m: MediaDraft) => void;
   disabled: boolean;
+  enabledAgents: AgentId[];
   add: (files: File[]) => void;
   token: string;
   setToken: (s: string) => void;
@@ -81,7 +83,9 @@ export function MediaControls({
           {(['CLI 与本地创作', '独立计费 API'] as const).map((name, i) => (
             <optgroup label={name} key={name}>
               {(Object.keys(MODES) as MediaMode[])
-                .filter((m) => m !== 'chat' && !!provider(m) === !!i)
+                .filter((m) => m !== 'chat' && !!provider(m) === !!i &&
+                  (m !== 'codex-image' || enabledAgents.includes('codex')) &&
+                  (m !== 'gemini-image' || enabledAgents.includes('gemini')))
                 .map((m) => (
                   <option key={m} value={m}>
                     {MODES[m].label}
@@ -98,9 +102,7 @@ export function MediaControls({
             disabled={disabled}
             onChange={(e) => setDraft({ ...draft, agent: e.target.value as AgentId })}
           >
-            <option value="codex">Codex</option>
-            <option value="claude">Claude Code</option>
-            <option value="gemini">Gemini</option>
+            {enabledAgents.map(id=><option key={id} value={id}>{id==='claude'?'Claude Code':id==='gemini'?'Gemini':'Codex'}</option>)}
           </select>
         )}
         {mode === 'chat' && !files.length && (

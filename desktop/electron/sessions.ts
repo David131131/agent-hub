@@ -1,6 +1,7 @@
+import { canSnapshot } from '../../src/core/snapshotRun.js';
 import { realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
-import { createAdapters, expandHome, Hub, loadConfig, pickMode, RoutingPool, type Plan } from '../../src/core/index.js';
+import { planWaves, createAdapters, expandHome, Hub, loadConfig, pickMode, RoutingPool, type Plan } from '../../src/core/index.js';
 import { generateMedia, validateMedia } from '../../src/core/media.js';
 import { inputKind, type MediaRequest } from '../../src/core/mediaTypes.js';
 import type { WorkspaceAction, WorkspaceUpdate } from '../src/shared/types.js';
@@ -29,7 +30,8 @@ export type Preflight = (
   resumeId?: string,
   retryPlan?: Plan,
   reviewLimit?: number,
-) => Promise<'worktree' | 'in-place'>;
+  parallel?: boolean,
+) => Promise<'worktree' | 'snapshot' | 'in-place'>;
 
 export class ProjectSessions {
   private readonly routing = new RoutingPool();
@@ -153,7 +155,10 @@ export class ProjectSessions {
       this.routing.snapshot(cwd, loadConfig(cwd)),
       pickMode(cwd, 'auto', () => {}),
     ]);
-    if (mode === 'in-place') signals.slotLimit = 1;
+    if (mode === 'in-place') {
+      signals.snapshotAvailable = await canSnapshot(cwd);
+      if (!signals.snapshotAvailable) signals.slotLimit = 1;
+    }
     return signals;
   }
 
@@ -185,6 +190,10 @@ export class ProjectSessions {
       if (this.assertFree(dir) !== session.root) throw new Error('项目路径已改变。');
     }
     const creation = media && media.mode !== 'chat';
+    if (media && creation && !media.mode.startsWith('google-') && !media.mode.startsWith('openai-')) {
+      const id = media.mode === 'codex-image' ? 'codex' : media.mode === 'gemini-image' ? 'gemini' : (media.agent ?? 'codex');
+      if (!loadConfig(dir).enabledAgents.includes(id)) throw new Error('请先在项目团队中启用 ' + id);
+    }
     const hub = creation ? session.hub : this.forJob(dir).hub;
     const files = media?.files.map((f) => storeAsset(workspace.state, f.bytes, f.name, inputKind(f.name)));
     return workspace.chat(
@@ -256,6 +265,7 @@ export class ProjectSessions {
           resumeId,
           retry?.plan,
           plan.tasks.some((t) => t.dependsOn.length) ? reviewsLeft : 0,
+          hub.config.concurrency > 1 && planWaves(plan).some(w => w.length > 1),
         );
         signal.throwIfAborted();
         const result = await hub.execute(plan, {
@@ -277,9 +287,10 @@ export class ProjectSessions {
 
   async detect(dir?: string, ping = false) {
     const session = dir ? this.sessions.get(pathFor(dir)) : undefined;
-    const statuses = await Hub.detect(createAdapters(loadConfig(dir)), ping);
+    const config = loadConfig(dir);
+    const statuses = await Hub.detect(createAdapters(config), ping, config.enabledAgents);
     if (session && !session.workspace.busy && this.sessions.get(pathFor(dir!)) === session) {
-      if (!session.hub && statuses.some((s) => s.id === 'claude' && s.installed)) await this.open(dir!);
+      if (!session.hub && statuses.some((s) => s.id === config.lead && s.installed)) await this.open(dir!);
       if (session.hub) session.hub.statuses = statuses;
     }
     return statuses;

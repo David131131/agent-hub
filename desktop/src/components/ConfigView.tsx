@@ -27,7 +27,7 @@ function clone<T>(v: T): T {
 export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps) {
   const [scope, setScope] = useState<'global' | 'project'>('global');
   const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
-  const scopedConfig = scope === 'global' ? snapshot.globalEffective : snapshot.effective;
+  const scopedConfig = scope === 'global' ? snapshot.globalEffective : (snapshot.projectEffective ?? snapshot.effective);
   const [draft, setDraft] = useState<HubConfig>(() => clone(scopedConfig));
   const [jsonText, setJsonText] = useState('');
   const [saving, setSaving] = useState(false);
@@ -96,6 +96,7 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
     <div className="h-full flex flex-col min-h-0">
       <div className="flex-1 overflow-y-auto px-6 py-6">
         <div className="max-w-[920px] mx-auto space-y-6">
+          {snapshot.team && <p className="text-xs px-3 py-2 bg-hover text-ink-secondary rounded-xl">此项目已使用本机团队设置。负责人、总结、并行和已指定的模型以「项目团队」为准，恢复跟随配置后使用这里的值。</p>}
           {/* Header & switches */}
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>

@@ -1,0 +1,95 @@
+import { lstat, open, readFile, realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { hubHome } from '../../src/core/config.js';
+import { previewType, type ProjectPreview } from '../src/shared/previews.js';
+
+async function safeFile(root: string, name: string) {
+  if (
+    !name ||
+    name.includes('\\') ||
+    name.includes('\0') ||
+    name
+      .split('/')
+      .some(
+        (p) =>
+          !p ||
+          p.startsWith('.') ||
+          /^(?:node_modules|credentials|secrets?)(?:\.|$)/i.test(p) ||
+          /\.(?:key|pem|p12)$/i.test(p),
+      )
+  )
+    throw new Error('仅可预览项目中的普通成果文件。');
+  const path = resolve(root, name);
+  if (!path.startsWith(root + sep) || (await realpath(path)) !== path) throw new Error('无法预览链接或项目外的文件。');
+  const st = await lstat(path);
+  if (!st.isFile() || st.nlink > 1) throw new Error('仅支持普通文件。');
+  return { path, st };
+}
+async function bounded(root: string, name: string, limit: number, allowPartial = false) {
+  const { path, st } = await safeFile(root, name);
+  if (st.size > limit && !allowPartial) throw new Error('文件较大，请在文件夹中查看。');
+  const f = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+  try {
+    const check = await f.stat();
+    if (check.ino !== st.ino || check.dev !== st.dev || check.size !== st.size) throw new Error('文件已变化，请刷新。');
+    const buf = Buffer.alloc(Math.min(limit, st.size));
+    const { bytesRead } = await f.read(buf, 0, buf.length, 0);
+    return { bytes: buf.subarray(0, bytesRead), truncated: st.size > limit };
+  } finally {
+    await f.close();
+  }
+}
+
+export async function deliveryFile(runId: string, name: string) {
+  if (!/^\d{8}-\d{6}-[a-f0-9]+$/.test(runId)) throw new Error('无效运行编号');
+  const dir = join(hubHome(), 'runs', runId);
+  const { cwd } = JSON.parse(await readFile(join(dir, 'plan.json'), 'utf8'));
+  const run = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'));
+  const files = run.delivery?.verification?.files;
+  if (run.runId !== runId || !run.delivery?.published || !Array.isArray(files) || !files.includes(name))
+    throw new Error('只能查看本次已交付的成果。');
+  const root = await realpath(cwd);
+  return { root, ...(await safeFile(root, name)) };
+}
+
+export async function previewFile(runId: string, name: string): Promise<ProjectPreview> {
+  const { root, path } = await deliveryFile(runId, name);
+  const type = previewType(name);
+  if (!type) throw new Error('此类型请在文件夹中查看。');
+  const binary = /^(?:image|audio|video)\//.test(type);
+  const { bytes, truncated } = await bounded(
+    root,
+    name,
+    binary ? 16 * 1024 * 1024 : type === 'model/obj' ? 1024 * 1024 : 240000,
+    type.startsWith('text/') && type !== 'text/html',
+  );
+  if (binary) return { type, body: bytes.toString('base64') };
+  if (bytes.includes(0)) throw new Error('二进制内容无法作为文本预览。');
+  const body = bytes.toString('utf8');
+  if (type !== 'text/html') return { type, body, truncated };
+
+  // Only local styles and raster images. Keep page scripts, remote URLs and forms inert.
+  const resources: Record<string, string> = Object.create(null);
+  let budget = 3_000_000;
+  let count = 0;
+  for (const match of body.matchAll(/<(?:img|link)\b[^>]*?\b(?:src|href)\s*=\s*["']([^"'#?]+)(?:[?#][^"']*)?["']/gi)) {
+    if (count++ >= 36 || budget <= 0) break;
+    const ref = match[1];
+    if (/^(?:[a-z]+:|\/\/)/i.test(ref) || Object.hasOwn(resources, ref)) continue;
+    try {
+      const location = ref.startsWith('/') ? resolve(root, ref.slice(1)) : resolve(dirname(path), ref);
+      const local = relative(root, location).split(sep).join('/');
+      const css = /\.css$/i.test(local);
+      if (!css && !/\.(?:png|jpe?g|webp|gif)$/i.test(local)) continue;
+      const { bytes } = await bounded(root, local, Math.min(budget, css ? 200000 : 1500000));
+      budget -= bytes.length;
+      resources[ref] = css
+        ? bytes.toString('utf8')
+        : 'data:' + previewType(local) + ';base64,' + bytes.toString('base64');
+    } catch {
+      /* missing, large or untrusted resource */
+    }
+  }
+  return { type, body, resources };
+}

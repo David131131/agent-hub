@@ -18,6 +18,7 @@ const TAB_TITLES: Record<NavTab, string> = {
 };
 
 interface TitleBarProps {
+  team?: React.ReactNode;
   activeTab: NavTab;
   project: ProjectEntry | null;
   projectActivity: ProjectActivity;
@@ -28,6 +29,7 @@ interface TitleBarProps {
 }
 
 export function TitleBar({
+  team,
   activeTab,
   project,
   projectActivity,
@@ -80,6 +82,7 @@ export function TitleBar({
       </div>
 
       <div className="ml-auto flex items-center gap-2">
+        {team}
         {isMock ? (
           <span
             className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-medium uppercase tracking-[0.04em]"

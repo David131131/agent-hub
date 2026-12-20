@@ -91,7 +91,7 @@ export async function retryFailedTasks(hub: Hub, runId: string, opts: SessionOpt
 }
 
 async function think(hub: Hub, message: string, files?: SessionOptions['files']) {
-  process.stdout.write(pc.dim('Claude 思考中…'));
+  process.stdout.write(pc.dim('Lead 思考中…'));
   try {
     return await hub.chat(message, undefined, files);
   } finally {
@@ -108,13 +108,13 @@ async function handleTurn(rl: Interface, hub: Hub, message: string, opts: Sessio
   while (next !== undefined) {
     const turn = await think(hub, next, fixAttempts === 0 && next === message ? files : undefined);
     next = undefined;
-    console.log(`${pc.yellow('[claude]')} ${turn.reply}`);
+    console.log(`${pc.yellow('[' + turn.agent + ']')} ${turn.reply}`);
     if (turn.planErrors.length) {
       if (++fixAttempts > 2) {
         ui.error(`计划仍然无效：${turn.planErrors.join('；')}。换个说法再试试。`);
         return;
       }
-      ui.warn(`Claude 给出的计划有问题，已退回让它修改：${turn.planErrors.join('；')}`);
+      ui.warn(`Lead 给出的计划有问题，已退回让它修改：${turn.planErrors.join('；')}`);
       next = `你的计划有问题，请修正后重新给出：${turn.planErrors.join('；')}`;
       continue;
     }
@@ -176,7 +176,7 @@ async function safeTurn(rl: Interface, hub: Hub, message: string, opts: SessionO
 export async function runOnce(hub: Hub, goal: string, opts: SessionOptions & { planOnly?: boolean }) {
   const prompt = `${goal}\n\n（这是一次性任务：请直接给出计划，不要反问；信息不足的地方按最合理的方式假设，并在 reply 里说明。）`;
   const turn = await think(hub, prompt, opts.files);
-  console.log(`${pc.yellow('[claude]')} ${turn.reply}`);
+  console.log(`${pc.yellow('[' + turn.agent + ']')} ${turn.reply}`);
   if (!turn.plan) {
     ui.error(turn.planErrors.length ? `计划无效：${turn.planErrors.join('；')}` : '没有可执行的任务计划。');
     process.exitCode = 1;

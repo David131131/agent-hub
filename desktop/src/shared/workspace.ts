@@ -41,7 +41,7 @@ export function emptyWorkspace(path: string): WorkspaceState {
     activity: 'idle',
     phase: '',
     messages: [],
-    meetingEnabled: true,
+    meetingEnabled: false,
     runId: null,
     runMode: null,
     runWarnings: [],
@@ -256,13 +256,13 @@ export class ProjectWorkspace {
     if (this.busy) throw new Error('这个项目已有任务在运行。');
     const jobId = crypto.randomUUID();
     const controller = (this.controller = new AbortController());
-    this.update({ activity, jobId, notice: undefined, ...patch }, true);
+    this.update({ activity, jobId, jobStartedAt: Date.now(), notice: undefined, ...patch }, true);
     return controller;
   }
 
   private finish(notice: ProjectNotice | undefined, patch: Partial<WorkspaceState>) {
     this.controller = undefined;
-    this.update({ ...patch, activity: 'idle', phase: '', jobId: undefined, notice }, true, 'finished');
+    this.update({ ...patch, activity: 'idle', phase: '', jobId: undefined, jobStartedAt: undefined, activeAgent: undefined, notice }, true, 'finished');
   }
 
   async chat(
@@ -274,7 +274,7 @@ export class ProjectWorkspace {
     if (reviseId) this.pendingPlan(reviseId);
     const meeting = !reviseId && this.current.meetingEnabled;
     const prev = reviseId ? decision(this.current.messages, reviseId, 'revised') : this.current.messages;
-    const controller = this.begin('thinking', { messages: [...prev, message('user', text, extra)] });
+    const controller = this.begin('thinking', { activeAgent: this.readLead?.()?.activeAgent, messages: [...prev, message('user', text, extra)] });
     try {
       const turn = await call({
         signal: controller.signal,
@@ -494,12 +494,21 @@ export class ProjectWorkspace {
       case 'wave-start':
         this.update({ phase: `执行第 ${e.index + 1}/${e.total} 批任务` });
         break;
+      case 'review-start':
+        this.update({ activity: 'reviewing', activeAgent: e.agent, phase: '整理交付报告' });
+        break;
+      case 'task-step':
+        this.update({ liveTasks: task(e.taskId, t => ({
+          ...t, lastOutputAt: e.step.time, steps: [...(t.steps ?? []), e.step].slice(-30),
+        })) });
+        break;
       case 'task-start':
         this.update({
           liveTasks: task(e.taskId, (t) => ({
             ...t,
             agent: e.agent,
             reason: e.reason,
+            workerId: e.workerId,
             status: 'running',
             startedAt: Date.now(),
           })),
@@ -541,6 +550,7 @@ export class ProjectWorkspace {
             liveTasks: task(e.taskId, (t) => ({
               ...t,
               agent: toAgent,
+              workerId: toAgent + ' · ' + e.taskId,
               reason: `${fromAgent} → ${toAgent}（额度交接）`,
               handoffHistory: [...(t.handoffHistory ?? []), { fromAgent, toAgent, reason, partialFiles }],
               output: t.output + '\n' + note + '\n',

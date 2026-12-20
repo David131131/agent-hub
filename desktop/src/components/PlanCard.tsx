@@ -86,7 +86,7 @@ export function PlanCard({
               执行计划
             </span>
             <span className="text-[11px] text-ink-muted tabular-nums">
-              {plan.tasks.length} 个任务 · {waves.length} 批
+              {plan.tasks.length} 个任务 · {waves.length} 批{signals?.snapshotAvailable && slots > 1 ? ' · 可选快照并行' : ''}
             </span>
           </div>
           <h4 className="text-[14px] font-semibold text-ink leading-snug">{plan.summary || plan.goal}</h4>
@@ -186,7 +186,7 @@ export function PlanCard({
                           >
                             <option value="">自动分配</option>
                             {AGENT_IDS.map((id) => {
-                              const why = !available.has(id)
+                              const why = !config.enabledAgents.includes(id) ? '未启用' : !available.has(id)
                                 ? '不可用'
                                 : config.smartRouting.enabled && signals?.remaining?.[id] === 0
                                   ? '额度已用完'

@@ -49,7 +49,7 @@ const TaskInput = z.object({
     .string()
     .regex(/^[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,79}$/u, '任务 ID 只能包含字母、数字、点、下划线和短横线')
     .refine(
-      (id) => id !== '_delivery' && !id.includes('..') && !id.endsWith('.') && !id.endsWith('.lock'),
+      (id) => !['_delivery','_source.git-copy','delivery.patch'].includes(id.toLowerCase()) && !id.includes('..') && !id.endsWith('.') && !id.endsWith('.lock'),
       '任务 ID 无效',
     ),
   title: z.string().min(1),

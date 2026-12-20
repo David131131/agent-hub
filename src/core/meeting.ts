@@ -31,7 +31,7 @@ export type MeetingEvent =
   | { type: 'meeting-done'; result: MeetingResult };
 
 const ROLE_LABELS: Record<AgentId, string> = {
-  claude: 'Lead · 前端 / 设计与统筹',
+  claude: ' 前端 / 设计与统筹',
   codex: '后端 / 架构与测试',
   gemini: '全栈实现 / 数据调研与总结',
 };
@@ -40,6 +40,8 @@ export interface RunMeetingOptions {
   goal: string;
   initialTurn: LeadTurn;
   leadAgent: AgentId;
+  enabled?: AgentId[];
+  compact?: boolean;
   lead: LeadSession;
   cwd: string;
   adapters: AdapterMap;
@@ -58,7 +60,7 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
   const { goal, initialTurn, leadAgent, lead, cwd, adapters, available, signal } = opts;
   const emit = (e: MeetingEvent) => opts.onEvent?.(e);
   const draftPlan = initialTurn.plan!;
-  const projectContext = readProjectContext(cwd);
+  const projectContext = readProjectContext(cwd, opts.compact ? 1800 : undefined);
   const timeoutMs = opts.timeoutMs ?? 3 * 60_000;
 
   const peers = (['claude', 'codex', 'gemini'] as AgentId[]).filter((id) => id !== leadAgent && available.has(id));
@@ -68,7 +70,7 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
 
   const leadEntry: MeetingEntry = {
     agent: leadAgent,
-    role: ROLE_LABELS[leadAgent],
+    role: 'Lead · ' + ROLE_LABELS[leadAgent],
     status: 'ok',
     message: initialTurn.reply,
     durationMs: initialTurn.raw.durationMs,
@@ -121,7 +123,7 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
 
   // Include unavailable agents as skipped so the user can see the full team roster clearly.
   const skippedEntries: MeetingEntry[] = (['claude', 'codex', 'gemini'] as AgentId[])
-    .filter((id) => id !== leadAgent && !available.has(id))
+    .filter((id) => id !== leadAgent && !available.has(id) && (!opts.enabled || opts.enabled.includes(id)))
     .map((agent) => ({
       agent,
       role: ROLE_LABELS[agent],
@@ -138,7 +140,7 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
       goal,
       proposalSummary: initialTurn.reply,
       entries,
-      summary: signal?.aborted ? '讨论已取消，保留初步方案。' : '其他成员暂未能发言，沿用 Claude 初步方案。',
+      summary: signal?.aborted ? '讨论已取消，保留初步方案。' : '其他成员暂未能发言，沿用 Lead 初步方案。',
       plan: draftPlan,
       planErrors: [],
       totalCostUsd: lead.totalCostUsd,

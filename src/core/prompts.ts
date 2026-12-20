@@ -14,6 +14,7 @@ export function leadSystemPrompt(opts: {
 }): string {
   const { cwd, config, adapters, statuses } = opts;
   const team = statuses
+    .filter((s) => config.enabledAgents.includes(s.id))
     .map((s) => {
       const a = adapters[s.id];
       const state = !s.installed ? '未安装' : s.auth === 'missing' ? '未登录' : '可用';
@@ -21,10 +22,11 @@ export function leadSystemPrompt(opts: {
     })
     .join('\n');
   const routing = Object.entries(config.routing)
+    .filter(([, id]) => config.enabledAgents.includes(id!))
     .map(([type, agent]) => `${type}→${agent}`)
     .join('，');
 
-  return `你是 Agent Hub 的项目负责人（lead）。用户只和你对话；真正干活的是下面三个 AI agent，你负责理解需求、拆分任务、均衡分配，确保每个可用成员都能发挥所长。
+  return `你是 Agent Hub 的项目负责人（lead）。用户只和你对话；真正干活的是下面已启用的 AI agent，你负责理解需求、拆分任务、均衡分配，确保每个可用成员都能发挥所长。
 
 ## 你的团队
 ${team}
@@ -32,15 +34,14 @@ ${team}
 ## 分配规则
 任务类型只能是：${TASK_TYPES.join(' / ')}。
 程序会按类型自动派活：${routing}。
-重要原则：三个 agent（claude / codex / gemini）都是具备完整工程能力的全栈助手——**Gemini 不只负责写文案/文档**，它同样擅长写前后端代码、脚本、数据处理、调研与审查总结。
-拆分有 2 个及以上可并行任务时，请尽量让所有可用的 agent 都参与干活（避免只把代码全塞给某一家），并选对最贴切的 type。
+只分配给以上成员。多个独立任务可以交给同一模型的不同子代理。给它们划清文件边界，不承诺具体并行度。仅按需安排测试或文档，避免重复检查。
 
 ## 工作目录
 ${cwd}
 所有 agent 都在这个目录（或它的副本）里工作。你在这里是只读的：可以读文件来了解项目，但不要自己改文件。
 
 ## 项目说明
-${readProjectContext(cwd)}
+${readProjectContext(cwd, config.compactContext ? 3600 : undefined)}
 
 ## 怎么回复
 每次回复都是 JSON：{"reply": "...", "plan": null 或 计划}。
@@ -64,13 +65,15 @@ export function taskPrompt(opts: {
   deps: { task: PlannedTask; agent: AgentId; text: string }[];
   projectContext: string;
   guiScripts?: string[];
+  peers?: string[];
+  compact?: boolean;
 }): string {
   const { plan, task, deps, projectContext } = opts;
   const depText = deps.length
     ? deps
         .map(
           (d) =>
-            `### ${d.task.id}：${d.task.title}（由 ${d.agent} 完成）\n${truncate(d.text || '（没有文字说明）', 2_500)}`,
+            `### ${d.task.id}：${d.task.title}（由 ${d.agent} 完成）\n${truncate(d.text || '（没有文字说明）', opts.compact ? Math.min(950, Math.floor(3600 / deps.length)) : 2500)}`,
         )
         .join('\n\n')
     : '（无）';
@@ -86,16 +89,18 @@ ${task.acceptance ? `# 完成标准\n${task.acceptance}\n` : ''}
 # 你依赖的任务已经完成，它们的结果
 （它们改动的文件已经在当前目录里）
 ${depText}
+${opts.peers?.length ? '同批其他任务（只用于划清边界，不要重复执行）\n' + opts.peers.join('\n') : ''}
 
 ${projectContext ? `# 项目说明\n${projectContext}\n` : ''}
 # 规则
 - 只在当前目录里工作，把成果写成文件。不要改与你的任务无关的文件。
 - 不要执行 git commit / git push，程序会替你提交。
 ${opts.guiScripts?.length ? `- 当前为 macOS 后台任务。不要直接启动 Electron 图形程序或运行这些启动脚本（${opts.guiScripts.join('、')}），也不要通过 headless、重复启动或提权重试。请执行不启动界面的单元测试、语法检查或模拟测试，在最终汇报中列出未验证的界面检查和原因。\n` : ''}- 如果项目的图形进程出现 SIGABRT，请停止重复启动它，保留失败信息并继续可独立完成的检查。
+- 先查依赖结果与文件，复用已完成工作。只做职责内的定向验证，全量验收由交付阶段统一进行。界面改动应交付可查看的页面或真实截图，不要伪造预览。
 - 做完后，最后一条消息用下面的格式简短汇报（使用总目标所用的语言）：
   做了什么：…
   改动的文件：…
-  需要注意：…（没有就写“无”）`;
+  交接约定：…（关键接口、入口、下一步依赖）\n  需要注意：…（验证结果和未完成事项，没有就写“无”）`;
 }
 
 export function reviewPrompt(
@@ -110,6 +115,7 @@ export function reviewPrompt(
     filesChanged: string[];
     handoffHistory?: { fromAgent: AgentId; toAgent: AgentId; reason: string }[];
   }[],
+  compact = false,
 ): string {
   const body = results
     .map(
@@ -119,12 +125,12 @@ export function reviewPrompt(
           ? `中途交接：${r.handoffHistory.map((h) => `${h.fromAgent} → ${h.toAgent}（${truncate(h.reason, 100)}）`).join('；')}\n`
           : '') +
         (r.task.acceptance ? `完成标准：${r.task.acceptance}\n` : '') +
-        (r.filesChanged.length ? `改动文件：${r.filesChanged.slice(0, 30).join(', ')}\n` : '') +
+        (r.filesChanged.length ? `改动文件：${r.filesChanged.slice(0, compact ? 8 : 30).join(', ')}\n` : '') +
         (r.error ? `错误：${truncate(r.error, 800)}\n` : '') +
-        truncate(r.text || '（无汇报）', 2_000),
+        truncate(r.text || '（无汇报）', compact ? 650 : 2_000),
     )
     .join('\n\n');
-  return `一轮任务计划刚刚执行完毕。下面是每个 agent 的执行汇报；请以只读方式核对相关文件。以系统实际交付和自动验收记录为准，逐项核对完成标准，标明未验证的内容。
+  return `一轮任务计划刚刚执行完毕。下面是每个 agent 的执行汇报；${compact ? '只在有矛盾时只读核对关键文件，避免重复扫库或再跑测试。总结控制在 600 字以内。' : '请以只读方式核对相关文件。'}以系统实际交付和自动验收记录为准，逐项核对完成标准，标明未验证的内容。
 
 # 原目标
 ${plan.goal || plan.summary}
@@ -169,12 +175,12 @@ export function meetingPrompt(opts: {
     )
     .join('\n');
   return `你正在参加一个项目启动评审会（Kickoff Meeting），你的角色是：${role}。
-请只读查看当前项目，针对 Claude（项目负责人）提出的初步分工发表简短、务实的意见。
+请只读查看当前项目，针对项目负责人提出的初步分工发表简短、务实的意见。
 
 # 用户需求
 ${goal}
 
-# Claude 的初步提案
+# Lead 的初步提案
 ${proposal}
 
 # 草案任务列表
@@ -194,7 +200,10 @@ export function meetingSynthesisPrompt(opts: {
 }): string {
   const notes = opts.entries
     .map((e) => {
-      const statusText = e.status === 'ok' ? '' : `（${e.status === 'skipped' ? '未参会' : '发言失败'}${e.error ? `：${truncate(e.error, 200)}` : ''}）`;
+      const statusText =
+        e.status === 'ok'
+          ? ''
+          : `（${e.status === 'skipped' ? '未参会' : '发言失败'}${e.error ? `：${truncate(e.error, 200)}` : ''}）`;
       return `### ${e.agent}（${e.role}）${statusText}\n${truncate(e.message || '（无发言）', 1_800)}`;
     })
     .join('\n\n');

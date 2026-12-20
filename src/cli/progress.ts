@@ -127,7 +127,7 @@ export async function printProgress(id: string | undefined, watch: boolean) {
     const state = readProgress(id);
     id = state.runId;
     const text = [
-      `${state.project} · ${id} · ${state.mode === 'in-place' ? '原目录串行' : state.mode === 'worktree' ? '独立工作区' : '准备中'}`,
+      `${state.project} · ${id} · ${state.mode === 'in-place' ? '原目录串行' : state.mode === 'snapshot' ? '快照并行' : state.mode === 'worktree' ? '独立工作区' : '准备中'}`,
       state.phase,
       ...state.tasks.map(
         (t) =>

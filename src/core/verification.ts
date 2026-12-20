@@ -28,7 +28,7 @@ export interface CheckCommand {
   smokeEntry?: string;
 }
 type Settings = HubConfig['verification'];
-const skippedDirs = new Set([
+export const skippedDirs: ReadonlySet<string> = new Set([
   '.git',
   'node_modules',
   '.venv',

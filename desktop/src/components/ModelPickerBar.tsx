@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronUp, Users } from 'lucide-react';
 import { AGENT_META } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, HubConfig } from '../shared/types';
-import { AGENT_IDS } from '../shared/types';
 import { AgentDot } from './ui/Icons';
 
 const EFFORT_SHORT: Record<string, string> = {
@@ -36,6 +35,7 @@ function modelEffort(agent: AgentId, model?: string, explicitEffort?: string): s
 }
 
 interface ModelPickerBarProps {
+  disabled?: boolean;
   config: HubConfig;
   catalogs: AgentModelCatalog[];
   meetingEnabled: boolean;
@@ -44,6 +44,7 @@ interface ModelPickerBarProps {
 }
 
 export function ModelPickerBar({
+  disabled,
   config,
   catalogs,
   meetingEnabled,
@@ -96,7 +97,7 @@ export function ModelPickerBar({
     <div ref={wrapRef} className="relative flex flex-wrap items-center justify-between gap-2 pt-2">
       {/* Three compact per-agent model & reasoning effort pills */}
       <div className="flex flex-wrap items-center gap-1.5">
-        {(AGENT_IDS as readonly AgentId[]).map((id) => {
+        {config.enabledAgents.map((id) => {
           const agentCfg = config.agents[id];
           const effortVal = modelEffort(id, agentCfg.model, agentCfg.effort);
           const isOpen = openAgent === id;
@@ -105,6 +106,7 @@ export function ModelPickerBar({
           return (
             <div key={id} className="relative">
               <button
+                disabled={disabled}
                 onClick={() => openMenu(id)}
                 className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[11.5px] transition-colors cursor-pointer ${
                   isOpen
@@ -269,8 +271,8 @@ export function ModelPickerBar({
         onClick={onToggleMeeting}
         title={
           meetingEnabled
-            ? '已开启全员评审：需求明确后，Claude 会先召集 Codex 和 Gemini 并行讨论分工与实现，再汇总生成计划卡片。'
-            : '已关闭全员评审：Claude 独自出计划（更快、更省额度）。'
+            ? '已开启全员评审：需求明确后，Lead 会先召集已启用成员并行讨论分工与实现，再汇总生成计划卡片。'
+            : '已关闭全员评审：Lead 独自出计划（更快、更省额度）。'
         }
         className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
           meetingEnabled

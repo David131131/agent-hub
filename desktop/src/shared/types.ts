@@ -99,32 +99,8 @@ export interface GeminiAgentConfig {
   extraArgs: string[];
 }
 
-export interface HubConfig {
-  lead: 'claude';
-  reviewer: AgentId;
-  routing: Partial<Record<TaskType, AgentId>>;
-  trustLeadAgentChoice: boolean;
-  adaptivePlanning: import('../../../src/core/config.js').HubConfig['adaptivePlanning'];
-  smartRouting: import('../../../src/core/config.js').HubConfig['smartRouting'];
-  fallbackOrder: AgentId[];
-  concurrency: number;
-  taskTimeoutMinutes: number;
-  maxTaskRetries: number;
-  review: boolean;
-  verification: {
-    enabled: boolean;
-    maxRepairRounds: number;
-    repairAgent?: AgentId;
-    timeoutSeconds: number;
-    commands: string[][];
-  };
-  projectsDir: string;
-  agents: {
-    claude: ClaudeAgentConfig;
-    codex: CodexAgentConfig;
-    gemini: GeminiAgentConfig;
-  };
-}
+export type HubConfig = import('../../../src/core/config.js').HubConfig;
+export type TeamSettings = import('../../../src/core/config.js').TeamSettings;
 
 export interface ModelOption {
   id: string;
@@ -192,6 +168,8 @@ export interface LeadTurnResponse {
 }
 
 export interface PersistedLeadState {
+  configuredLead?: AgentId;
+  lastDelivery?: string;
   sessionId?: string;
   activeAgent?: AgentId;
   totalCostUsd?: number;
@@ -296,6 +274,8 @@ export interface HistoricalRunDetail {
 }
 
 export interface ConfigSnapshot {
+  team?: TeamSettings;
+  projectEffective?: HubConfig;
   globalEffective: HubConfig;
   effective: HubConfig;
   globalRaw: Record<string, unknown>;
@@ -319,6 +299,8 @@ export interface WorkspaceState extends Omit<PersistedWorkspace, 'lead'> {
   revision: number;
   activity: ProjectActivity;
   jobId?: string;
+  jobStartedAt?: number;
+  activeAgent?: AgentId;
   phase: string;
   notice?: ProjectNotice;
   totalCostUsd: number;
@@ -360,6 +342,9 @@ export interface ActionFeedback {
 export type LiveTaskStatus = 'queued' | 'running' | 'merging' | TaskStatus;
 
 export interface LiveTaskRecord {
+  steps?: import('../../../src/core/journal.js').WorkStep[];
+  workerId?: string;
+  promptChars?: number;
   task: PlannedTask;
   waveIndex: number;
   agent: AgentId;

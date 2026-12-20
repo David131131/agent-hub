@@ -25,8 +25,8 @@ import * as ui from './ui.js';
 const program = new Command();
 program
   .name('agent-hub')
-  .description('和 Claude 对话，由它把任务分给 Claude Code、Codex 和 Gemini（Antigravity）。')
-  .version('0.2.7');
+  .description('和所选 Lead 对话，由它把任务分给 Claude Code、Codex 和 Gemini（Antigravity）。')
+  .version('0.3.0');
 
 function asAgent(name: string): AgentId {
   if (!(AGENT_IDS as readonly string[]).includes(name)) {
@@ -78,7 +78,7 @@ sessionFlags(program.command('chat', { isDefault: true }).description('进入对
     );
   });
 
-sessionFlags(program.command('run').description('一次性：Claude 出计划 → 你确认 → 执行'))
+sessionFlags(program.command('run').description('一次性：Lead 出计划 → 你确认 → 执行'))
   .argument('<goal...>', '要做的事')
   .action(async (goal: string[], f: SessionFlags) => {
     const hub = await Hub.open(f.dir, { ping: f.ping });
@@ -101,7 +101,7 @@ program
   });
 
 attach(program.command('plan'))
-  .description('只看 Claude 会怎么拆分和分配，不执行')
+  .description('只看 Lead 会怎么拆分和分配，不执行')
   .argument('<goal...>', '要做的事')
   .option('-d, --dir <path>', '项目目录', process.cwd())
   .action(async (goal: string[], f: { dir: string; file?: string[] }) => {

@@ -1,6 +1,7 @@
 import type { AdapterMap, AgentAdapter } from './adapters/index.js';
 import type { HubConfig } from './config.js';
 import type { RunResult } from './executor.js';
+import { handoff } from './journal.js';
 import { extractJson } from './json.js';
 import { LEAD_REPLY_SCHEMA, normalizePlan } from './plan.js';
 import { reviewPrompt } from './prompts.js';
@@ -30,6 +31,8 @@ export interface LeadTurn extends LeadReply {
 }
 
 export interface SerializedLeadState {
+  configuredLead?: AgentId;
+  lastDelivery?: string;
   sessionId?: string;
   activeAgent?: AgentId;
   totalCostUsd?: number;
@@ -52,6 +55,7 @@ export interface LeadSessionOptions {
  */
 export class LeadSession {
   sessionId?: string;
+  private lastDelivery?: string;
   totalCostUsd = 0;
   activeAgent: AgentId;
   history: HistoryMessage[] = [];
@@ -84,24 +88,44 @@ export class LeadSession {
     this.sessionId = undefined;
     this.activeAgent = this.adapter.id;
     this.history = [];
+    this.lastDelivery = undefined;
     this.totalCostUsd = 0;
   }
 
   /** Restore prior chat memory after an app restart. */
   restoreSession(state: SerializedLeadState): void {
-    if (state.sessionId !== undefined) this.sessionId = state.sessionId;
-    if (state.activeAgent) this.activeAgent = state.activeAgent;
+    const changed = (state.configuredLead ?? 'claude') !== this.adapter.id;
+    const active = state.activeAgent ?? state.configuredLead ?? 'claude';
+    const reuse = !changed && (!this.config || this.config.enabledAgents.includes(active));
+    this.activeAgent = reuse ? active : this.adapter.id;
+    this.sessionId = reuse ? state.sessionId : undefined;
+    this.lastDelivery = state.lastDelivery;
     if (typeof state.totalCostUsd === 'number') this.totalCostUsd = state.totalCostUsd;
     if (Array.isArray(state.history)) this.history = state.history.slice(-40);
   }
 
   serialize(): SerializedLeadState {
     return {
+      configuredLead: this.adapter.id,
+      lastDelivery: this.lastDelivery,
       sessionId: this.sessionId,
       activeAgent: this.activeAgent,
       totalCostUsd: this.totalCostUsd,
       history: this.history.slice(-40),
     };
+  }
+
+  rememberDelivery(run: RunResult) {
+    this.lastDelivery = [
+      '上次执行 ' + run.runId + ' · ' + run.delivery?.outcome + ' · 验收 ' + run.delivery?.verification.status,
+      ...run.results.map((r) =>
+        [r.task.id, r.status, r.task.title.slice(0, 80), r.filesChanged.slice(0, 3).join(', '), handoff(r, 200)].join(
+          ' ',
+        ),
+      ),
+    ]
+      .join('\n')
+      .slice(0, 2400);
   }
 
   private adapterFor(id: AgentId): AgentAdapter {
@@ -133,15 +157,20 @@ export class LeadSession {
   async send(message: string, signal?: AbortSignal, images?: string[]): Promise<LeadTurn> {
     const tried = new Set<AgentId>();
     let currentAgent: AgentId = this.activeAgent;
+    const prior = this.lastDelivery;
+    const latest = prior
+      ? '以下为上次执行记录，仅供参考，继续时先核对已有成果。\n' + prior + '\n用户本轮要求\n' + message
+      : message;
     const needsTranscript = (!this.sessionId || this.activeAgent === 'codex') && this.history.length > 0;
     let promptToSend = needsTranscript
       ? leadHandoffPrompt({
           previousAgent: this.activeAgent,
           reason: this.sessionId ? '保持上下文' : '继续之前的会话',
           history: this.history,
-          latestMessage: message,
+          latestMessage: latest,
+          compact: this.config?.compactContext,
         })
-      : message;
+      : latest;
     let handoff: LeadHandoffInfo | undefined;
 
     for (;;) {
@@ -172,6 +201,10 @@ export class LeadSession {
           }
         }
 
+        if (prior) {
+          this.history.push({ role: 'assistant', text: prior });
+          this.lastDelivery = undefined;
+        }
         this.history.push({ role: 'user', text: message });
         this.history.push({ role: 'assistant', agent: currentAgent, text: reply });
         if (this.history.length > 40) this.history = this.history.slice(-40);
@@ -201,7 +234,8 @@ export class LeadSession {
         previousAgent: currentAgent,
         reason: handoff.reason,
         history: this.history,
-        latestMessage: message,
+        latestMessage: latest,
+        compact: this.config?.compactContext,
       });
       this.sessionId = undefined;
       currentAgent = next;
