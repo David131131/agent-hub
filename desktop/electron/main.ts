@@ -587,7 +587,7 @@ function registerIpc() {
     return removed;
   });
 
-  handle('hub:openProject', async (_e, dir: string): Promise<OpenProjectResult> => {
+  handle('hub:openProject', async (_e, dir: string, reuseOverview = false): Promise<OpenProjectResult> => {
     const resolved = resolve(expandHome(dir));
     if (!existsSync(resolved) || !statSync(resolved).isDirectory()) throw new Error(`目录不存在：${resolved}`);
     if (!known(resolved)) throw new Error('请通过文件夹选择器打开或导入项目。');
@@ -607,7 +607,7 @@ function registerIpc() {
     const raw = changed
       ? await sessions.detect(resolved)
       : (session.hub?.statuses ?? (await sessions.detect(resolved)));
-    const runs = listHistoricalRuns(resolved);
+    const runs = reuseOverview ? [] : listHistoricalRuns(resolved);
     const runMap = new Map([[resolved, { count: runs.length, lastRunAt: runs[0]?.startedAt }]]);
     const project = await inspectProject(resolved, 'recent', new Date().toISOString(), runMap);
     return {

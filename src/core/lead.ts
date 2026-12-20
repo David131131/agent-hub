@@ -9,7 +9,7 @@ import { handoff, toolActivity } from './journal.js';
 import { extractJson } from './json.js';
 import { leadReplySchema, normalizePlan } from './plan.js';
 import { reviewPrompt } from './prompts.js';
-import { isQuotaOrRateLimitError, leadHandoffPrompt, pickNextAgent } from './quota.js';
+import { isQuotaFailure, leadHandoffPrompt, pickNextAgent } from './quota.js';
 import type { AgentId, AgentRunResult, LeadReply, Plan } from './types.js';
 
 export interface HistoryMessage {
@@ -371,7 +371,7 @@ export class LeadSession {
         this.adapters &&
         this.config &&
         this.getAvailable &&
-        isQuotaOrRateLimitError(raw.error, raw.text, raw.stderr);
+        isQuotaFailure(raw);
 
       if (!canHandoff) {
         throw new Error(`Lead（${currentAgent}）出错：${raw.error ?? '未知错误'}`);

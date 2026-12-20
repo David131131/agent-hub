@@ -217,7 +217,7 @@ export function TeamPicker({
           <div className="grid grid-cols-2 gap-2">
             {members.map((id) => {
               const selected = draft.enabledAgents.includes(id);
-              const s = statuses.find((a) => a.id === providerId(id));
+              const s = statuses.find(a => a.id === id) ?? statuses.find(a => a.id === providerId(id));
               const custom = !isProvider(id);
               return (
                 <div className="min-w-0 relative" key={id}>
@@ -250,6 +250,13 @@ export function TeamPicker({
                             ? agentMeta(id).connection ? '尚未连接' : '未登录'
                             : modelSettings(config.agents, id).model || (agentMeta(id).connection ? '连接默认模型' : 'CLI 默认模型')}
                     </div>
+                    {selected && s?.pingTarget && s.auth === 'ok' && (
+                      <div className="text-[11px] text-ink-secondary mt-0.5">
+                        {s.pingPassed && s.pingTarget === id
+                          ? '已验证 · ' + (s.pingModel || modelSettings(config.agents, id).model || '默认模型')
+                          : '账号可用 · 此成员未单独验证'}
+                      </div>
+                    )}
                     {!supportsRole(id,'worker') && <div className="text-[11px] text-ink-secondary mt-0.5">只读 · 规划与评审</div>}
                   </button>
                   {custom && (

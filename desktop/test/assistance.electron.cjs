@@ -152,6 +152,7 @@ app
     await button('保存团队');
     await check("el('dialog[open]').innerText.includes('模拟保存失败') && !!el('[aria-label=关闭团队提醒]')");
     await button('保存团队');
+    for (let attempt=0; attempt<40 && await run("!!document.querySelector('dialog[open]')"); attempt++) await wait(50);
     await check("!document.querySelector('dialog[open], [aria-label=关闭团队提醒]') && !!el('button[title^=点击调整项目团队]')");
     await button('我的网站', 300);
     await button('研究笔记', 300);
@@ -262,6 +263,22 @@ app
     await button('确认放弃', 180);
     await check("last().action==='dismiss' && demo.all[demo.home].requests.length===0");
     console.log('PASS watch, unwatch, failed verification, retry, resume, decline scope, legacy recovery');
+    await step(`window.beforeTransfer=demo.sent.length;
+      window.oldRespond=agentHub.respond;
+      window.transfers=[];
+      agentHub.helpRecipient=async()=>({original:'claude',candidate:'codex',candidateModel:'review-beta',
+        requiresConfirmation:true,confirmation:'a'.repeat(64)});
+      agentHub.respond=async(...args)=>{window.transfers.push(args);return oldRespond(...args)};
+      demo.requests([{...demo.cards[0],planning:true,phase:'interrupted'}])`, 250);
+    await check("el('article').innerText.includes('review-beta') && btn('确认接收方')");
+    await button('确认接收方');
+    await button('暂不转交');
+    await check('demo.sent.length===beforeTransfer && !transfers.length');
+    await button('确认接收方');
+    await button('确认转交', 320);
+    await check("transfers.length===1 && transfers[0][3]==='a'.repeat(64) && last().action==='resume' && !last().text && !last().file");
+    await step("agentHub.respond=oldRespond; delete agentHub.helpRecipient;demo.requests([])");
+    console.log('PASS changed planning recipient waits for explicit confirmation without forwarding a draft');
     await step("demo.notify(demo.other,'archive','q2')", 360);
     await check("demo.changes[0]==='archive' && el('article h3').innerText.includes('资料')");
     await step("demo.notify(demo.other,'archive','expired')", 180);

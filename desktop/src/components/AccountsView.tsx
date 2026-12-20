@@ -265,6 +265,11 @@ export function AccountsView({
                       <div className="font-mono text-[12px] text-ink truncate">
                         {s.installed ? s.version || '已安装' : '未检测到命令行工具'}
                       </div>
+                      {s.pingTarget && s.auth === 'ok' && (
+                        <div className="text-xs text-ink-secondary">
+                          已测试 {agentMeta(s.pingTarget).name}{s.pingModel && ' · ' + s.pingModel}
+                        </div>
+                      )}
                       {s.detail ? (
                         <div className="text-[11.5px] text-ink-muted mt-0.5 break-words">{s.detail}</div>
                       ) : null}

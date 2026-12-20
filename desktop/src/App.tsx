@@ -329,12 +329,12 @@ export function App() {
   }, [client]);
 
   const openProjectDir = useCallback(
-    async (dir: string, tab?: NavTab) => {
+    async (dir: string, tab?: NavTab, overview?: ProjectEntry) => {
       const request = ++openSequence.current;
       setOpening(dir);
       setError('');
       try {
-        const res = await client.openProject(dir);
+        const res = await client.openProject(dir, !!overview);
         if (request !== openSequence.current) return;
         const path = res.project.path;
         currentPath.current = path;
@@ -344,7 +344,10 @@ export function App() {
         if (isElectron) localStorage.setItem('agent-hub-last-project',path);
         setFocusTask(undefined);
         setSessions((prev) => mergeWorkspace(prev, res.workspace));
-        setCurrentProject(res.project);
+        const project = overview?.path === path
+          ? { ...res.project, runCount: overview.runCount, lastRunAt: overview.lastRunAt }
+          : res.project;
+        setCurrentProject(project);
         setStatuses(res.statuses);
         setConfigSnap(res.config);
         setLeadReady(res.leadReady);
@@ -353,7 +356,9 @@ export function App() {
         setQuotas([]);
         const busy = res.workspace.activity;
         setActiveTab(tab ?? (res.workspace.requests?.length ? 'chat' : busy === 'running' || busy === 'reviewing' ? 'board' : 'chat'));
-        void refreshProjectsAndRuns().catch(reportError);
+        if (overview?.path === path) {
+          setProjects(previous => [project, ...previous.filter(item => item.path !== path)]);
+        } else void refreshProjectsAndRuns().catch(reportError);
         void refreshQuotas();
         void client
           .listModels(path)
@@ -407,8 +412,10 @@ export function App() {
         setSetupRequired(true);
       }
       const recent = isElectron && localStorage.getItem('agent-hub-last-project');
-      if (projs.length > 0) await openProjectDir(projs.find(p => p.path === recent)?.path ?? projs[0]!.path);
-      else {
+      if (projs.length > 0) {
+        const selected = projs.find(p => p.path === recent) ?? projs[0]!;
+        await openProjectDir(selected.path, undefined, selected);
+      } else {
         void refreshQuotas();
         const detected = await client.detectAgents(false);
         if (!currentPath.current) {
@@ -548,10 +555,12 @@ export function App() {
     const next = await client.saveTeam(path, team);
     if (currentPath.current !== path) return;
     setConfigSnap(next);
-    ++detection.current;
+    const request = ++detection.current;
     setVerifiedAgent(undefined);
+    setStatuses(previous => previous.map(({pingTarget, pingPassed, pingModel, ...account}) =>
+      pingTarget || pingPassed || pingModel ? { ...account, detail: undefined } : account));
     const members = await client.detectAgents(false, path);
-    if (currentPath.current !== path) return;
+    if (request !== detection.current || currentPath.current !== path) return;
     setStatuses(members);
     const lead = members.find(s=>s.id===next.effective.lead);
     setLeadReady(members.some(s=>next.effective.enabledAgents.includes(s.id) && s.installed && s.auth!=='missing'));

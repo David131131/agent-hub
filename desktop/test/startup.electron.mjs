@@ -1,6 +1,6 @@
 // macOS CI smoke test. Use the production renderer, preload, IPC validation and main process.
-import { app, session } from 'electron';
-import { mkdtempSync, realpathSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { app, session, dialog } from 'electron';
+import { existsSync, readFileSync, mkdtempSync, realpathSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -36,15 +36,25 @@ globalThis.fetch = async () => {
 const agents = Object.fromEntries(
   ['claude', 'codex', 'gemini', 'kimi', 'dsh'].map((id) => [id, { bin: join(home, id) }]),
 );
-writeFileSync(join(data, 'config.json'), JSON.stringify({ agents, projectsDir }));
+writeFileSync(join(data, 'config.json'), JSON.stringify({ agents, projectsDir, review: false }));
 const cli = `#!/bin/sh
 case "$1" in
   --version) echo 'codex-cli 1.0' ;;
   login) echo 'Logged in using fixture' ;;
   exec)
+    case " $* " in
+      *" --sandbox workspace-write "*)
+        case "$PWD" in
+          "$HOME"/*) printf '%s\\n' 'bridge fixture' > bridge.txt ;;
+          *) exit 45 ;;
+        esac
+        reply='created bridge.txt' ;;
+      *" --output-schema "*) reply='{"reply":"fixture handshake completed","plan":{"goal":"fixture","summary":"create bridge.txt","tasks":[{"id":"write","agent":"codex","type":"backend","title":"create bridge.txt","instructions":"write bridge.txt","dependsOn":[]}]}}' ;;
+      *) reply='OK' ;;
+    esac
     while [ "$#" -gt 1 ]; do
       if [ "$1" = "-o" ]; then
-        printf '%s\n' '{"reply":"fixture handshake completed","plan":null}' > "$2"
+        printf '%s\\n' "$reply" > "$2"
         exit 0
       fi
       shift
@@ -80,11 +90,16 @@ app.once('browser-window-created', (_, win) => {
         assert.equal(snapshot.auth, 'missing');
         assert.equal(snapshot.loginCommandText, '');
       }
-      const sample = await run("agentHub.createProject({name:'sample',initGit:false})");
+      assert.ok(await run('agentHub.gitAvailable()'));
+      const sample = await run(
+        "agentHub.createProject({name:'sample',initGit:true},{enabledAgents:['codex'],lead:'codex'})",
+      );
       assert.equal(sample.path, join(projectsDir, 'sample'));
       const target = JSON.stringify(sample.path);
       const open = () => run('agentHub.openProject(' + target + ')');
-      assert.equal((await open()).leadReady, false);
+      const first = await open();
+      assert.equal(first.leadReady, false);
+      assert.deepEqual(first.config.effective.enabledAgents, ['codex']);
       writeFileSync(agents.codex.bin, cli, { mode: 0o700 });
       await run("localStorage.setItem('agent-hub-last-project'," + target + ')');
       const reloaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
@@ -108,10 +123,48 @@ app.once('browser-window-created', (_, win) => {
       await run("document.querySelector('button[aria-label=发送]').click()");
       await until("document.body.innerText.includes('fixture handshake completed')");
       console.log('PASS production preload and IPC, no CLI, 6 API slots, create, reload, defer, test, first reply');
+      const confirmed = [];
+      dialog.showMessageBox = async (_win, options) => {
+        if (!['确认执行与验收', '确认采纳本次改动？', '确认撤销本次改动？'].includes(options.message))
+          throw Error('unexpected prompt ' + options.message);
+        confirmed.push(options.message);
+        return { response: 0 };
+      };
+      await until("button('执行计划')");
+      await run("button('执行计划').click()");
+      await until("document.querySelector('button [aria-label=待审阅]') && !button('验收与总结').disabled");
+      await run("button('验收与总结').click()");
+      await until("button('审阅改动')");
+      const file = join(sample.path, 'bridge.txt');
+      assert.equal(existsSync(file), false);
+      const [record] = await run('agentHub.listRuns(' + target + ')');
+      const id = JSON.stringify(record.runId);
+      const diff = await run('agentHub.changeList(' + id + ')');
+      assert.deepEqual(
+        diff.files.map((item) => item.name),
+        ['bridge.txt'],
+      );
+      assert.match((await run('agentHub.filePatch(' + id + ',"bridge.txt")')).text, /bridge fixture/);
+      const decide = (action) =>
+        run('agentHub.decideReview(' + id + ',' + JSON.stringify(diff.head) + ',' + JSON.stringify(action) + ')');
+      await decide('accept');
+      assert.equal(readFileSync(file, 'utf8'), 'bridge fixture\n');
+      await decide('undo');
+      assert.equal(existsSync(file), false);
+      assert.equal(confirmed.length, 3);
+      const finished = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
+      win.webContents.reload();
+      await finished;
+      await until("document.body.innerText.includes('fixture handshake completed')");
+      assert.equal(
+        (await open()).workspace.messages.some((m) => m.delivery?.outcome === 'reverted'),
+        true,
+      );
+      console.log('PASS real IPC plan, isolated edit, diff, acceptance, undo, reload');
       clearTimeout(timeout);
       app.exit(0);
     } catch (error) {
-      console.error(error, await run('document.body.innerText.slice(0,900)').catch(() => null));
+      console.error(error, await run('document.body.innerText.slice(0,1100)').catch(() => null));
       app.exit(1);
     }
   });

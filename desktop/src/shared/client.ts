@@ -71,7 +71,8 @@ export interface HubClient {
   retryNode?(): Promise<DesktopMeta>;
   listProjects(): Promise<ProjectEntry[]>;
   projectOverview?(): Promise<{ projects: ProjectEntry[]; runs: HistoricalRun[] }>;
-  openProject(dir: string): Promise<OpenProjectResult>;
+  /** The renderer supplies counts from its current projectOverview when restoring the last project. */
+  openProject(dir: string, reuseOverview?: boolean): Promise<OpenProjectResult>;
   pickFolder(): Promise<string | null>;
   gitAvailable?(): Promise<boolean>;
   createProject(input: string | CreateProjectInput, team?: InitialTeam): Promise<ProjectEntry & { setupError?: string }>;

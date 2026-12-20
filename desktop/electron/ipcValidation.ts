@@ -60,7 +60,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   ],
   updateProject: [z.object({ dir: path, name: id.optional(), context }).strict()],
   deleteProject: [path, z.boolean().optional()],
-  openProject: [path],
+  openProject: [path, z.boolean().optional()],
   detectAgents: [z.boolean().optional(), optionalDir],
   getRouting: [path],
   getQuotas: [z.boolean().optional(), optionalDir],
