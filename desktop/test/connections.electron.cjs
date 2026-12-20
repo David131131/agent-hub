@@ -1,7 +1,7 @@
 // Real app navigation with synthetic provider responses and no network access.
 module.exports = async ({ win, step, check, button, click, capture, layout }) => {
   await step(`
- window.savedConnections = {localAction:agentHub.localAction,saveApi:agentHub.saveApi,testAgent:agentHub.testAgent};
+ window.savedConnections = {getConnections:agentHub.getConnections,localAction:agentHub.localAction,saveApi:agentHub.saveApi,testAgent:agentHub.testAgent};
  window.actions=[];
  agentHub.localAction=async (action)=>{
    actions.push(action);
@@ -12,8 +12,17 @@ module.exports = async ({ win, step, check, button, click, capture, layout }) =>
    return {status:{provider,status:'online',version:'0.12.1',latencyMs:6},models:[model],
      feedback:type==='select'?{ok:true,message:'已保存默认模型，请在项目团队中启用。'}:type==='test'?{ok:true,message:'测试成功'}:undefined}
  };
- agentHub.saveApi=async (form)=>({ollama:{port:11434},lmstudio:{port:1234},api:form&&{url:form.url,model:form.model}});
- agentHub.testAgent=async()=>({auth:'ok'});
+ window.savedCloud = {ollama:{port:11434},lmstudio:{port:1234},providers:{}};
+ window.testedCloud = [];
+ agentHub.getConnections=async()=>structuredClone(savedCloud);
+ agentHub.saveApi=async (form)=>{
+   if (!form) delete savedCloud.api;
+   else if (form.remove) delete savedCloud.providers[form.provider];
+   else if (form.provider) savedCloud.providers[form.provider]={url:form.url,model:form.model};
+   else savedCloud.api={url:form.url,model:form.model};
+   return structuredClone(savedCloud);
+ };
+ agentHub.testAgent=async(id,dir)=>{ testedCloud.push([id,dir]);return {auth:'ok'}; };
  theme(false)`);
   await button('账号', 220);
   await check("document.body.innerText.includes('Kimi Code')");
@@ -44,11 +53,45 @@ module.exports = async ({ win, step, check, button, click, capture, layout }) =>
   await capture('connections-api-dark');
   await button('移除连接', 450);
   await check("!document.querySelector('input[type=url]').value");
+  await button('云端 API');
+  await check("el('[aria-label=云端服务商]').querySelectorAll('button').length===5");
+  await check("document.body.innerText.includes('maas.qianwenaiapi.com') && !document.querySelector('input[type=url]')");
+  await step(`memoryText('wipe-on-region-change','input[type=password]');
+    const region=el('form select');region.selectedIndex=1;region.dispatchEvent(new Event('change',{bubbles:true}))`);
+  await check("!el('input[type=password]').value && document.body.innerText.includes('maas.qwencloudapi.com')");
+  await step("memoryText('qwen-demo','input[placeholder=服务商提供的模型名称]');memoryText('fixture-secret','input[type=password]')");
+  await button('保存连接', 500);
+  await button('测试已保存的连接');
+  await check("testedCloud.at(-1)[0]==='qwen' && !!testedCloud.at(-1)[1] && savedCloud.providers.qwen.model==='qwen-demo'");
+  await check("!JSON.stringify(savedCloud).includes('fixture-secret') && !el('input[type=password]').value");
+  await layout();
+  await capture('cloud-dark-minimum');
+  await step("memoryText('wipe-on-provider-change','input[type=password]')");
+  await click('button[aria-label="MiniMax"]');
+  await check("!el('input[type=password]').value && document.body.innerText.includes('api.minimax.cn')");
+  await step("memoryText('minimax-demo','input[placeholder=服务商提供的模型名称]');memoryText('fixture-secret','input[type=password]')");
+  await button('保存连接', 500);
+  await check("!!savedCloud.providers.minimax && !!savedCloud.providers.qwen");
+  await button('移除连接', 500);
+  await check("!savedCloud.providers.minimax && !!savedCloud.providers.qwen");
+  await click('button[aria-label="GLM"]');
+  await check("document.body.innerText.includes('open.bigmodel.cn')");
+  await click('button[aria-label="Grok"]');
+  await check("document.body.innerText.includes('api.grok.com')");
+  await click('button[aria-label="豆包"]');
+  await check("document.body.innerText.includes('ark.cn-beijing.volces.com')");
+  await click('button[aria-label="Qwen"]');
+  await check("el('input[placeholder=服务商提供的模型名称]').value==='qwen-demo'");
+  await step('theme(false)');
+  win.setSize(1200, 815);
+  await layout();
+  await capture('cloud-light');
   await step('Object.assign(agentHub,savedConnections);theme(false)');
+  console.log('PASS cloud providers, region switch, provider isolation, model tests and both themes');
   win.setSize(1360, 860);
   await button('对话', 250);
   await click('button[title^=点击调整项目团队]');
-  await check("['Kimi','Ollama','LM Studio','自定义 API','只读'].every(s=>el('dialog[open]').innerText.includes(s))");
+  await check("['Kimi','Ollama','LM Studio','自定义 API','只读','Qwen','MiniMax','GLM','Grok','豆包'].every(s=>el('dialog[open]').innerText.includes(s))");
   await check("el('dialog[open]').scrollWidth<=el('dialog[open]').clientWidth");
   await step(`
   window.normalDetect=agentHub.detectAgents;

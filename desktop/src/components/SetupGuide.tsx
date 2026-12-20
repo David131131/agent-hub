@@ -16,7 +16,7 @@ interface Props {
   statuses: AgentSnapshot[];
   meta: DesktopMeta;
   refresh: (ping: boolean) => Promise<void>;
-  connections: () => void;
+  connections: (tab: 'local' | 'cloud' | 'api') => void;
   dismiss: () => void;
   finish: (agent: AgentId) => void;
 }
@@ -256,13 +256,20 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
             {error}
           </p>
         )}
+        {step !== 3 && (
+          <div className="flex items-center flex-wrap gap-1 text-xs text-ink-muted">
+            <span className="mr-1">其他连接方式</span>
+            <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => openConnections('cloud')}>云端 API</Button>
+            <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => openConnections('local')}>本地模型</Button>
+            <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => openConnections('api')}>自定义 API</Button>
+          </div>
+        )}
         <footer className="flex items-center gap-2">
           {step !== 3 && (
             <Button variant="ghost" disabled={!!busy} onClick={dismiss}>
               稍后设置
             </Button>
           )}
-          {step !== 3 && <Button variant="ghost" size="sm" disabled={!!busy} onClick={openConnections}>本地模型或 API</Button>}
           <span className="flex-1" />
           {step !== 3 && (
             <Button disabled={!!busy} onClick={() => void check()}>

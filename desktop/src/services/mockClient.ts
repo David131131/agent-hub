@@ -58,6 +58,7 @@ const DEFAULT_CONFIG: HubConfig = {
   verification: { enabled: true, maxRepairRounds: 2, timeoutSeconds: 180, commands: [] },
   projectsDir: '~/AgentHub/projects',
   agents: {
+    qwen: {}, minimax: {}, glm: {}, grok: {}, doubao: {},
     kimi: {bin:'kimi'}, ollama: {}, lmstudio: {}, compatible: {},
     dsh: {bin:'dsh',workerSandbox:'workspace-write'},
     claude: {
@@ -493,7 +494,7 @@ export function createMockClient(): HubClient {
     },
   ];
 
-  const connections: ConnectionSettings = {ollama:{port:11434},lmstudio:{port:1234}};
+  const connections: ConnectionSettings = {api:undefined,providers:{},ollama:{port:11434},lmstudio:{port:1234}};
   const books = new Map<string, MemoryBook>();
   const usage = new Map<string, UsageSettings>();
   const teams = new Map<string, import('../shared/types.js').TeamSettings>();

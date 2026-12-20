@@ -3,16 +3,23 @@ import { KeyRound, ShieldCheck } from 'lucide-react';
 import type { HubClient } from '../shared/client';
 import type { ConnectionSettings } from '../shared/connections';
 import type { LocalProviderId, LocalServiceViewState, LocalModelRef } from '../shared/localModels';
+import { agentMeta, CLOUD_ENDPOINTS, CLOUD_IDS, type ApiProvider, type CloudId } from '../shared/types';
+import { AgentSprite } from './pixel/AgentSprite';
+import { shouldShowMascot, useMascotMode } from './pixel/registry';
+import { AgentDot } from './ui/Icons';
 import { Button } from './ui/Button';
 import { useUsage } from './UsageControls';
 import { LocalModelsPanel } from './localModels';
 
-type Props = { client: HubClient; onRefresh: () => Promise<void>; onVerified: () => void };
+type Props = { dir?: string; client: HubClient; onRefresh: () => Promise<void>; onVerified: () => void };
 const services = ['ollama', 'lmstudio'] as const;
 const message = (err: unknown) => (err instanceof Error ? err.message : '无法读取连接设置。');
 
-export function ConnectionsPanel({ kind, ...props }: Props & { kind: 'local' | 'api' }) {
+export function ConnectionsPanel({ kind, ...props }: Props & { kind: 'local' | 'api' | 'cloud' }) {
   const [settings, set] = useState<ConnectionSettings>();
+  const [provider, select] = useState<CloudId>('qwen');
+  const mascots = shouldShowMascot(useMascotMode(), false);
+  const [busy, wait] = useState(false);
   const [error, say] = useState('');
   useEffect(() => {
     let current = true;
@@ -34,7 +41,51 @@ export function ConnectionsPanel({ kind, ...props }: Props & { kind: 'local' | '
         {error || '读取本机设置…'}
       </p>
     );
-  return kind === 'local' ? <Local {...props} settings={settings} /> : <Api {...props} settings={settings} />;
+  if (kind === 'local') return <Local {...props} settings={settings} />;
+  const id = kind === 'cloud' ? provider : 'compatible';
+  return (
+    <div className="space-y-4">
+      {kind === 'cloud' && (
+        <fieldset aria-label="云端服务商" disabled={busy} className="grid grid-cols-5 gap-2">
+          {CLOUD_IDS.map((item) => {
+            const saved = settings.providers[item];
+            return (
+              <button
+                key={item}
+                type="button"
+                aria-label={agentMeta(item).shortName}
+                aria-pressed={provider === item}
+                onClick={() => select(item)}
+                className={
+                  'min-w-0 px-2 py-3 rounded-xl cursor-pointer transition-colors ' +
+                  (provider === item ? 'surface-card text-ink' : 'hover:bg-hover text-ink-secondary')
+                }
+              >
+                {mascots && (
+                  <span className="flex justify-center mb-2" aria-hidden="true">
+                    <AgentSprite agent={item} size={40} />
+                  </span>
+                )}
+                <span className="flex justify-center items-center gap-1.5 font-semibold text-sm">
+                  {(!mascots || provider === item) && <AgentDot agent={item} size="sm" />}
+                  {agentMeta(item).shortName}
+                </span>
+                <span className="block mt-1 text-[11px] truncate text-ink-muted" title={saved?.model}>
+                  {saved ? '已保存 · ' + saved.model : agentMeta(item).provider}
+                </span>
+              </button>
+            );
+          })}
+        </fieldset>
+      )}
+      <Api key={id} {...props} id={id} settings={settings} update={set} busy={busy} wait={wait} />
+      {kind === 'cloud' && (id === 'qwen' || id === 'glm') && (
+        <p className="text-xs leading-5 text-ink-muted px-1">
+          已在电脑上加载 {agentMeta(id).shortName} 模型？到「本地模型」连接 Ollama 或 LM Studio，无需填写云端密钥。
+        </p>
+      )}
+    </div>
+  );
 }
 
 function Local({ client, settings, onVerified, onRefresh }: Props & { settings: ConnectionSettings }) {
@@ -128,13 +179,31 @@ function Local({ client, settings, onVerified, onRefresh }: Props & { settings: 
   );
 }
 
-function Api({ client, settings, onVerified, onRefresh }: Props & { settings: ConnectionSettings }) {
+function Api({
+  client,
+  dir,
+  id,
+  settings,
+  update,
+  onVerified,
+  onRefresh,
+  busy,
+  wait,
+}: Props & {
+  id: ApiProvider;
+  settings: ConnectionSettings;
+  update: (next: ConnectionSettings) => void;
+  busy: boolean;
+  wait: (value: boolean) => void;
+}) {
   const localOnly = useUsage()?.settings.mode === 'local-only';
-  const [saved, set] = useState(settings.api);
-  const [url, address] = useState(saved?.url ?? '');
+  const custom = id === 'compatible';
+  const saved = custom ? settings.api : settings.providers[id];
+  const endpoints = custom ? undefined : CLOUD_ENDPOINTS[id];
+  const name = agentMeta(id).shortName;
+  const [url, address] = useState(saved?.url ?? endpoints?.[0].url ?? '');
   const [model, choose] = useState(saved?.model ?? '');
   const [key, secret] = useState('');
-  const [busy, wait] = useState(false);
   const [feedback, say] = useState('');
   const current = saved && url === saved.url && model === saved.model && !key;
   async function handle(action: 'test' | 'save' | 'remove') {
@@ -144,15 +213,22 @@ function Api({ client, settings, onVerified, onRefresh }: Props & { settings: Co
     say('');
     try {
       if (action === 'test') {
-        const state = await client.testAgent!('compatible');
+        const state = await client.testAgent!(id, dir);
         if (state.auth === 'ok') onVerified();
-        say(state.auth === 'ok' ? '测试成功。可在项目团队中启用自定义 API。' : state.detail || '测试失败。');
+        say(state.auth === 'ok' ? '测试成功。可在项目团队中启用 ' + name + '。' : state.detail || '测试失败。');
       } else {
-        const next = await client.saveApi(action === 'remove' ? null : { url, model, key });
-        set(next.api);
-        address(next.api?.url ?? '');
-        choose(next.api?.model ?? '');
-        say(next.api ? '已保存到本机。测试成功后，请在项目团队中启用。' : '已移除连接和密钥。');
+        const next = await client.saveApi(
+          action === 'remove'
+            ? custom
+              ? null
+              : { provider: id, remove: true }
+            : { url, model, key, ...(custom ? {} : { provider: id }) },
+        );
+        const entry = custom ? next.api : next.providers[id];
+        update(next);
+        address(entry?.url ?? endpoints?.[0].url ?? '');
+        choose(entry?.model ?? '');
+        say(entry ? '已保存到本机。测试成功后，请在项目团队中启用。' : '已移除连接和密钥。');
         await onRefresh();
       }
     } catch (err) {
@@ -168,9 +244,9 @@ function Api({ client, settings, onVerified, onRefresh }: Props & { settings: Co
       <header className="flex gap-3">
         <KeyRound className="mt-1 text-ink-muted" size={18} />
         <div>
-          <h3 className="font-semibold text-[15px]">OpenAI 兼容接口</h3>
+          <h3 className="font-semibold text-[15px]">{custom ? 'OpenAI 兼容接口' : name + ' API'}</h3>
           <p className="mt-1 text-xs text-ink-muted">
-            支持 Chat Completions，用于对话、规划、评审和总结。测试与正式调用均可能产生费用。
+            用于对话、规划、评审和总结。请选择支持 Chat Completions 的模型，测试和调用可能单独计费。
           </p>
         </div>
       </header>
@@ -182,25 +258,50 @@ function Api({ client, settings, onVerified, onRefresh }: Props & { settings: Co
         }}
       >
         <fieldset disabled={busy} className="grid grid-cols-2 gap-4 text-xs text-ink-secondary">
-          <label className="col-span-2">
-            服务地址
-            <input
-              className={input}
-              type="url"
-              required
-              maxLength={1024}
-              placeholder="https://api.example.com/v1"
-              value={url}
-              onChange={(e) => address(e.target.value)}
-            />
-          </label>
+          {endpoints ? (
+            <div className="col-span-2">
+              <label>
+                服务区域
+                <select
+                  className={input}
+                  value={url}
+                  onChange={(e) => {
+                    address(e.target.value);
+                    secret('');
+                    choose(e.target.value === saved?.url ? saved.model : '');
+                    say('');
+                  }}
+                >
+                  {endpoints.map((endpoint) => (
+                    <option key={endpoint.url} value={endpoint.url}>
+                      {endpoint.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="mt-1.5 break-all font-mono text-[11px] text-ink-muted">{url}</p>
+            </div>
+          ) : (
+            <label className="col-span-2">
+              服务地址
+              <input
+                className={input}
+                type="url"
+                required
+                maxLength={1024}
+                placeholder="https://api.example.com/v1"
+                value={url}
+                onChange={(e) => address(e.target.value)}
+              />
+            </label>
+          )}
           <label>
-            模型 ID
+            {id === 'doubao' ? '模型 ID 或接入点 ID' : '模型 ID'}
             <input
               className={input}
               required
               maxLength={200}
-              placeholder="服务商提供的模型名称"
+              placeholder={id === 'doubao' ? '填入方舟控制台中的 ID' : '服务商提供的模型名称'}
               value={model}
               onChange={(e) => choose(e.target.value)}
             />
@@ -220,7 +321,8 @@ function Api({ client, settings, onVerified, onRefresh }: Props & { settings: Co
           </label>
           <div className="col-span-2 flex items-start gap-2 text-xs text-ink-muted leading-5">
             <ShieldCheck size={16} className="mt-0.5 shrink-0" />
-            密钥由系统加密保存在本机。启用后，项目上下文会发送至所填服务。请确认你信任该地址。
+            密钥由系统加密保存在本机。启用后，项目上下文会发送至所选服务。
+            {!custom && '请使用对应区域的标准 API 密钥，订阅套餐可能另有专用地址。'}
           </div>
           <div className="col-span-2 flex items-center gap-2 flex-wrap">
             <Button

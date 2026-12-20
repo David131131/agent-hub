@@ -1,7 +1,8 @@
 import { cancelConnections, changeApi, localAction, useSystemVault } from './connections.js';
 import { connectionSummary } from '../../src/core/connections.js';
 import { KimiAdapter } from '../../src/core/adapters/kimi.js';
-import { isLocalAgent } from '../../src/core/registry.js';
+import { isApiProvider, isLocalAgent } from '../../src/core/registry.js';
+import { CompatibleAdapter } from '../../src/core/adapters/compatible.js';
 import type { ApiForm, LocalAction } from '../src/shared/connections.js';
 import { cleanStorage, projectStorage } from './storage.js';
 import { readMemory, updateMemory } from '../../src/core/memoryStore.js';
@@ -619,6 +620,11 @@ function registerIpc() {
     // only the fixed greeting from a new temporary directory.
     if (dir && usageSettings(dir).mode === 'local-only' && !isLocalAgent(id))
       throw new Error('仅本地模式下不能测试云端成员。');
+    // The account form tests exactly the saved connection, never a project model override.
+    if (isApiProvider(id)) {
+      const status = await new CompatibleAdapter(undefined, id).detect({ ping: true });
+      return buildAgentSnapshots([status], dir)[0];
+    }
     if (!config.enabledAgents.includes(id) && (dir || !agentMeta(id).optIn)) throw new Error('请先在团队设置中启用该 Agent。');
     const status = await createAdapters(config)[id].detect({ ping: true });
     return buildAgentSnapshots([status], dir)[0];

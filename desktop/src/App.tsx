@@ -31,7 +31,7 @@ import type {
 import { OpenResultPage } from './components/ResultsGallery';
 import { SetupGuide } from './components/SetupGuide';
 import { needsSetup, QUOTA_PROVIDERS_KEY, readQuotaProviders } from './shared/setup';
-import { AccountsView } from './components/AccountsView';
+import { AccountsView, type ConnectionTab } from './components/AccountsView';
 import { BoardView } from './components/BoardView';
 import type { RoutingSignals } from './shared/routing';
 import { blankMedia, type MediaDraft } from './components/MediaControls';
@@ -73,7 +73,7 @@ export function App() {
   const isElectron = isElectronRuntime();
 
   const [initialized,setInitialized]=useState(false);
-  const [showLocal,setShowLocal]=useState(false);
+  const [connectionTab, setConnectionTab] = useState<ConnectionTab>('cli');
   const [guide,setGuide]=useState(false);
   const [setupRequired,setSetupRequired]=useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -887,10 +887,15 @@ export function App() {
 
           {activeTab === 'accounts' ? (
             <AccountsView
+              dir={path}
               client={client}
-              initialLocal={showLocal}
-              onVerified={() => finishSetup()}
-              key={path+String(showLocal)}
+              tab={connectionTab}
+              choose={setConnectionTab}
+              onVerified={() => {
+                finishSetup();
+                if (setupRequired && !path) setNewProjectOpen(true);
+              }}
+              key={path}
               statuses={statuses}
               meta={meta}
               onGuide={client.testAgent?()=>setGuide(true):undefined}
@@ -922,7 +927,11 @@ export function App() {
       </div>
       </UsageProvider>
       {guide && meta && configSnap && <SetupGuide key={path} client={client} meta={meta} dir={path}
-        connections={()=>{setShowLocal(true);setGuide(false);setActiveTab('accounts')}}
+        connections={(tab) => {
+          setConnectionTab(tab);
+          setGuide(false);
+          setActiveTab('accounts');
+        }}
         enabled={path ? configSnap.effective.enabledAgents.filter(id=>!agentMeta(id).connection) :
           [...new Set<AgentId>([...configSnap.effective.enabledAgents.filter(id=>!agentMeta(id).connection),'dsh','kimi'])]}
         preferred={configSnap.effective.lead} statuses={statuses}

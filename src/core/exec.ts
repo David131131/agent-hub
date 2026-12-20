@@ -55,7 +55,10 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
     const launch = () => {
       const command = resolveCommand(cmd, args, opts.env);
       const env = { ...(opts.env ?? process.env) };
-      delete env.AGENT_HUB_API_KEY;
+      // CLI adapters must not inherit API keys intended for other providers.
+      for (const name of Object.keys(env)) {
+        if (/^AGENT_HUB_(?:[A-Z0-9]+_)?API_KEY$/i.test(name)) delete env[name];
+      }
       return spawn(command.cmd, command.args, {
         detached: group,
         windowsHide: true,

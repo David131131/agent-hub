@@ -12,10 +12,14 @@ import { AuthStatusPill } from './ui/Badge';
 import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
 
+export type ConnectionTab = 'cli' | 'cloud' | 'local' | 'api';
+
 interface AccountsViewProps {
+  dir?: string;
   client: HubClient;
   onVerified: () => void;
-  initialLocal: boolean;
+  tab: ConnectionTab;
+  choose: (tab: ConnectionTab) => void;
   onGuide?: () => void;
   statuses: AgentSnapshot[];
   meta: DesktopMeta | null;
@@ -26,7 +30,7 @@ interface AccountsViewProps {
 }
 
 export function AccountsView({
-  client, onVerified, initialLocal, onGuide,
+  client, dir, onVerified, tab, choose, onGuide,
   statuses,
   meta,
   onDetect,
@@ -34,7 +38,6 @@ export function AccountsView({
   onInstall,
   onLogin,
 }: AccountsViewProps) {
-  const [tab,choose] = useState<'cli'|'local'|'api'>(initialLocal?'local':'cli');
   const [checking, setChecking] = useState<'detect' | 'ping' | 'runtime' | null>(null);
   const runtime = meta?.nodeRuntime;
   const [starting, setStarting] = useState(false);
@@ -140,11 +143,11 @@ export function AccountsView({
         </div>
 
         <nav aria-label="连接类型" className="inline-flex gap-1 bg-hover p-1 rounded-xl">
-          {([['cli','官方 CLI'],['local','本地模型'],['api','自定义 API']] as const).map(([id,label])=>
+          {([['cli','官方 CLI'],['cloud','云端 API'],['local','本地模型'],['api','自定义 API']] as const).map(([id,label])=>
             <button key={id} aria-pressed={tab===id} onClick={()=>choose(id)}
               className={'text-[13px] font-medium rounded-lg px-4 py-1.5 cursor-pointer '+(tab===id?'text-ink bg-surface shadow-sm':'text-ink-muted hover:text-ink')}>{label}</button>)}
         </nav>
-        {tab !== 'cli' ? <ConnectionsPanel key={tab} kind={tab} client={client} onVerified={onVerified} onRefresh={()=>onDetect(false)} /> : <>
+        {tab !== 'cli' ? <ConnectionsPanel key={tab} dir={dir} kind={tab} client={client} onVerified={onVerified} onRefresh={()=>onDetect(false)} /> : <>
         <DesktopPreferences accountOnly />
         <WindowsGit />
         {runtime && (

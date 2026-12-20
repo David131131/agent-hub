@@ -1,5 +1,5 @@
 import type { AgentAdapter } from './base.js';
-import { PROVIDERS } from '../registry.js';
+import { PROVIDERS, type ApiProvider } from '../registry.js';
 import type { AgentRunOptions, AgentRunResult, AgentStatus } from '../types.js';
 import { apiCredentials, apiConfigured } from '../connections.js';
 import { canSendText, failedText, modelInstructions, readOnlyHint, textAnswer } from './text.js';
@@ -24,11 +24,16 @@ async function readResponse(response: Response) {
   return JSON.parse(text + decoder.decode());
 }
 export class CompatibleAdapter implements AgentAdapter {
-  readonly id = 'compatible' as const;
-  readonly name = PROVIDERS.compatible.name;
-  readonly strengths = PROVIDERS.compatible.strengths;
+  readonly name: string;
+  readonly strengths: string;
   readonly installCommand = '';
-  constructor(private readonly model?: string) {}
+  constructor(
+    private readonly model?: string,
+    readonly id: ApiProvider = 'compatible',
+  ) {
+    this.name = PROVIDERS[id].name;
+    this.strengths = PROVIDERS[id].strengths;
+  }
   loginCommand() {
     return { cmd: '', args: [], hint: '请在「模型与连接」配置 HTTPS 地址、模型和密钥。' };
   }
@@ -39,11 +44,11 @@ export class CompatibleAdapter implements AgentAdapter {
         const r = await this.run('Reply with OK.', { cwd: '', mode: 'readonly', timeoutMs: 60000 });
         return { ...base, auth: r.ok ? 'ok' : 'missing', detail: r.ok ? '测试调用成功' : r.error };
       }
-      const ready = apiConfigured();
+      const ready = apiConfigured(this.id);
       return {
         ...base,
         auth: ready ? 'unknown' : 'missing',
-        detail: ready ? '已配置，点击测试连接。' : '尚未添加自定义接口。',
+        detail: ready ? '已配置，点击测试连接。' : '尚未配置此服务。',
       };
     } catch {
       return { ...base, auth: 'missing', detail: '请检查本机连接设置。' };
@@ -56,8 +61,8 @@ export class CompatibleAdapter implements AgentAdapter {
     const timeout = AbortSignal.timeout(opts.timeoutMs ?? 180000);
     const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
     try {
-      const config = apiCredentials();
-      if (!config) return failedText('请配置自定义接口。', start);
+      const config = apiCredentials(this.id);
+      if (!config) return failedText('请先在账号页连接此服务。', start);
       const res = await fetch(config.url + '/chat/completions', {
         method: 'POST',
         redirect: 'error',
@@ -94,7 +99,7 @@ export class CompatibleAdapter implements AgentAdapter {
         opts.signal?.aborted
           ? '已取消'
           : timeout.aborted
-            ? '自定义接口请求超时。'
+            ? '模型接口请求超时。'
             : '连接失败，请核对 HTTPS 地址、密钥与模型。',
         start,
       );

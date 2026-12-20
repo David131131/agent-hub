@@ -114,10 +114,36 @@ export const PROVIDERS = {
     terminalColor: 'magenta',
   },
   kimi: textProvider('Kimi Code', 'Moonshot AI', 'kimi', 'K'),
+  qwen: textProvider('Qwen', '阿里千问', 'qwen', 'Q', 'api'),
+  minimax: textProvider('MiniMax', 'MiniMax', 'minimax', 'M', 'api'),
+  glm: textProvider('GLM', '智谱 Z.AI', 'glm', 'Z', 'api'),
+  grok: textProvider('Grok', 'xAI', 'grok', 'G', 'api'),
+  doubao: textProvider('豆包', '火山方舟', 'doubao', '豆', 'api'),
   ollama: textProvider('Ollama', '本地模型', 'ollama', 'O', 'local'),
   lmstudio: textProvider('LM Studio', '本地模型', 'lmstudio', 'L', 'local'),
   compatible: textProvider('自定义 API', 'OpenAI 兼容接口', 'compatible', 'A', 'api'),
 } as const satisfies Record<string, ProviderSpec>;
+
+// Only standard Chat Completions endpoints. A subscription plan may have a separate endpoint.
+export const CLOUD_ENDPOINTS = {
+  qwen: [
+    { label: '千问 AI 平台 · 国内', url: 'https://maas.qianwenaiapi.com/compatible-mode/v1' },
+    { label: 'QwenCloud · 国际', url: 'https://maas.qwencloudapi.com/compatible-mode/v1' },
+  ],
+  minimax: [
+    { label: 'MiniMax · 国内', url: 'https://api.minimax.cn/v1' },
+    { label: 'MiniMax · 国际', url: 'https://api.minimax.io/v1' },
+  ],
+  glm: [
+    { label: '智谱开放平台 · 国内', url: 'https://open.bigmodel.cn/api/paas/v4' },
+    { label: 'Z.AI · 国际', url: 'https://api.z.ai/api/paas/v4' },
+  ],
+  grok: [{ label: 'Grok API', url: 'https://api.grok.com/v1' }],
+  doubao: [{ label: '火山方舟 · 北京', url: 'https://ark.cn-beijing.volces.com/api/v3' }],
+} as const satisfies Partial<Record<keyof typeof PROVIDERS, readonly { label: string; url: string }[]>>;
+export type CloudId = keyof typeof CLOUD_ENDPOINTS;
+export type ApiProvider = CloudId | 'compatible';
+export const CLOUD_IDS = Object.keys(CLOUD_ENDPOINTS) as [CloudId, ...CloudId[]];
 
 export const DSH_MODELS = [
   { id: 'deepseek-flash', label: 'DeepSeek V4.1 Flash' },
@@ -148,6 +174,9 @@ export function isAgentId(id: unknown): id is AgentId {
 }
 export function providerId(id: AgentId): ProviderId {
   return id.split('@', 1)[0] as ProviderId;
+}
+export function isApiProvider(id: AgentId): id is ApiProvider {
+  return id === 'compatible' || Object.hasOwn(CLOUD_ENDPOINTS, id);
 }
 export function isLocalAgent(id: AgentId) {
   return agentMeta(id).connection === 'local';

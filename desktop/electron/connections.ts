@@ -1,12 +1,13 @@
 import { app, dialog, safeStorage, type BrowserWindow } from 'electron';
 import {
-  apiSelection,
+  apiChange,
   configureConnectionVault,
   connectionSummary,
   saveApiSelection,
   saveLocalChoice,
 } from '../../src/core/connections.js';
 import { detectLocalService, listLocalModels, testLocalModel } from '../../src/core/localModels/index.js';
+import { agentMeta } from '../../src/core/registry.js';
 import type { ApiForm, LocalAction, LocalReply } from '../src/shared/connections.js';
 
 function checkVault() {
@@ -31,10 +32,12 @@ export function useSystemVault() {
 }
 export async function changeApi(win: BrowserWindow, form: ApiForm | null, guard: () => void) {
   guard();
-  const value = form && apiSelection.parse(form);
+  const change = apiChange.parse(form);
+  const value = change && 'key' in change ? change : undefined;
+  const label = agentMeta(change?.provider ?? 'compatible').shortName;
   const confirmation = await dialog.showMessageBox(win, {
     type: 'warning',
-    message: value ? '保存自定义模型服务？' : '移除自定义模型服务？',
+    message: (value ? '保存 ' : '移除 ') + label + ' 连接？',
     detail: value
       ? value.url +
         '\n' +
@@ -47,7 +50,7 @@ export async function changeApi(win: BrowserWindow, form: ApiForm | null, guard:
   });
   if (confirmation.response !== 1 || win.isDestroyed()) throw Error('已取消。');
   guard();
-  saveApiSelection(value);
+  saveApiSelection(change);
   return connectionSummary();
 }
 

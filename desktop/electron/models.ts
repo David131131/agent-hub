@@ -5,7 +5,7 @@ import { AGENT_IDS, DSH_MODELS, effortOptions, type ProviderId, loadConfig } fro
 import { localChoice, connectionSummary } from '../../src/core/connections.js';
 import { listLocalModels } from '../../src/core/localModels/index.js';
 import { KimiAdapter } from '../../src/core/adapters/kimi.js';
-import { isLocalAgent } from '../../src/core/registry.js';
+import { isLocalAgent, type ApiProvider } from '../../src/core/registry.js';
 import { runCommand } from '../../src/core/exec.js';
 import type { AgentModelCatalog, ModelOption } from '../src/shared/types.js';
 
@@ -66,14 +66,22 @@ export async function listModelCatalogs(projectDir?: string): Promise<AgentModel
     const models = await listLocalModels({ provider, port }, { timeoutMs: 4000 });
     return models.filter(m => m.dispatchAllowed && m.source === 'local').map(m => ({ id: m.id, label: m.name || m.id }));
   }
+  let settings: ReturnType<typeof connectionSummary> | undefined;
+  function api(id: ApiProvider) {
+    settings ??= connectionSummary();
+    const entry = id === 'compatible' ? settings.api : settings.providers[id];
+    return entry ? [{ id: entry.model, label: entry.model }] : [];
+  }
   const readers: Record<ProviderId, () => ModelOption[] | Promise<ModelOption[]>> = {
     kimi: async () => (await new KimiAdapter(cfg.agents.kimi).models()).map(id => ({ id, label: id })),
     ollama: () => local('ollama'),
     lmstudio: () => local('lmstudio'),
-    compatible: () => {
-      const api = connectionSummary().api;
-      return api ? [{id: api.model, label: api.model}] : [];
-    },
+    qwen: () => api('qwen'),
+    minimax: () => api('minimax'),
+    glm: () => api('glm'),
+    grok: () => api('grok'),
+    doubao: () => api('doubao'),
+    compatible: () => api('compatible'),
     dsh: () => DSH_MODELS,
     claude: () => [
       { id: 'opus', label: 'Opus（最强推理）' },
