@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
 import { HubLogo } from './components/ui/Icons';
 import { workingCount } from './shared/activity';
+import { MemoryButton, MemoryDialog } from './components/MemoryCenter';
 import { UsageButton, UsageProvider } from './components/UsageControls';
 import { getHubClient, isElectronRuntime } from './services';
 import { conversationTitle } from './shared/conversations';
@@ -116,6 +117,8 @@ export function App() {
   const listSequence = useRef(0);
   const quotaSequence = useRef(0);
   const path = currentProject?.path;
+  const [memory, setMemory] = useState<{ dir: string; text?: string }>();
+  useEffect(() => setMemory(undefined), [path]);
   const active = (path && sessions[path]) || emptyWorkspace('');
   const draftKey = `${path}\0${active.conversationId}`;
   const openPreview=client.projectPreviews?(first?:string)=>setPreview({key:draftKey,first,pendingId:delivery?.outcome==='pending'?runId??undefined:undefined}):undefined;
@@ -227,6 +230,7 @@ export function App() {
   useEffect(() => {
     const tabs: NavTab[] = ['chat', 'board', 'projects', 'accounts', 'config'];
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key >= '1' && e.key <= '5') {
         const target = tabs[Number(e.key) - 1];
         if (target) {
@@ -403,6 +407,7 @@ export function App() {
           again = false;
           const dest = await client.takeNotification!();
           if (!alive || !dest) continue;
+          setMemory(undefined);
           if ('action' in dest) {
             setNewTaskOpen(true);
             continue;
@@ -660,10 +665,13 @@ export function App() {
           <ProjectPreviewDialog key={draftKey} dir={path} title={currentProject.name} cid={active.conversationId}
             first={preview.first} pendingId={preview.pendingId}
             artifacts={messages.flatMap(m=>m.artifact?[m.artifact]:[])} close={()=>setPreview(undefined)}/>}
+        {path && memory?.dir === path && currentProject &&
+          <MemoryDialog dir={path} client={client} name={currentProject.name} seed={memory.text}
+            busy={isRunning || isThinking} close={() => setMemory(undefined)} />}
         <TitleBar
           onPreview={path && openPreview && (activeTab==='chat'||activeTab==='board')?()=>openPreview():undefined}
           team={configSnap && path && (activeTab==='board'||activeTab==='chat') ?
-            <><UsageButton /><TeamPicker
+            <><MemoryButton open={() => setMemory({ dir: path })} /><UsageButton /><TeamPicker
               key={path}
               snapshot={configSnap}
               statuses={statuses}
@@ -739,6 +747,7 @@ export function App() {
           )}
           {activeTab === 'chat' && configSnap && path ? (
             <ChatView
+              onRemember={(text) => setMemory({ dir: path, text })}
               assistance={assistance.card ? <AssistancePanel ui={assistance}
                 full={active.permissionMode==='full'} recoverable={!!active.runMode}/> : undefined}
               onPreview={openPreview}

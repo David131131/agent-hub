@@ -20,7 +20,8 @@ import { runWithRetries, type TaskRetry } from './retry.js';
 import { baseline, emptyReport, validateCandidate, type Delivery } from './delivery.js';
 import { changes, snapshot, taskCheck, electronGuiScripts, type Check } from './verification.js';
 import { normalizePlan, planWaves } from './plan.js';
-import { conflictPrompt, readProjectContext, taskPrompt } from './prompts.js';
+import { projectContextReader } from './context.js';
+import { conflictPrompt, taskPrompt } from './prompts.js';
 import { isQuotaOrRateLimitError, pickNextAgent, workerHandoffPrompt } from './quota.js';
 import { assignAgent, chooseAgent, overrideFor, previewAssignments, sameModel, type RoutingSignals } from './router.js';
 import { RoutingPool } from './routingSignals.js';
@@ -358,7 +359,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const report = delivery.verification;
   const journal = runJournal(logDir, (message) => emit({ type: 'warn', message }));
   const economy = config.workMode === 'economy';
-  const projectContext = readProjectContext(cwd, economy ? 1800 : config.compactContext ? 2800 : undefined);
+  const contextFor = projectContextReader(cwd, economy ? 1800 : config.compactContext ? 2800 : undefined);
   const timeoutMs = config.taskTimeoutMinutes * 60_000;
   const results = new Map<string, TaskResult>();
   let waves = initialWaves;
@@ -668,12 +669,13 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               ),
             };
           });
+          const context = contextFor([task.title, task.instructions, plan.goal || plan.summary].join('\n'));
           const originalPrompt = taskPrompt({
             plan,
             task,
             agent,
             deps,
-            projectContext,
+            projectContext: context.text,
             compact: config.compactContext,
             economy,
             peers: wave
@@ -682,9 +684,11 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               .map((t) => t.id + ' · ' + t.title.slice(0, 80)),
             guiScripts: electronGuiScripts(workDir),
           });
+          // The application log need not keep another copy of the user's private book.
+          const loggedPrompt = context.memory ? originalPrompt.replace(context.memory, '（已省略项目记忆）\n') : originalPrompt;
           writeFileSync(
             logFile,
-            `# ${task.id} ${task.title} → ${agent}\n${reason}\n\n## Prompt\n${originalPrompt}\n\n## Output\n`,
+            `# ${task.id} ${task.title} → ${agent}\n${reason}\n\n## Prompt\n${loggedPrompt}\n\n## Output\n`,
           );
 
           const before = mode === 'in-place' ? snapshot(cwd) : undefined;

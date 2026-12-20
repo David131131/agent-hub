@@ -1,3 +1,5 @@
+import type { MemoryBook, MemoryChange } from '../../../src/core/memory.js';
+import type { Retention, CleanupResult, ProjectStorage } from './storage.js';
 import type { UsageReport, UsageSettings, UsagePeriod } from '../../../src/core/usage.js';
 import type {
   ActionFeedback,
@@ -51,6 +53,10 @@ export interface HubClient {
   takeNotification?():Promise<import('./notifications.js').NotificationTarget | {action:'new-task'} | undefined>;
   onNotification?(fn:()=>void):()=>void;
   revealFile(runId: string, file: string): Promise<void>;
+  getMemory(dir: string): Promise<MemoryBook>;
+  changeMemory(dir: string, change: MemoryChange): Promise<MemoryBook>;
+  getStorage(dir: string, days: Retention): Promise<ProjectStorage>;
+  cleanStorage(dir: string, days: Retention, ids: string[]): Promise<CleanupResult>;
   getUsage(dir: string, period?: UsagePeriod): Promise<UsageReport>;
   saveUsage(dir: string, settings: UsageSettings): Promise<void>;
   saveTeam(dir: string, settings: import('./types.js').TeamSettings | null): Promise<ConfigSnapshot>;

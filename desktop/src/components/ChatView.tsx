@@ -1,6 +1,6 @@
 import { pageSize, transcriptPage } from '../shared/desktop';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowUp, CheckCircle2, Loader2, Terminal, UsersRound, X } from 'lucide-react';
+import { BookmarkPlus, AlertCircle, ArrowUp, CheckCircle2, Loader2, Terminal, UsersRound, X } from 'lucide-react';
 import { DEFAULT_LEAD, DEFAULT_REVIEWER } from '../shared/types';
 import { agentMeta, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
@@ -25,6 +25,7 @@ import { PixelWelcomeRow } from './pixel/PixelStage';
 import { shouldShowMascot, useMascotMode } from './pixel/registry';
 
 interface ChatViewProps {
+  onRemember?: (text: string) => void;
   assistance?: React.ReactNode;
   input: string;
   setInput: (value: string) => void;
@@ -70,7 +71,25 @@ const STARTERS = [
   '介绍一下当前团队和你建议的分工',
 ];
 
+function MemoryBookmark({ msg, save }: { msg: ChatMessage; save?: (text: string) => void }) {
+  if (!save || !['user', 'lead', 'review'].includes(msg.role) || !msg.content.trim() ||
+      msg.assistance || msg.delivery || msg.isError || msg.artifact) return null;
+  return (
+    <button
+      aria-label="保存到项目记忆"
+      title="保存到项目记忆"
+      type="button"
+      onClick={() => save(msg.content)}
+      className={'size-6 flex items-center justify-center rounded-md text-ink-muted hover:bg-hover hover:text-ink cursor-pointer opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100 ' +
+        (msg.role === 'user' ? 'mr-1 mt-2 shrink-0' : 'absolute -left-6 top-1')}
+    >
+      <BookmarkPlus size={15} />
+    </button>
+  );
+}
+
 export function ChatView({
+  onRemember,
   assistance,
   input,
   setInput,
@@ -371,6 +390,7 @@ export function ChatView({
               if (msg.role === 'user') {
                 return (
                   <div key={msg.id} className="flex justify-end animate-fade-up">
+                    <MemoryBookmark msg={msg} save={onRemember} />
                     <div className="max-w-[78%] rounded-2xl rounded-br-md bg-accent text-accent-ink px-4 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap">
                       {msg.direct && <div className="text-[11px] opacity-75 mb-1">直接执行 · 原目录</div>}
                       {msg.mediaMode && msg.mediaMode !== 'chat' && (
@@ -506,11 +526,13 @@ export function ChatView({
                 </div>
               );
             }).map((element, i) => {
-              const id = visible[i].id;
+              const msg = visible[i];
+              const id = msg.id;
               return (
                 <div key={id} ref={target?.messageId === id ? hitRef : undefined}
-                  className={highlight === id ? 'rounded-xl ring-2 ring-gemini/40 ring-offset-4 ring-offset-canvas' : undefined}>
+                  className={'relative group/message ' + (highlight === id ? 'rounded-xl ring-2 ring-gemini/40 ring-offset-4 ring-offset-canvas' : '')}>
                   {element}
+                  {msg.role !== 'user' && <MemoryBookmark msg={msg} save={onRemember} />}
                 </div>
               );
             })

@@ -40,7 +40,7 @@ const recordSchema = z.object({
   retry: z.boolean().optional(),
   handoff: z.boolean().optional(),
 });
-function folder(dir: string) {
+export function usageFolder(dir: string) {
   const root = canonicalPath(dir);
   const key = createHash('sha256')
     .update(process.platform === 'win32' ? root.toLowerCase() : root)
@@ -53,7 +53,7 @@ function dateKey(d: Date) {
 const slot = /^[1-9]\d*\.json$/;
 const missing = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT';
 export function usageSettings(dir: string): UsageSettings {
-  const file = join(folder(dir), 'settings.json');
+  const file = join(usageFolder(dir), 'settings.json');
   try {
     return settingsSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
   } catch (e) {
@@ -62,7 +62,7 @@ export function usageSettings(dir: string): UsageSettings {
   }
 }
 export function saveUsageSettings(dir: string, settings: UsageSettings) {
-  atomicJson(join(folder(dir), 'settings.json'), settingsSchema.parse(settings));
+  atomicJson(join(usageFolder(dir), 'settings.json'), settingsSchema.parse(settings));
 }
 function slotCount(path: string) {
   try {
@@ -80,13 +80,13 @@ export class BudgetExceeded extends Error {
 export function checkBudget(dir: string, min = 1) {
   const { dailyLimit } = usageSettings(dir);
   if (!dailyLimit) return;
-  const left = Math.max(0, dailyLimit - slotCount(join(folder(dir), dateKey(new Date()))));
+  const left = Math.max(0, dailyLimit - slotCount(join(usageFolder(dir), dateKey(new Date()))));
   if (left < min) throw new BudgetExceeded(dailyLimit, left);
 }
 // Exclusive creation reserves a slot before spawning the CLI, even across processes.
 // A crash leaves the reservation visible and counted. No prompt, output or credentials on disk.
 function reserve(dir: string, record: UsageRecord) {
-  const path = join(folder(dir), dateKey(new Date(record.start)));
+  const path = join(usageFolder(dir), dateKey(new Date(record.start)));
   const { dailyLimit } = usageSettings(dir);
   mkdirSync(path, { recursive: true, mode: 0o700 });
   for (let i = slotCount(path) + 1; !dailyLimit || i <= dailyLimit; i++) {
@@ -179,7 +179,7 @@ async function readDay(day: string) {
 }
 
 async function recent(dir: string, from: Date, now: Date) {
-  const root = folder(dir);
+  const root = usageFolder(dir);
   let days: string[];
   try {
     days = await readdir(root);
@@ -214,11 +214,11 @@ export async function usageReport(
   if (start < from.getTime()) from.setTime(start);
   const { records, incomplete } = await recent(dir, from, now);
   const projects = [{ path: dir, ...usageTotals(records.filter((r) => r.start >= start)) }];
-  const visited = new Set([folder(dir)]);
+  const visited = new Set([usageFolder(dir)]);
   let partial = incomplete;
   for (const path of new Set(others)) {
     try {
-      const root = folder(path);
+      const root = usageFolder(path);
       if (visited.has(root)) continue;
       visited.add(root);
       const rows = await recent(path, new Date(start), now);
@@ -228,7 +228,7 @@ export async function usageReport(
       if (!missing(e)) partial = true;
     }
   }
-  const data = { records, projects, today: slotCount(join(folder(dir), dateKey(now))), incomplete: partial };
+  const data = { records, projects, today: slotCount(join(usageFolder(dir), dateKey(now))), incomplete: partial };
   // The UI may repair damaged settings. Dispatch still reads usageSettings strictly.
   try {
     return { ...data, settings: usageSettings(dir) };

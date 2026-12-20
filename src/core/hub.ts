@@ -1,3 +1,4 @@
+import { memoryContext } from './memoryStore.js';
 import { applyUsageSettings } from './usage.js';
 import { BudgetExceeded, checkBudget, meteredAdapters, usageSettings } from './usageStore.js';
 import type { Ask, Interaction } from './assistance.js';
@@ -56,7 +57,7 @@ export class Hub {
   }
 
   private createLeadSession(): LeadSession {
-    return new LeadSession(requireAdapter(this.adapters, this.config.lead), this.cwd, this.systemPrompt(), {
+    return new LeadSession(requireAdapter(this.adapters, this.config.lead), this.cwd, (query) => this.systemPrompt(query), {
       adapters: this.adapters,
       config: this.config,
       getAvailable: () => new Set([...this.available()].filter((id) => supportsRole(id, 'lead'))),
@@ -102,8 +103,8 @@ export class Hub {
     ).then((statuses) => memberStatuses(statuses, enabled));
   }
 
-  private systemPrompt(): string {
-    return leadSystemPrompt({ cwd: this.cwd, config: this.config, adapters: this.adapters, statuses: this.statuses });
+  private systemPrompt(query: string): string {
+    return leadSystemPrompt({ query, cwd: this.cwd, config: this.config, adapters: this.adapters, statuses: this.statuses });
   }
 
   /** Talk to the lead. The reply may carry a plan for you to approve. */
@@ -227,6 +228,7 @@ export class Hub {
       ? preferred
       : pickNextAgent(tried, this.config, available);
     const basePrompt =
+      memoryContext(this.cwd, plan.goal || plan.summary, this.config.workMode === 'economy' ? 380 : 750) +
       reviewPrompt(
         run.effectivePlan ?? plan,
         run.results,

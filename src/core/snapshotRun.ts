@@ -141,15 +141,23 @@ export async function snapshotFingerprint(cwd: string) {
   return stamp(cwd, await inventory(cwd));
 }
 
-/** Delete a discarded private object store only when no other worktree or task ref relies on it. */
-export async function dropSnapshot(dir: string, base: string) {
+/** A reverted delivery can retain its pinned review branch but no live checkout. */
+export async function checkUnusedSnapshot(dir: string, base: string, reverted?: { branch: string; head: string }) {
+  const refs = (await git(dir, ['for-each-ref', '--format=%(refname) %(objectname)'])).trim().split('\n');
+  const allowed = new Set(['refs/heads/main ' + base]);
+  if (reverted) allowed.add('refs/heads/' + reverted.branch + ' ' + reverted.head);
   if (
     (await git(dir, ['rev-parse', '--is-bare-repository'])).trim() !== 'true' ||
     (await G.headSha(dir)) !== base ||
-    (await git(dir, ['for-each-ref', '--format=%(refname)'])).trim() !== 'refs/heads/main' ||
+    !refs.includes('refs/heads/main ' + base) || refs.some(ref => !allowed.has(ref)) ||
     (await git(dir, ['worktree', 'list', '--porcelain'])).trim() !== 'worktree ' + (await realpath(dir)).split(sep).join('/') + '\nbare'
   ) {
     throw new Error('快照仍有关联的任务或分支，已保留副本。');
   }
+}
+
+/** Delete a discarded private object store only when no other worktree or task ref relies on it. */
+export async function dropSnapshot(dir: string, base: string) {
+  await checkUnusedSnapshot(dir, base);
   await rm(dir, { recursive: true, force: true });
 }

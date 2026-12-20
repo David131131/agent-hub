@@ -5,6 +5,8 @@ import { agentIdSchema } from '../../src/core/agentSchema.js';
 import { z } from 'zod';
 import { settingsSchema } from '../../src/core/usageStore.js';
 import { MODES } from '../../src/core/mediaTypes.js';
+import { changeSchema } from '../../src/core/memory.js';
+const retention = z.union([z.literal(7), z.literal(30), z.literal(90)]);
 const path = z
   .string()
   .min(1)
@@ -87,6 +89,10 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   editResult: [runId,path],
   resultFolder: [runId],
   revealFile: [id, path],
+  getMemory: [path],
+  changeMemory: [path, changeSchema],
+  getStorage: [path, retention],
+  cleanStorage: [path, retention, z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).max(500)],
   getUsage: [path, z.enum(['today', 'week', 'month']).optional()],
   saveUsage: [path, settingsSchema],
   saveTeam: [path, z.object({}).passthrough().nullable()],

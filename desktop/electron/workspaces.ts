@@ -1,8 +1,10 @@
+import { memoryFile } from '../../src/core/memoryStore.js';
+import { canonicalPath } from '../../src/core/windowsPaths.js';
 import { deliveryRecord } from '../../src/core/review.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
-import { join, resolve, extname } from 'node:path';
+import { join, resolve, extname, basename } from 'node:path';
 import { expandHome, hubHome, type Asset } from '../../src/core/index.js';
 import type { ConversationArchive } from '../src/shared/conversations.js';
 import { isAgentId, type PersistedWorkspace, type WorkspaceState } from '../src/shared/types.js';
@@ -120,10 +122,11 @@ function archiveDir(projectDir: string) {
   return fileFor(projectDir).replace(/\.json$/, '.chats');
 }
 
-function parseConversation(raw: string, id: string): PersistedWorkspace {
+export function parseConversation(raw: string, id?: string): PersistedWorkspace {
   const chat: PersistedWorkspace = JSON.parse(raw);
   if (
-    chat?.conversationId !== id ||
+    !validId.test(chat?.conversationId ?? '') ||
+    (id !== undefined && chat.conversationId !== id) ||
     !Array.isArray(chat.messages) ||
     !Array.isArray(chat.liveTasks) ||
     !Array.isArray(chat.runWarnings) ||
@@ -180,11 +183,33 @@ export function conversationArchive(projectDir: string): ConversationArchive {
   };
 }
 
+// Resolve the book while the project folder still exists. Check it again after the
+// folder moves. Removing a shortcut or a recent-list entry keeps the actual book.
+export function prepareMemoryTrash(dir: string) {
+  const root = resolve(expandHome(dir));
+  if (!existsSync(root) || !lstatSync(root).isDirectory()) return;
+  const path = memoryFile(root);
+  if (!existsSync(path)) return;
+  const original = lstatSync(path, { bigint: true });
+  return async (trash: (file: string) => Promise<void>) => {
+    const current = lstatSync(path, { bigint: true });
+    if (!current.isFile() || current.nlink !== 1n || current.ino !== original.ino ||
+        current.dev !== original.dev || current.ctimeNs !== original.ctimeNs ||
+        canonicalPath(path) !== join(canonicalPath(hubHome()), 'memory', basename(path)))
+      throw new Error('项目记忆文件已变化，已保留。');
+    await trash(path);
+  };
+}
+
 /** Keep both the active conversation and the archive recoverable alongside a trashed project. */
 export async function trashWorkspace(projectDir: string, trash: (path: string) => Promise<void>): Promise<void> {
   for (const path of [fileFor(projectDir), archiveDir(projectDir), mediaDir(projectDir)]) {
     if (existsSync(path)) await trash(path);
   }
+}
+
+export function workspacePaths(dir: string) {
+  return { current: fileFor(dir), archive: archiveDir(dir), media: mediaDir(dir) };
 }
 
 function mediaDir(dir: string) {

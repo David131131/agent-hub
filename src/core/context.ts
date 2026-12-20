@@ -1,9 +1,10 @@
+import { projectMemory } from './memoryStore.js';
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { hubHome } from './config.js';
 
-function notePath(dir: string) {
+export function notePath(dir: string) {
   return join(hubHome(), 'notes', createHash('sha256').update(resolve(dir)).digest('hex') + '.txt');
 }
 
@@ -20,7 +21,12 @@ export function readNote(dir: string): string {
   }
 }
 
-export function readProjectContext(dir: string, maxChars = 12000): string {
+export function readProjectContext(dir: string, maxChars = 12000, query = ''): string {
+  return projectContextReader(dir, maxChars)(query).text;
+}
+
+// Read notes and project files once per run, then match each worker's assignment independently.
+export function projectContextReader(dir: string, maxChars = 12000) {
   const sources: [string, string][] = [];
   const note = readNote(dir);
   if (note) sources.push(['Agent Hub 项目备注', note]);
@@ -34,14 +40,19 @@ export function readProjectContext(dir: string, maxChars = 12000): string {
       /* optional file */
     }
   }
-  let remaining = maxChars;
-  return sources
-    .map(([name, text], i) => {
-      const limit = Math.max(0, Math.floor(remaining / (sources.length - i)));
-      const part = `（来自${name}）\n${text}\n\n`.slice(0, limit);
-      remaining -= part.length;
-      return part;
-    })
-    .join('')
-    .trim();
+  const match = projectMemory(dir, Math.min(1500, Math.floor(maxChars / 3)));
+  return (query: string) => {
+    const memory = match(query);
+    let remaining = maxChars - memory.length;
+    const notes = sources
+      .map(([name, text], i) => {
+        const limit = Math.max(0, Math.floor(remaining / (sources.length - i)));
+        const part = `（来自${name}）\n${text}\n\n`.slice(0, limit);
+        remaining -= part.length;
+        return part;
+      })
+      .join('')
+      .trim();
+    return { text: memory + notes, memory };
+  };
 }

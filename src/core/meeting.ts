@@ -56,7 +56,7 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
   const { goal, initialTurn, leadAgent, lead, cwd, adapters, available, signal } = opts;
   const emit = (e: MeetingEvent) => opts.onEvent?.(e);
   const draftPlan = initialTurn.plan!;
-  const projectContext = readProjectContext(cwd, opts.compact ? 1800 : undefined);
+  const projectContext = readProjectContext(cwd, opts.compact ? 1800 : undefined, goal);
   const timeoutMs = opts.timeoutMs ?? 3 * 60_000;
 
   const team = [...new Set<AgentId>(opts.enabled ?? [...AGENT_IDS, ...available])].filter(

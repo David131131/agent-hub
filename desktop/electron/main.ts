@@ -1,3 +1,7 @@
+import { cleanStorage, projectStorage } from './storage.js';
+import { readMemory, updateMemory } from '../../src/core/memoryStore.js';
+import type { MemoryChange } from '../../src/core/memory.js';
+import { fileSize, type Retention } from '../src/shared/storage.js';
 import { DesktopShell, type DesktopTarget } from './desktopShell.js';
 import { onScreen } from './windowPlacement.js';
 import { prepareDshKeyFile } from '../../src/core/adapters/dsh.js';
@@ -64,7 +68,7 @@ import {
 import { fetchAllQuotas } from './quota.js';
 import { getHistoricalRunDetail, listHistoricalRuns, readRunLog } from './runs.js';
 import { getConfigSnapshot, saveConfigLayer } from './settings.js';
-import { trashWorkspace } from './workspaces.js';
+import { prepareMemoryTrash, trashWorkspace } from './workspaces.js';
 import type { PermissionMode } from '../../src/core/permissions.js';
 import { ProjectSessions, type PermissionDialog, type Preflight } from './sessions.js';
 
@@ -437,7 +441,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(chat|respond|direct|setPermissionMode|executePlan|decideReview|saveConfig|saveTeam|saveUsage|saveAsset|createProject|updateProject|deleteProject|savePage)$/.test(
+        /^hub:(chat|respond|direct|setPermissionMode|executePlan|decideReview|saveConfig|saveTeam|changeMemory|cleanStorage|saveUsage|saveAsset|createProject|updateProject|deleteProject|savePage)$/.test(
           channel,
         )
       ) {
@@ -551,8 +555,13 @@ function registerIpc() {
     if (!knownProjectPaths().includes(resolve(expandHome(dir))) && !sessions.states.some((s) => s.path === dir))
       throw new Error('请先导入此项目。');
     const removed = await sessions.remove(dir, async () => {
-      const res = await removeProjectEntry(dir, !!moveToTrash, (target) => shell.trashItem(target));
-      if (moveToTrash) await trashWorkspace(dir, (target) => shell.trashItem(target));
+      const trash = (target: string) => shell.trashItem(target);
+      const trashMemory = moveToTrash ? prepareMemoryTrash(dir) : undefined;
+      const res = await removeProjectEntry(dir, !!moveToTrash, trash);
+      if (moveToTrash) {
+        await trashWorkspace(dir, trash);
+        await trashMemory?.(trash);
+      }
       return res;
     });
     clearAlert(resolve(expandHome(dir)));
@@ -875,6 +884,38 @@ function registerIpc() {
   handle('hub:revealFile', async (_e, id: string, file: string) =>
     shell.showItemInFolder((await deliveryFile(id, file)).path),
   );
+  function localProject(path: string) {
+    if (quitting) throw new Error('正在退出。');
+    const dir = resolve(expandHome(path));
+    assertOpenProject(dir);
+    sessions.previewRoot(dir);
+    return dir;
+  }
+  handle('hub:getMemory', (_e, path: string) => readMemory(localProject(path)));
+  handle('hub:changeMemory', (_e, path: string, change: MemoryChange) => {
+    const dir = localProject(path);
+    sessions.assertFree(dir);
+    return updateMemory(dir, change);
+  });
+  handle('hub:getStorage', (_e, path: string, days: Retention) => projectStorage(localProject(path), days));
+  handle('hub:cleanStorage', (_e, path: string, days: Retention, ids: string[]) => {
+    const dir = localProject(path);
+    return sessions.withIdleProject(dir, () => cleanStorage(dir, days, ids, async (items) => {
+      if (!mainWindow || mainWindow.isDestroyed() || quitting) return false;
+      const trash = process.platform === 'win32' ? '回收站' : '废纸篓';
+      const answer = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        message: '将选中的 ' + items.length + ' 项移至' + trash + '？',
+        detail: dir + '\n\n共 ' + fileSize(items.reduce((n, i) => n + i.size, 0)) + '，均超过 ' + days +
+          ' 天。移走后将无法在应用内查看对应日志、附件或旧快照的文件差异。项目源文件和对话会保留。',
+        buttons: ['取消', '移至' + trash], defaultId: 0, cancelId: 0,
+      });
+      return answer.response === 1 && !quitting;
+    }, (file) => {
+      localProject(dir);
+      return shell.trashItem(file);
+    }));
+  });
   handle('hub:getUsage', (_e, dir: string, period?: UsagePeriod) => {
     assertOpenProject(dir);
     sessions.previewRoot(dir);

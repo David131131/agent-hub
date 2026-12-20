@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { categories } from '../core/memory.js';
+import { readMemory } from '../core/memoryStore.js';
 import { meteredAdapters, usageReport } from '../core/usageStore.js';
 import { periodStart, usageTotals, type UsagePeriod } from '../core/usage.js';
 import { prepareDshKeyFile } from '../core/adapters/dsh.js';
@@ -34,6 +36,21 @@ program
   .name('agent-hub')
   .description('和所选 Lead 对话，把任务分给项目团队中的 Agent。')
   .version(createRequire(import.meta.url)('../../package.json').version);
+
+program
+  .command('memory')
+  .description('查看本项目已确认的长期记忆，无需启动 Agent')
+  .option('-d, --dir <path>', '项目目录', process.cwd())
+  .option('--json', '输出包含记忆原文的 JSON')
+  .action((opts: { dir: string; json?: boolean }) => {
+    const book = readMemory(resolve(opts.dir));
+    if (opts.json) return console.log(JSON.stringify(book));
+    console.log('项目记忆 · ' + (book.enabled ? '已启用' : '已暂停') + ' · ' + book.items.length + ' 条');
+    for (const item of book.items) {
+      const flags = [categories[item.category], item.pinned && '置顶', !item.enabled && '已暂停'].filter(Boolean);
+      console.log(flags.join(' · ') + '  ' + JSON.stringify(item.text));
+    }
+  });
 
 program
   .command('usage')

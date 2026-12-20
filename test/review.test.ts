@@ -1,3 +1,5 @@
+import {projectStorage} from '../desktop/electron/storage.js';
+import {vi} from 'vitest';
 import { resolvePreviewRoot, projectMedia } from '../desktop/electron/projectPreview.js';
 import { realpathSync } from 'node:fs';
 import { diffLines } from '../desktop/src/shared/diffLines.js';
@@ -246,3 +248,23 @@ it('limits the preview to the start of a long diff and guards directory pathspec
   expect(patch.text).not.toContain('end of long file');
   await expect(filePatch(record, '.')).rejects.toThrow();
 }, 12000);
+it('offers a private snapshot only after undo and protects an extra Git ref', async () => {
+  const cwd = makeRepo();
+  writeFileSync(join(cwd, 'README.md'), '# before');
+  const { record, act } = await prepare(cwd, 'snapshot');
+  async function candidates() {
+    const now = Date.now();
+    const fake = vi.spyOn(Date, 'now').mockReturnValue(now + 110 * 86400000);
+    try {
+      return (await projectStorage(cwd, 90)).candidates.filter((i) => i.group === 'snapshots');
+    } finally { fake.mockRestore(); }
+  }
+  expect(await candidates()).toEqual([]);
+  await act('accept');
+  expect(await candidates()).toEqual([]);
+  await act('undo');
+  expect(await candidates()).toHaveLength(1);
+  git(record.repo, 'branch', 'still-needed', record.range.head);
+  expect(await candidates()).toEqual([]);
+  expect(read(cwd)).toBe('# before');
+});

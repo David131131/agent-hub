@@ -1,3 +1,4 @@
+import { changeBook, emptyBook, type MemoryBook } from '../../../src/core/memory.js';
 import { DEFAULT_USAGE, type UsageSettings } from '../../../src/core/usage.js';
 import { ProjectWorkspace } from '../shared/workspace.js';
 import type { HubClient } from '../shared/client.js';
@@ -485,6 +486,7 @@ export function createMockClient(): HubClient {
     },
   ];
 
+  const books = new Map<string, MemoryBook>();
   const usage = new Map<string, UsageSettings>();
   const teams = new Map<string, import('../shared/types.js').TeamSettings>();
   const buildConfig = (dir?: string): ConfigSnapshot => {
@@ -1091,6 +1093,16 @@ export function createMockClient(): HubClient {
 
     async previewFile(){throw new Error('请使用桌面版查看项目文件。');},
     async revealFile(){},
+    async getMemory(dir) { return clone(books.get(dir) ?? emptyBook()); },
+    async changeMemory(dir, change) {
+      const next = changeBook(books.get(dir) ?? emptyBook(), change, () => crypto.randomUUID());
+      books.set(dir, next);
+      return clone(next);
+    },
+    async getStorage() {
+      return { totals: { logs: 0, snapshots: 0, media: 0, chats: 0, records: 0 }, candidates: [], incomplete: false };
+    },
+    async cleanStorage() { return { moved: 0, bytes: 0, failed: 0 }; },
     async getUsage(dir) {
       return {
         settings: usage.get(dir) ?? DEFAULT_USAGE,

@@ -8,6 +8,7 @@ import { readProjectContext } from './context.js';
 export { readProjectContext };
 
 export function leadSystemPrompt(opts: {
+  query?: string;
   cwd: string;
   config: HubConfig;
   adapters: AdapterMap;
@@ -42,7 +43,7 @@ ${cwd}
 所有 agent 都在这个目录（或它的副本）里工作。你在这里是只读的，可以读文件了解项目，不要自己改文件或尝试执行命令。需要测试或构建时交给执行任务。
 
 ## 项目说明
-${readProjectContext(cwd, config.workMode === 'economy' ? 2200 : config.compactContext ? 3600 : undefined)}
+${readProjectContext(cwd, config.workMode === 'economy' ? 2200 : config.compactContext ? 3600 : undefined, opts.query)}
 
 ## 怎么回复
 - 用户想看实际效果时，桌面端可以点顶部「预览」或输入 /preview 查看项目内的 HTML、图片、音视频、OBJ 和本次对话生成的媒体。不需要你启动应用或截图。Electron 仅预览渲染页面，不连接主进程。不要假称自己看过界面。缺少可预览页面时可提出生成独立本地预览的任务。

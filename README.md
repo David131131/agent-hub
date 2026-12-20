@@ -51,6 +51,6 @@
 
 ## 更多帮助
 
-- [Windows 安装与常见问题](docs/WINDOWS.md) · [账号与额度](docs/GUIDE.md#账号与额度说明) · [用量与预算](docs/USAGE.md) · [权限设置](docs/GUIDE.md#在左下角选择-agent-权限)
+- [Windows 安装与常见问题](docs/WINDOWS.md) · [账号与额度](docs/GUIDE.md#账号与额度说明) · [用量与预算](docs/USAGE.md) · [项目记忆与存储管理](docs/MEMORY.md) · [权限设置](docs/GUIDE.md#在左下角选择-agent-权限)
 - [团队与并行工作](docs/GUIDE.md#项目团队与并行工作) · [附件与媒体创作](docs/GUIDE.md#发送附件与创作媒体) · [审阅与回滚](docs/GUIDE.md#审阅改动与回滚)
 - [命令行用法](docs/GUIDE.md#命令行版) · [配置文件](docs/GUIDE.md#配置) · [从源码运行](docs/GUIDE.md#从源码运行) · [开发计划](docs/PLAN.md)
