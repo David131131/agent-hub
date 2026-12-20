@@ -1,0 +1,333 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  Check,
+  Columns2,
+  Loader2,
+  MessageSquarePlus,
+  Monitor,
+  Play,
+  RotateCw,
+  Shield,
+  Smartphone,
+  Square,
+  Tablet,
+  Terminal,
+} from 'lucide-react';
+import { Button } from './ui/Button';
+import type { DevPageStatus, DevPreview, DevPreviewClient, PreviewSource } from '../shared/previews';
+
+type Props = {
+  source: PreviewSource;
+  name: string;
+  electron: boolean;
+  dev?: DevPreview;
+  close: () => void;
+  onAttach?: (file: File) => void | Promise<void>;
+  onPin: (file: Blob, name: string) => void;
+};
+
+const sizes = [
+  { name: '桌面', width: undefined, icon: Monitor },
+  { name: '平板', width: 768, icon: Tablet },
+  { name: '手机', width: 390, icon: Smartphone },
+] as const;
+
+const message = (e: unknown) =>
+  String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+export function WebPreview({ source, name, dev, electron, close, onAttach, onPin }: Props) {
+  const api = window.agentHub! as NonNullable<typeof window.agentHub> & DevPreviewClient;
+  const { dir, runId } = source;
+  const area = useRef<HTMLDivElement>(null);
+  const quit = useRef(close);
+  quit.current = close;
+  const [attempt, setAttempt] = useState(0);
+  const [interactive, setInteractive] = useState(false);
+  const [device, setDevice] = useState(0);
+  const [ready, setReady] = useState('');
+  const [status, setStatus] = useState<DevPageStatus>();
+  const [logs, setLogs] = useState(false);
+  const logVisible = useRef(false);
+  useEffect(() => {
+    logVisible.current = logs;
+  }, [logs]);
+  const [error, setError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [capturing, setCapturing] = useState(false);
+  const [compact, setCompact] = useState(false);
+  const [width, setWidth] = useState(0);
+  const waiting = dev && !attempt;
+  const busy = !waiting && !ready && !error;
+
+  useEffect(() => {
+    setReady('');
+    setSaved(false);
+    setError('');
+    setSaveError('');
+    setStatus(undefined);
+    if (dev && !attempt) return;
+    const el = area.current!;
+    const token = crypto.randomUUID();
+    let live = true,
+      failed = false;
+    const bounds = () => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      setWidth(Math.round(width));
+      setCompact((el.parentElement?.clientWidth ?? width) < 680);
+      return { x, y, width, height };
+    };
+    const showError = (e: unknown) => {
+      if (!live) return;
+      failed = true;
+      setReady('');
+      setError(message(e));
+    };
+    const refresh = async () => {
+      if (!dev || !api.devPageStatus || !live) return;
+      try {
+        const next = await api.devPageStatus(token);
+        if (live) {
+          setStatus(next);
+          if (!failed && next.error) showError(next.error);
+        }
+      } catch (e) {
+        if (!failed) showError(e);
+      }
+    };
+    const off = api.onPageExit!((key, err) => {
+      if (!live || key !== token) return;
+      if (!err) return quit.current();
+      showError(err);
+      void refresh();
+    });
+    const request = { token, dir, runId, bounds: bounds() };
+    const opening = dev ? api.startDevPage!(request) : api.openPage!({ ...request, name, interactive });
+    void opening
+      .then(() => {
+        if (live && !failed) setReady(token);
+        void refresh();
+      })
+      .catch((e) => {
+        showError(e);
+        void refresh();
+      });
+    const timer = dev
+      ? window.setInterval(() => {
+          if (!failed && logVisible.current) void refresh();
+        }, 1000)
+      : undefined;
+    const size = () => {
+      if (live && el.clientWidth && el.clientHeight) void api.resizePage!(token, bounds()).catch(showError);
+    };
+    const observer = new ResizeObserver(size);
+    observer.observe(el);
+    if (el.parentElement) observer.observe(el.parentElement);
+    window.addEventListener('resize', size);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      off();
+      observer.disconnect();
+      window.removeEventListener('resize', size);
+      void api.closePage!(token).catch(() => {});
+    };
+  }, [api, name, dir, runId, dev, attempt, interactive]);
+
+  const capture = async (action: 'save' | 'attach' | 'pin') => {
+    if (!ready || capturing) return;
+    setCapturing(true);
+    setSaveError('');
+    try {
+      if (action === 'save') {
+        setSaved(await api.savePage!(ready));
+      } else {
+        const bytes = await api.capturePage!(ready);
+        const file = new File([new Uint8Array(bytes)], 'Agent-Hub-' + Date.now() + '.png', { type: 'image/png' });
+        if (action === 'pin') onPin(file, name + ' · ' + sizes[device].name);
+        else if (onAttach) {
+          await onAttach(file);
+          quit.current();
+        }
+      }
+    } catch (e) {
+      setSaveError(message(e));
+    } finally {
+      setCapturing(false);
+    }
+  };
+  const canStart = !!dev && !dev.unavailable && !!api.startDevPage;
+  return (
+    <>
+      <div className="flex items-center flex-wrap gap-1.5 px-3 py-2 border-b border-line">
+        <div className="flex gap-0.5 bg-hover rounded-lg p-0.5">
+          {sizes.map(({ name: label, icon: Icon }, i) => (
+            <button
+              key={label}
+              aria-label={label}
+              aria-pressed={device === i}
+              title={label}
+              className={
+                'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer ' +
+                (device === i ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted')
+              }
+              onClick={() => setDevice(i)}
+            >
+              <Icon size={14} />
+              {!compact && <span>{label}</span>}
+            </button>
+          ))}
+        </div>
+        {ready && !compact && <span className="text-ink-muted text-[11px] tabular-nums">{width} px</span>}
+        <div className="flex-1" />
+        {dev ? (
+          attempt > 0 && (
+            <>
+              <Button size="sm" variant="ghost" onClick={() => setAttempt((a) => a + 1)} disabled={!!busy}>
+                <RotateCw size={13} />
+                重启
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setAttempt(0);
+                  setLogs(false);
+                }}
+              >
+                <Square size={12} />
+                停止
+              </Button>
+            </>
+          )
+        ) : (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={interactive}
+            onClick={() => setInteractive(!interactive)}
+            title="仅在信任本地页面时运行它的 JavaScript。无需启动项目进程。"
+          >
+            {interactive ? <Shield size={14} /> : <Play size={14} />}
+            {interactive ? '关闭交互' : '开启交互'}
+          </Button>
+        )}
+        {ready && (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={capturing}
+              title="保存预览截图"
+              onClick={() => void capture('save')}
+            >
+              {saved ? <Check size={14} /> : <Camera size={14} />}
+              {saved ? '已保存' : '截图'}
+            </Button>
+            {api.capturePage && (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={capturing}
+                  onClick={() => void capture('pin')}
+                  title="固定当前画面，与之后的页面并排查看"
+                >
+                  <Columns2 size={14} />
+                  对比
+                </Button>
+                {onAttach && (
+                  <Button
+                    size="sm"
+                    disabled={capturing}
+                    title="截图附到当前对话草稿，不自动发送"
+                    onClick={() => void capture('attach')}
+                  >
+                    <MessageSquarePlus size={14} />
+                    附到聊天
+                  </Button>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
+      <div className="flex flex-1 min-h-0 px-3 pt-3 bg-hover">
+        <div
+          ref={area}
+          data-preview-viewport=""
+          className={
+            'mx-auto w-full min-h-0 overflow-auto rounded-lg ' +
+            (ready ? 'bg-white shadow-sm' : 'grid place-items-center')
+          }
+          style={{ maxWidth: sizes[device].width }}
+        >
+          {error ? (
+            <div role="alert" className="max-w-lg text-center px-5 py-4 break-words">
+              <p className="text-err">{error}</p>
+              {dev && !!status?.logs.length && (
+                <Button className="mt-3" size="sm" onClick={() => setLogs(true)}>
+                  查看启动日志
+                </Button>
+              )}
+            </div>
+          ) : waiting ? (
+            <section className="m-4 max-w-md rounded-xl border border-line bg-surface p-5 shadow-sm">
+              <div className="flex items-center gap-2 text-sm font-medium">
+                <Terminal size={17} />
+                {dev.framework} 开发预览
+              </div>
+              <p className="text-ink-secondary mt-3 leading-relaxed">
+                {dev.unavailable || '启动本地 Vite 服务后，保存代码即可查看更新。关闭预览或切换文件会停止服务。'}
+              </p>
+              {canStart && (
+                <>
+                  <code className="select-text block px-3 py-2.5 mt-4 bg-hover rounded-lg break-all text-[11px]">
+                    {dev.command}
+                  </code>
+                  <p className="text-ink-muted mt-3 text-[11px]">将执行项目配置和插件。只启动你信任的项目。</p>
+                  <Button className="mt-4" variant="primary" onClick={() => setAttempt(1)}>
+                    <Play size={14} />
+                    启动开发预览
+                  </Button>
+                </>
+              )}
+            </section>
+          ) : busy ? (
+            <div className="flex gap-2 items-center text-ink-muted">
+              <Loader2 size={18} className="animate-spin" />
+              {dev ? '等待确认或服务启动…' : '正在打开…'}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      <div className="bg-hover py-2 px-4 text-[11.5px] text-ink-secondary flex items-center gap-2">
+        <Shield size={14} className="shrink-0" />
+        <span className="min-w-0 flex-1 truncate" title={saveError || status?.command}>
+          {saveError ||
+            (dev
+              ? ready
+                ? '本机服务运行中 · 保存代码后自动更新'
+                : '不自动安装依赖 · 启动前需要确认'
+              : (interactive ? '已运行本地页面脚本，外部请求已限制。' : '静态预览 · 仅对信任的页面开启交互。') +
+                (electron ? ' 仅显示 Electron 界面，未接入主进程和数据库。' : ' 需要服务端的功能可能不可用。'))}
+        </span>
+        {dev && !waiting && (
+          <Button size="sm" variant="ghost" aria-expanded={logs} onClick={() => setLogs(!logs)}>
+            <Terminal size={13} />
+            服务日志
+          </Button>
+        )}
+      </div>
+      {dev && !waiting && logs && (
+        <pre
+          role="log"
+          aria-label="开发服务日志"
+          className="bg-canvas border-t border-line h-28 max-h-[24%] shrink-0 select-text overflow-auto px-4 py-2 text-[11px] whitespace-pre-wrap break-all"
+        >
+          {[status?.command, ...(status?.logs ?? [])].filter(Boolean).join('\n') || '等待服务输出…'}
+        </pre>
+      )}
+    </>
+  );
+}

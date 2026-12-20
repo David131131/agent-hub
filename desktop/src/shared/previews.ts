@@ -58,7 +58,29 @@ export interface PreviewEntry {
   size: number;
   modified: number;
 }
+export interface DevPreview {
+  framework: 'React' | 'Vue' | 'Vite' | 'Next.js';
+  command: string;
+  unavailable?: string;
+}
+export interface DevPageRequest extends PreviewSource {
+  token: string;
+  bounds: PreviewBounds;
+}
+export interface DevPageStatus {
+  phase: 'starting' | 'running' | 'error';
+  command: string;
+  logs: string[];
+  error?: string;
+}
+export interface DevPreviewClient {
+  startDevPage?(request: DevPageRequest): Promise<void>;
+  devPageStatus?(token: string): Promise<DevPageStatus>;
+  capturePage?(token: string): Promise<Uint8Array>;
+}
+
 export interface PreviewIndex {
+  dev?: DevPreview;
   entries: PreviewEntry[];
   limited: boolean;
   electron: boolean;

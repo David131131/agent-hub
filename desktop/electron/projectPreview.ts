@@ -2,6 +2,7 @@ import { lstat, opendir, realpath } from 'node:fs/promises';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { checkCandidate, reviewRecord } from '../../src/core/review.js';
 import { previewType, previewRank, type PreviewIndex, type PreviewEntry } from '../src/shared/previews.js';
+import { inspectDev } from './devPreviewConfig.js';
 import { assertPreviewName, bounded } from './preview.js';
 
 export const scheme = 'hub-preview';
@@ -94,14 +95,8 @@ export async function projectPreviews(root: string): Promise<PreviewIndex> {
     }
   }
   entries.sort((a, b) => score(a) - score(b) || b.modified - a.modified || a.name.localeCompare(b.name));
-  let electron = false;
-  try {
-    const pkg = JSON.parse((await bounded(root, 'package.json', 512 * 1024)).bytes.toString('utf8'));
-    electron = !!(pkg.dependencies?.electron || pkg.devDependencies?.electron);
-  } catch {
-    /* no package manifest */
-  }
-  return { entries, limited: limited || depthSkipped, electron };
+  const { electron, dev } = await inspectDev(root);
+  return { entries, limited: limited || depthSkipped, electron, dev };
 }
 
 export async function projectMedia(root: string, name: string) {

@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AppWindow,
+  Columns2,
+  Terminal,
   Box,
-  Camera,
-  Check,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -12,14 +12,10 @@ import {
   Film,
   Image,
   Loader2,
-  Monitor,
   Music,
   PanelLeft,
-  Play,
   RefreshCw,
   Search,
-  Shield,
-  Smartphone,
   X,
   ZoomIn,
   ZoomOut,
@@ -29,6 +25,7 @@ import type { Asset } from '../../../src/core/mediaTypes';
 import { Button } from './ui/Button';
 import { RichText } from './ui/RichText';
 import { fileSize } from './MediaControls';
+import { WebPreview } from './WebPreview';
 import { ModelPreview } from './ModelPreview';
 
 type Item = { key: string; name: string; type: string; size: number; asset?: Asset };
@@ -39,6 +36,7 @@ type Props = {
   artifacts: Asset[];
   pendingId?: string;
   first?: string;
+  onAttach?: (file: File) => void | Promise<void>;
   close: () => void;
 };
 const shortError = (e: unknown) =>
@@ -56,159 +54,20 @@ const iconFor = (type: string) =>
             ? Box
             : FileText;
 
-function Page({
-  source,
-  name,
-  electron,
-  toolbar,
-  close,
-}: {
-  source: PreviewSource;
-  name: string;
-  electron: boolean;
-  toolbar: HTMLDivElement | null;
-  close: () => void;
-}) {
-  const area = useRef<HTMLDivElement>(null);
-  const [mobile, setMobile] = useState(false);
-  const [interactive, setInteractive] = useState(false);
-  const [ready, setReady] = useState('');
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState('');
-  const [saveError, setSaveError] = useState('');
-  const quit = useRef(close);
-  quit.current = close;
-  const { dir, runId } = source;
-  useEffect(() => {
-    const api = window.agentHub!;
-    const token = crypto.randomUUID();
-    const el = area.current!;
-    let live = true;
-    const bounds = () => {
-      const { x, y, width, height } = el.getBoundingClientRect();
-      return { x, y, width, height };
-    };
-    setError('');
-    setReady('');
-    setSaved(false);
-    setSaveError('');
-    const off = api.onPageExit!((key, err) => {
-      if (key !== token) return;
-      if (err) {
-        setError(err);
-        setReady('');
-      } else quit.current();
-    });
-    const fail = (e: unknown) => {
-      if (live) setError(shortError(e));
-    };
-    void api.openPage!({ token, dir, runId, name, interactive, bounds: bounds() })
-      .then(() => {
-        if (live) setReady(token);
-      })
-      .catch(fail);
-    const size = () => {
-      if (live && el.clientWidth && el.clientHeight) void api.resizePage!(token, bounds()).catch(fail);
-    };
-    const observer = new ResizeObserver(size);
-    observer.observe(el);
-    // Collapsing the sidebar moves a fixed-width phone view without resizing it.
-    if (el.parentElement) observer.observe(el.parentElement);
-    window.addEventListener('resize', size);
-    return () => {
-      live = false;
-      off();
-      observer.disconnect();
-      window.removeEventListener('resize', size);
-      void api.closePage!(token).catch(() => {});
-    };
-  }, [name, dir, runId, interactive]);
-  const save = async () => {
-    try {
-      setSaveError('');
-      setSaved(await window.agentHub!.savePage!(ready));
-    } catch (e) {
-      setSaveError(shortError(e));
-    }
-  };
-  return (
-    <>
-      {toolbar &&
-        createPortal(
-          <div className="flex items-center gap-1">
-            <div className="flex gap-1 bg-hover rounded-lg p-0.5">
-              {[false, true].map((v) => (
-                <button
-                  key={String(v)}
-                  aria-pressed={mobile === v}
-                  className={
-                    'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md cursor-pointer ' +
-                    (mobile === v ? 'bg-surface shadow-sm text-ink' : 'text-ink-muted')
-                  }
-                  onClick={() => setMobile(v)}
-                >
-                  {v ? <Smartphone size={14} /> : <Monitor size={14} />}
-                  {v ? '手机' : '桌面'}
-                </button>
-              ))}
-            </div>
-            <Button
-              variant="ghost"
-              aria-pressed={interactive}
-              className={interactive ? 'bg-activity-soft' : ''}
-              size="sm"
-              onClick={() => setInteractive(!interactive)}
-              title="仅在信任本地页面时运行它的 JavaScript。无需启动项目进程。"
-            >
-              {interactive ? <Shield size={14} /> : <Play size={14} />}
-              {interactive ? '关闭交互' : '开启交互'}
-            </Button>
-            <Button size="sm" variant="ghost" disabled={!ready} onClick={() => void save()}>
-              {saved ? <Check size={14} /> : <Camera size={14} />}
-              {saved ? '已保存' : '截图'}
-            </Button>
-          </div>,
-          toolbar,
-        )}
-      <div className="flex flex-1 min-h-0 px-3 pt-3 bg-hover">
-        <div
-          ref={area}
-          className="mx-auto w-full min-h-0 grid place-items-center bg-white text-zinc-600 shadow-sm"
-          style={{ maxWidth: mobile ? 390 : undefined }}
-        >
-          {error ? (
-            <div role="alert" className="text-red-700 p-6 text-center">
-              {error}
-            </div>
-          ) : !ready ? (
-            <Loader2 className="animate-spin" size={20} />
-          ) : null}
-        </div>
-      </div>
-      <div className="bg-hover py-2 px-4 text-[11.5px] text-ink-secondary flex items-center gap-2">
-        <Shield size={14} className="shrink-0" />
-        {saveError || (
-          <span>
-            {interactive ? '已运行本地页面脚本，外部请求已限制。' : '静态预览 · 仅对信任的页面开启交互。'}
-            {electron ? ' 仅显示 Electron 界面，未接入主进程和数据库。' : ' 需要服务端的功能可能不可用。'}
-          </span>
-        )}
-      </div>
-    </>
-  );
-}
-
 function Media({
   item,
   source,
   cid,
+  onPin,
   toolbar,
 }: {
+  onPin: (file: Blob, name: string) => void;
   item: Item;
   source: PreviewSource;
   cid: string;
   toolbar: HTMLDivElement | null;
 }) {
+  const blob = useRef<Blob | null>(null);
   const [url, setUrl] = useState('');
   const [text, setText] = useState<string>();
   const [error, setError] = useState('');
@@ -227,7 +86,8 @@ function Media({
         if (!live) return;
         if (type === 'model/obj' || type === 'text/markdown') setText(new TextDecoder().decode(bytes));
         else {
-          local = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }));
+          blob.current = new Blob([new Uint8Array(bytes)], { type });
+          local = URL.createObjectURL(blob.current);
           setUrl(local);
         }
       })
@@ -326,6 +186,12 @@ function Media({
                 </Button>
               </>
             )}
+            {image && url && (
+              <Button size="sm" variant="ghost" onClick={() => blob.current && onPin(blob.current, name)}>
+                <Columns2 size={14} />
+                对比
+              </Button>
+            )}
             {asset && (
               <Button
                 size="sm"
@@ -344,12 +210,23 @@ function Media({
   );
 }
 
-export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendingId, close }: Props) {
+export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendingId, onAttach, close }: Props) {
   const modal = useRef<HTMLDialogElement>(null);
   const [sidebar, setSidebar] = useState(true);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const [pending, setPending] = useState(!!pendingId);
   const [selected, setSelected] = useState(first);
+  const [reference, setReference] = useState<{ url: string; name: string }>();
+  useEffect(
+    () => () => {
+      if (reference) URL.revokeObjectURL(reference.url);
+    },
+    [reference],
+  );
+  const pin = (file: Blob, label: string) => {
+    setReference({ url: URL.createObjectURL(file), name: label });
+    setSidebar(false);
+  };
   const [query, setQuery] = useState('');
   const [refresh, reload] = useState(0);
   const [index, setIndex] = useState<PreviewIndex>();
@@ -387,12 +264,15 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
     .reverse();
   const project: Item[] = index?.entries.map((f) => ({ ...f, key: 'project/' + f.name })) ?? [];
   const items = [...generated, ...project].filter((i) => i.name.toLowerCase().includes(query.trim().toLowerCase()));
-  const chosen =
-    items.find((i) => i.key === selected) ??
-    (!index && !error ? undefined : (items.find((i) => i.type === 'text/html') ?? items[0]));
+  const dev = index?.dev;
+  const dynamic = dev && !query.trim() && (selected === 'dev' || (!selected && (!dev.unavailable || !items.length)));
+  const chosen = dynamic
+    ? undefined
+    : (items.find((i) => i.key === selected) ??
+      (!index && !error ? undefined : (items.find((i) => i.type === 'text/html') ?? items[0])));
   const pos = chosen ? items.indexOf(chosen) : -1;
   const move = (step: number) => {
-    if (items.length > 1) setSelected(items[(pos + step + items.length) % items.length].key);
+    if (!dynamic && items.length > 1) setSelected(items[(pos + step + items.length) % items.length].key);
   };
   const groups = [
     { title: '本次对话生成', list: items.filter((i) => i.asset) },
@@ -427,7 +307,7 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
             <PanelLeft size={16} />
           </Button>
           <h2 className="min-w-0 flex-1 truncate select-text font-medium text-[13px]" title={chosen?.name ?? title}>
-            {chosen?.name.split('/').pop() || title}
+            {dynamic ? dev.framework + ' · ' + title : chosen?.name.split('/').pop() || title}
           </h2>
           {pendingId && (
             <select
@@ -495,6 +375,24 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
               />
             </label>
             <div className="flex-1 min-h-0 overflow-y-auto px-2 space-y-3 pb-3">
+              {dev && !query.trim() && (
+                <button
+                  aria-pressed={!!dynamic}
+                  onClick={() => setSelected('dev')}
+                  className={
+                    'flex items-center gap-2 px-2 py-2.5 w-full rounded-lg text-left cursor-pointer ' +
+                    (dynamic ? 'bg-active text-ink' : 'text-ink-secondary hover:bg-hover')
+                  }
+                >
+                  <Terminal size={16} className="shrink-0" />
+                  <span>
+                    <b className="font-medium">{dev.framework} 开发预览</b>
+                    <span className="block mt-0.5 text-ink-muted text-[11px]">
+                      {dev.unavailable ? '查看运行条件' : '本机运行 · 热更新'}
+                    </span>
+                  </span>
+                </button>
+              )}
               {groups.map((g) =>
                 g.list.length ? (
                   <section key={g.title}>
@@ -537,18 +435,46 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
             </div>
             <div className="py-3 px-4 border-t border-line text-ink-muted text-[11px]">本地预览 · 无需调用模型</div>
           </aside>
-          {chosen ? (
+          {reference && (
+            <section className="flex-1 min-w-0 flex flex-col border-r border-line" aria-label="对照画面">
+              <div className="flex items-center py-2 px-3 gap-1 truncate">
+                <span className="flex-1 truncate" title={reference.name}>
+                  对照 · {reference.name}
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => setReference(undefined)} aria-label="结束对比">
+                  <X size={14} />
+                </Button>
+              </div>
+              <div className="min-h-0 flex-1 p-3 bg-hover">
+                <img src={reference.url} alt="对照画面" className="w-full h-full object-contain" />
+              </div>
+            </section>
+          )}
+          {dynamic ? (
+            <main key={['dev', refresh, runId].join(':')} className="flex-1 min-w-0 flex flex-col">
+              <WebPreview
+                dev={dev}
+                name={dev.framework}
+                source={{ dir, runId }}
+                electron={!!index?.electron}
+                onAttach={onAttach}
+                onPin={pin}
+                close={close}
+              />
+            </main>
+          ) : chosen ? (
             <main key={[chosen.key, refresh, runId].join(':')} className="flex-1 min-w-0 flex flex-col">
               {chosen.type === 'text/html' ? (
-                <Page
-                  toolbar={toolbar}
+                <WebPreview
+                  onAttach={onAttach}
+                  onPin={pin}
                   name={chosen.name}
                   source={{ dir, runId }}
                   electron={!!index?.electron}
                   close={close}
                 />
               ) : (
-                <Media toolbar={toolbar} item={chosen} source={{ dir, runId }} cid={cid} />
+                <Media onPin={pin} toolbar={toolbar} item={chosen} source={{ dir, runId }} cid={cid} />
               )}
             </main>
           ) : (
@@ -563,7 +489,7 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
                 <>
                   <h3 className="mb-2 text-ink font-medium text-sm">还没有可预览的文件</h3>
                   <p>可查看本地 HTML、图片、音视频、OBJ 和 Markdown。</p>
-                  <p className="mt-1">如果是 React 或 Vue 源码，请先让执行任务生成静态构建产物。</p>
+                  <p className="mt-1">支持从项目根目录的 package.json 识别 Vite 开发服务。</p>
                 </>
               )}
             </div>
