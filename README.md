@@ -10,7 +10,7 @@
 
 分配规则、负责总结的 Agent、模型与思考强度都可以在桌面端或配置文件里随时修改。
 
-> 当前版本为 **v0.3.4**，包含 CLI 和 macOS 桌面端。规划见 [docs/PLAN.md](docs/PLAN.md)。
+> 当前版本为 **v0.3.5**，包含 CLI 和 macOS 桌面端。规划见 [docs/PLAN.md](docs/PLAN.md)。
 
 ---
 
@@ -20,7 +20,13 @@
 
 ### 启动与安装
 
-需要 Node.js 20+。安装并登录准备使用的官方 CLI，在项目中选择已登录的负责人。
+**使用 Mac 安装包**　从 v0.3.5 起，首次打开会自动检测 Node.js 和 npm。已有可用的 Node.js 20+ 和 npm 时会优先复用。缺失、版本过低或无法运行时，会从安装包离线安装 Node.js 24 LTS、npm 和 npx，无需管理员权限。可在「账号」查看版本和来源，安装失败时点「重试安装」。
+
+首次使用时，选择你要用的 Agent，在「账号」点「一键安装」，再完成官方 CLI 登录。安装 Agent 需要网络。Agent Hub 不会自动安装全部 CLI 或替你登录。
+
+内置环境位于 `~/Library/Application Support/Agent Hub/runtime/`。从桌面端新安装的 Codex 位于同级的 `tools/`，更新 Node.js 后仍可使用。环境仅对 Agent Hub 及其启动的命令生效，保留系统 Node.js、npm 和终端配置。
+
+**从源码开发或单独运行 CLI**　请先准备 Node.js 20+ 和 npm。
 
 ```bash
 npm install                   # 安装根目录核心/CLI 依赖
@@ -40,7 +46,7 @@ v0.3.4 起，点左上角版本号打开「软件更新」。首次从旧版升�
 2. 校验成功后，处理完所有项目的任务、未发送的草稿、附件和未保存配置，再点「安装并重启」。选「稍后」会保留下载直到退出应用。
 3. 更新助手在旧进程退出后交换应用包。如果新版本无法启动或启动后立即退出，会尝试恢复原版本。更新只替换桌面 App，保留项目和已保存的会话。独立安装的 CLI 不随 App 更新。
 
-**发布 Mac 版**　构建机需安装 Xcode 命令行工具。执行 `npm run desktop:package`，按版本创建正式 Release（如 `v0.3.4`），上传 `dist/Agent-Hub-0.3.4-mac-arm64.zip`。Intel 版本使用 `x64` 后缀。版本号、芯片和附件名需匹配。更新器读取 GitHub 提供的 SHA-256，验证文件大小、应用标识、版本、架构和代码签名，不安装旧版本、预发布版或缺少摘要的包。当前构建使用本地临时签名，尚未公证，发布来源依赖该 GitHub 仓库。安装目录不可写时请手动更新。
+**发布 Mac 版**　构建机需安装 Xcode 命令行工具。首次打包会下载对应芯片的 [Node.js 官方发行包](https://nodejs.org/dist/v24.24.0/)，按 `desktop/node-runtime.json` 校验 SHA-256 后缓存在 `desktop/dist-runtime/`。离线构建可设置 `AGENT_HUB_NODE_ARCHIVE` 指向同一份官方 tar.gz。执行 `npm run desktop:package`，按版本创建正式 Release（如 `v0.3.5`），上传 `dist/Agent-Hub-0.3.5-mac-arm64.zip`。Intel 版本使用 `x64` 后缀。版本号、芯片和附件名需匹配。更新器读取 GitHub 提供的 SHA-256，验证文件大小、应用标识、版本、架构和代码签名，不安装旧版本、预发布版或缺少摘要的包。当前构建使用本地临时签名，尚未公证，发布来源依赖该 GitHub 仓库。安装目录不可写时请手动更新。
 
 > 快捷键：`⌘1` 对话与计划 · `⌘2` 任务看板 · `⌘3` 项目与历史 · `⌘4` 账号与工具 · `⌘5` 路由与配置。
 

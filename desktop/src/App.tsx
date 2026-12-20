@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
+import { HubLogo } from './components/ui/Icons';
 import { workingCount } from './shared/activity';
 import { getHubClient, isElectronRuntime } from './services';
 import { conversationTitle } from './shared/conversations';
@@ -244,14 +245,13 @@ export function App() {
     initDone.current = true;
     void (async () => {
       const [m, projs, rns, cfg, models, open] = await Promise.all([
-        client.getMeta(),
+        client.getMeta().then(value => {setMeta(value); return value;}),
         client.listProjects(),
         client.listRuns(),
         client.getConfig(),
         client.listModels(),
         client.getOpenWorkspaces(),
       ]);
-      setMeta(m);
       setProjects(projs);
       setRuns(rns);
       setConfigSnap(cfg);
@@ -261,7 +261,11 @@ export function App() {
       else {
         void refreshQuotas();
         const detected = await client.detectAgents(false);
-        if (!currentPath.current) setStatuses(detected);
+        if (!currentPath.current) {
+          setStatuses(detected);
+          if (m.nodeRuntime && (m.nodeRuntime.source==='unavailable' || !detected.some(s=>s.installed && s.auth!=='missing')))
+            setActiveTab(tab=>tab==='chat'?'accounts':tab);
+        }
       }
     })().catch(reportError);
   }, [client, openProjectDir, refreshQuotas, reportError]);
@@ -398,6 +402,15 @@ export function App() {
   );
   const runningCount = activity==='running'?liveTasks.filter((t)=>t.status==='running'||t.status==='merging').length:0;
 
+  if (isElectron && !meta && !error) return (
+    <main className="app-drag h-screen flex flex-col items-center justify-center bg-canvas text-ink gap-3" role="status">
+      <HubLogo className="w-12 h-12" />
+      <h1 className="text-lg font-semibold">正在准备 Agent Hub</h1>
+      <p className="text-[13px] text-ink-secondary">正在检查 Node.js 和 npm，缺少时会自动安装。</p>
+      <div className="h-1 w-32 rounded-full bg-hover overflow-hidden"><div className="h-full rounded-full bg-accent animate-pulse" /></div>
+    </main>
+  );
+
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
       <Sidebar
@@ -446,6 +459,10 @@ export function App() {
           onOpenProjects={() => setActiveTab('projects')}
         />
 
+        {meta?.nodeRuntime?.source === 'unavailable' && activeTab !== 'accounts' &&
+          <button className="px-5 py-2 text-xs text-warn bg-warn-soft text-left cursor-pointer" onClick={()=>setActiveTab('accounts')}>
+            Node.js 和 npm 未就绪，点此前往「账号」重试。已安装的独立 CLI 仍可使用。
+          </button>}
         {configSnap && active.jobId && activity !== 'idle' &&
           <LiveActivity key={active.jobId} state={active} config={configSnap.effective}
             openBoard={activeTab==='board'?undefined:()=>setActiveTab('board')}/>}
@@ -578,6 +595,14 @@ export function App() {
               statuses={statuses}
               meta={meta}
               onDetect={handleDetectAgents}
+              onRetryNode={async () => {
+                if(!client.retryNode)return;
+                try{
+                  const next=await client.retryNode();
+                  setMeta(next);
+                  if(next.nodeRuntime?.source!=='unavailable') await handleDetectAgents(false);
+                }catch(err){ reportError(err); }
+              }}
               onInstall={(a: AgentId) => client.launchInstall(a, path)}
               onLogin={(a: AgentId) => client.launchLogin(a, path)}
             />

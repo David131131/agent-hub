@@ -1,3 +1,4 @@
+import { runtimeArchive } from './node-runtime.mjs';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -27,6 +28,8 @@ for (const [label, path] of [
     process.exit(1);
   }
 }
+
+const nodeArchive = runtimeArchive();
 
 // Compile before touching any existing installation. End users need no developer tools.
 const updateHelper = join(root, 'dist-electron/AgentHubUpdate');
@@ -73,6 +76,7 @@ execFileSync('/usr/bin/ditto', [electronApp, targetApp]);
 rmSync(join(resourcesDir, 'electron.icns'), { force: true });
 rmSync(join(resourcesDir, 'default_app.asar'), { force: true });
 cpSync(iconIcns, join(resourcesDir, 'icon.icns'));
+cpSync(nodeArchive, join(resourcesDir, 'node-runtime.tar.gz'), { dereference: true });
 
 // Copy compiled app into Contents/Resources/app/
 mkdirSync(appDir, { recursive: true });

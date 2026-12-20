@@ -1,3 +1,4 @@
+import { codexInstall, runtimeSetup, runtimeCommandPrefix } from './nodeRuntime.js';
 import { AppUpdates } from './updates.js';
 import { releases } from './release.js';
 import type { UpdateAction } from '../src/shared/updates.js';
@@ -59,7 +60,13 @@ import { ProjectSessions, type Preflight } from './sessions.js';
 protocol.registerSchemesAsPrivileged([{ scheme, privileges: { standard: true, secure: true, corsEnabled: true } }]);
 const pageView = new PageView();
 
-const enrichedPath = enrichProcessPath();
+const runtime = runtimeSetup({
+  path: enrichProcessPath(),
+  userData: app.getPath('userData'),
+  archive:
+    app.isPackaged && process.platform === 'darwin' ? join(process.resourcesPath, 'node-runtime.tar.gz') : undefined,
+  arch: process.arch,
+});
 
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
@@ -103,11 +110,14 @@ function buildAgentSnapshots(statuses: Awaited<ReturnType<typeof Hub.detect>>, d
   return statuses.map((s) => {
     const adapter = adapters[s.id];
     const login = adapter.loginCommand();
+    const node = runtime.current;
+    const codex = s.id === 'codex' && node && node.info.source !== 'unavailable' ? node : undefined;
     const loginCommandText = formatLogin(login);
     return {
       ...s,
       strengths: adapter.strengths,
-      installCommand: adapter.installCommand,
+      commandPrefix: codex ? runtimeCommandPrefix(codex) : undefined,
+      installCommand: codex ? codexInstall(codex) : adapter.installCommand,
       loginHint: login.hint,
       loginCommandText,
     };
@@ -214,7 +224,7 @@ function registerIpc() {
   const known = (dir: string) =>
     knownProjectPaths().includes(dir) || sessions.states.some((s) => s.path === dir) || picked.has(dir);
   const handle: typeof ipcMain.handle = (channel, listener) =>
-    ipcMain.handle(channel, (event, ...args) => {
+    ipcMain.handle(channel, async (event, ...args) => {
       if (
         !mainWindow ||
         event.sender !== mainWindow.webContents ||
@@ -223,6 +233,8 @@ function registerIpc() {
       )
         throw new Error('拒绝非主窗口请求。');
       validateIpc(channel, args);
+      // Probes, login and workers all need the same PATH, including during first launch.
+      if (channel !== 'hub:appUpdate' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
         /^hub:(chat|executePlan|decideReview|saveConfig|saveTeam|saveAsset|createProject|updateProject|deleteProject|savePage)$/.test(
@@ -245,15 +257,21 @@ function registerIpc() {
     }
     return updates.run(action);
   });
-  handle('hub:getMeta', (): DesktopMeta => {
+  const getMeta = (): DesktopMeta => {
     const cfg = loadConfig();
     return {
       mode: 'electron',
       platform: process.platform,
       hubHome: hubHome(),
       projectsDir: expandHome(cfg.projectsDir),
-      enrichedPath,
+      enrichedPath: process.env.PATH ?? '',
+      nodeRuntime: runtime.current?.info,
     };
+  };
+  handle('hub:getMeta', getMeta);
+  handle('hub:retryNode', async () => {
+    await runtime.ensure(true);
+    return getMeta();
   });
 
   handle('hub:listProjects', () => listProjects());
@@ -355,6 +373,11 @@ function registerIpc() {
   handle('hub:launchInstall', async (_e, rawId: string, dir?: string): Promise<ActionFeedback> => {
     const id = assertAgentId(rawId);
     const adapter = createAdapters(loadConfig(dir))[id];
+    if (id === 'codex') {
+      const node = await runtime.ensure();
+      if (node.info.source === 'unavailable') return { ok: false, message: node.info.message };
+      return openInTerminal(codexInstall(node));
+    }
     return openInTerminal(adapter.installCommand);
   });
 
@@ -585,6 +608,7 @@ else {
     stopHubCommands();
   });
   app.whenReady().then(() => {
+    void runtime.ensure();
     registerIpc();
     createWindow();
     app.on('activate', () => {

@@ -49,6 +49,7 @@ export interface AgentInfo {
   id: AgentId;
   name: string;
   strengths: string;
+  commandPrefix?: string;
   installCommand: string;
   loginHint: string;
   loginCommandText: string;
@@ -285,7 +286,12 @@ export interface ConfigSnapshot {
   projectPath: string | null;
 }
 
+export type NodeInfo =
+  | {source: 'managed' | 'system'; node: string; npm: string}
+  | {source: 'unavailable'; message: string};
+
 export interface DesktopMeta {
+  nodeRuntime?: NodeInfo;
   mode: 'electron' | 'mock';
   platform: string;
   hubHome: string;

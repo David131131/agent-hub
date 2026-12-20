@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
@@ -18,10 +18,21 @@ export function enrichProcessPath(): string {
     join(home, '.volta', 'bin'),
     join(home, '.asdf', 'shims'),
   ];
+  // Finder does not source nvm.sh. Include installed versions without executing shell profiles.
+  const versions = join(home, '.nvm', 'versions', 'node');
+  try {
+    const installed = readdirSync(versions)
+      .filter((v) => /^v\d+\.\d+\.\d+$/.test(v))
+      .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+    extra.push(...installed.map((v) => join(versions, v, 'bin')));
+  } catch {
+    /* nvm is optional */
+  }
   const current = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
   const seen = new Set(current);
   for (const dir of extra) {
-    if (!seen.has(dir) && existsSync(dir)) {
+    // Keep install destinations discoverable even when the first CLI has yet to create them.
+    if (!seen.has(dir)) {
       current.push(dir);
       seen.add(dir);
     }
@@ -40,9 +51,9 @@ export function shellQuote(s: string): string {
   return `'${s.replace(/'/g, "'\\''")}'`;
 }
 
-export function loginCommandText(login:{cmd:string;args:string[]}){
-  const words=[login.cmd,...login.args];
-  if(!login.cmd || words.some(w=>/[\x00-\x1f\x7f]/.test(w)))throw new Error('登录命令包含无效字符。');
+export function loginCommandText(login: { cmd: string; args: string[] }) {
+  const words = [login.cmd, ...login.args];
+  if (!login.cmd || words.some((w) => /[\x00-\x1f\x7f]/.test(w))) throw new Error('登录命令包含无效字符。');
   return words.map(shellQuote).join(' ');
 }
 

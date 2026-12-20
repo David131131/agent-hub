@@ -43,6 +43,7 @@ export interface HubClient {
   revealFile(runId: string, file: string): Promise<void>;
   saveTeam(dir: string, settings: import('./types.js').TeamSettings | null): Promise<ConfigSnapshot>;
   getMeta(): Promise<DesktopMeta>;
+  retryNode?(): Promise<DesktopMeta>;
   listProjects(): Promise<ProjectEntry[]>;
   openProject(dir: string): Promise<OpenProjectResult>;
   pickFolder(): Promise<string | null>;

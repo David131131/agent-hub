@@ -1,15 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  Activity,
-  Check,
-  Copy,
-  Download,
-  Loader2,
-  LogIn,
-  RefreshCw,
-  ShieldCheck,
-  Terminal,
-} from 'lucide-react';
+import { Activity, Check, Copy, Download, Loader2, LogIn, RefreshCw, ShieldCheck, Terminal } from 'lucide-react';
 import { AGENT_META } from '../shared/routing';
 import type { ActionFeedback, AgentId, AgentSnapshot, DesktopMeta } from '../shared/types';
 import { AuthStatusPill } from './ui/Badge';
@@ -20,18 +10,15 @@ interface AccountsViewProps {
   statuses: AgentSnapshot[];
   meta: DesktopMeta | null;
   onDetect: (ping: boolean) => Promise<void>;
+  onRetryNode: () => Promise<void>;
   onInstall: (agent: AgentId) => Promise<ActionFeedback>;
   onLogin: (agent: AgentId) => Promise<ActionFeedback>;
 }
 
-export function AccountsView({
-  statuses,
-  meta,
-  onDetect,
-  onInstall,
-  onLogin,
-}: AccountsViewProps) {
-  const [checking, setChecking] = useState<'detect' | 'ping' | null>(null);
+export function AccountsView({ statuses, meta, onDetect, onRetryNode, onInstall, onLogin }: AccountsViewProps) {
+  const [checking, setChecking] = useState<'detect' | 'ping' | 'runtime' | null>(null);
+  const runtime = meta?.nodeRuntime;
+  const [starting, setStarting] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Record<string, ActionFeedback>>({});
   const lastAutoCheckRef = useRef(0);
@@ -68,8 +55,15 @@ export function AccountsView({
 
   const handleInstall = async (id: AgentId) => {
     pendingRefreshRef.current = true;
-    const res = await onInstall(id);
-    setFeedback((prev) => ({ ...prev, [id]: res }));
+    setStarting(true);
+    try {
+      const res = await onInstall(id);
+      setFeedback((prev) => ({ ...prev, [id]: res }));
+    } catch (e) {
+      setFeedback((prev) => ({ ...prev, [id]: { ok: false, message: String(e) } }));
+    } finally {
+      setStarting(false);
+    }
   };
 
   const handleLogin = async (id: AgentId) => {
@@ -85,7 +79,8 @@ export function AccountsView({
           <div>
             <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-ink">账号与官方 CLI</h2>
             <p className="text-[13px] text-ink-muted mt-1 max-w-2xl leading-relaxed">
-              Agent Hub <strong className="text-ink-secondary font-medium">不保存任何账号密码或令牌</strong>，直接调用三家官方命令行工具。账号由各 CLI 自己登录、自己保管。
+              Agent Hub <strong className="text-ink-secondary font-medium">不保存任何账号密码或令牌</strong>
+              ，直接调用三家官方命令行工具。账号由各 CLI 自己登录、自己保管。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -114,10 +109,61 @@ export function AccountsView({
           </div>
         </div>
 
+        {runtime && (
+          <section aria-label="Node.js 和 npm" className="surface-card rounded-2xl px-5 py-4 flex gap-3 items-center">
+            {runtime.source === 'unavailable' ? (
+              <>
+                <div className="flex-1">
+                  <h3 className="text-[14px] font-semibold text-warn">Node.js 和 npm 未就绪</h3>
+                  <p className="text-xs text-ink-secondary mt-1" role="alert">
+                    {runtime.message}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  disabled={checking !== null}
+                  onClick={async () => {
+                    setChecking('runtime');
+                    try {
+                      await onRetryNode();
+                    } finally {
+                      setChecking(null);
+                    }
+                  }}
+                >
+                  {checking === 'runtime' ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                  {checking === 'runtime' ? '正在准备…' : '重试安装'}
+                </Button>
+              </>
+            ) : (
+              <>
+                <span className="bg-ok-soft text-ok rounded-full p-1.5">
+                  <Check size={16} />
+                </span>
+                <div className="flex-1">
+                  <h3 className="text-[14px] font-semibold">
+                    Node.js {runtime.node} · npm {runtime.npm}
+                  </h3>
+                  <p className="text-xs text-ink-secondary mt-1">
+                    {runtime.source === 'managed'
+                      ? '已自动安装到 Agent Hub 专用目录，系统环境保持不变。'
+                      : '正在使用本机已有环境。'}
+                    {statuses.length > 0 && !statuses.some((s) => s.installed && s.auth !== 'missing')
+                      ? '选择一个 Agent，完成安装和登录即可开始。'
+                      : ''}
+                  </p>
+                </div>
+                <span className="text-[12px] text-ok font-medium">已就绪</span>
+              </>
+            )}
+          </section>
+        )}
         <div className="space-y-3.5">
           {statuses.map((s) => {
             const info = AGENT_META[s.id];
             const fb = feedback[s.id];
+            const display = s.installed ? s.loginCommandText : s.installCommand;
+            const command = (s.commandPrefix ?? '') + display;
             return (
               <div key={s.id} className="surface-card rounded-2xl p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -131,14 +177,17 @@ export function AccountsView({
                       <span className="text-[11px] text-ink-muted">{info.provider}</span>
                       <AuthStatusPill installed={s.installed} auth={s.auth} />
                     </div>
-                    <p className="m-0 text-[12.5px] text-ink-secondary pl-5">
-                      擅长：{s.strengths}
-                    </p>
+                    <p className="m-0 text-[12.5px] text-ink-secondary pl-5">擅长：{s.strengths}</p>
                   </div>
 
                   <div className="flex items-center gap-2">
                     {!s.installed ? (
-                      <Button variant="primary" size="sm" onClick={() => void handleInstall(s.id)}>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={starting || (s.id === 'codex' && runtime?.source === 'unavailable')}
+                        onClick={() => void handleInstall(s.id)}
+                      >
                         <Download className="w-3.5 h-3.5" />
                         一键安装
                       </Button>
@@ -174,14 +223,12 @@ export function AccountsView({
                       <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
                         {s.installed ? '登录命令' : '安装命令'}
                       </div>
-                      <code className="font-mono text-[11.5px] text-ink-secondary block truncate">
-                        {s.installed ? s.loginCommandText : s.installCommand}
+                      <code title={command} className="font-mono text-[11.5px] text-ink-secondary block truncate">
+                        {display}
                       </code>
                     </div>
                     <button
-                      onClick={() =>
-                        copyCmd(s.id, s.installed ? s.loginCommandText : s.installCommand)
-                      }
+                      onClick={() => copyCmd(s.id, command)}
                       className="p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-hover cursor-pointer shrink-0"
                       title="复制命令"
                     >
@@ -220,7 +267,9 @@ export function AccountsView({
             <span>运行环境与隐私说明</span>
           </div>
           <p className="m-0 leading-relaxed">
-            注意：Claude Code 的脚本化调用（<code className="font-mono">claude -p</code>）可能消耗账号额度，实际计量和费用请以账号页面为准。桌面端启动时会自动补充 macOS 常见 CLI 目录（如 <code className="font-mono">~/.local/bin</code>、<code className="font-mono">/opt/homebrew/bin</code>）。
+            注意：Claude Code 的脚本化调用（<code className="font-mono">claude -p</code>
+            ）可能消耗账号额度，实际计量和费用请以账号页面为准。桌面端启动时会自动补充 macOS 常见 CLI 目录（如{' '}
+            <code className="font-mono">~/.local/bin</code>、<code className="font-mono">/opt/homebrew/bin</code>）。
           </p>
           {meta ? (
             <div className="font-mono text-[11px] pt-1 space-y-0.5 opacity-80 break-all">
