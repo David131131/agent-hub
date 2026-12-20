@@ -15,7 +15,7 @@ import { hubHome, type HubConfig } from './config.js';
 import { handoff, runJournal, toolActivity, trackEdits, type WorkStep } from './journal.js';
 import * as G from './git.js';
 import { AssistanceDeclined, type Ask } from './assistance.js';
-import { assertRetryBase, failedRetry, interrupted, checkedJob, type SavedJob } from './recovery.js';
+import { assertRetryBase, failedRetry, interrupted, checkedJob, claimPausedRun, trackTasks } from './recovery.js';
 import { runWithRetries, type TaskRetry } from './retry.js';
 import { baseline, emptyReport, validateCandidate, type Delivery } from './delivery.js';
 import { changes, snapshot, taskCheck, electronGuiScripts, type Check } from './verification.js';
@@ -255,6 +255,10 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   if (opts.resumeRunId && (!recovering || JSON.stringify(recovering.plan) !== JSON.stringify(plan))) {
     throw new Error('运行记录无效、仍在运行或计划已改变。');
   }
+  const pausedRun =
+    recovering?.data.jobs && Object.values(recovering.data.jobs).some((j) => 'waiting' in j)
+      ? recovering.data
+      : undefined;
   const routing = opts.routingPool ?? new RoutingPool();
   const overrides = recovering?.data.overrides ?? opts.overrides;
   const history = opts.routingHistory ?? (await routing.snapshot(cwd, config)).history;
@@ -263,7 +267,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const initial = routing.signals(config, history);
   const initialWaves = planWaves(plan);
   for (const task of plan.tasks) {
-    if (!recovering?.data.results.some((r) => r.ok && r.task.id === task.id)) {
+    if (!recovering?.data.results.some((r) => r.task.id === task.id && (pausedRun || r.ok || r.status === 'cancelled'))) {
       assignAgent(
         task,
         config,
@@ -273,10 +277,6 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       );
     }
   }
-  const pausedRun =
-    recovering?.data.jobs && Object.values(recovering.data.jobs).some((j) => 'waiting' in j)
-      ? recovering.data
-      : undefined;
   if (pausedRun && (!opts.permissions?.assist || !opts.manualReview)) throw new Error('请在桌面端恢复协助请求。');
   const snapshotRun = pausedRun?.mode === 'snapshot' ? pausedRun : undefined;
   const runId = snapshotRun?.runId ?? newRunId();
@@ -351,6 +351,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       }
     }
   }
+  if (pausedRun) claimPausedRun(pausedRun, cwd, runId, logDir, worktreeRoot);
   emit({ type: 'run-start', runId, mode, logDir, startSha, planReviews: recovering?.data.planReviews });
 
   if (warning) emit({ type: 'warn', message: warning });
@@ -361,7 +362,6 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const economy = config.workMode === 'economy';
   const contextFor = projectContextReader(cwd, economy ? 1800 : config.compactContext ? 2800 : undefined);
   const timeoutMs = config.taskTimeoutMinutes * 60_000;
-  const results = new Map<string, TaskResult>();
   let waves = initialWaves;
   const planner = opts.planningAgent ?? config.lead;
   const reviews: PlanReview[] = [...(recovering?.data.planReviews ?? [])];
@@ -379,42 +379,29 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     planReviews: reviews.length ? [...reviews] : undefined,
   });
 
-  const savedJobs = new Map<string, SavedJob>(Object.entries(recovering?.data.jobs ?? {}));
   let resumeSha = startSha;
-  const checkpoint = (phase: string) => {
-    const file = join(logDir, 'checkpoint.json');
-    writeFileSync(
-      file + '.tmp',
-      JSON.stringify({
-        pid: process.pid,
-        reviewRoot,
-        snapshotFingerprint: publishSnapshot?.fingerprint ?? snapshotRun?.snapshotFingerprint,
-        jobs: savedJobs.size ? Object.fromEntries(savedJobs) : undefined,
-        overrides,
-        reviewLimit,
-        ...planState(),
-        phase,
-        worktreeRoot,
-        runId,
-        mode,
-        startSha,
-        logDir,
-        ref,
-        resumeSha,
-        delivery,
-        results: [...results.values()],
-        ok: false,
-      }),
-    );
-    renameSync(file + '.tmp', file);
-  };
-  const recordTask = (result: TaskResult, phase: string) => {
-    savedJobs.delete(result.task.id);
-    results.set(result.task.id, result);
-    journal.save(result);
-    checkpoint(phase);
-    emit({ type: 'task-done', result });
-  };
+  const { results, savedJobs, checkpoint, recordTask } = trackTasks(
+    () => ({
+      reviewRoot,
+      snapshotFingerprint: publishSnapshot?.fingerprint ?? snapshotRun?.snapshotFingerprint,
+      overrides,
+      reviewLimit,
+      ...planState(),
+      worktreeRoot,
+      runId,
+      mode,
+      startSha,
+      logDir,
+      ref,
+      resumeSha,
+      delivery,
+    }),
+    recovering?.data.jobs,
+    (result) => {
+      journal.save(result);
+      emit({ type: 'task-done', result });
+    },
+  );
   const progress = (message: string, agent?: AgentId) => {
     checkpoint(message);
     emit({ type: 'progress', message, agent });
@@ -454,7 +441,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           throw new Error('原项目或分支已改变，无法安全恢复。请在历史记录检查已保留的目录。');
         }
         resumeSha = data.resumeSha;
-        for (const result of data.results.filter((r) => pausedRun || r.ok)) {
+        for (const result of data.results.filter((r) => pausedRun || r.ok || r.status === 'cancelled')) {
           results.set(result.task.id, result);
           emit({ type: 'task-done', result });
         }
@@ -713,7 +700,28 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                 checkpoint('等待你的协助');
               }
               try {
-                const response = await pause(() => ask(request, controller));
+                const response = await pause(async () => {
+                  try {
+                    return await ask(request, controller);
+                  } catch (err) {
+                    // A parked worker can wait for a slot after a decline. Close the
+                    // request on disk now, before that slot or its siblings finish.
+                    if (err instanceof AssistanceDeclined || controller.aborted) {
+                      recordTask({
+                        ...base,
+                        ...assignment(),
+                        ok: false,
+                        status: 'cancelled',
+                        text: '',
+                        error: (err as Error).message,
+                        durationMs: totalDurationMs,
+                        keptBranch: branch,
+                        keptWorktree: branch ? workDir : undefined,
+                      }, wavePhase);
+                    }
+                    throw err;
+                  }
+                });
                 controller.throwIfAborted();
                 answered = true;
                 transfer(currentAgent);
@@ -915,10 +923,11 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             const result = await runJob({ task: job.task, failedDep: job.failedDep, ...choice }, reserve, pause);
             if (!result) return;
             prepared.set(result.task.id, result);
-            // In-place runs have no merge barrier. Record the result before starting the next task.
-            if (mode === 'in-place') {
-              recordTask(result, wavePhase);
-            } else if (result.ok && result.branch) {
+            // Failed tasks have no merge step. Persist them while other workers are parked.
+            if (mode === 'in-place' || !result.ok) {
+              const { branch, worktree, ...clean } = result;
+              recordTask({ ...clean, keptBranch: branch, keptWorktree: worktree }, wavePhase);
+            } else if (result.branch) {
               if (result.worktree && opts.permissions?.assist) {
                 const head = await G.headSha(result.worktree);
                 if (head) {
@@ -953,6 +962,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       if (mode !== 'in-place') {
         let mergeBlocked: string | undefined;
         for (const r of waveResults) {
+          if (results.has(r.task.id)) continue;
           if (signal?.aborted && r.ok) Object.assign(r, { ok: false, status: 'cancelled', error: '已取消' });
           if (r.branch && r.worktree) {
             if (r.ok) {

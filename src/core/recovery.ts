@@ -11,6 +11,7 @@ import { normalizePlan, planWaves } from './plan.js';
 import { applyProposal, PlanReviewsSchema } from './adaptive.js';
 import { handoff } from './journal.js';
 import { hubHome } from './config.js';
+import { atomicJson } from './configFiles.js';
 import type { RunResult } from './executor.js';
 import type { AgentId, Plan } from './types.js';
 
@@ -46,6 +47,40 @@ export interface Checkpoint extends RunResult {
   resumeSha?: string;
 }
 
+type RunState = Omit<Checkpoint, 'results' | 'phase' | 'jobs' | 'pid' | 'ok'>;
+
+/** Waiting and terminal states must never coexist in the same on-disk checkpoint. */
+export function trackTasks(
+  state: () => RunState,
+  saved: Checkpoint['jobs'],
+  onDone: (r: TaskResult) => void,
+) {
+  const results = new Map<string, TaskResult>();
+  const savedJobs = new Map<string, SavedJob>(Object.entries(saved ?? {}));
+  const checkpoint = (phase: string) => {
+    const data = state();
+    const file = join(data.logDir, 'checkpoint.json');
+    const next: Checkpoint = {
+      ...data,
+      pid: process.pid,
+      phase,
+      jobs: savedJobs.size ? Object.fromEntries(savedJobs) : undefined,
+      results: [...results.values()],
+      ok: false,
+    };
+    writeFileSync(file + '.tmp', JSON.stringify(next), { mode: 0o600 });
+    renameSync(file + '.tmp', file);
+  };
+  const recordTask = (result: TaskResult, phase: string) => {
+    if (results.has(result.task.id)) return;
+    savedJobs.delete(result.task.id);
+    results.set(result.task.id, result);
+    checkpoint(phase);
+    onDone(result);
+  };
+  return { results, savedJobs, checkpoint, recordTask };
+}
+
 // A saved effective graph must be reproducible from the original plan and the recorded edits.
 function verifiedPlan(original: unknown, data: RunResult): Plan | undefined {
   let plan = normalizePlan(original).plan;
@@ -79,7 +114,7 @@ export function interrupted(
 ): { plan: Plan; originalPlan: Plan; data: Checkpoint } | undefined {
   if (!/^\d{8}-\d{6}-[a-f0-9]+$/.test(runId)) return;
   const dir = join(hubHome(), 'runs', runId);
-  if (existsSync(join(dir, 'result.json'))) return;
+  if (existsSync(join(dir, 'result.json')) || existsSync(join(dir, 'resumed.json'))) return;
   try {
     const { cwd: original, plan } = JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8'));
     if (!original || resolve(cwd) !== resolve(original)) return;
@@ -132,6 +167,20 @@ export function interrupted(
     return { plan: effective, originalPlan: plan, data };
   } catch {
     return;
+  }
+}
+
+// Claim the original question only after checking every preserved directory. New
+// worktree/in-place runs keep the original checkpoint intact for inspection.
+export function claimPausedRun(source: Checkpoint, cwd: string, runId: string, logDir: string, worktreeRoot: string) {
+  const latest = interrupted(source.runId, cwd)?.data;
+  if (!latest || JSON.stringify(latest) !== JSON.stringify(source)) throw new Error('该运行已恢复或现场已改变。');
+  const original = join(hubHome(), 'runs', source.runId);
+  const record = JSON.parse(readFileSync(join(original, 'checkpoint.json'), 'utf8')) as Checkpoint;
+  // A snapshot stays in its original directory. Its new live PID excludes subsequent resumes.
+  atomicJson(join(logDir, 'checkpoint.json'), { ...record, runId, logDir, worktreeRoot, pid: process.pid });
+  if (runId !== source.runId) {
+    writeFileSync(join(original, 'resumed.json'), JSON.stringify({ runId }), { flag: 'wx', mode: 0o600 });
   }
 }
 
