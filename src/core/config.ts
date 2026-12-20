@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
+import { projectKey } from './projectIdentity.js';
 import { unlinkSync, existsSync } from 'node:fs';
 import { atomicJson, deepMerge, hubHome, projectConfig, readJson } from './configFiles.js';
 export { hubHome, projectConfig, decideProjectConfig } from './configFiles.js';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { z } from 'zod';
 import { AGENT_IDS, DEFAULT_AGENT_IDS, TASK_TYPES } from './types.js';
 
@@ -170,7 +170,7 @@ export const TeamSchema = ConfigSchema.pick({
   );
 export type TeamSettings = z.infer<typeof TeamSchema>;
 function teamFile(dir: string) {
-  return join(hubHome(), 'teams', createHash('sha256').update(resolve(dir)).digest('hex') + '.json');
+  return join(hubHome(), 'teams', projectKey(dir) + '.json');
 }
 export function saveTeam(dir: string, input: unknown) {
   const path = teamFile(dir);
@@ -182,7 +182,8 @@ export function saveTeam(dir: string, input: unknown) {
   atomicJson(path, data);
 }
 export function localTeam(dir: string) {
-  return existsSync(teamFile(dir)) ? TeamSchema.parse(readJson(teamFile(dir))) : undefined;
+  const path = teamFile(dir);
+  return existsSync(path) ? TeamSchema.parse(readJson(path)) : undefined;
 }
 
 export type HubConfig = z.infer<typeof ConfigSchema> & {

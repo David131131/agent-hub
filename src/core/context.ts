@@ -1,11 +1,11 @@
 import { projectMemory } from './memoryStore.js';
-import { createHash } from 'node:crypto';
+import { projectKey } from './projectIdentity.js';
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { hubHome } from './config.js';
 
 export function notePath(dir: string) {
-  return join(hubHome(), 'notes', createHash('sha256').update(resolve(dir)).digest('hex') + '.txt');
+  return join(hubHome(), 'notes', projectKey(dir) + '.txt');
 }
 
 export function saveNote(dir: string, note: string) {

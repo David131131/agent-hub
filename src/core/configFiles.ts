@@ -1,5 +1,6 @@
 import { agentMeta, isAgentId } from './registry.js';
 import { canonicalPath } from './windowsPaths.js';
+import { projectKey } from './projectIdentity.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -175,8 +176,8 @@ function limitProject(raw: Raw) {
 }
 
 export type ProjectTrust = { fingerprint: string; fields: string[]; status: 'pending' | 'restricted' | 'trusted' };
-function decisionPath(root: string) {
-  return join(hubHome(), 'trust', hash(root) + '.json');
+function decisionPath(key: string) {
+  return join(hubHome(), 'trust', key + '.json');
 }
 export function projectConfig(dir: string): { raw: Raw | null; effective: Raw; trust?: ProjectTrust } {
   const path = join(dir, '.agent-hub.json');
@@ -185,11 +186,11 @@ export function projectConfig(dir: string): { raw: Raw | null; effective: Raw; t
   const raw = parse(text, path);
   const { safe, blocked } = limitProject(raw);
   if (!blocked.length) return { raw, effective: safe };
-  const root = canonicalPath(dir);
-  const fingerprint = hash(root + '\0' + text);
+  const key = projectKey(dir);
+  const fingerprint = hash(key + '\0' + text);
   let saved: Raw = {};
   try {
-    saved = readJson(decisionPath(root));
+    saved = readJson(decisionPath(key));
   } catch {
     /* damaged decisions never grant trust */
   }
@@ -198,8 +199,9 @@ export function projectConfig(dir: string): { raw: Raw | null; effective: Raw; t
 }
 export function decideProjectConfig(dir: string, fingerprint: string, trusted: boolean) {
   const root = canonicalPath(dir);
+  const key = projectKey(root);
   const current = projectConfig(root).trust;
   if (!current || current.fingerprint !== fingerprint || typeof trusted !== 'boolean')
     throw new Error('项目配置已改变，请重新检查后再确认。');
-  atomicJson(decisionPath(root), { fingerprint, trusted });
+  atomicJson(decisionPath(key), { fingerprint, trusted });
 }

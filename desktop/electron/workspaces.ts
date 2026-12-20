@@ -1,10 +1,12 @@
 import { memoryFile } from '../../src/core/memoryStore.js';
+import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
+export { pendingProjectData } from './projectMigration.js';
 import { canonicalPath } from '../../src/core/windowsPaths.js';
 import { deliveryRecord } from '../../src/core/review.js';
-import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
-import { join, resolve, extname, basename } from 'node:path';
+import { join, resolve, extname, basename, dirname } from 'node:path';
 import { expandHome, hubHome, type Asset } from '../../src/core/index.js';
 import type { ConversationArchive } from '../src/shared/conversations.js';
 import { isAgentId, type PersistedWorkspace, type WorkspaceState } from '../src/shared/types.js';
@@ -14,9 +16,7 @@ function workspacesDir(): string {
 }
 
 function fileFor(projectDir: string): string {
-  const normalized = resolve(expandHome(projectDir));
-  const hash = createHash('sha1').update(normalized).digest('hex').slice(0, 16);
-  return join(workspacesDir(), `${hash}.json`);
+  return join(workspacesDir(), projectKey(expandHome(projectDir)) + '.json');
 }
 
 function sanitizeWorkspace(ws: PersistedWorkspace): PersistedWorkspace {
@@ -94,27 +94,96 @@ function reconcileReviews(projectDir: string, ws: PersistedWorkspace) {
   return ws;
 }
 
-export function loadWorkspace(projectDir: string): PersistedWorkspace | null {
-  const p = fileFor(projectDir);
-  if (!existsSync(p)) return null;
-  try {
-    const parsed = JSON.parse(readFileSync(p, 'utf8')) as PersistedWorkspace;
-    if (!parsed || typeof parsed !== 'object') return null;
-    return reconcileReviews(projectDir, parsed);
-  } catch {
-    return null;
+export class CorruptWorkspaceError extends Error {
+  constructor(
+    readonly path: string,
+    readonly canRestore: boolean,
+    readonly recover: (choice: 'restore' | 'new') => void,
+  ) {
+    super('当前对话记录损坏，原文件已保留。' + path);
+    this.name = 'CorruptWorkspaceError';
   }
+}
+
+function readBytes(path: string) {
+  try {
+    if (!lstatSync(path).isFile()) throw Error();
+    return readFileSync(path);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return;
+    if (code === 'EACCES' || code === 'EPERM') throw new Error('没有读取对话记录的权限，原文件已保留。' + path);
+    throw new Error('无法读取对话记录，原文件已保留。' + path);
+  }
+}
+
+function replaceBytes(path: string, content: Buffer) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const tmp = path + '.' + randomUUID() + '.tmp';
+  try {
+    writeFileSync(tmp, content, { mode: 0o600, flag: 'wx', flush: true });
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+const previousPath = (path: string) => join(hubHome(), 'backups', 'previous-' + basename(path));
+function parseCurrent(bytes: Buffer) {
+  return parseConversation(new TextDecoder('utf-8', { fatal: true }).decode(bytes), undefined, true);
+}
+
+// Only a missing file allows implicit creation. A recovery choice applies to
+// exactly the damaged bytes shown to the user and the same project folder.
+function currentRecord(projectDir: string, path: string) {
+  const bytes = readBytes(path);
+  if (!bytes) return;
+  try {
+    return { bytes, data: parseCurrent(bytes) };
+  } catch {
+    let previous: Buffer | undefined;
+    try {
+      const candidate = readBytes(previousPath(path));
+      if (candidate) {
+        parseCurrent(candidate);
+        previous = candidate;
+      }
+    } catch {
+      // A broken previous version still permits opening a separate conversation.
+    }
+    throw new CorruptWorkspaceError(path, !!previous, (choice) => {
+      if (path !== fileFor(projectDir) || !readBytes(path)?.equals(bytes))
+        throw new Error('对话记录或项目已变化，请重新打开项目。');
+      if (choice === 'restore' && !previous) throw new Error('没有可恢复的版本。');
+      const dir = join(hubHome(), 'backups');
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(dir, 'damaged-' + randomUUID() + '-' + basename(path)), bytes, {
+        mode: 0o600, flag: 'wx', flush: true,
+      });
+      if (choice === 'restore' && previous) replaceBytes(path, previous);
+      else writeSnapshot(path, {
+        conversationId: randomUUID(), messages: [], liveTasks: [], runWarnings: [],
+        runId: null, runMode: null, meetingEnabled: false,
+      });
+    });
+  }
+}
+
+export function loadWorkspace(projectDir: string): PersistedWorkspace | null {
+  const record = currentRecord(projectDir, fileFor(projectDir));
+  return record ? reconcileReviews(projectDir, record.data) : null;
 }
 
 function writeSnapshot(path: string, data: PersistedWorkspace) {
   const clean = sanitizeWorkspace(data);
-  writeFileSync(path + '.tmp', JSON.stringify(clean) + '\n', { mode: 0o600 });
-  renameSync(path + '.tmp', path);
+  replaceBytes(path, Buffer.from(JSON.stringify(clean) + '\n'));
 }
 
 export function saveWorkspace(projectDir: string, data: PersistedWorkspace): void {
-  mkdirSync(workspacesDir(), { recursive: true });
-  writeSnapshot(fileFor(projectDir), data);
+  const path = fileFor(projectDir);
+  const previous = currentRecord(projectDir, path);
+  if (previous) replaceBytes(previousPath(path), previous.bytes);
+  writeSnapshot(path, data);
 }
 
 const validId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -122,14 +191,19 @@ function archiveDir(projectDir: string) {
   return fileFor(projectDir).replace(/\.json$/, '.chats');
 }
 
-export function parseConversation(raw: string, id?: string): PersistedWorkspace {
+export function parseConversation(raw: string, id?: string, allowLegacy = false): PersistedWorkspace {
   const chat: PersistedWorkspace = JSON.parse(raw);
   if (
-    !validId.test(chat?.conversationId ?? '') ||
+    !chat ||
+    (!(allowLegacy && chat.conversationId === undefined) && !validId.test(chat.conversationId ?? '')) ||
     (id !== undefined && chat.conversationId !== id) ||
     !Array.isArray(chat.messages) ||
     !Array.isArray(chat.liveTasks) ||
     !Array.isArray(chat.runWarnings) ||
+    chat.liveTasks.some((t) => typeof t?.task?.id !== 'string' || typeof t.output !== 'string') ||
+    (chat.requests !== undefined && (!Array.isArray(chat.requests) || chat.requests.some((card) =>
+      !card?.query || !Array.isArray(card.participants) || card.participants.some((p) => !isAgentId(p?.agent))
+    ))) ||
     (chat.conversationTitle !== undefined && typeof chat.conversationTitle !== 'string') ||
     chat.messages.some(
       (m) =>
@@ -148,6 +222,7 @@ export function parseConversation(raw: string, id?: string): PersistedWorkspace 
 }
 
 export function conversationArchive(projectDir: string): ConversationArchive {
+  const identity = projectKey(expandHome(projectDir));
   const dir = archiveDir(projectDir);
   function pathFor(id: string) {
     if (typeof id !== 'string' || !validId.test(id)) throw new Error('对话编号无效。');
@@ -155,11 +230,13 @@ export function conversationArchive(projectDir: string): ConversationArchive {
   }
   return {
     write(data) {
+      assertProject(expandHome(projectDir), identity);
       const path = pathFor(data.conversationId ?? '');
       mkdirSync(dir, { recursive: true });
       writeSnapshot(path, data);
     },
     read(id) {
+      assertProject(expandHome(projectDir), identity);
       const path = pathFor(id);
       try {
         return reconcileReviews(projectDir, parseConversation(readFileSync(path, 'utf8'), id));
@@ -203,13 +280,21 @@ export function prepareMemoryTrash(dir: string) {
 
 /** Keep both the active conversation and the archive recoverable alongside a trashed project. */
 export async function trashWorkspace(projectDir: string, trash: (path: string) => Promise<void>): Promise<void> {
-  for (const path of [fileFor(projectDir), archiveDir(projectDir), mediaDir(projectDir)]) {
-    if (existsSync(path)) await trash(path);
-  }
+  await prepareWorkspaceTrash(projectDir)?.(trash);
+}
+
+export function prepareWorkspaceTrash(projectDir: string) {
+  const root = resolve(expandHome(projectDir));
+  if (!existsSync(root) || !lstatSync(root).isDirectory()) return;
+  const paths = Object.values(workspacePaths(root));
+  return async (trash: (path: string) => Promise<void>) => {
+    for (const path of paths) if (existsSync(path)) await trash(path);
+  };
 }
 
 export function workspacePaths(dir: string) {
-  return { current: fileFor(dir), archive: archiveDir(dir), media: mediaDir(dir) };
+  const current = fileFor(dir);
+  return { current, archive: current.replace(/\.json$/, '.chats'), media: current.replace(/\.json$/, '.media') };
 }
 
 function mediaDir(dir: string) {

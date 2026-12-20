@@ -39,7 +39,7 @@ export class AssistanceQueue {
     private tools?: HelpTools,
   ) {}
 
-  readonly ask: Ask = async ({ agent, title, query, taskId, stableId }, signal) => {
+  readonly ask: Ask = async ({ agent, title, query, taskId, stableId, recipient }, signal) => {
     const { path, runId, activity } = this.workspace.state;
     const repo = query.kind === 'github' ? await origin(path, signal) : undefined;
     const checkout = repo ? await checkoutIdentity(path) : undefined;
@@ -67,6 +67,7 @@ export class AssistanceQueue {
       id,
       created: Date.now(),
       stableId: stableId ?? id,
+      recipient,
       participants: [participant],
       phase: 'waiting',
       query,

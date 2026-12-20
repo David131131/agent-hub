@@ -1,7 +1,10 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import { applyUsageSettings } from '../../src/core/usage.js';
 import { checkBudget, meteredAdapters, usageSettings } from '../../src/core/usageStore.js';
 import { AssistanceQueue, type HelpTools } from './assistance.js';
-import { questionSchema, type HelpResponse, type Interaction } from '../../src/core/assistance.js';
+import { questionSchema, type HelpRecipient, type HelpResponse, type Interaction, type RecipientIdentity } from '../../src/core/assistance.js';
+import { leadRecipient } from '../../src/core/leadRecipient.js';
+import type { AgentId } from '../../src/core/registry.js';
 import {
   PERMISSION_MODES,
   type ApprovalRequest,
@@ -9,6 +12,7 @@ import {
   type WorkerPolicy,
 } from '../../src/core/permissions.js';
 import { canonicalPath } from '../../src/core/windowsPaths.js';
+import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
 import { decideReview, type ReviewAction } from '../../src/core/review.js';
 import { canSnapshot } from '../../src/core/snapshotRun.js';
 import { resolve, sep } from 'node:path';
@@ -26,7 +30,7 @@ import { generateMedia, validateMedia } from '../../src/core/media.js';
 import { inputKind, mediaAgent, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
 import type { WorkspaceAction, WorkspaceUpdate, PersistedWorkspace, HelpCard } from '../src/shared/types.js';
 import { ProjectWorkspace } from '../src/shared/workspace.js';
-import { conversationArchive, loadWorkspace, saveWorkspace, storeAsset, findAsset } from './workspaces.js';
+import { CorruptWorkspaceError, conversationArchive, loadWorkspace, saveWorkspace, storeAsset, findAsset } from './workspaces.js';
 import { failedRetry, interrupted, dismissInterrupted } from '../../src/core/recovery.js';
 
 function recoveryReason(path: string, saved: PersistedWorkspace, card: HelpCard) {
@@ -56,6 +60,7 @@ function recoveryReason(path: string, saved: PersistedWorkspace, card: HelpCard)
 }
 
 interface Session {
+  identity: string;
   assistance: AssistanceQueue;
   workspace: ProjectWorkspace;
   hub?: Hub;
@@ -88,8 +93,10 @@ export type PermissionDialog = (
 ) => Promise<boolean>;
 
 export class ProjectSessions {
+  private readonly confirmationKey = randomBytes(32);
   private readonly routing = new RoutingPool();
   private readonly sessions = new Map<string, Session>();
+  private readonly revisions = new Map<string, number>();
   private readonly deciding = new Set<string>();
   private readonly removing = new Set<string>();
 
@@ -160,7 +167,10 @@ export class ProjectSessions {
     this.removing.add(root);
     try {
       const result = await remove();
-      this.sessions.delete(pathFor(dir));
+      const path = pathFor(dir);
+      const removed = this.sessions.get(path);
+      if (removed) this.revisions.set(path, removed.workspace.state.revision + 1);
+      this.sessions.delete(path);
       return result;
     } finally {
       this.removing.delete(root);
@@ -172,25 +182,49 @@ export class ProjectSessions {
     const root = canonicalPath(path);
     if ([...this.removing].some((p) => overlaps(p, root))) throw new Error('正在移除这个项目。');
     let session = this.sessions.get(path);
+    const identity = projectKey(path);
+    if (session && session.identity !== identity) {
+      this.assertFree(dir);
+      this.revisions.set(path, session.workspace.state.revision + 1);
+      this.sessions.delete(path);
+      session = undefined;
+    }
+    let saved: PersistedWorkspace | null = null;
+    if (!session?.workspace.busy && !session?.opening) {
+      try {
+        saved = loadWorkspace(path);
+      } catch (error) {
+        if (session && error instanceof CorruptWorkspaceError) {
+          this.revisions.set(path, session.workspace.state.revision + 1);
+          this.sessions.delete(path);
+        }
+        throw error;
+      }
+    }
     if (!session) {
-      const saved = loadWorkspace(path);
       const workspace = new ProjectWorkspace(
         path,
         saved,
         this.notify,
-        (data) => saveWorkspace(path, data),
+        (data) => {
+          assertProject(path, identity);
+          saveWorkspace(path, data);
+        },
         conversationArchive(path),
         () => this.sessions.get(path)?.hub?.serializeLead() ?? loadWorkspace(path)?.lead,
         (snapshot, card) => recoveryReason(path, snapshot, card),
       );
-      session = { workspace, root, assistance: new AssistanceQueue(workspace, this.helpTools) };
+      // The renderer merges snapshots by path and revision. A new folder must
+      // supersede any prior snapshot cached under the same path.
+      workspace.state.revision = this.revisions.get(path) ?? 0;
+      session = { workspace, root, identity, assistance: new AssistanceQueue(workspace, this.helpTools) };
       this.sessions.set(path, session);
     }
     const entry = session;
     if (!entry.hub && !entry.opening) {
       entry.opening = this.openHub(path)
         .then((hub) => {
-          const saved = loadWorkspace(path);
+          assertProject(path, identity);
           if (saved?.lead) hub.restoreLead(saved.lead);
           entry.hub = hub;
           entry.error = undefined;
@@ -204,6 +238,7 @@ export class ProjectSessions {
     }
     await entry.opening;
     if (this.sessions.get(path) !== entry) throw new Error('项目已移除。');
+    assertProject(path, identity);
     return entry;
   }
 
@@ -215,6 +250,7 @@ export class ProjectSessions {
   private get(dir: string) {
     const session = this.sessions.get(pathFor(dir));
     if (!session) throw new Error('请先打开项目。');
+    assertProject(session.workspace.state.path, session.identity);
     return session;
   }
 
@@ -260,14 +296,58 @@ export class ProjectSessions {
     return { mode, assist, approve: (request, signal) => this.confirm(path, request, signal) };
   }
 
-  respond(dir: string, cid: string, response: HelpResponse, preflight: Preflight) {
+  private planningTarget(dir: string, cid: string, id: string) {
+    const { workspace, identity, hub } = this.get(dir);
+    workspace.assertConversation(cid);
+    this.assertFree(dir);
+    const card = workspace.state.requests?.find((r) => r.id === id);
+    const original = card?.participants[0]?.agent;
+    if (!card?.planning || card.phase !== 'interrupted' || !original)
+      throw new Error('这个规划请求已失效。');
+    if (hub) this.refresh(hub);
+    const ready = hub?.lead.readyAgent();
+    const candidate = ready && hub?.adapters[ready]?.id === ready ? ready : undefined;
+    const target = hub && candidate ? leadRecipient(hub.config, candidate) : undefined;
+    const requiresConfirmation = !!target &&
+      (candidate !== original || card.recipient?.fingerprint !== target.recipient.fingerprint);
+    // Bind approval to this process, project, conversation, question and effective
+    // destination. Do not persist or let the renderer choose a replacement member.
+    const confirmation = requiresConfirmation && target
+      ? createHmac('sha256', this.confirmationKey)
+          .update(JSON.stringify([identity, cid, id, original, target.recipient.fingerprint]))
+          .digest('hex')
+      : undefined;
+    const preview: HelpRecipient = {
+      original, originalModel: card.recipient?.model, candidate, candidateModel: target?.recipient.model,
+      candidateService: target?.service, requiresConfirmation, confirmation,
+    };
+    return { preview, recipient: target?.recipient };
+  }
+
+  helpRecipient(dir: string, cid: string, id: string): HelpRecipient {
+    return this.planningTarget(dir, cid, id).preview;
+  }
+
+  private checkRecipient(dir: string, agent: AgentId, recipient?: RecipientIdentity) {
+    const { hub } = this.get(dir);
+    const config = applyUsageSettings(loadConfig(dir), usageSettings(dir));
+    if (!recipient || hub?.adapters[agent]?.id !== agent || !config.enabledAgents.includes(agent) ||
+        leadRecipient(config, agent).recipient.fingerprint !== recipient.fingerprint)
+      throw new Error('协助接收方或模型已改变，未发送回答。请重新确认项目团队和连接。');
+  }
+
+  respond(dir: string, cid: string, response: HelpResponse, preflight: Preflight, confirmation?: string) {
     const { workspace, assistance } = this.get(dir);
     workspace.assertConversation(cid);
     this.previewRoot(dir);
     const card = workspace.state.requests?.find((r) => r.id === response.id);
     if (!card) throw new Error('这个请求已失效。');
     if (response.action === 'answer' || response.action === 'resume') checkBudget(dir, card.participants.length);
-    if (card.phase !== 'interrupted') return assistance.respond(response);
+    if (card.phase !== 'interrupted') {
+      if (card.planning && response.action === 'answer')
+        this.checkRecipient(dir, card.participants[0].agent, card.recipient);
+      return assistance.respond(response);
+    }
     this.assertFree(dir);
     if (response.action === 'dismiss' || response.action === 'dismissAll') {
       const selected =
@@ -289,10 +369,15 @@ export class ProjectSessions {
     const reason = recoveryReason(dir, workspace.state, card);
     if (reason) throw new Error(reason);
     if (card.planning) {
+      const { preview, recipient } = this.planningTarget(dir, cid, card.id);
+      if (!preview.candidate || !recipient) throw new Error('暂无可接收此问题的负责人，请稍后再试。');
+      if (confirmation !== preview.confirmation) throw new Error('接收方或模型已改变，请先确认是否转交。');
       const original = [...workspace.state.messages].reverse().find((m) => m.role === 'user');
       if (!original || original.files?.length || !card.participants[0]) throw new Error('请重新附上资料后再提交。');
       return this.chat(dir, original.content, undefined, cid, undefined, {
         ...card.participants[0],
+        agent: preview.candidate,
+        recipient,
         stableId: card.stableId ?? card.id,
         query: questionSchema.parse(card.query),
       });
@@ -340,6 +425,11 @@ export class ProjectSessions {
   }
 
   action(dir: string, action: WorkspaceAction) {
+    // A moved or removed directory must never prevent stopping its existing job.
+    if (action.type === 'stop') {
+      this.sessions.get(pathFor(dir))?.workspace.action(action, () => {});
+      return;
+    }
     const { workspace, hub } = this.get(dir);
     if (this.deciding.has(this.get(dir).root) && action.type !== 'read') throw new Error('正在处理交付或清理存储，请稍候。');
     workspace.action(action, (lead) => {
@@ -422,7 +512,13 @@ export class ProjectSessions {
         }
         if (!hub) throw new Error('Lead 尚未就绪。');
         const { turn, meeting: result } = await hub.chatWithMeeting(text, {
-          assist: session.assistance.ask,
+          assist: async (request, controller) => {
+            const reply = await session.assistance.ask(request, controller);
+            // Acceptance and verification can be asynchronous. Revalidate after
+            // waiting as well as when the renderer first submits the answer.
+            this.checkRecipient(dir, request.agent, request.recipient);
+            return reply;
+          },
           restored,
           files: media?.files,
           signal,
@@ -532,7 +628,7 @@ export class ProjectSessions {
   }
 
   updateContext(dir: string) {
-    const hub = this.sessions.get(pathFor(dir))?.hub;
-    if (hub) this.refresh(hub);
+    const session = this.sessions.get(pathFor(dir));
+    if (session?.hub && projectKey(pathFor(dir)) === session.identity) this.refresh(session.hub);
   }
 }

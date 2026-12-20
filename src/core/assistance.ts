@@ -31,7 +31,24 @@ export const questionSchema = z
 
 export type Question = z.infer<typeof questionSchema>;
 export type Participant = { agent: AgentId; title: string; taskId?: string };
-export type Interaction = Participant & { query: Question; sessionId?: string; stableId?: string };
+// The persisted target identifies the asker. Only a fresh preview may supply
+// a confirmation for a different recipient after interruption.
+export type RecipientIdentity = { model?: string; fingerprint: string };
+export type HelpRecipient = {
+  original: AgentId;
+  originalModel?: string;
+  candidate?: AgentId;
+  candidateModel?: string;
+  candidateService?: string;
+  requiresConfirmation: boolean;
+  confirmation?: string;
+};
+export type Interaction = Participant & {
+  query: Question;
+  sessionId?: string;
+  stableId?: string;
+  recipient?: RecipientIdentity;
+};
 export type AssistanceReply = { text: string; elevate?: boolean; context?: string };
 export type Ask = (request: Interaction, signal: AbortSignal) => Promise<AssistanceReply>;
 export type HelpVerification = {
@@ -59,6 +76,7 @@ export type AssistanceHistory = {
   resolvedAt: number;
 };
 export type HelpCard = {
+  recipient?: RecipientIdentity;
   stableId?: string;
   recovery?: HelpRecovery;
   verification?: HelpVerification;
