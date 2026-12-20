@@ -2,7 +2,7 @@ import type { AgentAdapter } from './base.js';
 import type { AgentRunOptions, AgentRunResult, AgentStatus } from '../types.js';
 import { PROVIDERS } from '../registry.js';
 import { localChoice } from '../connections.js';
-import { listLocalModels, runLocalModel, testLocalModel } from '../localModels/index.js';
+import { getLocalModelInfo, LocalModelError, runLocalModel, testLocalModel } from '../localModels/index.js';
 import type { LocalProviderId } from '../localModels/types.js';
 import { canSendText, failedText, readOnlyHint } from './text.js';
 
@@ -31,27 +31,34 @@ export class LocalAdapter implements AgentAdapter {
     try {
       const ref = this.ref();
       if (!ref) return { ...state, detail: '尚未选择本地模型。' };
-      const found = (await listLocalModels(ref.service, { timeoutMs: 4500 })).find((m) => m.id === ref.modelId);
+      const found = await getLocalModelInfo(ref, { timeoutMs: 4500 });
       state.installed = true;
-      if (!found?.dispatchAllowed || found.source !== 'local')
-        return { ...state, detail: found?.blockedReason || '该模型不在本机或来源未确认。' };
+      if (!found.dispatchAllowed || found.source !== 'local')
+        return { ...state, detail: found.blockedReason || '该模型不在本机或来源未确认。' };
       if (opts.ping) {
         const test = await testLocalModel(ref);
         if (!test.ok) return { ...state, detail: test.error };
       }
       return { ...state, auth: 'ok', detail: ref.modelId + ' · 本机模型' };
-    } catch {
+    } catch (error) {
+      if (error instanceof LocalModelError && ['MODEL_NOT_FOUND', 'MODEL_UNAVAILABLE'].includes(error.code))
+        return { ...state, installed: true, detail: error.message };
       return { ...state, detail: '请检查本地服务和所选模型。' };
     }
   }
-  async run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
-    if (!canSendText(opts)) return failedText(readOnlyHint);
-    const ref = this.ref();
-    if (!ref) return failedText('尚未选择本地模型。');
+  async run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult & { dispatched: boolean }> {
+    const reject = (message: string) => ({ ...failedText(message), dispatched: false });
+    if (!canSendText(opts)) return reject(readOnlyHint);
+    let ref;
+    try {
+      ref = this.ref();
+    } catch {
+      return reject('无法读取本机连接设置，已停止使用该配置。');
+    }
+    if (!ref) return reject('尚未选择本地模型。');
     const { timeoutMs, signal, onOutput, systemPrompt, schema, usageTag } = opts;
     const result = await runLocalModel(ref, prompt, {
       mode: 'readonly',
-      stream: true,
       timeoutMs,
       signal,
       onOutput,
@@ -59,7 +66,8 @@ export class LocalAdapter implements AgentAdapter {
       schema,
       usageTag,
     });
-    if (result.toolCalls?.length) return { ...failedText(readOnlyHint), tokens: result.tokens };
+    if (result.toolCalls?.length)
+      return { ...failedText(readOnlyHint), tokens: result.tokens, dispatched: result.dispatched };
     return result;
   }
 }

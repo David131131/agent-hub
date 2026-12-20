@@ -62,7 +62,12 @@ const maxBytes = 16 * 1024 * 1024;
 
 // Fixed relative paths, a literal IP and a fresh direct socket. Never follow a Location
 // header, use proxy variables, forward caller headers or construct a URL from a model ID.
-export async function open(ctx: Context, path: string, body?: unknown): Promise<IncomingMessage> {
+export async function open(
+  ctx: Context,
+  path: string,
+  body?: unknown,
+  onDispatch?: () => void,
+): Promise<IncomingMessage> {
   const {
     service: { host, port },
     signal,
@@ -86,6 +91,7 @@ export async function open(ctx: Context, path: string, body?: unknown): Promise<
     );
     req.on('error', () => reject(new LocalModelError('SERVICE_OFFLINE')));
     req.end(payload);
+    onDispatch?.();
   });
   const status = response.statusCode ?? 0;
   if (status >= 200 && status < 300) return response;

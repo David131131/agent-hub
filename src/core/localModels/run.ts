@@ -73,15 +73,20 @@ function requestBody(info: LocalModelInfo, opts: LocalRunOptions, content: Retur
   };
 }
 
+// Metadata and inference can return identical HTTP errors. Only the chat
+// request counts as a dispatch, even when its response fails or is cancelled.
+type LocalResponse = LocalRunResult & { dispatched: boolean };
+
 export async function runLocalModel(
   model: LocalModelRef,
   prompt: string,
   options: LocalRunOptions,
-): Promise<LocalRunResult> {
+): Promise<LocalResponse> {
   const start = Date.now();
   const { modelId, service } = model;
   const base = { provider: service.provider, modelId, exitCode: null, stdout: '', stderr: '' };
   let usage: LocalRunResult['usage'];
+  let dispatched = false;
   try {
     const answer = await timed(service, options, 180000, async (ctx) => {
       const content = input(prompt, options);
@@ -90,7 +95,9 @@ export async function runLocalModel(
       const info = await findModel(ctx, modelId);
       const body = requestBody(info, options, content);
       const ollama = info.provider === 'ollama';
-      const response = await open(ctx, ollama ? '/api/chat' : '/v1/chat/completions', body);
+      const response = await open(ctx, ollama ? '/api/chat' : '/v1/chat/completions', body, () => {
+        dispatched = true;
+      });
       const { text, toolCalls, streamed } = await completion(
         response,
         ollama,
@@ -110,11 +117,12 @@ export async function runLocalModel(
       });
       return { text, toolCalls, usage, structured: parsed };
     });
-    return { ...base, ...answer, ok: true, tokens: usage?.totalTokens, durationMs: Date.now() - start };
+    return { ...base, ...answer, dispatched, ok: true, tokens: usage?.totalTokens, durationMs: Date.now() - start };
   } catch (e) {
     const error = safeError(e);
     return {
       ...base,
+      dispatched,
       ok: false,
       text: '',
       error: error.message,
@@ -127,12 +135,11 @@ export async function runLocalModel(
 }
 
 // Explicit test only. No project context or conversation is included.
-export function testLocalModel(model: LocalModelRef, options: LocalRequestOptions = {}): Promise<LocalRunResult> {
+export function testLocalModel(model: LocalModelRef, options: LocalRequestOptions = {}): Promise<LocalResponse> {
   return runLocalModel(model, 'Reply briefly with OK.', {
     mode: 'readonly',
     signal: options.signal,
     timeoutMs: options.timeoutMs ?? 60000,
     maxTokens: 64,
-    stream: false,
   });
 }
