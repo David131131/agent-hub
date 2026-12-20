@@ -27,7 +27,7 @@ function report(query: ArtifactQuery, data: ArtifactCollection, files: Output[])
     ...(query.runId ? ['- 运行编号 ' + query.runId] : []),
     ...(d ? ['- 交付状态 ' + outcome[d.outcome], '- 验收 ' + status[d.verification.status]] : []),
     ...(data.agents?.length ? ['- 成员 ' + data.agents.map(escape).join('、')] : []),
-    ...(data.durationMs !== undefined ? ['- 任务累计用时 ' + (data.durationMs / 1000).toFixed(1) + ' 秒'] : []),
+    ...(query.runId ? ['- 运行用时 ' + (data.durationMs === undefined ? '未记录' : (data.durationMs / 1000).toFixed(1) + ' 秒')] : []),
     ...(query.runId ? ['- 已报告 Token ' + (data.tokens ?? '未报告')] : []),
     '', '## 已选成果', '', '| 文件 | 版本 | 字节 |', '| --- | --- | ---: |',
     ...files.map((f) => '| ' + escape(f.name) + ' | ' + labels[f.source] + ' | ' + f.size + ' |'),

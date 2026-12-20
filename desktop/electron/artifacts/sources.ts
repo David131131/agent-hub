@@ -28,19 +28,26 @@ export async function record({ dir, runId }: SnapshotRequest) {
   if (!Array.isArray(all)) throw changed();
   const names = [...new Set(all.filter(allowed))];
   names.sort((a, b) => previewRank(a) - previewRank(b));
-  return { ...info, root: await realpath(dir), folder, names: names.slice(0, maxItems), limited: names.length > maxItems };
+  // Acceptance and rollback change delivery status, but never the original
+  // comparison or the recorded before/after identities.
+  const version = digest(JSON.stringify([
+    info.identity, runId, info.run.mode, info.d.undoKey, info.d.comparison?.base ?? info.run.startSha,
+    info.d.comparison?.head ?? info.run.publishedSha, all,
+  ]));
+  return { ...info, version, root: await realpath(dir), folder, names: names.slice(0, maxItems), limited: names.length > maxItems };
 }
 
 export async function current(query: ArtifactQuery) {
   const root = await realpath(query.dir);
   const key = projectKey(root);
+  const home = await realpath(hubHome()).catch(() => undefined);
   const entries: Entry[] = [];
   const queue = [''];
   let visited = 0, limited = false;
   scan: while (queue.length) {
     const dir = queue.shift()!;
     const path = join(root, dir);
-    if ((await realpath(path).catch(() => '')) !== path) continue;
+    if (path === home || (await realpath(path).catch(() => '')) !== path) continue;
     const folder = await opendir(path).catch(() => null);
     if (!folder) {
       limited = true;
@@ -115,7 +122,8 @@ async function direct(info: RecordInfo): Promise<Version[]> {
   for (const { name, before, after } of point.rows) {
     if (!names.includes(name)) continue;
     const change = !before ? 'added' : !after ? 'deleted' : 'modified';
-    if (before) versions.push({
+    // On resumed runs this preimage may itself contain earlier worker edits.
+    if (before && !d.recovery?.beforeFiles.includes(name)) versions.push({
       name, side: 'before', change, size: Buffer.byteLength(before.data, 'base64'), revision: d.undoKey,
       load: async () => Buffer.from(before.data, 'base64'),
     });
@@ -135,7 +143,9 @@ const run = promisify(execFile);
 async function git(cwd: string, args: string[], maxBuffer: number) {
   const { stdout } = await run('git', ['--no-pager', '--no-replace-objects', '--literal-pathspecs', ...args], {
     cwd, timeout: 15000, maxBuffer, encoding: 'buffer', windowsHide: true,
-    env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' },
+    env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined,
+      GIT_OBJECT_DIRECTORY: undefined, GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
+      GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '' },
   });
   return stdout;
 }
@@ -144,12 +154,22 @@ async function tree(repo: string, sha: string, names: string[]) {
   const entries = new Map<string, { hash: string; size: number }>();
   // Inspect tree modes before reading a blob. A symlink also has a blob, but
   // its contents are not an artifact. Never invoke checkout filters or hooks.
-  const data = await git(repo, ['ls-tree', '-r', '-l', '-z', sha], 12 * MB);
+  // Bound command lines on Windows as well as the result for large repositories.
   const selected = new Set(names);
-  for (const line of data.toString('utf8').split('\0')) {
-    const match = /^100(?:644|755) blob ([a-f0-9]+) +([0-9]+)\t(.+)$/s.exec(line);
-    if (match && objectId.test(match[1]) && selected.has(match[3]))
-      entries.set(match[3], { hash: match[1], size: Number(match[2]) });
+  for (let i = 0; i < names.length;) {
+    const batch: string[] = [];
+    let length = 0;
+    while (i < names.length && length < 14000) {
+      const name = names[i++];
+      length += name.length + 3;
+      batch.push(name);
+    }
+    const data = await git(repo, ['ls-tree', '-l', '-z', sha, '--', ...batch], 2 * MB);
+    for (const line of data.toString('utf8').split('\0')) {
+      const match = /^100(?:644|755) blob ([a-f0-9]+) +([0-9]+)\t(.+)$/s.exec(line);
+      if (match && objectId.test(match[1]) && selected.has(match[3]))
+        entries.set(match[3], { hash: match[1], size: Number(match[2]) });
+    }
   }
   return entries;
 }

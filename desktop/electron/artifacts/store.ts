@@ -12,6 +12,7 @@ const hash = /^[0-9a-f]{64}$/;
 const schema = z.object({
   runId: z.string().regex(pattern),
   key: z.string().regex(hash),
+  version: z.string().regex(hash),
   created: z.number().int().nonnegative(),
   pinned: z.boolean().optional(),
   conversationId: z.string().max(256).optional(),
@@ -169,10 +170,16 @@ export function capture(query: SnapshotRequest) {
     const { runId, conversationId } = query;
     const loc = await location(key, true);
     const all = await manifests(loc);
-    if (all.some((m) => m.runId === runId)) return;
+    const existing = all.find((m) => m.runId === runId);
+    if (existing) {
+      if (existing.version !== info.version) throw changed();
+      return;
+    }
     const sources = await versions(info);
     if (!sources.length) return;
-    const data: Manifest = { key, runId, created: Date.now(), conversationId, limited: info.limited, rows: [] };
+    const data: Manifest = {
+      key, runId, version: info.version, created: Date.now(), conversationId, limited: info.limited, rows: [],
+    };
     let left = await space(loc);
     const added: string[] = [];
     try {
