@@ -4,6 +4,8 @@ import { readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
 import { ConfigSchema, Hub, executePlan, type AgentId, type Plan } from '../src/core/index.js';
 import { assistedRun, requestedHelp, type HelpResponse, type Ask } from '../src/core/assistance.js';
 import { saveWorkspace } from '../desktop/electron/workspaces.js';
+import { BudgetExceeded, saveUsageSettings, usageReport } from '../src/core/usageStore.js';
+import { SilenceTracker } from '../desktop/electron/background.js';
 import { ProjectSessions } from '../desktop/electron/sessions.js';
 import { loadWorkspace } from '../desktop/electron/workspaces.js';
 import { AssistanceQueue, type HelpTools } from '../desktop/electron/assistance.js';
@@ -427,12 +429,19 @@ it.each(['snapshot', 'in-place'] as const)(
         () => {},
         (cwd) => Hub.open(cwd, { adapters: { claude: agent } }),
       );
+    saveUsageSettings(dir, { mode: 'balanced', dailyLimit: 2 });
     const first = make();
     const { workspace: w } = await first.open(dir);
     await first.chat(dir, 'go');
     const start = first.execute(dir, w.state.messages.at(-1)!.id, undefined, async () => mode);
     await wait(() => w.state.requests?.length);
     const original = w.state.requests![0];
+    const tracker = new SilenceTracker();
+    const now = Date.now();
+    for (let minute = 0; minute <= 6; minute++) {
+      expect(tracker.sample([w.state], new Set(), now + minute * 60_000).quiet).toEqual([]);
+    }
+    expect((await usageReport(dir)).today).toBe(2);
     const checkpoint = join(home, 'runs', w.state.runId!, 'checkpoint.json');
     const saved = JSON.parse(readFileSync(checkpoint, 'utf8'));
     // Simulate process death without running the cancellation cleanup.
@@ -440,12 +449,23 @@ it.each(['snapshot', 'in-place'] as const)(
     const second = make();
     const { workspace: next } = await second.open(dir);
     const act = (r: HelpResponse) => second.respond(dir, next.state.conversationId, r, async () => mode);
+    expect((await usageReport(dir)).settings.dailyLimit).toBe(2);
+    await expect(Promise.resolve().then(() => act({ id: original.id, action: 'resume' }))).rejects.toThrow(BudgetExceeded);
+    expect(next.state.requests?.[0]?.phase).toBe('interrupted');
+    expect(agent.calls).toHaveLength(2);
+    saveUsageSettings(dir, { mode: 'balanced', dailyLimit: 4 });
     const resumed = act({ id: original.id, action: 'resume' });
     try {
       await wait(() => next.state.requests?.some((r) => r.phase === 'waiting') || !!next.state.delivery);
       expect(next.state.requests?.[0]?.phase, next.state.delivery?.error).toBe('waiting');
+      // Restoring a question and inspecting it does not dispatch another CLI call.
+      expect((await usageReport(dir)).today).toBe(2);
       await act({ id: next.state.requests![0].id, action: 'answer', selection: [0] });
       await resumed;
+      const usage = await usageReport(dir);
+      expect(usage.today).toBe(agent.calls.length);
+      expect(usage.records.filter(r => r.kind === 'task')).toHaveLength(2);
+      expect(usage.settings.dailyLimit).toBe(4);
       expect(next.state.delivery?.outcome, next.state.delivery?.error).toBe(
         mode === 'snapshot' ? 'pending' : 'completed',
       );

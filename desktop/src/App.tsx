@@ -1,7 +1,8 @@
 import { AssistancePanel } from './components/AssistancePanel';
 import { useAssistance } from './components/assistance/useAssistance';
 import { byTask, preferred, requestSummary, shortSummary, taskGroups, requestStatus, toneClass } from './components/assistance/displayState';
-import type { NotificationTarget } from './shared/notifications';
+import { applyProgress } from './shared/desktop';
+import { DesktopBanner, DesktopProvider, NewTaskDialog } from './components/DesktopPreferences';
 import { DEFAULT_REVIEWER, memberStatuses, providerId } from './shared/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
@@ -98,6 +99,8 @@ export function App() {
   const [runs, setRuns] = useState<HistoricalRun[]>([]);
   const [leadReady, setLeadReady] = useState(true);
   const [leadError, setLeadError] = useState<string | undefined>();
+  const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [focusTask, setFocusTask] = useState<{path: string; runId?: string; taskId: string}>();
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<ProjectEntry | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ project: ProjectEntry; mode: 'remove' | 'trash' } | null>(null);
@@ -254,6 +257,19 @@ export function App() {
     [client, reportError],
   );
 
+  const quotaChanged = useCallback(() => {
+    setQuotas(current => current.filter(q => q.id !== 'claude'));
+    void refreshQuotas();
+  }, [refreshQuotas]);
+
+  useEffect(() => client.onProgress?.(update => {
+    setSessions(prev => applyProgress(prev, update));
+  }), [client]);
+
+  useEffect(() => {
+    if (activeTab !== 'board') setFocusTask(undefined);
+  }, [activeTab]);
+
   // Keep the usage panel live: poll every 60s when visible and whenever the window regains focus.
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -288,6 +304,9 @@ export function App() {
         if (request !== openSequence.current) return;
         const path = res.project.path;
         currentPath.current = path;
+        // The workspace snapshot already records the selected conversation atomically.
+        if (isElectron) localStorage.setItem('agent-hub-last-project',path);
+        setFocusTask(undefined);
         setSessions((prev) => mergeWorkspace(prev, res.workspace));
         setCurrentProject(res.project);
         setStatuses(res.statuses);
@@ -306,13 +325,14 @@ export function App() {
             if (request === openSequence.current) setCatalogs(models);
           })
           .catch(reportError);
+        return res.workspace;
       } catch (err) {
         if (request === openSequence.current) reportError(err);
       } finally {
         if (request === openSequence.current) setOpening('');
       }
     },
-    [client, refreshProjectsAndRuns, refreshQuotas, reportError],
+    [client, isElectron, refreshProjectsAndRuns, refreshQuotas, reportError],
   );
 
   useEffect(
@@ -351,7 +371,8 @@ export function App() {
         localStorage.setItem('agent-hub-setup','pending');
         setSetupRequired(true);
       }
-      if (projs.length > 0) await openProjectDir(projs[0]!.path);
+      const recent = isElectron && localStorage.getItem('agent-hub-last-project');
+      if (projs.length > 0) await openProjectDir(projs.find(p => p.path === recent)?.path ?? projs[0]!.path);
       else {
         void refreshQuotas();
         const detected = await client.detectAgents(false);
@@ -363,7 +384,7 @@ export function App() {
       }
       if(first)setGuide(true);
     })().catch(reportError).finally(()=>setInitialized(true));
-  }, [client, openProjectDir, refreshQuotas, reportError]);
+  }, [client, isElectron, openProjectDir, refreshQuotas, reportError]);
 
   // Native clicks are explicit navigation. Passive assistance events never switch tabs.
   const latest = useRef({ sessions, drafts, mediaDrafts });
@@ -380,8 +401,12 @@ export function App() {
       try {
         do {
           again = false;
-          const dest: (NotificationTarget & { requestId?: string }) | undefined = await client.takeNotification!();
+          const dest = await client.takeNotification!();
           if (!alive || !dest) continue;
+          if ('action' in dest) {
+            setNewTaskOpen(true);
+            continue;
+          }
           if (currentPath.current !== dest.path) await openProjectDir(dest.path, dest.tab);
           if (!alive || currentPath.current !== dest.path) continue;
           const sequence = openSequence.current;
@@ -410,6 +435,18 @@ export function App() {
           setError('');
           setTarget(undefined);
           setActiveTab(dest.requestId ? 'chat' : dest.tab);
+          setFocusTask(undefined);
+          if (dest.taskId) {
+            const taskId = dest.taskId;
+            if ((dest.runId && dest.runId !== ws.runId) || !ws.liveTasks.some(t => t.task.id === taskId)) {
+              setError('这项任务已结束或切换，请从项目历史查看。');
+            } else {
+              const waiting = byTask(ws.requests, ws.runId).get(taskId);
+              if (waiting) { setActiveTab('chat'); selectRequest(ws,waiting); }
+              else setFocusTask({path:ws.path,runId:ws.runId ?? undefined,taskId});
+            }
+            continue;
+          }
           const request = dest.requestId ? ws.requests?.find(c=>c.id===dest.requestId) : preferred(ws.requests ?? []);
           if (request) selectRequest(ws,request);
           else if (dest.requestId) setError('通知中的协助请求已处理或失效。');
@@ -541,6 +578,7 @@ export function App() {
       const remaining = await refreshProjectsAndRuns();
       if (currentPath.current === project.path) {
         currentPath.current = undefined;
+        localStorage.removeItem('agent-hub-last-project');
         setCurrentProject(null);
         setActiveTab('projects');
         if (remaining.length) await openProjectDir(remaining[0]!.path);
@@ -573,6 +611,7 @@ export function App() {
   );
 
   return (
+    <DesktopProvider client={client} quotaChanged={quotaChanged}>
     <MascotModeContext.Provider value={mascotMode}>
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
       <Sidebar
@@ -612,6 +651,7 @@ export function App() {
         dir={path}
         name={currentProject?.name}
         busy={isRunning || isThinking}
+        revision={active.revision}
         config={configSnap?.effective}
         client={client}
       >
@@ -667,6 +707,12 @@ export function App() {
             <span className="min-w-0 truncate opacity-80">{firstRequest.query.question}</span>
             <span className="ml-auto shrink-0">{firstRequest.phase==='interrupted'?'查看恢复':'查看请求'} →</span>
           </button>}
+        <DesktopBanner active={active} inspect={target => {
+          if (target.taskId) {
+            setFocusTask({path:target.path, runId:target.runId, taskId:target.taskId});
+            setActiveTab('board');
+          } else setActiveTab(active.activity === 'reviewing' ? 'board' : 'chat');
+        }}/>
         {(error || active.saveError) && (
           <div role="alert" className="flex items-center justify-between gap-3 px-5 py-2 text-xs text-err bg-err-soft">
             <span className="break-all">{error || active.saveError}</span>
@@ -761,6 +807,7 @@ export function App() {
 
           {activeTab === 'board' ? (
             <BoardView
+              focusTask={focusTask?.path === path && focusTask?.runId === (runId ?? undefined) ? focusTask : undefined}
               requests={active.requests}
               onRequest={openRequest}
               key={draftKey+'-'+runId}
@@ -788,7 +835,7 @@ export function App() {
               sessions={sessions}
               runs={runs}
               onRefresh={() => void refreshProjectsAndRuns()}
-              onOpenProject={(dir) => openProjectDir(dir)}
+              onOpenProject={async (dir) => { await openProjectDir(dir); }}
               onPickFolder={async () => {
                 const dir = await client.pickFolder();
                 if (dir) await openProjectDir(dir);
@@ -804,6 +851,7 @@ export function App() {
                 if (request) openRequest(request.id);
                 else handleExecutePlan('', detail.meta.runId);
               }}
+              readRunLog={client.readRunLog}
               onLoadRunDetail={(id) => client.getRunDetail(id)}
               onOpenPath={(target) => void client.openPath(target).catch(reportError)}
               isElectron={isElectron}
@@ -857,6 +905,16 @@ export function App() {
           else{setActiveTab('projects');setNewProjectOpen(true)}
         }}
       />}
+      {newTaskOpen && <NewTaskDialog projects={projects} sessions={sessions} close={()=>setNewTaskOpen(false)}
+        create={()=>{setNewTaskOpen(false);setNewProjectOpen(true);}}
+        pick={async dir=>{
+          setNewTaskOpen(false);
+          const ws=await openProjectDir(dir,'chat');
+          if (!ws || currentPath.current!==ws.path) return;
+          if (ws.activity!=='idle'||ws.requests?.length) return setError('请先处理当前项目中的任务。');
+          if (ws.messages.length || ws.conversationTitle || ws.runId)
+            await client.workspaceAction(ws.path,{type:'reset',from:ws.conversationId}).catch(reportError);
+        }}/>}
       <NewProjectModal
         open={newProjectOpen}
         defaultProjectsDir={meta?.projectsDir}
@@ -883,5 +941,6 @@ export function App() {
       />
     </div>
     </MascotModeContext.Provider>
+    </DesktopProvider>
   );
 }

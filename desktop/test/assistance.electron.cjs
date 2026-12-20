@@ -55,12 +55,21 @@ app
       await run(script + ';void 0');
       await wait(ms);
     };
-    const check = async (script) => assert(await run('Boolean(' + script + ')'), script);
+    const check = async (script) => {
+      try { assert(await run('Boolean(' + script + ')'), script); }
+      catch (error) { throw new Error('Failed UI check '+script, {cause:error}); }
+    };
     const click = (selector) => step('el(' + JSON.stringify(selector) + ').click()');
     const button = (name, ms) => step('btn(' + JSON.stringify(name) + ').click()', ms);
     const capture = async (name) => {
       await wait(220);
-      await run('Promise.all([...document.images].map(img=>img.decode())).then(()=>true)');
+      // An animated sprite can change frames while decode() is pending.
+      // Keep a real missing image fatal and ignore only a replaced frame.
+      await run(`Promise.all([...document.images].map(async img=>{
+        const src=img.src;
+        try { await img.decode() }
+        catch { if(img.isConnected && img.src===src && !img.naturalWidth) throw Error('Broken image '+src) }
+      })).then(()=>true)`);
       const img = await win.capturePage();
       assert(!img.isEmpty());
       fs.writeFileSync(path.join(output, name + '.png'), img.toPNG());
@@ -290,9 +299,12 @@ app
     await step('theme(false)');
     await layout();
     await capture('fullscreen-light');
+    await require('./desktop.electron.cjs')({win,tmp,step,wait,button,check,click,capture,layout});
     assert.deepEqual(errors, []);
     console.log('PASS conversation notification, expired request, long text, layout and both themes', output);
-    app.exit(0);
+    // Let macOS finish tearing down the temporary tray and its window first.
+    // A synchronous app.exit() can re-enter JS during native window destruction.
+    setImmediate(() => app.quit());
   })
   .catch(async (err) => {
     console.error(err);

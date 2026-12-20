@@ -50,6 +50,7 @@ export function UsageProvider({
   dir,
   name,
   busy,
+  revision,
   config,
   children,
 }: {
@@ -57,6 +58,7 @@ export function UsageProvider({
   dir?: string;
   name?: string;
   busy: boolean;
+  revision: number;
   config?: HubConfig;
   children: ReactNode;
 }) {
@@ -67,11 +69,23 @@ export function UsageProvider({
   const [tick, refresh] = useState(0);
   const seq = useRef(0);
   const lock = useRef(false);
+  const onProgress = useRef<(() => void) | undefined>(undefined);
+  // A menu or notification click must reveal its target even in the current project.
+  useEffect(() => {
+    if (period) return client.onNotification?.(() => select(undefined));
+  }, [client, period]);
   useEffect(() => {
     if (!dir) return;
     let stop = false;
+    let running = false;
+    let queued = false;
     const fetch = async () => {
-      if (lock.current) return;
+      if (stop || lock.current) return;
+      if (running) {
+        queued = true;
+        return;
+      }
+      running = true;
       const n = ++seq.current;
       try {
         const result = await client.getUsage(dir, period);
@@ -81,22 +95,45 @@ export function UsageProvider({
         }
       } catch (e) {
         if (!stop && n === seq.current) setError((e as Error).message);
+      } finally {
+        running = false;
+        if (queued) {
+          queued = false;
+          void fetch();
+        }
       }
     };
+    const whenVisible = () => {
+      if (!document.hidden) void fetch();
+    };
+    // A progress snapshot omits the transcript and meter. Coalesce log bursts into
+    // one local read, keeping usage out of the high-frequency workspace channel.
+    let pending: number | undefined;
+    if (busy && period) {
+      onProgress.current = () => {
+        if (pending !== undefined || document.hidden) return;
+        pending = window.setTimeout(() => {
+          pending = undefined;
+          whenVisible();
+        }, 750);
+      };
+    }
     void fetch();
-    const timer = window.setInterval(
-      () => {
-        if (document.visibilityState === 'visible') void fetch();
-      },
-      busy && period ? 5000 : 60000,
-    );
-    window.addEventListener('focus', fetch);
+    const timer = window.setInterval(whenVisible, busy && period ? 5000 : 60000);
+    window.addEventListener('focus', whenVisible);
+    document.addEventListener('visibilitychange', whenVisible);
     return () => {
       stop = true;
+      onProgress.current = undefined;
+      clearTimeout(pending);
       clearInterval(timer);
-      window.removeEventListener('focus', fetch);
+      window.removeEventListener('focus', whenVisible);
+      document.removeEventListener('visibilitychange', whenVisible);
     };
   }, [client, dir, period, busy, tick]);
+  useEffect(() => {
+    onProgress.current?.();
+  }, [revision]);
   if (!dir || !config) return <>{children}</>;
   const settings = report?.settings ?? DEFAULT_USAGE;
   const save = async (patch: Partial<UsageSettings>) => {

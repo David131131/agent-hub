@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { failedRetry, interrupted } from '../../src/core/recovery.js';
 import { hubHome, type Plan, type RunResult } from '../../src/core/index.js';
@@ -85,7 +85,24 @@ export function listHistoricalRuns(filterCwd?: string): HistoricalRun[] {
   return runs;
 }
 
-export function getHistoricalRunDetail(runId: string): HistoricalRunDetail | null {
+// Read at most four UTF-8 bytes per displayed character, independent of file size.
+export function readRunLog(runId: string, name: string) {
+  if (!/^[\w-]+$/.test(runId) || !/^[^/\\:\0]+\.log$/.test(name)) throw new Error('日志名称无效。');
+  const dir = join(runsRoot(), runId);
+  const file = join(dir, name);
+  if (!lstatSync(dir).isDirectory() || !lstatSync(file).isFile()) throw new Error('没有找到日志文件。');
+  const fd = openSync(file, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    const tail = Buffer.alloc(Math.min(400_000, size));
+    const count = readSync(fd, tail, 0, tail.length, size-tail.length);
+    const text = tail.toString('utf8', 0, count);
+    const start = Math.max(0,text.length-100_000);
+    return text.slice(start + (/[\uDC00-\uDFFF]/.test(text[start] ?? '') ? 1 : 0));
+  } finally { closeSync(fd); }
+}
+
+export function getHistoricalRunDetail(runId: string, lazyLogs = false): HistoricalRunDetail | null {
   // Prevent path traversal via runId
   if (!/^[\w-]+$/.test(runId)) return null;
   const dir = join(runsRoot(), runId);
@@ -108,10 +125,11 @@ export function getHistoricalRunDetail(runId: string): HistoricalRunDetail | nul
 
   const logs: Record<string, string> = {};
   try {
-    for (const file of readdirSync(dir)) {
-      if (!file.endsWith('.log')) continue;
+    for (const entry of readdirSync(dir,{withFileTypes:true})) {
+      const file = entry.name;
+      if (!entry.isFile() || !file.endsWith('.log')) continue;
       try {
-        logs[file] = readFileSync(join(dir, file), 'utf8').slice(-100_000);
+        logs[file] = lazyLogs ? '' : readRunLog(runId,file);
       } catch {
         // Ignore unreadable log files
       }

@@ -42,6 +42,7 @@ interface ProjectsViewProps {
   onEditProject: (project: ProjectEntry) => void;
   onOpenProjectConfig: (project: ProjectEntry) => void;
   onRemoveProjectRequest: (project: ProjectEntry, mode: 'remove' | 'trash') => void;
+  readRunLog?: (runId: string, name:string) => Promise<string>;
   onLoadRunDetail: (runId: string) => Promise<HistoricalRunDetail | null>;
   onOpenPath: (target: string) => void;
   isElectron: boolean;
@@ -63,6 +64,7 @@ export function ProjectsView({
   onOpenProjectConfig,
   onRemoveProjectRequest,
   onLoadRunDetail,
+  readRunLog,
   onOpenPath,
   isElectron,
 }: ProjectsViewProps) {
@@ -70,6 +72,20 @@ export function ProjectsView({
   const [detail, setDetail] = useState<HistoricalRunDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [activeLogKey, setActiveLogKey] = useState<string>('');
+
+  const [log, setLog] = useState<{runId:string; name:string; text:string}>();
+  useEffect(() => {
+    const runId = detail?.meta.runId;
+    if (!detail || !runId || !readRunLog || !activeLogKey || !Object.hasOwn(detail.logs, activeLogKey)) {
+      setLog(undefined);
+      return;
+    }
+    let current = true;
+    void readRunLog(runId, activeLogKey).catch(() => '日志已移除或暂时无法读取。').then(text => {
+      if (current) setLog({runId, name:activeLogKey, text});
+    });
+    return () => { current = false; };
+  }, [detail,activeLogKey,readRunLog]);
 
   const filteredRuns =
     runFilter === 'current' && currentProject
@@ -410,7 +426,7 @@ export function ProjectsView({
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted">
-                          原始日志
+                          原始日志 · 最近 10 万字
                         </span>
                         <div className="flex flex-wrap gap-1">
                           {Object.keys(detail.logs).map((key) => (
@@ -429,7 +445,8 @@ export function ProjectsView({
                         </div>
                       </div>
                       <pre className="terminal-surface rounded-xl p-3.5 font-mono text-[11.5px] leading-relaxed overflow-auto max-h-[280px] whitespace-pre-wrap break-words m-0">
-                        {detail.logs[activeLogKey] ?? ''}
+                        {!readRunLog ? detail.logs[activeLogKey] ?? '' :
+                          log?.runId === detail.meta.runId && log.name === activeLogKey ? log.text : '正在读取…'}
                       </pre>
                     </div>
                   ) : null}

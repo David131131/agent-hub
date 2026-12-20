@@ -5,6 +5,8 @@ import { createMockClient } from '../src/services/mockClient';
 import { emptyWorkspace } from '../src/shared/workspace';
 import type { HubClient } from '../src/shared/client';
 import type { NotificationTarget } from '../src/shared/notifications';
+import type { DesktopStatus, ProgressUpdate } from '../src/shared/desktop';
+import { describeConversation } from '../src/shared/conversations';
 import type { LiveTaskRecord, WorkspaceState, WorkspaceUpdate, HelpResponse } from '../src/shared/types';
 import type { Card } from '../src/components/assistance/displayState';
 
@@ -110,7 +112,15 @@ const all: Record<string, WorkspaceState> = {
 };
 const listeners = new Set<(update: WorkspaceUpdate) => void>();
 const notifications = new Set<() => void>();
-let notification: (NotificationTarget & { requestId?: string }) | undefined;
+const progressListeners = new Set<(update: ProgressUpdate) => void>();
+let notification: NotificationTarget | { action: 'new-task' } | undefined;
+const resets:string[]=[];
+const statusListeners=new Set<(status:DesktopStatus)=>void>();
+let status: DesktopStatus={launchSupported:true,launch:false,claude:false,diagnostics:[],quiet:[]};
+function publish(patch:Partial<DesktopStatus>) {
+  status={...status,...patch};
+  statusListeners.forEach(cb=>cb(status));
+}
 const sent: HelpResponse[] = [];
 let reject = false;
 const changes: string[] = [];
@@ -140,6 +150,21 @@ function recover(legacy = false) {
 }
 const api: HubClient = {
   ...client,
+  async getQuotas(force,dir) {
+    const quotas=await client.getQuotas(force,dir);
+    return quotas.map(q=>q.id==='claude'&&!status.claude
+      ? {...q,available:false,buckets:[],note:'查询已关闭 · 在账号页开启'} : q);
+  },
+  async desktop(command){
+    if(command==='enableClaude'||command==='disableClaude')publish({claude:command==='enableClaude'});
+    if(command==='launchOn'||command==='launchOff')publish({launch:command==='launchOn'});
+    if(command==='acknowledge')publish({problem:undefined});
+    return status;
+  },
+  onDesktopStatus(cb){
+    statusListeners.add(cb);
+    return ()=>statusListeners.delete(cb);
+  },
   async openProject(dir) {
     const res = await client.openProject(dir);
     return { ...res, workspace: all[dir] ?? res.workspace };
@@ -151,6 +176,14 @@ const api: HubClient = {
     listeners.add(cb);
     return () => listeners.delete(cb);
   },
+  onProgress(cb) {
+    progressListeners.add(cb);
+    return () => progressListeners.delete(cb);
+  },
+  async listConversations(dir, query) {
+    const row = describeConversation(all[dir], query ?? '');
+    return row ? [row] : [];
+  },
   onNotification(cb) {
     notifications.add(cb);
     return () => notifications.delete(cb);
@@ -161,6 +194,10 @@ const api: HubClient = {
     return dest;
   },
   async workspaceAction(dir, action) {
+    if(action.type==='reset'){
+      resets.push(dir);
+      update({conversationId:'new',messages:[],requests:[]},dir);
+    }
     if (action.type === 'switch-conversation') {
       changes.push(action.id);
       update({ conversationId: action.id, requests: [cards[3], cards[2]] }, dir);
@@ -225,6 +262,33 @@ Object.assign(window, {
     home,
     other,
     sent,
+    resets,
+    status:()=>status,
+    menu:(value:NotificationTarget|{action:'new-task'})=>{
+      notification=value;
+      notifications.forEach(fn=>fn());
+    },
+    problem:()=>{
+      const problem={issue:'unexpected' as const,at:Date.now(),active:1};
+      publish({problem,diagnostics:[problem]});
+    },
+    quiet:()=>{
+      const since=Date.now()-310000;
+      update({liveTasks:all[home].liveTasks.map(t=>t.task.id==='api'?{...t,startedAt:since-30000,lastOutputAt:since}:t),
+        jobStartedAt:since-35000});
+      publish({quiet:[{path:home,conversationId:state.conversationId,runId,taskId:'api',since}]});
+    },
+    progress(dir: string) {
+      const current = all[dir];
+      all[dir] = { ...current, revision: current.revision + 1 };
+      const { messages, ...progress } = all[dir];
+      progressListeners.forEach(fn => fn(progress));
+    },
+    longChat: () => update({
+      messages: Array.from({ length: 3000 }, (_, i) => i === 35
+        ? { id: 'm35', content: '旧版预算核对', role: 'lead', agent: 'claude', costUsd: 0.017, timestamp: stamp }
+        : { id: 'm' + i, content: '消息 ' + i, role: 'user', timestamp: stamp }),
+    }, other),
     changes,
     update,
     requests,

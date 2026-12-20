@@ -70,10 +70,10 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
               <span className="font-mono text-[11px] font-semibold text-ink-muted bg-hover px-1.5 py-0.5 rounded">
                 {record.task.id}
               </span>
-              <AgentBadge agent={record.agent} pulse={record.status === 'running'} />
-              <TaskStatusPill status={record.status} />
+              <AgentBadge agent={record.agent} pulse={!waiting && record.status === 'running'} />
+              {waiting ? <span className="text-xs text-warn">{waiting}</span> : <TaskStatusPill status={record.status} />}
               <span className="font-mono text-[11px] text-ink-muted tabular-nums ml-auto">
-                <TaskActivity record={record} />
+                {!waiting && <TaskActivity record={record} />}
               </span>
             </div>
             <h3 className="text-[15px] font-semibold text-ink leading-snug">{record.task.title}</h3>
@@ -194,9 +194,9 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
               ref={preRef}
               className="terminal-surface flex-1 min-h-0 overflow-auto rounded-xl p-4 font-mono text-[12px] leading-[1.65] whitespace-pre-wrap break-words m-0"
             >
-              {record.output ||
+              {record.output || waiting ||
                 (record.status === 'queued'
-                  ? waiting || '等待调度…'
+                  ? '等待调度…'
                   : record.status === 'running'
                     ? '任务已启动，等待 Agent 输出。部分工具会在结束时集中返回结果。'
                     : record.text || '（暂无原始输出日志）')}

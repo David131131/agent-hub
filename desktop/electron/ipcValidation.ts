@@ -1,3 +1,4 @@
+import { desktopCommands } from '../src/shared/desktop.js';
 import {responseSchema} from '../../src/core/assistance.js';
 import { PERMISSION_MODES } from '../../src/core/permissions.js';
 import { agentIdSchema } from '../../src/core/agentSchema.js';
@@ -40,6 +41,7 @@ const optionalDir = path.optional(),
   agentDir = [agent, optionalDir];
 const schemas: Record<string, z.ZodTypeAny[]> = {
   getMeta: [],
+  desktop: [z.enum(desktopCommands)],
   windowsGit: [z.enum(['status', 'install'])],
   retryNode: [],
   appUpdate: [z.enum(['status', 'check', 'download', 'cancel', 'install', 'releases'])],
@@ -71,6 +73,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   executePlan: [path, z.string(), id.optional(), id.optional()],
   listRuns: [optionalDir],
   getRunDetail: [id],
+  readRunLog: [runId, z.string().min(1).max(255).regex(/^[^/\\:\0]+\.log$/)],
   changeList: [runId, id.optional()],
   filePatch: [runId, path, id.optional()],
   decideReview: [runId, z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/), z.enum(['accept', 'discard', 'undo'])],

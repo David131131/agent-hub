@@ -4,6 +4,12 @@ module.exports = async ({ win, step, check, button, click, capture }) => {
     window.realUsage=agentHub.getUsage;
     const now=Date.now();
     const records=[];
+    window.finishPair = () => {
+      for (const agent of ['claude','codex']) {
+        records.push({start:Date.now(),kind:'task',agent,taskId:agent,runId:'background',result:'ok',tokens:120});
+      }
+      for (let i=0;i<12;i++) demo.progress(demo.other);
+    };
     for(let i=0;i<4;i++){
       const common={start:now,runId:'20261220-10000'+i+'-abcd',result:'ok'};
       records.push({...common,kind:'task',taskType:'frontend',taskId:'page',agent:'claude',tokens:7800+800*i,duration:92000+i*18000});
@@ -15,7 +21,7 @@ module.exports = async ({ win, step, check, button, click, capture }) => {
     agentHub.getUsage=async(dir,period)=>{
       const report=await realUsage(dir,period);
       if(dir!==demo.other)return report;
-      return {...report,records,today:records.length,projects:[
+      return {...report,records:records.slice(),today:records.length,projects:[
         {path:demo.other,calls:records.length,reported:records.length-1,tokens:records.reduce((n,r)=>n+(r.tokens||0),0)},
         {path:demo.home,calls:period==='week'?29:2,reported:2,tokens:4000}
       ]};
@@ -79,9 +85,20 @@ module.exports = async ({ win, step, check, button, click, capture }) => {
   await check(
     "el('dialog[open]').scrollWidth<=el('dialog[open]').clientWidth+1 && document.documentElement.scrollWidth<=innerWidth",
   );
+  await capture('usage-minimum');
   await click('[aria-label="关闭用量中心"]');
   win.setSize(width, height);
-  await step('demo.update({messages:[]},demo.other);agentHub.getUsage=realUsage');
+  await step("demo.update({activity:'running',jobId:'background',messages:[]},demo.other)");
+  await button('用量', 300);
+  await check("inDialog('节省').disabled && inDialog('高质量').getAttribute('aria-pressed')==='true'");
+  await check("!demo.status().claude && el('dialog[open]').innerText.includes('13 / 14 次有数据')");
+  await step('finishPair()', 1800);
+  await check("el('dialog[open]').innerText.includes('15 / 16 次有数据')");
+  await check("el('dialog[open]').innerText.includes('还可用 14 次')");
+  await capture('progress-usage-light');
+  await click('[aria-label="关闭用量中心"]');
+  await step("demo.update({activity:'idle',jobId:undefined},demo.other);agentHub.getUsage=realUsage");
+  console.log('PASS progress refreshes the active project meter with subscription access off');
   console.log(
     'PASS usage modes, retry visibility, project and period metrics, plan forecast, budget limit, small window and themes',
   );

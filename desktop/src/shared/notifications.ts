@@ -2,6 +2,8 @@ import type { WorkspaceUpdate } from './types.js';
 
 export interface NotificationTarget {
   requestId?: string;
+  taskId?: string;
+  runId?: string;
   path: string;
   conversationId: string;
   tab: 'chat' | 'board';

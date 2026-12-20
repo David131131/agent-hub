@@ -1,3 +1,4 @@
+import { DesktopPreferences } from './DesktopPreferences';
 import { isProvider } from '../shared/types';
 import { WindowsGit } from './WindowsGit';
 import { isWindows } from '../shared/platform';
@@ -130,6 +131,7 @@ export function AccountsView({
           </div>
         </div>
 
+        <DesktopPreferences accountOnly />
         <WindowsGit />
         {runtime && (
           <section aria-label="Node.js 和 npm" className="surface-card rounded-2xl px-5 py-4 flex gap-3 items-center">

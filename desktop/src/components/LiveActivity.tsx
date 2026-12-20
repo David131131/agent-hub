@@ -192,6 +192,7 @@ export function LiveActivity({
             const last = t.steps?.at(-1);
             const quiet = Math.max(0, Math.floor((now - (t.lastOutputAt ?? t.startedAt ?? now)) / 1000));
             const merging = t.status === 'merging';
+            const retrying = t.retries?.at(-1)?.started === false;
             const lastHandoff = t.handoffHistory?.at(-1);
             return (
               <button
@@ -223,7 +224,7 @@ export function LiveActivity({
                         ? t.filesChanged.length + ' 个文件'
                         : last?.files?.at(-1) || last?.label || '等待工具输出'}
                     </span>
-                    {!merging && (
+                    {retrying && !merging ? '等待重试' : !merging && (
                       <span className={quiet >= 90 ? 'text-warn' : ''}>
                         {quiet < 5
                           ? '刚有活动'
@@ -240,7 +241,8 @@ export function LiveActivity({
         </div>
       )}
       {selected && (
-        <LogDrawer record={tasks.find((t) => t.task.id === selected) ?? null} onClose={() => setSelected('')} />
+        <LogDrawer waiting={requests.has(selected) ? requestStatus(requests.get(selected)!).label : undefined}
+          record={tasks.find((t) => t.task.id === selected) ?? null} onClose={() => setSelected('')} />
       )}
     </section>
   );
