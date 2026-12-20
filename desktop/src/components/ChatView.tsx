@@ -3,8 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BookmarkPlus, AlertCircle, ArrowUp, CheckCircle2, Loader2, Terminal, UsersRound, X } from 'lucide-react';
 import { useUsage } from './UsageControls';
 import { applyUsageSettings } from '../../../src/core/usage';
-import { DEFAULT_LEAD, DEFAULT_REVIEWER, supportsRole } from '../shared/types';
-import { agentMeta, formatUsd } from '../shared/routing';
+import { DEFAULT_LEAD, DEFAULT_REVIEWER, providerId, supportsRole } from '../shared/types';
+import { agentMeta, availableAgentSet, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
 import { AssistanceHistory } from './assistance/AssistanceHistory';
 import { historyEntry } from './assistance/displayState';
@@ -67,10 +67,16 @@ interface ChatViewProps {
   onHighlightTeam?: (active: boolean) => void;
 }
 
-const STARTERS = [
-  '帮我做个人作品集首页，带 API 和双语简介',
-  '补充项目 README、目录说明与基础测试',
-  '介绍一下当前团队和你建议的分工',
+const WRITE_EXAMPLES = [
+  '生成一个个人作品集首页，展示作品和联系方式',
+  '补充项目 README，写清安装与启动步骤',
+  '为核心功能补上基础测试',
+];
+
+const READ_EXAMPLES = [
+  '帮我拟一份个人网站的内容大纲',
+  '比较两种实现方案的优缺点',
+  '列出开工前需要确认的问题',
 ];
 
 function MemoryBookmark({ msg, save }: { msg: ChatMessage; save?: (text: string) => void }) {
@@ -131,14 +137,17 @@ export function ChatView({
   onHighlightTeam,
 }: ChatViewProps) {
   const usage = useUsage();
-  const ready = new Set(statuses.filter(s=>s.installed && s.auth !== 'missing').map(s=>s.id));
+  const ready = availableAgentSet(statuses);
   if (usage) config = applyUsageSettings(config, usage.settings, ready);
   const localOnly = config.workMode === 'local-only';
   if (localOnly && !config.enabledAgents.some(id=>ready.has(id))) {
     leadReady = false;
     leadError = '当前为仅本地模式。请在账号页连接本地模型、在团队启用，或到用量中心切换模式。';
   }
-  const canExecute = config.enabledAgents.some(id=>supportsRole(id,'worker'));
+  const workers = localOnly ? [] : config.enabledAgents.filter(id => supportsRole(id, 'worker'));
+  const canExecute = workers.some(id => ready.has(id) &&
+    (!config.smartRouting.enabled || (signals?.remaining?.[providerId(id)] ?? signals?.remaining?.[id]) !== 0));
+  const composer = useRef<HTMLTextAreaElement>(null);
   const mascotMode = useMascotMode();
   const busy = isThinking || isRunning || !leadReady;
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -291,7 +300,7 @@ export function ChatView({
           ) : null}
 
           {messages.length === 0 ? (
-            <div className="pt-12 pb-8 text-center animate-fade-up">
+            <div className="pt-6 pb-4 text-center animate-fade-up">
               {mascotMode === 'always' ? (
                 <PixelWelcomeRow
                   agents={config.enabledAgents.filter(
@@ -378,25 +387,35 @@ export function ChatView({
                 </div>
               ) : null}
               <h2 className="text-[24px] font-semibold tracking-[-0.025em] text-ink mb-2">直接说你想做什么</h2>
-              <p className="text-[14px] text-ink-muted max-w-[460px] mx-auto leading-relaxed mb-8">
-                {canExecute ? <>{agentMeta(config.lead).shortName} 会先读项目说明，按依赖拆分任务。
-                <br />
-                确认后按依赖执行，交付前检查项目改动。</> :
-                  <>可以分析资料、规划步骤和总结。<br />当前团队只读，不会执行命令或修改文件。</>}
+              <p className="text-[14px] text-ink-muted max-w-[460px] mx-auto leading-relaxed mb-5">
+                {canExecute
+                  ? <>{agentMeta(config.lead).shortName} 会先拆分任务，等你确认计划后再执行。</>
+                  : workers.length
+                    ? '暂时没有可用的执行成员，可以先讨论方案或检查团队连接与额度。'
+                    : '当前团队只读，可以分析资料、拟大纲和总结。'}
               </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left max-w-[700px] mx-auto">
-                {STARTERS.map((prompt) => (
-                  <button
-                    key={prompt}
-                    disabled={disabled}
-                    onClick={() => (mode !== 'chat' || files.length ? setInput(prompt) : void onSend(prompt))}
-                    className="surface-card rounded-xl p-3.5 text-left text-[12.5px] leading-relaxed text-ink-secondary hover:text-ink hover:bg-hover transition-colors cursor-pointer"
-                  >
-                    {prompt}
-                  </button>
-                ))}
-              </div>
+              {mode === 'chat' && !assistance && (
+                <div role="group" aria-label="消息示例" className="max-w-[700px] mx-auto">
+                  <p className="mb-2 text-[11.5px] text-ink-muted">点击示例填入草稿，编辑后再发送</p>
+                  <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 text-left">
+                    {(canExecute ? WRITE_EXAMPLES : READ_EXAMPLES).map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => {
+                          if (!input.endsWith(prompt)) setInput(input.trim() ? input.trimEnd() + '\n' + prompt : prompt);
+                          composer.current?.focus();
+                        }}
+                        className="surface-card rounded-xl p-3 text-left text-[12.5px] leading-relaxed text-ink-secondary hover:text-ink hover:bg-hover transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             visible.map((msg) => {
@@ -596,6 +615,7 @@ export function ChatView({
               />
             )}
             <textarea
+              ref={composer}
               onPaste={(e) => {
                 if (enabled && e.clipboardData.files.length) {
                   e.preventDefault();
