@@ -2,6 +2,7 @@ import { requireAdapter } from './adapters/index.js';
 import type { AdapterMap } from './adapters/index.js';
 import type { HubConfig } from './config.js';
 import { truncate } from './json.js';
+import { excerpt, reportExcerpt } from './promptContext.js';
 import { supportsRole, TASK_TYPES, type AgentId, type AgentStatus, type Plan, type PlannedTask } from './types.js';
 
 import { readProjectContext } from './context.js';
@@ -63,7 +64,7 @@ ${readProjectContext(cwd, config.workMode === 'economy' ? 2200 : config.compactC
 - reply 使用用户使用的语言。
 
 ## 写计划的要求
-${config.workMode === 'economy' ? '- 节省模式：简单变更只安排一个执行任务，合并可一次完成的小步骤，不另设复述或重复验证任务。' : '- 任务数量 1–8 个，宁少勿多；简单的事一个任务就够。'}
+- 任务数量 1–8 个。小范围改文字、颜色等低风险变更优先只安排一个执行任务，合并可一次完成的步骤，避免重复验证。用户明确要求多人分工或独立评审时保留这些安排。
 - 每个任务的 instructions 必须能独立看懂：干活的 agent 看不到这段对话，只看得到项目文件、总目标、这个任务、以及它所依赖任务的结果。写清楚要创建/修改哪些文件、用什么技术、遵守什么约定。
 - 能并行的任务尽量改不同的文件，避免合并冲突；必须先后进行的用 dependsOn 串起来。
 - 前后端要对接时，先用一个任务定好接口约定（比如写一个 API 文档文件），其他任务依赖它。
@@ -83,26 +84,29 @@ export function taskPrompt(opts: {
   economy?: boolean;
 }): string {
   const { plan, task, deps, projectContext } = opts;
-  const depText = deps.length
-    ? deps
-        .map(
-          (d) =>
-            `### ${d.task.id}：${d.task.title}（由 ${d.agent} 完成）\n${truncate(d.text || '（没有文字说明）', opts.compact ? Math.min(950, Math.floor(3600 / deps.length)) : 2500)}`,
-        )
-        .join('\n\n')
-    : '（无）';
-  return `你是一个团队里的一员，正在完成一个大目标中的一项任务。请直接动手完成，不要反问。
+  const goal = plan.goal || plan.summary;
+  const contracts = new Map<string, string>();
+  const depText = deps.map((d) => {
+    const limit = opts.compact ? Math.min(950, Math.floor(3600 / deps.length)) : 2500;
+    const body = excerpt(d.text || '（没有文字说明）', limit);
+    // Keep owner, status and risks per dependency. Only reference identical,
+    // already visible, single-line contracts within this worker's request.
+    const compact = body.split('\n').map((line) => {
+      if (line.length < 40 || !/^交接约定[：:]/.test(line) || line.includes('…')) return line;
+      const owner = contracts.get(line);
+      if (owner) return '交接约定：同 ' + owner;
+      contracts.set(line, d.task.id);
+      return line;
+    }).join('\n');
+    return `### ${d.task.id}：${d.task.title}（由 ${d.agent} 完成）\n${compact}`;
+  }).join('\n\n');
+  return `你是团队执行成员。直接完成分配的任务，不要反问。
 
-# 总目标
-${plan.goal || plan.summary}
-
-# 你的任务：${task.id}「${task.title}」
+${goal && goal !== task.instructions ? '# 总目标\n' + goal + '\n\n' : ''}# 你的任务：${task.id}「${task.title}」
 ${task.instructions}
 
 ${task.acceptance ? `# 完成标准\n${task.acceptance}\n` : ''}
-# 你依赖的任务已经完成，它们的结果
-（它们改动的文件已经在当前目录里）
-${depText}
+${depText ? '# 已完成的依赖（文件已在当前目录）\n' + depText : ''}
 ${opts.peers?.length ? '同批其他任务（只用于划清边界，不要重复执行）\n' + opts.peers.join('\n') : ''}
 
 ${projectContext ? `# 项目说明\n${projectContext}\n` : ''}
@@ -141,8 +145,8 @@ export function reviewPrompt(
           : '') +
         (r.task.acceptance ? `完成标准：${r.task.acceptance}\n` : '') +
         (r.filesChanged.length ? `改动文件：${r.filesChanged.slice(0, compact ? 8 : 30).join(', ')}\n` : '') +
-        (r.error ? `错误：${truncate(r.error, 800)}\n` : '') +
-        truncate(r.text || '（无汇报）', economy ? 360 : compact ? 650 : 2_000),
+        (r.error ? `错误：${excerpt(r.error, 800)}\n` : '') +
+        reportExcerpt(r.text || '（无汇报）', economy ? 360 : compact ? 650 : 2_000, !!r.filesChanged.length),
     )
     .join('\n\n');
   return `一轮任务计划刚刚执行完毕。下面是每个 agent 的执行汇报；${economy ? '请用 200 字以内列出交付、未验证事项和下一步，避免重复检查。' : compact ? '只在有矛盾时只读核对关键文件，避免重复扫库或再跑测试。总结控制在 600 字以内。' : '请以只读方式核对相关文件。'}以系统实际交付和自动验收记录为准，逐项核对完成标准，标明未验证的内容。

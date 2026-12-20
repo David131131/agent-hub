@@ -65,6 +65,26 @@ export function usageTotals(rows: UsageRecord[]) {
   return { calls: rows.length, reported, tokens: reported ? tokens : undefined };
 }
 
+export type UsageStage = UsageKind | 'retry' | 'handoff';
+
+// A retry on the replacement agent has both flags. Partition dispatches, not tasks:
+// multiple calls with the same task ID (including assistance) can all incur usage.
+export function usageStages(rows: UsageRecord[]) {
+  const groups = new Map<UsageStage, UsageRecord[]>();
+  for (const row of rows) {
+    const stage = row.retry ? 'retry' : row.handoff ? 'handoff' : row.kind;
+    const group = groups.get(stage);
+    if (group) group.push(row);
+    else groups.set(stage, [row]);
+  }
+  const total = usageTotals(rows).tokens;
+  return Array.from(groups, ([stage, records]) => {
+    const totals = usageTotals(records);
+    const share = total && totals.tokens !== undefined ? totals.tokens / total : undefined;
+    return { stage, ...totals, share };
+  }).sort((a, b) => (b.tokens ?? -1) - (a.tokens ?? -1) || b.calls - a.calls);
+}
+
 // Re-entering a task may be intentional (for example, resuming after sign-in).
 // Only group records with the same run and task IDs; never compare or persist prompts.
 export function repeatedTasks(rows: UsageRecord[]) {

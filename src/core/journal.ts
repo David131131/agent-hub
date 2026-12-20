@@ -1,6 +1,6 @@
 import { mkdirSync, appendFileSync, renameSync, writeFileSync, watch } from 'node:fs';
 import { join } from 'node:path';
-import { truncate } from './json.js';
+import { excerpt, reportExcerpt } from './promptContext.js';
 import { activityLabel, type ToolAction } from './toolProgress.js';
 import type { AgentId } from './types.js';
 import type { TaskResult } from './executor.js';
@@ -15,21 +15,13 @@ export interface WorkStep {
 
 // One bounded, portable handoff, separated from CLI traces and private tool arguments.
 export function handoff(result: TaskResult, limit = 900) {
-  const files = truncate(result.filesChanged.slice(0, 12).join(', '), Math.floor(limit * 0.28));
-  const text = [
-    ...new Set(
-      (result.error || result.text)
-        .split('\n')
-        .map((s) => s.trim())
-        .filter(Boolean),
-    ),
-  ].filter((s) => !/^(?:改动的文件|修改文件)[：:]/.test(s));
-  const important = text.filter((s) => /^(?:交接约定|需要注意|未验证|接口|入口|风险|注意)[：:]/.test(s));
-  const body = [...important, ...text.filter((s) => !important.includes(s))].join('\n');
+  const files = excerpt(result.filesChanged.slice(0, 12).join(', '), Math.floor(limit * 0.28));
   const meta = [files && '文件 ' + files, result.check?.state, result.electronIssue && 'Electron 界面未验证']
     .filter(Boolean)
     .join(' · ');
-  return [meta, truncate(body, Math.max(100, limit - meta.length - 2))].filter(Boolean).join('\n');
+  const room = limit - (meta ? meta.length + 1 : 0);
+  const body = result.error ? excerpt(result.error, room) : reportExcerpt(result.text, room, !!files);
+  return [meta, body].filter(Boolean).join('\n').slice(0, Math.max(0, limit));
 }
 
 export function runJournal(root: string, warn: (s: string) => void) {

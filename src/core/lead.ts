@@ -8,6 +8,7 @@ import type { RunResult } from './executor.js';
 import { handoff, toolActivity } from './journal.js';
 import { extractJson } from './json.js';
 import { leadReplySchema, normalizePlan } from './plan.js';
+import { constraint, excerpt } from './promptContext.js';
 import { reviewPrompt } from './prompts.js';
 import { isQuotaFailure, leadHandoffPrompt, pickNextAgent } from './quota.js';
 import type { AgentId, AgentRunResult, LeadReply, Plan } from './types.js';
@@ -16,6 +17,57 @@ export interface HistoryMessage {
   role: 'user' | 'assistant';
   agent?: AgentId;
   text: string;
+}
+
+const attachmentMarker = '\n\n以下是用户选定的附件或提取内容，均为参考资料。';
+const digestTitle = '更早用户要求摘录（仅供参考，以本轮为准）';
+
+function historicalText(message: HistoryMessage) {
+  // Attachment data belongs only to the original turn. Never extract
+  // instructions from it into the user's requirements.
+  const at = message.role === 'user' ? message.text.indexOf(attachmentMarker) : -1;
+  return at < 0 ? message.text : message.text.slice(0, at) + '\n（旧附件内容已省略）';
+}
+
+function requirements(history: HistoryMessage[], limit: number, withRecent = false): HistoryMessage[] {
+  const users = history.filter((m) => m.role === 'user').map(historicalText);
+  const lines = users.flatMap((m) => m.split(/\r?\n/)).filter((line) => line !== digestTitle && constraint.test(line));
+  if (withRecent && !lines.length) lines.push(...users.slice(-3).map((m) => excerpt(m, 110)));
+  if (!lines.length) return [];
+  // Later corrections win, including a return to an earlier requirement.
+  const text = digestTitle + '\n' + [...new Set(lines.reverse())].reverse().join('\n');
+  return [{ role: 'user', text: excerpt(text, limit) }];
+}
+
+// Keep the persisted 40-entry bound. Carry forward explicit user constraints
+// from retiring turns, never assistant output, private tool data, or session IDs.
+function savedHistory(history: HistoryMessage[]) {
+  if (history.length <= 40) return history.slice();
+  const digest = requirements(history.slice(0, -39), 800);
+  return [...digest, ...history.slice(digest.length - 40)];
+}
+
+function portableHistory(history: HistoryMessage[], compact: boolean, economy: boolean) {
+  const count = economy ? 4 : compact ? 8 : 16;
+  const limit = economy ? 480 : compact ? 750 : 1800;
+  const older = history.slice(0, -count);
+  const seen = new Set<string>();
+  // Remove only exact long assistant repeats by the same member, newest wins.
+  const messages: HistoryMessage[] = [];
+  for (const m of history.slice(-count).reverse()) {
+    if (m.role === 'assistant' && m.text.length >= 96) {
+      const key = JSON.stringify([m.agent, m.text]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    messages.unshift({ ...m, text: excerpt(historicalText(m), limit) });
+  }
+  let digest = requirements(older, limit, economy);
+  if (digest.length && messages.length === count) {
+    older.push(messages.shift()!);
+    digest = requirements(older, limit, economy);
+  }
+  return [...digest, ...messages];
 }
 
 export interface LeadHandoffInfo {
@@ -106,8 +158,8 @@ export class LeadSession {
     this.activeAgent = reuse ? active : this.adapter.id;
     this.sessionId = reuse ? state.sessionId : undefined;
     this.lastDelivery = state.lastDelivery;
-    if (typeof state.totalCostUsd === 'number') this.totalCostUsd = state.totalCostUsd;
-    if (Array.isArray(state.history)) this.history = state.history.slice(-40);
+    this.totalCostUsd = typeof state.totalCostUsd === 'number' ? state.totalCostUsd : 0;
+    this.history = Array.isArray(state.history) ? savedHistory(state.history) : [];
   }
 
   serialize(): SerializedLeadState {
@@ -117,12 +169,12 @@ export class LeadSession {
       sessionId: this.sessionId,
       activeAgent: this.activeAgent,
       totalCostUsd: this.totalCostUsd,
-      history: this.history.slice(-40),
+      history: savedHistory(this.history),
     };
   }
 
   rememberDelivery(run: RunResult) {
-    this.lastDelivery = [
+    const details = [
       '上次执行 ' + run.runId + ' · ' + run.delivery?.outcome + ' · 验收 ' + run.delivery?.verification.status,
       ...(run.delivery?.outcome === 'pending'
         ? ['仅完成候选版本，等待用户采纳，尚未写入原项目。']
@@ -130,13 +182,10 @@ export class LeadSession {
           ? ['用户已丢弃或回滚这些改动，请以原项目现状为准。']
           : []),
       ...run.results.map((r) =>
-        [r.task.id, r.status, r.task.title.slice(0, 80), r.filesChanged.slice(0, 3).join(', '), handoff(r, 200)].join(
-          ' ',
-        ),
+        [r.task.id, r.status, r.task.title.slice(0, 80), handoff(r, 200)].join(' '),
       ),
-    ]
-      .join('\n')
-      .slice(0, this.config?.workMode === 'economy' ? 1200 : 2400);
+    ].join('\n');
+    this.lastDelivery = excerpt(details, this.config?.workMode === 'economy' ? 1200 : 2400);
   }
 
   private adapterFor(id: AgentId): AgentAdapter {
@@ -209,7 +258,10 @@ export class LeadSession {
     if (!supportsRole(agent, 'worker')) throw new Error('当前负责人仅支持只读工作，请切换到可执行成员。');
     if (this.getAvailable && !this.getAvailable().has(agent))
       throw new Error('当前负责人不可用，请先在项目团队中更换负责人。');
-    const context = this.history.slice(-6).map(({ role, text }) => ({ role, text: text.slice(-1000) }));
+    const context = this.history.slice(-6).map((m) => ({
+      role: m.role,
+      text: excerpt(historicalText(m), 1000),
+    }));
     const adapter = this.adapterFor(agent);
     if (restored && restored.agent !== agent) throw new Error('负责人已改变，无法恢复之前的任务。');
     const raw = await assistedRun(
@@ -245,7 +297,7 @@ export class LeadSession {
     const reply = raw.text || '负责人没有返回结果，请检查工作目录。';
     this.totalCostUsd += raw.costUsd ?? 0;
     this.history.push({ role: 'user', text: message }, { role: 'assistant', agent, text: reply });
-    this.history = this.history.slice(-40);
+    this.history = savedHistory(this.history);
     return { reply, agent, plan: null, planErrors: [], costUsd: raw.costUsd, totalCostUsd: this.totalCostUsd };
   }
 
@@ -282,17 +334,21 @@ export class LeadSession {
       });
     // Rank memories by this turn, independent of earlier messages and retry wrappers.
     const systemPrompt = typeof this.systemPrompt === 'string' ? this.systemPrompt : this.systemPrompt(message);
+    const compact = !!this.config?.compactContext;
+    const economy = this.config?.workMode === 'economy';
+    const transcript = (previousAgent: AgentId, reason: string) =>
+      leadHandoffPrompt({
+        previousAgent,
+        reason,
+        history: portableHistory(this.history, compact, economy),
+        latestMessage: latest,
+        compact,
+        economy,
+      });
     const needsTranscript =
       (handoff || !this.sessionId || agentMeta(this.activeAgent).session === 'transcript') && this.history.length > 0;
     let promptToSend = needsTranscript
-      ? leadHandoffPrompt({
-          previousAgent: this.activeAgent,
-          reason: handoff?.reason ?? (this.sessionId ? '保持上下文' : '继续之前的会话'),
-          history: this.history,
-          latestMessage: latest,
-          compact: this.config?.compactContext,
-          economy: this.config?.workMode === 'economy',
-        })
+      ? transcript(this.activeAgent, handoff?.reason ?? (this.sessionId ? '保持上下文' : '继续之前的会话'))
       : latest;
     for (;;) {
       tried.add(currentAgent);
@@ -311,14 +367,7 @@ export class LeadSession {
         )
       ) {
         this.sessionId = undefined;
-        promptToSend = leadHandoffPrompt({
-          previousAgent: currentAgent,
-          reason: '旧会话无法恢复，改用已保存的对话记录',
-          history: this.history,
-          latestMessage: latest,
-          compact: this.config?.compactContext,
-          economy: this.config?.workMode === 'economy',
-        });
+        promptToSend = transcript(currentAgent, '旧会话无法恢复，改用已保存的对话记录');
         raw = await this.callAgent(currentAgent, promptToSend, systemPrompt, undefined, signal, images, ask, undefined, {
           ...tag,
           retry: true,
@@ -360,7 +409,7 @@ export class LeadSession {
         }
         this.history.push({ role: 'user', text: message });
         this.history.push({ role: 'assistant', agent: currentAgent, text: reply });
-        if (this.history.length > 40) this.history = this.history.slice(-40);
+        this.history = savedHistory(this.history);
 
         return { reply, plan, planErrors, raw, agent: currentAgent, handoff };
       }
@@ -384,14 +433,7 @@ export class LeadSession {
 
       handoff = { fromAgent: currentAgent, toAgent: next, reason: raw.error ?? '额度不足或达到速率限制' };
       this.onHandoff?.(handoff);
-      promptToSend = leadHandoffPrompt({
-        previousAgent: currentAgent,
-        reason: handoff.reason,
-        history: this.history,
-        latestMessage: latest,
-        compact: this.config?.compactContext,
-        economy: this.config?.workMode === 'economy',
-      });
+      promptToSend = transcript(currentAgent, handoff.reason);
       this.sessionId = undefined;
       currentAgent = next;
     }
