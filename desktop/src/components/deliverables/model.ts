@@ -9,7 +9,7 @@ export const types: Record<ArtifactType, string> = {
 };
 export const availability = { available: '可查看', missing: '文件未保存或已移除', changed: '文件已变化', limited: '预览受限' };
 export const changes = { added: '新增', modified: '修改', deleted: '删除' };
-export const orders = { default: '默认顺序', name: '文件名', modified: '最新修改', size: '文件大小' };
+export const orders = { default: '默认', name: '文件名', modified: '时间', size: '大小' };
 
 export type FileGroup = { key: string; file: Artifact; versions: Artifact[] };
 
