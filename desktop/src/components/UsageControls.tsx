@@ -5,10 +5,11 @@ import {
   DEFAULT_USAGE,
   WORK_MODES,
   periodStart,
+  usageStages,
   usageTotals,
   repeatedTasks,
   type Forecast,
-  type UsageKind,
+  type UsageStage,
   type UsagePeriod,
   type UsageRecord,
   type UsageReport,
@@ -21,7 +22,7 @@ import { Button } from './ui/Button';
 
 const modes = { economy: '节省', balanced: '均衡', quality: '高质量', 'local-first': '本地优先', 'local-only': '仅本地' };
 const periods = { today: '今天', week: '近 7 天', month: '本月' };
-const kinds: Record<UsageKind, string> = {
+const kinds: Record<UsageStage, string> = {
   lead: '对话与规划',
   meeting: '全员评审',
   task: '执行任务',
@@ -31,6 +32,8 @@ const kinds: Record<UsageKind, string> = {
   review: '总结',
   direct: '直接执行',
   media: '媒体与附件',
+  handoff: '交接',
+  retry: '重试',
 };
 const number = (n: number | undefined) => (n === undefined ? '—' : n.toLocaleString('zh-CN'));
 type State = {
@@ -294,8 +297,37 @@ export function PlanForecast({
   );
 }
 
-type Tab = 'agent' | 'task' | 'project';
-const tabs: Record<Tab, string> = { agent: '成员', task: '任务与阶段', project: '全部项目' };
+type Tab = 'stage' | 'agent' | 'task' | 'project';
+const tabs: Record<Tab, string> = { stage: '阶段占比', agent: '成员', task: '任务与阶段', project: '全部项目' };
+
+function StageUsage({ records }: { records: UsageRecord[] }) {
+  return (
+    <>
+      <p className="text-[11px] text-ink-muted mb-1">
+        仅计算已报告的 Token。每次调用只计入一个阶段，交接后的重试归入重试。
+      </p>
+      <div>
+        {usageStages(records).map(({ stage, calls, reported, tokens, share }) => (
+          <div key={stage} className="grid grid-cols-[108px_1fr_58px_58px_128px] gap-2 items-center py-2 text-xs tabular-nums">
+            <div className="font-medium">
+              {kinds[stage]}
+              {calls > reported && <p className="text-[10px] text-ink-muted">{calls - reported} 次未报告</p>}
+            </div>
+            <div className="bg-hover rounded-full overflow-hidden h-1.5">
+              {share !== undefined && <div className="rounded-full h-full bg-activity" style={{ width: 100 * share + '%' }} />}
+            </div>
+            <span className="text-right font-medium">
+              {share === undefined ? '—' : share > 0 && share < 0.001 ? '<0.1%' : (100 * share).toFixed(1) + '%'}
+            </span>
+            <span className="text-right text-ink-secondary">{calls} 次</span>
+            <span className="text-right font-medium">{tokens === undefined ? '未报告' : number(tokens) + ' Token'}</span>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
 function Statistics({
   records,
   projects,
@@ -305,9 +337,9 @@ function Statistics({
   projects: UsageReport['projects'];
   dir: string;
 }) {
-  const [tab, setTab] = useState<Tab>('agent');
+  const [tab, setTab] = useState<Tab>('stage');
   const groups = new Map<string, UsageRecord[]>();
-  for (const r of records) {
+  for (const r of tab === 'agent' || tab === 'task' ? records : []) {
     const key = tab === 'agent' ? r.agent : r.kind === 'task' ? [r.runId, r.taskId].join('/') : r.kind;
     const rows = groups.get(key) ?? [];
     rows.push(r);
@@ -357,8 +389,10 @@ function Statistics({
         </div>
         <span className="text-[11px] text-ink-muted">按已报告 Token 排序</span>
       </div>
-      <div className="max-h-44 overflow-auto">
-        {rows.length ? (
+      <div className="max-h-48 overflow-auto">
+        {tab === 'stage' && records.length ? (
+          <StageUsage records={records} />
+        ) : rows.length ? (
           rows.map((r) => (
             <div
               key={r.id}
@@ -503,7 +537,7 @@ function UsageDialog({
   const totals = usageTotals(rows);
   const retries = usageTotals(rows.filter((r) => r.retry));
   const repeated = usageTotals(repeatedTasks(rows));
-  const handoffs = rows.filter((r) => r.handoff).length;
+  const handoffs = rows.filter((r) => r.handoff && !r.retry).length;
   return (
     <dialog
       aria-labelledby="usage-title"
@@ -583,8 +617,8 @@ function UsageDialog({
           )}
           <Budget config={applyUsageSettings(config, settings)} />
           <p className="text-[11px] leading-relaxed text-ink-muted">
-            每次派发给 Agent CLI 计 1 次，到达上限时已启动的任务可继续。连接测试、额度查询和独立媒体 API 不计入。Token
-            仅合计 CLI 返回的数据，* 表示部分有数据，— 表示未报告。订阅额度见侧栏。
+            每次派发给成员计 1 次，到达上限时已启动的任务可继续。连接测试、额度查询和独立媒体 API 不计入。Token
+            仅合计成员返回的数据，* 表示部分有数据，— 表示未报告或无法计算占比。订阅额度见侧栏。
           </p>
         </div>
       )}

@@ -1,3 +1,4 @@
+import { excerpt } from './promptContext.js';
 import { projectMemory } from './memoryStore.js';
 import { projectKey } from './projectIdentity.js';
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -44,10 +45,26 @@ export function projectContextReader(dir: string, maxChars = 12000) {
   return (query: string) => {
     const memory = match(query);
     let remaining = maxChars - memory.length;
+    // Compare only intact, unscoped prose actually sent in this request. A
+    // heading, list or code fence can change what the same words mean.
+    const seen = new Set<string>();
     const notes = sources
       .map(([name, text], i) => {
         const limit = Math.max(0, Math.floor(remaining / (sources.length - i)));
-        const part = `（来自${name}）\n${text}\n\n`.slice(0, limit);
+        const label = `（来自${name}）\n`;
+        const prose = new Set<string>();
+        let scoped = false;
+        const unique = text.split(/(\r?\n(?:[ \t]*\r?\n)+)/).filter((block, index) => {
+          if (index % 2 || scoped) return true;
+          scoped = /^(?:\s|[#>*+-]|\d+\.|~~~|```)|[：:]$/m.test(block);
+          if (scoped || block.length < 40) return true;
+          prose.add(block);
+          return !seen.has(block);
+        }).join('').trim();
+        if (!unique || limit <= label.length + 2) return '';
+        const body = excerpt(unique, limit - label.length - 2);
+        for (const block of prose) if (body.includes(block)) seen.add(block);
+        const part = label + body + '\n\n';
         remaining -= part.length;
         return part;
       })
