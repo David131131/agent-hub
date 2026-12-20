@@ -146,7 +146,7 @@ it('refuses binary and oversized files and caps output without exposing continua
   expect((await read('x')).ok).toBe(false);
   writeFileSync(join(cwd, 'x'), ('a'.repeat(800) + '\n').repeat(400));
   const long = await read('x');
-  expect(long.output.length).toBeLessThanOrEqual(12000);
+  expect(long.output.length).toBeLessThanOrEqual(8000);
   expect(long.output).toContain('startLine=');
   writeFileSync(
     join(cwd, 'x'),
@@ -174,6 +174,7 @@ it('prevents accidental overwrites and preserves CRLF, mode and literal replacem
 });
 it('rejects conflicts between sessions even if the requested snippet is unchanged', async () => {
   await create('f', 'aa bb');
+  await read('f');
   const other = session;
   setup();
   await read('f');
@@ -237,4 +238,45 @@ it('does not resume after cancellation during a pending approval', async () => {
   resolve(true);
   expect(existsSync(join(cwd, 'late'))).toBe(false);
   expect((await create('after')).ok).toBe(false);
+});
+
+it('accepts directory paths as returned by listings, but never permits absolute or repeated separators', async () => {
+  await create('src/a.ts', 'text');
+  expect((await call('list_files', { path: './' })).output).toContain('src/');
+  expect((await call('list_files', { path: 'src/' })).output).toContain('a.ts');
+  expect((await call('search_files', { path: './src/', query: 'text' })).output).toContain('a.ts');
+  for (const path of ['/', '//', 'src//', 'src/../']) expect((await call('list_files', { path })).ok).toBe(false);
+});
+it('requires another read after a successful mutation and rejects overlapping matches', async () => {
+  await create('notes.txt', 'aaaa');
+  expect((await edit('notes.txt', 'aaaa', 'b')).ok).toBe(false);
+  await read('notes.txt');
+  expect((await edit('notes.txt', 'aaa', 'x')).ok).toBe(false);
+  expect((await edit('notes.txt', 'aaaa', 'full')).ok).toBe(true);
+  expect((await edit('notes.txt', 'full', 'changed')).ok).toBe(false);
+  expect(readFileSync(join(cwd, 'notes.txt'), 'utf8')).toBe('full');
+});
+it.skipIf(process.platform === 'win32')('preserves a read-only file instead of replacing its inode', async () => {
+  const f = join(cwd, 'readonly.txt');
+  writeFileSync(f, 'no edit');
+  chmodSync(f, 0o444);
+  await read('readonly.txt');
+  expect((await edit('readonly.txt', 'no edit', 'changed')).ok).toBe(false);
+  expect(readFileSync(f, 'utf8')).toBe('no edit');
+});
+it('never displays credentials in an approval path and closes on expired approval', async () => {
+  setup('ask');
+  approve.mockResolvedValueOnce(false);
+  expect((await read('sk-testtokenhidden.txt')).denied).toBe(true);
+  expect(JSON.stringify(approve.mock.calls)).not.toContain('sk-testtokenhidden');
+  vi.useFakeTimers();
+  try {
+    approve.mockImplementationOnce(() => new Promise<boolean>(() => {}));
+    const result = create('expired');
+    await vi.advanceTimersByTimeAsync(120000);
+    expect((await result).denied).toBe(true);
+    expect(existsSync(join(cwd, 'expired'))).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -59,7 +59,8 @@ export class Workspace {
   private walk(name: string, mkdir = false) {
     this.guard();
     let path = this.root;
-    const parts = name === '.' ? [] : name.split('/');
+    if (name === '.') return lstatSync(this.root, { bigint: true });
+    const parts = name.split('/');
     for (const [index, part] of parts.entries()) {
       path = join(path, part);
       const parent = index < parts.length - 1;
@@ -76,8 +77,8 @@ export class Workspace {
         (!st.isDirectory() && (parent || !st.isFile() || st.nlink !== 1n))
       )
         throw blocked();
+      if (!parent) return st;
     }
-    return lstatSync(path, { bigint: true });
   }
 
   info(name: string) {
@@ -142,6 +143,7 @@ export class Workspace {
     if (!expected) throw new ToolError('请在本会话先用 read_file 读取该文件。');
     const file = this.read(name);
     if (expected !== file.stamp) throw conflict();
+    if ((file.mode & 0o222) === 0) throw new ToolError('目标文件只读，未修改权限或内容。');
     if (file.text.includes('\r\n') && !/(^|[^\r])\n/.test(file.text)) {
       oldText = oldText.replace(/\r?\n/g, '\r\n');
       newText = newText.replace(/\r?\n/g, '\r\n');
@@ -186,8 +188,7 @@ export class Workspace {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       }
     }
-    const saved = this.read(name);
-    if (saved.text === content) this.remember(name, saved.stamp);
-    else this.seen.delete(name);
+    // The next edit must be based on a new observation, never a guessed post-write state.
+    this.seen.delete(name);
   }
 }

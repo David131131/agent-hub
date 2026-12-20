@@ -22,7 +22,7 @@ const title = {
 };
 
 function detail(request: Request, plan?: ReturnType<typeof checkPlan>) {
-  const path = 'path' in request.args ? JSON.stringify(request.args.path ?? '.') : '';
+  const path = 'path' in request.args ? JSON.stringify(masked(request.args.path ?? '.')) : '';
   const preview = (text: string) => bounded(masked(text), 900);
   switch (request.name) {
     case 'list_files':
@@ -83,7 +83,8 @@ export function createToolSession({ cwd, mode, signal, approve }: ToolSessionOpt
     try {
       if (!['ask', 'auto', 'full'].includes(mode)) return denied('权限设置无效，未执行。');
       const request = parseCall(call);
-      if (!request) return denied('不支持该工具或参数不符合声明。请核对工具名及字段。');
+      if (!request)
+        return { ok: false, output: '不支持该工具或参数不符合声明。请核对字段，完整 JSON 须在 32 KiB 以内。' };
       const command = request.name === 'run_check' || request.name === 'git_status' || request.name === 'git_diff';
       const needsApproval = mode === 'ask' || command;
       if (needsApproval && typeof approve !== 'function') return denied();
