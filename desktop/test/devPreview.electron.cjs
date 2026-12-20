@@ -1,5 +1,5 @@
 // From the repository root, after npm run desktop:build
-// desktop/node_modules/.bin/electron desktop/test/devPreview.electron.cjs [screenshots] [optional-vue-node_modules]
+// desktop/node_modules/.bin/electron desktop/test/devPreview.electron.cjs [screenshots] [optional-vue-node_modules] [optional-next-node_modules]
 const { app, BrowserWindow, ipcMain, dialog, protocol } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,6 +11,7 @@ const { buildSync } = require('esbuild');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-dev-preview-')));
 const project = path.join(tmp, 'react example');
 const vueModules = process.argv[3] && path.resolve(process.argv[3]);
+const nextModules = process.argv[4] && path.resolve(process.argv[4]);
 const output = process.argv[2] && path.resolve(process.argv[2]);
 const desktop = path.resolve(__dirname, '..');
 const save = (name, data) => fs.writeFileSync(path.join(tmp, name), data);
@@ -20,13 +21,14 @@ app.dock?.hide();
 protocol.registerSchemesAsPrivileged([
   { scheme: 'hub-preview', privileges: { standard: true, secure: true, corsEnabled: true } },
 ]);
-let page, win, token;
+let page, win, token, manager;
 const timeout = setTimeout(() => {
   console.error('Preview timed out');
   app.exit(1);
-}, 90000);
+}, 180000);
 app.on('will-quit', () => {
   clearTimeout(timeout);
+  void manager?.dispose();
   page?.close();
 });
 app.on('quit', () => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -65,7 +67,7 @@ function fixture() {
     stdin: {
       resolveDir: desktop,
       contents:
-        'export {PageView} from "./electron/pageView";export {projectPreviews} from "./electron/projectPreview";',
+        'export {nodeExecutable} from "./electron/runtime/nodeHost";export {RuntimeManager,webProvider} from "./electron/runtime/manager";export {PageView} from "./electron/pageView";export {projectPreviews} from "./electron/projectPreview";',
     },
     bundle: true,
     platform: 'node',
@@ -177,6 +179,189 @@ async function shot(name, includePage = true) {
   for (let row = 0; row < h; row++) bitmap.copy(pixels, ((row + y) * width + x) * 4, row * w * 4, (row + 1) * w * 4);
   const capture = nativeImage.createFromBitmap(pixels, { width, height });
   fs.writeFileSync(path.join(output, name + '.png'), capture.resize({ width: 1230 }).toPNG());
+}
+
+async function checkRuntimes({ RuntimeManager, webProvider, nodeExecutable }) {
+  const api = path.join(tmp, 'api');
+  fs.mkdirSync(api);
+  fs.writeFileSync(
+    path.join(api, 'api.cjs'),
+    `
+    const schema={openapi:'3.1.0',info:{title:'城市漫步 API',version:'1.0'},paths:{
+      '/walks':{get:{summary:'查看散步路线'},post:{summary:'保存新路线'}},
+      '/walks/{id}':{get:{summary:'查看路线详情'},delete:{summary:'移除已保存的路线'}},
+      '/places':{get:{summary:'查看沿途地点'}}
+    }};
+    require('node:http').createServer((req,res)=>{
+      if(req.url==='/openapi.json')return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(schema));
+      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end('<!doctype html><meta charset="utf-8"><div id="swagger-ui"></div>');
+    }).listen(+process.env.PORT,process.env.HOST);
+  `,
+  );
+  const simulator = {
+    async inspect(root) {
+      return root === api
+        ? [{ kind: 'fastapi', web: true, fingerprint: 'fixture', title: 'API', entry: 'api.cjs' }]
+        : [];
+    },
+    async prepare(ctx, det) {
+      const executable = await nodeExecutable(ctx.root);
+      return {
+        executable,
+        args: [path.join(ctx.root, det.entry)],
+        cwd: ctx.root,
+        ready: 'http',
+        docsPath: '/docs',
+        fingerprint: det.fingerprint,
+      };
+    },
+  };
+  manager = new RuntimeManager({
+    providers: [webProvider, simulator],
+    root: async (s) => s.dir,
+    permission: () => 'ask',
+    confirm: async () => true,
+  });
+  const run = async (dir, kind) => {
+    const det = (await manager.detect({ dir })).find((d) => d.kind === kind);
+    assert.ok(det);
+    assert.equal(det.unavailable, undefined);
+    const { id } = await manager.start({ dir, kind, fingerprint: det.fingerprint });
+    try {
+      await manager.waitForWeb(id);
+    } catch (e) {
+      console.error(manager.status(id));
+      throw e;
+    }
+    return id;
+  };
+  const bounds = { x: 40, y: 72, width: 900, height: 590 };
+  const capture = async (name) => {
+    await delay(300);
+    const bytes = Buffer.from(await page.capture(token));
+    assert.ok(bytes.length > 6000);
+    if (output) fs.writeFileSync(path.join(output, name + '.png'), bytes);
+  };
+  const [vite, docs] = await Promise.all([run(project, 'vite'), run(api, 'fastapi')]);
+  const endpoint = manager.webEndpoint(vite),
+    doc = manager.webEndpoint(docs, true);
+  token = 'runtime-vite';
+  await page.showRuntime(win, token, bounds, endpoint);
+  await wait(() => embedded('document.querySelector("button")!==null'), 'managed Vite');
+  await assert.rejects(page.showRuntime(win, 'other', bounds, { ...endpoint, url: doc.url }));
+  assert.equal(await embedded('typeof window.require+":"+typeof window.agentHub'), 'undefined:undefined');
+  assert.equal(await embedded('fetch(' + JSON.stringify(doc.url) + ').then(()=>false,()=>true)'), true);
+  await capture('07-runtime-vite');
+  page.close(token);
+  assert.equal(manager.status(vite).phase, 'running');
+  assert.equal((await fetch(endpoint.url)).status, 200);
+  token = 'runtime-api';
+  await page.showRuntime(win, token, bounds, doc);
+  await wait(() => embedded('document.body.innerText.includes("查看路线详情")'), 'local API docs');
+  assert.equal(await embedded('document.querySelectorAll("section").length'), 5);
+  await capture('08-api-docs');
+  await manager.stopProject(api);
+  await wait(() => !child(), 'stop closes API view');
+  await assert.rejects(page.capture(token));
+  await assert.rejects(fetch(doc.url));
+  assert.equal(manager.status(vite).phase, 'running');
+  await manager.stop(vite);
+  await assert.rejects(fetch(endpoint.url));
+  console.log(
+    'PASS managed Vite, concurrent local API fixture, offline docs, exact origin, capture, detach and stopProject',
+  );
+  if (nextModules) {
+    const root = path.join(tmp, 'next example');
+    const modules = path.join(root, 'node_modules');
+    // Copy only installed dependency packages. Never import or run an existing application.
+    const include = new Set();
+    function copy(name) {
+      assert.match(name, /^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/i);
+      if (include.has(name)) return;
+      include.add(name);
+      const src = path.join(nextModules, name);
+      const dst = path.join(modules, name);
+      assert.equal(fs.realpathSync(src), src);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.cpSync(src, dst, {
+        recursive: true,
+        mode: fs.constants.COPYFILE_FICLONE,
+        filter: (p) => !fs.lstatSync(p).isSymbolicLink(),
+      });
+      const pkg = JSON.parse(fs.readFileSync(path.join(dst, 'package.json'), 'utf8'));
+      for (const dep of Object.keys(pkg.dependencies ?? {})) {
+        if (!fs.existsSync(path.join(dst, 'node_modules', dep))) copy(dep);
+      }
+    }
+    for (const name of [
+      'react',
+      'react-dom',
+      'next',
+      '@next/swc-' +
+        process.platform +
+        '-' +
+        process.arch +
+        (process.platform === 'win32' ? '-msvc' : process.platform === 'linux' ? '-gnu' : ''),
+    ])
+      copy(name);
+    fs.writeFileSync(
+      path.join(root, 'package.json'),
+      JSON.stringify({
+        name: 'hub-next-fixture',
+        private: true,
+        scripts: { dev: 'next dev' },
+        dependencies: { next: '*', react: '*', 'react-dom': '*' },
+      }),
+    );
+    fs.mkdirSync(path.join(root, 'pages'));
+    const update = (title) =>
+      fs.writeFileSync(
+        path.join(root, 'pages/index.js'),
+        `
+    import {useState} from "react";
+    export default function Home(){
+      const [count,set]=useState(0);
+      return <main style={{background:'#f6f0e5',color:'#243e35',minHeight:'100vh',padding:'9vw',boxSizing:'border-box',fontFamily:'system-ui'}}>
+        <style>{'body{margin:0}'}</style>
+        <small style={{letterSpacing:3}}>NEXT.JS  /  03</small>
+        <h1 style={{fontSize:'7vw',margin:'4vw 0'}}>${title}</h1>
+        <button id="count" onClick={()=>set(count+1)} style={{background:'#235440',color:'#fff',border:0,padding:'12px 24px',borderRadius:25,fontSize:16}}>收藏路线 {count}</button>
+      </main>
+    }`,
+      );
+    update('周末去哪里');
+    const id = await run(root, 'next');
+    const site = manager.webEndpoint(id);
+    token = 'runtime-next';
+    try {
+      await page.showRuntime(win, token, bounds, site);
+      await wait(() => embedded('!!document.getElementById("count")'), 'Next first paint');
+      await wait(async () => {
+        if (await embedded('document.body.innerText.includes("收藏路线 1")')) return true;
+        await embedded('document.getElementById("count").click()');
+        return false;
+      }, 'Next hydration and state');
+      // Turbopack subscribes to route changes asynchronously after hydration.
+      await delay(1500);
+      update('从河边到旧街');
+      await wait(
+        () =>
+          embedded(
+            'document.body.innerText.includes("从河边到旧街") && document.body.innerText.includes("收藏路线 1")',
+          ),
+        'Next HMR',
+      );
+      await capture('09-runtime-next');
+    } catch (e) {
+      console.error(manager.status(id));
+      throw e;
+    }
+    await manager.dispose();
+    await wait(() => !child(), 'dispose closes Next view');
+    await assert.rejects(fetch(site.url));
+    console.log('PASS real Next dev, hydration, HMR preserving state, screenshot and process tree disposal');
+  }
+  await manager.dispose();
 }
 
 app
@@ -358,6 +543,7 @@ app
       await assert.rejects(fetch(vueURL));
       console.log('PASS Vue SFC and HMR with state preserved, explicit stop releases port');
     }
+    await checkRuntimes(require(path.join(tmp, 'native.cjs')));
     app.quit();
   })
   .catch(async (error) => {
@@ -372,6 +558,7 @@ app
       console.error(await embedded('document.body.innerText.slice(-500)'));
     } catch {}
     page?.close();
+    await manager?.dispose();
     await delay(250);
     win?.destroy();
     app.exit(1);
