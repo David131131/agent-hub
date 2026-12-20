@@ -1,5 +1,6 @@
 import { ProjectWorkspace } from '../shared/workspace';
 import type { HubClient } from '../shared/client';
+import { AGENT_IDS, DEFAULT_AGENT_IDS, DSH_MODELS, DSH_PACKAGE, agentMeta, effortOptions, memberStatuses, providerId } from '../shared/types';
 import { availableAgentSet, previewAssignments, groupPlanWaves, type RoutingSignals } from '../shared/routing';
 import type {
   ActionFeedback,
@@ -30,7 +31,7 @@ import type {
 
 const DEFAULT_CONFIG: HubConfig = {
   lead: 'claude',
-  enabledAgents: ['claude','codex','gemini'], parallelWorkers: true, compactContext: true,
+  enabledAgents: [...DEFAULT_AGENT_IDS] as HubConfig['enabledAgents'], parallelWorkers: true, compactContext: true,
   reviewer: 'gemini',
   routing: {
     backend: 'codex',
@@ -46,7 +47,7 @@ const DEFAULT_CONFIG: HubConfig = {
   trustLeadAgentChoice: false,
   adaptivePlanning: {enabled: false, maxReviews: 2},
   smartRouting: { enabled: true, reservePercent: 10, balanceLoad: true, useHistory: true },
-  fallbackOrder: ['claude', 'codex', 'gemini'],
+  fallbackOrder: [...AGENT_IDS],
   concurrency: 3,
   taskTimeoutMinutes: 30,
   maxTaskRetries: 1,
@@ -54,6 +55,7 @@ const DEFAULT_CONFIG: HubConfig = {
   verification: { enabled: true, maxRepairRounds: 2, timeoutSeconds: 180, commands: [] },
   projectsDir: '~/AgentHub/projects',
   agents: {
+    dsh: {bin:'dsh',workerSandbox:'workspace-write'},
     claude: {
       bin: 'claude',
       workerPermissionMode: 'acceptEdits',
@@ -475,6 +477,11 @@ export function createMockClient(): HubClient {
       loginHint: '会打开 Antigravity CLI。第一次运行会让你用 Google 账号登录，登录后输入 /quit 回来。',
       loginCommandText: 'agy',
     },
+    {
+      id:'dsh', name:agentMeta('dsh').name, installed:true,auth:'ok',version:'0.3.0-rc.4',
+      detail:'演示账号，实际使用需单独配置 DeepSeek API Key。', strengths:agentMeta('dsh').strengths,
+      installCommand:'npm install -g '+DSH_PACKAGE,loginCommandText:'~/.dsh/.env',loginHint:'使用 DeepSeek API 单独计费。',
+    },
   ];
 
   const teams = new Map<string, import('../shared/types').TeamSettings>();
@@ -529,7 +536,7 @@ export function createMockClient(): HubClient {
       }
       return {
         project: clone(proj),
-        statuses: clone(statuses),
+        statuses: memberStatuses(clone(statuses), buildConfig(dir).effective.enabledAgents),
         config: buildConfig(dir),
         workspace,
         leadReady: true,
@@ -598,7 +605,7 @@ export function createMockClient(): HubClient {
       return { removed: true, trashed: moveToTrash };
     },
 
-    async detectAgents(ping = false): Promise<AgentSnapshot[]> {
+    async detectAgents(ping = false, dir?: string): Promise<AgentSnapshot[]> {
       await sleep(ping ? 850 : 280);
       if (ping) {
         for (const s of statuses) {
@@ -606,7 +613,7 @@ export function createMockClient(): HubClient {
           s.detail = '测试调用成功（演示模式）';
         }
       }
-      return clone(statuses);
+      return memberStatuses(clone(statuses), buildConfig(dir).effective.enabledAgents);
     },
 
     async getRouting() {
@@ -690,6 +697,7 @@ export function createMockClient(): HubClient {
 
     async listModels(): Promise<AgentModelCatalog[]> {
       return [
+        {id:'dsh',models:DSH_MODELS,efforts:effortOptions('dsh'),allowCustomModel:true},
         {
           id: 'claude',
           models: [
@@ -742,12 +750,12 @@ export function createMockClient(): HubClient {
     },
 
     async launchInstall(agent: AgentId): Promise<ActionFeedback> {
-      const target = statuses.find((s) => s.id === agent)!;
+      const target = statuses.find((s) => s.id === providerId(agent))!;
       return { ok: true, message: `浏览器预览模式：请在终端运行 ${target.installCommand}` };
     },
 
     async launchLogin(agent: AgentId): Promise<ActionFeedback> {
-      const target = statuses.find((s) => s.id === agent)!;
+      const target = statuses.find((s) => s.id === providerId(agent))!;
       return { ok: true, message: `浏览器预览模式：请在终端运行 ${target.loginCommandText}` };
     },
 
@@ -874,8 +882,9 @@ export function createMockClient(): HubClient {
       const plan = ws.pendingPlan(messageId);
       const cfg = buildConfig(dir).effective;
       let totalCostUsd = ws.state.totalCostUsd;
-      return ws.execute(messageId, plan, cfg, statuses, async ({signal, emit, signals, overrides}): Promise<ExecuteResponse> => {
-        const avail = availableAgentSet(statuses);
+      const members = memberStatuses(statuses, cfg.enabledAgents);
+      return ws.execute(messageId, plan, cfg, members, async ({signal, emit, signals, overrides}): Promise<ExecuteResponse> => {
+        const avail = availableAgentSet(members);
         const runId = `20261219-${String(new Date().getHours()).padStart(2, '0')}${String(new Date().getMinutes()).padStart(2, '0')}${String(new Date().getSeconds()).padStart(2, '0')}-${Math.random().toString(16).slice(2, 6)}`;
         const logDir = `~/.agent-hub/runs/${runId}`;
         const startSha = 'f3a90c12d84e77b29c452ea81f0b3c7d6e920a11';

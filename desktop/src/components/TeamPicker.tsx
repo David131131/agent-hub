@@ -1,7 +1,21 @@
 import { useRef, useState } from 'react';
-import { Check, UsersRound, X } from 'lucide-react';
-import { AGENT_IDS, type AgentId, type AgentSnapshot, type ConfigSnapshot, type TeamSettings } from '../shared/types';
-import { AGENT_META } from '../shared/routing';
+import { Check, Plus, UsersRound, X } from 'lucide-react';
+import {
+  AGENT_IDS,
+  TASK_TYPES,
+  isProvider,
+  memberId,
+  modelSettings,
+  providerId,
+  roster,
+  supportsRole,
+  type ProviderId,
+  type AgentId,
+  type AgentSnapshot,
+  type ConfigSnapshot,
+  type TeamSettings,
+} from '../shared/types';
+import { agentMeta, TASK_TYPE_LABELS } from '../shared/routing';
 import { AgentDot } from './ui/Icons';
 import { Button } from './ui/Button';
 
@@ -16,6 +30,7 @@ export function projectSettings(snapshot: ConfigSnapshot): TeamSettings {
     compactContext,
     review,
     agents: snapshot.team?.agents,
+    routing: snapshot.team?.routing,
   };
 }
 
@@ -35,6 +50,24 @@ export function TeamPicker({
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const config = snapshot.effective;
+  const [adding, setAdding] = useState(false);
+  const [source, setSource] = useState<ProviderId>(AGENT_IDS[0]);
+  const [label, setLabel] = useState('');
+  const members = roster(draft.enabledAgents, draft.agents);
+  const addMember = () => {
+    try {
+      const id = memberId(source, label);
+      if (members.some((m) => agentMeta(m).shortName.toLowerCase() === agentMeta(id).shortName.toLowerCase()))
+        throw new Error('该成员名已在使用，请换个名字。');
+      if (members.length >= 24) throw new Error('一个项目最多可设置 24 个成员。');
+      setDraft({ ...draft, enabledAgents: [...draft.enabledAgents, id], agents: { ...draft.agents, [id]: {} } });
+      setError('');
+      setLabel('');
+      setAdding(false);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
   const apply = async (team: TeamSettings | null) => {
     setSaving(true);
     setError('');
@@ -47,12 +80,23 @@ export function TeamPicker({
       setSaving(false);
     }
   };
-  const toggle = (id: AgentId) => {
+  const toggle = (id: AgentId, remove = false) => {
     const enabled = draft.enabledAgents.includes(id);
-    const next = AGENT_IDS.filter((a) => (a === id ? !enabled : draft.enabledAgents.includes(a)));
-    if (!next.length) return;
+    const next = members.filter((a) => (a === id ? !enabled && !remove : draft.enabledAgents.includes(a)));
+    if (!next.length) {
+      setError('请至少保留一个启用的成员。');
+      return;
+    }
+    const agents = { ...draft.agents };
+    if (remove) delete agents[id];
+    else if (!isProvider(id)) agents[id] ??= {};
+    const routing = { ...draft.routing };
+    for (const type of TASK_TYPES) if (routing[type] === id && !next.includes(id)) delete routing[type];
+    setError('');
     setDraft({
       ...draft,
+      agents,
+      routing,
       enabledAgents: next as TeamSettings['enabledAgents'],
       lead: next.includes(draft.lead) ? draft.lead : next[0],
       reviewer: next.includes(draft.reviewer) ? draft.reviewer : next[0],
@@ -62,9 +106,12 @@ export function TeamPicker({
     <>
       <button
         className="app-no-drag flex items-center gap-1.5 rounded-lg text-ink-secondary hover:bg-hover hover:text-ink text-xs px-2.5 h-7 whitespace-nowrap cursor-pointer"
-        title={'项目团队 · '+AGENT_META[config.lead].shortName+' 负责'}
+        title={'项目团队 · ' + agentMeta(config.lead).shortName + ' 负责'}
         onClick={() => {
           setDraft(projectSettings(snapshot));
+          setAdding(false);
+          setLabel('');
+          setSource(providerId(config.lead));
           setError('');
           dialog.current?.showModal();
         }}
@@ -74,7 +121,7 @@ export function TeamPicker({
       <dialog
         ref={dialog}
         aria-label="项目团队"
-        className="app-no-drag m-auto w-[500px] max-h-[90vh] rounded-2xl p-5 text-ink text-[13px] bg-surface border border-line backdrop:bg-black/25 shadow-2xl"
+        className="app-no-drag m-auto w-[540px] max-w-[94vw] max-h-[90vh] overflow-y-auto rounded-2xl px-5 pt-5 text-ink text-[13px] bg-surface border border-line backdrop:bg-black/25 shadow-2xl"
       >
         <div className="flex items-center justify-between mb-1">
           <h2 className="text-base font-semibold">项目团队</h2>
@@ -87,37 +134,112 @@ export function TeamPicker({
           </button>
         </div>
         <p className="text-ink-muted text-xs mb-4">只在本机为当前项目保存。切换负责人会保留对话记录。</p>
+        {draft.enabledAgents.some((id) => providerId(id) === 'dsh') && (
+          <p className="mb-3 bg-hover rounded-lg p-2.5 text-xs text-ink-secondary">
+            DSH 按 DeepSeek API 用量单独计费，包括自动分配与全员评审。
+          </p>
+        )}
         <fieldset disabled={busy || saving} className="space-y-4 disabled:opacity-65">
-          <div className="grid grid-cols-3 gap-2">
-            {AGENT_IDS.map((id) => {
-              const selected = draft.enabledAgents.includes(id);
-              const s = statuses.find((a) => a.id === id);
-              return (
-                <button
-                  key={id}
-                  aria-pressed={selected}
-                  onClick={() => toggle(id)}
-                  disabled={selected && draft.enabledAgents.length === 1}
-                  className={
-                    'text-left p-3 rounded-xl border cursor-pointer transition-colors ' +
-                    (selected ? 'bg-canvas border-line-strong' : 'border-line opacity-60')
-                  }
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium">已启用 {draft.enabledAgents.length} 位成员</span>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setAdding(!adding);
+                setError('');
+              }}
+            >
+              <Plus size={14} /> 添加成员
+            </Button>
+          </div>
+          {adding && (
+            <div className="rounded-xl bg-hover p-3">
+              <div className="flex gap-2 items-center">
+                <select
+                  aria-label="使用账号"
+                  value={source}
+                  onChange={(e) => setSource(e.target.value as ProviderId)}
+                  className="max-w-36 bg-surface border border-line rounded-lg p-2"
                 >
-                  <div className="flex items-center gap-1.5 font-medium mb-1">
-                    <AgentDot agent={id} size="sm" />
-                    {AGENT_META[id].shortName}
-                    {selected && <Check size={14} className="ml-auto text-ok" />}
-                  </div>
-                  <div className="text-[11px] text-ink-muted truncate">
-                    {!selected
-                      ? '未启用'
-                      : !s?.installed
-                        ? '未安装'
-                        : s.auth === 'missing'
-                          ? '未登录'
-                          : config.agents[id].model || 'CLI 默认模型'}
-                  </div>
-                </button>
+                  {AGENT_IDS.map((id) => (
+                    <option value={id} key={id}>
+                      {agentMeta(id).name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  autoFocus
+                  aria-label="成员名称"
+                  placeholder="成员名，例如后端工程师"
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      addMember();
+                    }
+                  }}
+                  className="min-w-0 flex-1 bg-surface border border-line rounded-lg px-2.5 py-2"
+                />
+                <Button variant="secondary" disabled={!label.trim()} size="sm" onClick={addMember}>
+                  添加
+                </Button>
+              </div>
+              <p className="mt-2 text-[11px] text-ink-muted">
+                共用 {agentMeta(source).name} 的登录和额度。保存后可在对话框下方单独选择模型。
+              </p>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            {members.map((id) => {
+              const selected = draft.enabledAgents.includes(id);
+              const s = statuses.find((a) => a.id === providerId(id));
+              const custom = !isProvider(id);
+              return (
+                <div className="min-w-0 relative" key={id}>
+                  <button
+                    title={agentMeta(id).name}
+                    aria-pressed={selected}
+                    onClick={() => toggle(id)}
+                    disabled={selected && draft.enabledAgents.length === 1}
+                    className={
+                      'w-full text-left p-3 rounded-xl border cursor-pointer transition-colors ' +
+                      (selected ? 'bg-canvas border-line-strong' : 'border-line opacity-60')
+                    }
+                  >
+                    <div
+                      className={'flex items-center gap-1.5 font-medium mb-1 ' + (custom && !selected ? 'pr-4' : '')}
+                    >
+                      <AgentDot agent={id} size="sm" />
+                      <span className="truncate">{agentMeta(id).shortName}</span>
+                      {selected && <Check size={14} className={'ml-auto shrink-0 text-ok ' + (custom ? 'mr-4' : '')} />}
+                    </div>
+                    <div className="text-[11px] text-ink-muted truncate">
+                      {custom && agentMeta(providerId(id)).shortName + ' · '}
+                      {!selected
+                        ? agentMeta(id).optIn
+                          ? '未启用 · API 单独计费'
+                          : '未启用'
+                        : !s?.installed
+                          ? '未安装'
+                          : s.auth === 'missing'
+                            ? '未登录'
+                            : modelSettings(config.agents, id).model || 'CLI 默认模型'}
+                    </div>
+                  </button>
+                  {custom && (
+                    <button
+                      type="button"
+                      aria-label={'移除成员 ' + agentMeta(id).shortName}
+                      title="移除成员，保留历史记录"
+                      onClick={() => toggle(id, true)}
+                      className="absolute right-1.5 top-2 rounded-md p-1 text-ink-muted hover:bg-active hover:text-ink cursor-pointer"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -139,16 +261,56 @@ export function TeamPicker({
                   }}
                   className="w-full bg-canvas border border-line rounded-lg p-2"
                 >
-                  {draft.enabledAgents.map((id) => (
-                    <option key={id} value={id}>
-                      {AGENT_META[id].name}
-                    </option>
-                  ))}
+                  {draft.enabledAgents
+                    .filter((id) => supportsRole(id, role === 'lead' ? 'lead' : 'review'))
+                    .map((id) => (
+                      <option key={id} value={id}>
+                        {agentMeta(id).name}
+                      </option>
+                    ))}
                   {role === 'reviewer' && <option value="">关闭模型总结</option>}
                 </select>
               </label>
             ))}
           </div>
+          {members.some((id) => !isProvider(id)) && (
+            <details className="rounded-xl bg-hover px-3 py-2.5">
+              <summary className="cursor-pointer text-xs font-medium">
+                按任务类型指定优先成员
+                {Object.keys(draft.routing ?? {}).length
+                  ? ' · 已设置 ' + Object.keys(draft.routing ?? {}).length + ' 项'
+                  : ''}
+              </summary>
+              <p className="mt-2 text-xs text-ink-muted">仅影响当前项目。执行前仍可在计划卡上调整分工。</p>
+              <div className="grid grid-cols-2 gap-2 pt-3">
+                {TASK_TYPES.map((type) => (
+                  <label className="flex gap-2 items-center min-w-0 text-xs" key={type}>
+                    <span className="shrink-0">{TASK_TYPE_LABELS[type].label}</span>
+                    <select
+                      className="flex-1 min-w-0 bg-surface border border-line rounded-lg p-1.5 truncate"
+                      aria-label={TASK_TYPE_LABELS[type].label + '优先成员'}
+                      value={draft.routing?.[type] ?? ''}
+                      onChange={(e) => {
+                        const routing = { ...draft.routing };
+                        if (e.target.value) routing[type] = e.target.value as AgentId;
+                        else delete routing[type];
+                        setDraft({ ...draft, routing });
+                      }}
+                    >
+                      <option value="">跟随配置</option>
+                      {draft.enabledAgents
+                        .filter((id) => supportsRole(id, 'worker'))
+                        .map((id) => (
+                          <option value={id} key={id}>
+                            {agentMeta(id).name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            </details>
+          )}
           <div className="rounded-xl border border-line divide-y divide-line px-3">
             <label className="flex items-center justify-between py-2.5">
               同时执行上限
@@ -183,7 +345,7 @@ export function TeamPicker({
               </label>
             ))}
           </div>
-          <p className="text-xs text-ink-muted">额度不足时只向已启用成员交接。可在对话框下方调整具体模型和思考强度。</p>
+          <p className="text-xs text-ink-muted">额度用尽时，任务只会交接给已启用的其他账号。</p>
         </fieldset>
         {busy && <p className="text-warn text-xs mt-2">当前任务结束后可修改团队。</p>}
         {error && (
@@ -191,7 +353,7 @@ export function TeamPicker({
             {error}
           </p>
         )}
-        <div className="flex justify-end gap-2 pt-4">
+        <div className="sticky bottom-0 z-10 bg-surface flex items-center justify-end gap-2 mt-3 py-3 border-t border-line">
           {snapshot.team && (
             <button
               disabled={busy || saving}
@@ -205,7 +367,12 @@ export function TeamPicker({
           <Button size="sm" variant="secondary" onClick={() => dialog.current?.close()}>
             取消
           </Button>
-          <Button size="sm" variant="primary" disabled={busy || saving} onClick={() => void apply(draft)}>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={busy || saving || (adding && !!label.trim())}
+            onClick={() => void apply(draft)}
+          >
             {saving ? '保存中…' : '保存团队'}
           </Button>
         </div>

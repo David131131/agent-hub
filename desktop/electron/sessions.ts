@@ -4,7 +4,7 @@ import { canSnapshot } from '../../src/core/snapshotRun.js';
 import { resolve, sep } from 'node:path';
 import { planWaves, createAdapters, expandHome, Hub, loadConfig, pickMode, RoutingPool, type Plan } from '../../src/core/index.js';
 import { generateMedia, validateMedia } from '../../src/core/media.js';
-import { inputKind, type MediaRequest } from '../../src/core/mediaTypes.js';
+import { inputKind, mediaAgent, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
 import type { WorkspaceAction, WorkspaceUpdate } from '../src/shared/types.js';
 import { ProjectWorkspace } from '../src/shared/workspace.js';
 import { conversationArchive, loadWorkspace, saveWorkspace, storeAsset, findAsset } from './workspaces.js';
@@ -218,10 +218,8 @@ export class ProjectSessions {
       if (this.assertFree(dir) !== session.root) throw new Error('项目路径已改变。');
     }
     const creation = media && media.mode !== 'chat';
-    if (media && creation && !media.mode.startsWith('google-') && !media.mode.startsWith('openai-')) {
-      const id = media.mode === 'codex-image' ? 'codex' : media.mode === 'gemini-image' ? 'gemini' : (media.agent ?? 'codex');
-      if (!loadConfig(dir).enabledAgents.includes(id)) throw new Error('请先在项目团队中启用 ' + id);
-    }
+    const creator = creation ? mediaAgent(media.mode, media.agent, loadConfig(dir).enabledAgents) : undefined;
+    if (creation && !provider(media.mode) && !creator) throw new Error('请先在团队中启用相应的创作成员。');
     const hub = creation ? session.hub : this.forJob(dir).hub;
     const files = media?.files.map((f) => storeAsset(workspace.state, f.bytes, f.name, inputKind(f.name)));
     return workspace.chat(
@@ -230,7 +228,7 @@ export class ProjectSessions {
       async ({ signal, meeting, emit }) => {
         if (creation) {
           if (hub) this.refresh(hub);
-          const output = await generateMedia(text, media, hub?.adapters ?? createAdapters(loadConfig(dir)), signal);
+          const output = await generateMedia(text, { ...media, agent: creator }, hub?.adapters ?? createAdapters(loadConfig(dir)), signal);
           signal.throwIfAborted();
           const name = `agent-hub-${Date.now()}.${output.ext}`;
           const artifact = storeAsset(workspace.state, output.bytes, name, output.kind, output.source);
@@ -262,7 +260,7 @@ export class ProjectSessions {
         };
       },
       media ? { files, mediaMode: media.mode } : undefined,
-      creation ? media.mode==='codex-image'?'codex':media.mode==='gemini-image'?'gemini':media.agent : hub?.lead.readyAgent(),
+      creation ? creator : hub?.lead.readyAgent(),
     );
   }
 

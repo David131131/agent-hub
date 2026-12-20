@@ -5,12 +5,21 @@ export { hubHome, projectConfig, decideProjectConfig } from './configFiles.js';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
-import { AGENT_IDS, TASK_TYPES } from './types.js';
+import { AGENT_IDS, DEFAULT_AGENT_IDS, TASK_TYPES } from './types.js';
 
-const agentId = z.enum(AGENT_IDS);
+import {
+  DEFAULT_LEAD,
+  DEFAULT_REVIEWER,
+  PROVIDERS,
+  isAgentId,
+  supportsRole,
+  type MemberId,
+  type ProviderId,
+} from './registry.js';
+import { agentIdSchema as agentId, enabledAgentsSchema } from './agentSchema.js';
 
 const ClaudeConfig = z.object({
-  bin: z.string().default('claude'),
+  bin: z.string().default(PROVIDERS.claude.cli),
   model: z.string().optional(),
   /** Reasoning effort for Claude Code: low | medium | high | xhigh | max */
   effort: z.string().optional(),
@@ -26,7 +35,7 @@ const ClaudeConfig = z.object({
 });
 
 const CodexConfig = z.object({
-  bin: z.string().default('codex'),
+  bin: z.string().default(PROVIDERS.codex.cli),
   model: z.string().optional(),
   /** Reasoning effort for Codex: low | medium | high | xhigh */
   effort: z.string().optional(),
@@ -36,7 +45,7 @@ const CodexConfig = z.object({
 });
 
 const GeminiConfig = z.object({
-  bin: z.string().default('agy'),
+  bin: z.string().default(PROVIDERS.gemini.cli),
   model: z.string().optional(),
   /** Reasoning effort for Antigravity CLI: none | low | medium | high | xhigh | max */
   effort: z.string().optional(),
@@ -45,16 +54,33 @@ const GeminiConfig = z.object({
   extraArgs: z.array(z.string()).default([]),
 });
 
+// Only built-in provider definitions may control executables and permissions.
+const model = z.object({ model: z.string().max(200).optional(), effort: z.string().max(32).optional() }).strict();
+const providerSchemas = {
+  claude: ClaudeConfig.default({}),
+  codex: CodexConfig.default({}),
+  gemini: GeminiConfig.default({}),
+  dsh: model
+    .extend({
+      bin: z.string().min(1).default(PROVIDERS.dsh.cli),
+      workerSandbox: z.enum(PROVIDERS.dsh.setting.options).default('workspace-write'),
+    })
+    .default({}),
+} satisfies Record<ProviderId, z.ZodTypeAny>;
+const baseAgents = z.object(providerSchemas);
+type AgentConfigs = z.infer<typeof baseAgents> & Partial<Record<MemberId, z.infer<typeof model>>>;
+const agents = baseAgents
+  .catchall(model)
+  .refine((value) => Object.keys(value).every(isAgentId), '包含未注册的 Agent')
+  .transform((value): AgentConfigs => value);
+
 export const ConfigSchema = z.object({
-  lead: agentId.default('claude'),
-  enabledAgents: z
-    .array(agentId)
-    .nonempty()
-    .default([...AGENT_IDS]),
+  lead: agentId.refine((id) => supportsRole(id, 'lead')).default(DEFAULT_LEAD),
+  enabledAgents: enabledAgentsSchema.default(() => [...DEFAULT_AGENT_IDS] as [ProviderId, ...ProviderId[]]),
   parallelWorkers: z.boolean().default(true),
   compactContext: z.boolean().default(true),
   /** Which agent summarizes completed runs (what was done, what remains, next steps). */
-  reviewer: agentId.default('gemini'),
+  reviewer: agentId.refine((id) => supportsRole(id, 'review')).default(DEFAULT_REVIEWER),
   /** Task type → agent. Edit this to change who does what. */
   routing: z.record(z.enum(TASK_TYPES), agentId).default({
     backend: 'codex',
@@ -84,7 +110,7 @@ export const ConfigSchema = z.object({
     })
     .default({}),
   /** Order to try when the assigned agent is not installed or not signed in. */
-  fallbackOrder: z.array(agentId).default(['claude', 'codex', 'gemini']),
+  fallbackOrder: z.array(agentId).default([...AGENT_IDS]),
   /** Max tasks running at once. */
   concurrency: z.number().int().min(1).max(8).default(3),
   taskTimeoutMinutes: z.number().positive().default(30),
@@ -106,17 +132,10 @@ export const ConfigSchema = z.object({
     .default({}),
   /** Where `agent-hub new` creates projects. */
   projectsDir: z.string().default('~/AgentHub/projects'),
-  agents: z
-    .object({
-      claude: ClaudeConfig.default({}),
-      codex: CodexConfig.default({}),
-      gemini: GeminiConfig.default({}),
-    })
-    .default({}),
+  agents: agents.default({}),
 });
 
-// Personal selections never dirty the repository or carry executable CLI parameters.
-const model = z.object({ model: z.string().max(200).optional(), effort: z.string().max(32).optional() }).strict();
+// Personal selections never carry executable CLI parameters.
 export const TeamSchema = ConfigSchema.pick({
   enabledAgents: true,
   lead: true,
@@ -126,11 +145,19 @@ export const TeamSchema = ConfigSchema.pick({
   parallelWorkers: true,
   concurrency: true,
 })
-  .extend({ agents: z.record(agentId, model).optional() })
+  .extend({
+    agents: z.record(agentId, model).optional(),
+    routing: z.record(z.enum(TASK_TYPES), agentId).optional(),
+  })
   .strict()
   .refine(
     (t) => t.enabledAgents.includes(t.lead) && (!t.review || t.enabledAgents.includes(t.reviewer)),
     '负责人和总结人必须是已启用的成员',
+  )
+  .refine(
+    (t) =>
+      Object.values(t.routing ?? {}).every((id) => id && t.enabledAgents.includes(id) && supportsRole(id, 'worker')),
+    '默认分工只能指定已启用的执行成员',
   );
 export type TeamSettings = z.infer<typeof TeamSchema>;
 function teamFile(dir: string) {
@@ -152,7 +179,11 @@ export function localTeam(dir: string) {
 export type HubConfig = z.infer<typeof ConfigSchema>;
 
 export function expandHome(p: string): string {
-  return p === '~' ? homedir() : (p.startsWith('~/') || (process.platform === 'win32' && p.startsWith('~\\'))) ? join(homedir(), p.slice(2)) : p;
+  return p === '~'
+    ? homedir()
+    : p.startsWith('~/') || (process.platform === 'win32' && p.startsWith('~\\'))
+      ? join(homedir(), p.slice(2))
+      : p;
 }
 
 export function userConfigPath(): string {
@@ -164,15 +195,35 @@ export function loadConfig(projectDir?: string, includeTeam = true): HubConfig {
   let raw = readJson(userConfigPath());
   if (projectDir) raw = deepMerge(raw, projectConfig(projectDir).effective);
   const team = includeTeam && projectDir && localTeam(projectDir);
-  if (team) raw = deepMerge(raw, team);
+  if (team) {
+    // Apply per-task preferences after schema defaults so a single override
+    // never clears the other eight entries in an unconfigured project.
+    const { routing, ...settings } = team;
+    raw = deepMerge(raw, settings);
+  }
   const parsed = ConfigSchema.safeParse(raw);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`配置有误：\n${issues}`);
   }
   const cfg = parsed.data;
-  if (!cfg.enabledAgents.includes(cfg.lead)) cfg.lead = cfg.enabledAgents[0];
-  if (!cfg.enabledAgents.includes(cfg.reviewer)) cfg.reviewer = cfg.lead;
+  // v0.5.0 wrote its full fallback order into starter files. Preserve custom orders.
+  if (
+    cfg.fallbackOrder.join() === DEFAULT_AGENT_IDS.join() &&
+    cfg.enabledAgents.some((id) => id === 'dsh' || id.startsWith('dsh@'))
+  )
+    cfg.fallbackOrder.push('dsh');
+  if (team && team.routing) Object.assign(cfg.routing, team.routing);
+  if (!cfg.enabledAgents.includes(cfg.lead)) {
+    const lead = cfg.enabledAgents.find((id) => supportsRole(id, 'lead'));
+    if (!lead) throw new Error('请至少启用一位可以负责对话的团队成员。');
+    cfg.lead = lead;
+  }
+  if (!cfg.enabledAgents.includes(cfg.reviewer)) {
+    const reviewer = [cfg.lead, ...cfg.enabledAgents].find((id) => supportsRole(id, 'review'));
+    if (!reviewer && cfg.review) throw new Error('请启用一位可以总结的成员，或关闭工作总结。');
+    if (reviewer) cfg.reviewer = reviewer;
+  }
   return cfg;
 }
 

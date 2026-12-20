@@ -21,6 +21,7 @@ export {
   ClaudeAdapter,
   CodexAdapter,
   GeminiAdapter,
+  DshAdapter,
   type AdapterMap,
   type AgentAdapter,
 } from './adapters/index.js';

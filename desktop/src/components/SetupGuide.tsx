@@ -2,8 +2,8 @@ import { WindowsGit } from './WindowsGit';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, RefreshCw } from 'lucide-react';
 import { setupAgent, setupStep } from '../shared/setup';
-import { AGENT_META } from '../shared/routing';
-import type { AgentId, AgentSnapshot, DesktopMeta } from '../shared/types';
+import { agentMeta } from '../shared/routing';
+import { providerId, type AgentId, type AgentSnapshot, type DesktopMeta } from '../shared/types';
 import type { HubClient } from '../shared/client';
 import { Button } from './ui/Button';
 import { HubLogo } from './ui/Icons';
@@ -28,8 +28,14 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
   const [confirmed, confirm] = useState(false);
   const [passed, pass] = useState(false);
   const agent = statuses.find((s) => s.id === selected);
+  const isDsh = selected && providerId(selected) === 'dsh';
   const step = setupStep(agent, confirmed, passed);
-  const name = selected ? AGENT_META[selected].shortName : 'Agent';
+  const name = selected ? agentMeta(providerId(selected)).shortName : 'Agent';
+  const connections = enabled.filter((id, index) =>
+    selected && providerId(id) === providerId(selected)
+      ? id === selected
+      : index === enabled.findIndex((other) => providerId(id) === providerId(other)),
+  );
   const runtime = meta.nodeRuntime;
   const waiting = useRef(false);
   const run = async (label: string, fn: () => Promise<void>) => {
@@ -113,8 +119,8 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
           </div>
         </header>
         <WindowsGit />
-        <div className="flex gap-2">
-          {enabled.map((id) => (
+        <div className="flex flex-wrap gap-2">
+          {connections.map((id) => (
             <button
               key={id}
               disabled={!!busy}
@@ -128,12 +134,12 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
               }}
               className="cursor-pointer focus-visible:outline-offset-2 focus-visible:outline-ink-secondary flex-1 border rounded-xl py-3 space-y-1 transition-colors hover:bg-hover disabled:cursor-default"
               style={{
-                borderColor: selected === id ? 'var(--agent-' + id + ')' : 'var(--border-subtle)',
-                background: selected === id ? 'var(--agent-' + id + '-soft)' : undefined,
+                borderColor: selected === id ? 'var(--agent-' + agentMeta(id).color + ')' : 'var(--border-subtle)',
+                background: selected === id ? 'var(--agent-' + agentMeta(id).color + '-soft)' : undefined,
               }}
             >
-              <div className="text-[13px] font-semibold" style={{ color: 'var(--agent-' + id + ')' }}>
-                {AGENT_META[id].shortName}
+              <div className="text-[13px] font-semibold" style={{ color: 'var(--agent-' + agentMeta(id).color + ')' }}>
+                {agentMeta(providerId(id)).shortName}
               </div>
               <div className="text-[11px] text-ink-secondary">
                 {(() => {
@@ -151,7 +157,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
           ))}
         </div>
         <ol className="flex items-center gap-3 text-[13px]">
-          {['安装 CLI', '登录账号', '测试连接'].map((label, i) => (
+          {['安装 CLI', isDsh ? '配置密钥' : '登录账号', '测试连接'].map((label, i) => (
             <li
               key={label}
               aria-current={step === i ? 'step' : undefined}
@@ -178,7 +184,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
             {
               [
                 '安装 ' + name + ' 的命令行工具',
-                '使用官方账号登录',
+                isDsh ? '配置 DeepSeek API Key' : '使用官方账号登录',
                 '确认 ' + name + ' 能正常回复',
                 name + ' 连接成功',
               ][step]
@@ -188,9 +194,15 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
             {
               [
                 '安装命令会在终端打开。请按终端提示操作，完成后回到这里。',
-                '在终端或浏览器中完成官方登录。Agent Hub 不会保存你的密码。',
-                '仅向所选 Agent 发送一次简短的只读请求，可能消耗少量额度。',
-                dir ? '现在可以回到项目开始对话。' : '接下来新建项目或导入已有文件夹，即可开始对话。',
+                isDsh ? agent?.loginHint : '在终端或浏览器中完成官方登录。Agent Hub 不会保存你的密码。',
+                isDsh
+                  ? '将向 DeepSeek API 发送一次简短的只读测试，按用量计费。'
+                  : '仅向所选 Agent 发送一次简短的只读请求，可能消耗少量额度。',
+                dir
+                  ? '现在可以回到项目开始对话。'
+                  : isDsh
+                    ? '新建或导入项目后，在顶部「团队」勾选 DSH，按需指定为负责人。'
+                    : '接下来新建项目或导入已有文件夹，即可开始对话。',
               ][step]
             }
           </p>
@@ -213,7 +225,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
                 fail('');
               }}
             >
-              我已登录，继续测试
+              {isDsh ? '已配置密钥，继续测试' : '我已登录，继续测试'}
             </Button>
           )}
           {step === 2 && error && selected && (
@@ -229,7 +241,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
                 })
               }
             >
-              重新登录
+              {isDsh ? '重新配置密钥' : '重新登录'}
             </Button>
           )}
         </section>
@@ -258,7 +270,13 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
           )}
           <Button variant="primary" disabled={!!busy || !selected} onClick={next}>
             {busy && <Loader2 className="animate-spin" size={14} />}
-            {busy || ['安装 ' + name, '登录 ' + name, '测试连接', dir ? '进入对话' : '开始使用'][step]}
+            {busy ||
+              [
+                isDsh && agent?.version ? '升级 DSH' : '安装 ' + name,
+                isDsh ? '配置 API Key' : '登录 ' + name,
+                '测试连接',
+                dir ? '进入对话' : '开始使用',
+              ][step]}
           </Button>
         </footer>
       </div>

@@ -1,3 +1,4 @@
+import { agentMeta, isAgentId } from './registry.js';
 import { canonicalPath } from './windowsPaths.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -134,11 +135,16 @@ function limitProject(raw: Raw) {
   const safe: Raw = {};
   const blocked: string[] = [];
   for (const [key, value] of Object.entries(raw)) {
-    if (preferences.has(key)) safe[key] = value;
+    // A cloned repository cannot opt the user into a separately billed provider.
+    if (key === 'enabledAgents' && Array.isArray(value) && value.some((id) => isAgentId(id) && agentMeta(id).optIn)) {
+      blocked.push(key);
+      const existing = value.filter((id) => isAgentId(id) && !agentMeta(id).optIn);
+      if (existing.length) safe[key] = existing;
+    } else if (preferences.has(key)) safe[key] = value;
     else if (key === 'agents' && isRecord(value)) {
       const agents: Raw = {};
       for (const [id, opts] of Object.entries(value)) {
-        if (!isRecord(opts) || !['claude', 'codex', 'gemini'].includes(id)) {
+        if (!isRecord(opts) || !isAgentId(id)) {
           blocked.push('agents.' + id);
           continue;
         }

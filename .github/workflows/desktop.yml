@@ -31,7 +31,7 @@ jobs:
       - run: npm run desktop:package:win
       - name: Test native execution, CLI adapters and parallel scheduling
         run: >
-          npm test -- test/adapters.test.ts test/windows.test.ts test/team.test.ts
+          npm test -- test/adapters.test.ts test/windows.test.ts test/team.test.ts test/registry.test.ts test/dsh.test.ts
           test/meeting.test.ts test/adaptive.test.ts test/priority.test.ts test/retry.test.ts
           test/plan.test.ts test/markdown.test.ts test/executor.test.ts test/routing.test.ts
           test/conversations.test.ts --testTimeout=60000

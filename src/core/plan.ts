@@ -1,3 +1,4 @@
+import { agentIdSchema } from './agentSchema.js';
 import { z } from 'zod';
 import { AGENT_IDS, TASK_TYPES, type Plan, type PlannedTask, type TaskType } from './types.js';
 
@@ -62,7 +63,7 @@ const TaskInput = z.object({
     ),
   title: z.string().min(1),
   type: z.string().default('general'),
-  agent: z.enum(AGENT_IDS).optional().catch(undefined),
+  agent: agentIdSchema.optional().catch(undefined),
   instructions: z.string().min(1),
   dependsOn: z.array(z.coerce.string()).default([]),
   acceptance: z.string().optional(),

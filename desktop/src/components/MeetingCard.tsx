@@ -1,14 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Users } from 'lucide-react';
-import { AGENT_META, formatDuration } from '../shared/routing';
+import { agentMeta, formatDuration } from '../shared/routing';
 import type { AgentId, MeetingEntry, MeetingResult } from '../shared/types';
 import { AgentDot } from './ui/Icons';
+import { AgentSprite } from './pixel/AgentSprite';
+import { PixelMeetingStage } from './pixel/PixelStage';
+import { shouldShowMascot, useMascotMode } from './pixel/registry';
 
-const ROLE_FALLBACK: Record<AgentId, string> = {
-  claude: '前端 / 设计与统筹',
-  codex: '后端 / 架构与测试',
-  gemini: '文档 / 调研与文案',
-};
 
 function renderInline(line: string): ReactNode[] {
   const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
@@ -67,6 +65,7 @@ interface MeetingCardProps {
 }
 
 export function MeetingCard({ meeting, live }: MeetingCardProps) {
+  const mascotMode = useMascotMode();
   const isLive = !!live && !meeting;
   const [open, setOpen] = useState(isLive);
   useEffect(() => setOpen(isLive), [isLive]);
@@ -76,12 +75,16 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
   const participants = meeting
     ? meeting.entries.filter((e) => e.status !== 'skipped').map((e) => e.agent)
     : live?.participants ?? [];
+  const hasFailures = entries.some((e) => e.status === 'failed');
+  const showMascots = shouldShowMascot(mascotMode, isLive);
 
   const statusText = synthesizing
     ? '汇总拍板中…'
     : isLive
       ? '团队评审中…'
-      : `${entries.filter((e) => e.status === 'ok').length} 位成员已反馈`;
+      : hasFailures
+        ? `${entries.filter((e) => e.status === 'ok').length} 位反馈 · 有发言失败`
+        : `${entries.filter((e) => e.status === 'ok').length} 位成员已反馈`;
 
   return (
     <div className="surface-card rounded-2xl overflow-hidden animate-fade-up">
@@ -98,14 +101,18 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
             <div className="flex items-center gap-2">
               <span className="text-[13px] font-semibold text-ink">项目启动评审会</span>
               <span className="inline-flex items-center gap-1">
-                {participants.map((id) => (
-                  <AgentDot
-                    key={id}
-                    agent={id}
-                    size="xs"
-                    pulse={speaking.includes(id)}
-                  />
-                ))}
+                {participants.map((id) =>
+                  showMascots ? (
+                    <AgentSprite
+                      key={id}
+                      agent={id}
+                      state={speaking.includes(id) ? 'working' : 'idle'}
+                      size={22}
+                    />
+                  ) : (
+                    <AgentDot key={id} agent={id} size="xs" pulse={speaking.includes(id)} />
+                  ),
+                )}
               </span>
             </div>
           </div>
@@ -117,7 +124,9 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
             style={
               isLive
                 ? { color: 'var(--status-active)', backgroundColor: 'var(--status-active-soft)' }
-                : { color: 'var(--status-ok)', backgroundColor: 'var(--status-ok-soft)' }
+                : hasFailures
+                  ? { color: 'var(--status-warn)', backgroundColor: 'var(--status-warn-soft)' }
+                  : { color: 'var(--status-ok)', backgroundColor: 'var(--status-ok-soft)' }
             }
           >
             {isLive ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
@@ -132,14 +141,31 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
       </button>
 
       {open ? (
-        <div className="border-t border-line divide-y divide-line/70">
+        <div>
+          {isLive && mascotMode !== 'off' ? (
+            <PixelMeetingStage
+              participants={participants}
+              speaking={speaking}
+              entries={entries}
+              synthesizing={synthesizing}
+            />
+          ) : null}
+          <div className="border-t border-line divide-y divide-line/70">
           {entries.map((entry) => (
             <div key={entry.agent} className="px-4 py-3 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <AgentDot agent={entry.agent} size="sm" />
+                  {showMascots ? (
+                    <AgentSprite
+                      agent={entry.agent}
+                      state={entry.status === 'failed' ? 'error' : entry.status === 'ok' ? 'done' : 'idle'}
+                      size={24}
+                    />
+                  ) : (
+                    <AgentDot agent={entry.agent} size="sm" />
+                  )}
                   <span className="text-[12px] font-semibold text-ink">
-                    {AGENT_META[entry.agent].shortName}
+                    {agentMeta(entry.agent).shortName}
                   </span>
                   <span className="text-[11px] text-ink-muted truncate">{entry.role}</span>
                 </div>
@@ -174,8 +200,8 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
             .map((id) => (
               <div key={`speaking-${id}`} className="px-4 py-3 flex items-center gap-2 text-[12px] text-ink-muted">
                 <AgentDot agent={id} size="sm" pulse />
-                <span className="font-medium text-ink-secondary">{AGENT_META[id].shortName}</span>
-                <span>{ROLE_FALLBACK[id]}</span>
+                <span className="font-medium text-ink-secondary">{agentMeta(id).shortName}</span>
+                <span>{agentMeta(id).role}</span>
                 <span className="ml-auto inline-flex items-center gap-1 text-[11px]">
                   <Loader2 className="w-3 h-3 animate-spin" />
                   审阅项目并思考中…
@@ -189,6 +215,7 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
               <span>Lead 正在汇总各位意见，调整分工与依赖并生成最终计划…</span>
             </div>
           ) : null}
+          </div>
         </div>
       ) : null}
     </div>

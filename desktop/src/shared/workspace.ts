@@ -1,5 +1,5 @@
 import { describeConversation, type ConversationArchive } from './conversations.js';
-import { AGENT_IDS } from './types.js';
+import { isAgentId } from './types.js';
 import { previewAssignments, availableAgentSet, groupPlanWaves, type RoutingSignals } from './routing.js';
 import type {
   AgentId,
@@ -215,7 +215,7 @@ export class ProjectWorkspace {
       const plan = this.pendingPlan(action.messageId);
       if (
         !plan.tasks.some((t) => t.id === action.taskId) ||
-        (action.agent !== undefined && !AGENT_IDS.includes(action.agent))
+        (action.agent !== undefined && !isAgentId(action.agent))
       ) {
         throw new Error('请检查任务和负责人。');
       }

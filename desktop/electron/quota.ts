@@ -1,4 +1,4 @@
-import { loadConfig, saveQuotaSnapshot } from '../../src/core/index.js';
+import { AGENT_IDS, type ProviderId, loadConfig, saveQuotaSnapshot } from '../../src/core/index.js';
 import { runCommand } from '../../src/core/exec.js';
 import { extractJson } from '../../src/core/json.js';
 import type { AgentQuota, QuotaBucket } from '../src/shared/types.js';
@@ -104,11 +104,22 @@ async function readGemini(bin: string, force = false): Promise<AgentQuota> {
 export async function fetchAllQuotas(projectDir?: string, force = false): Promise<AgentQuota[]> {
   const cfg = loadConfig(projectDir);
   const at = Date.now();
-  const quotas = await Promise.all([
-    fetchClaudeQuota(force),
-    fetchCodexQuota(cfg.agents.codex.bin, force),
-    fetchGeminiQuota(cfg.agents.gemini.bin, force),
-  ]);
+  const readers: Partial<Record<ProviderId, () => Promise<AgentQuota>>> = {
+    claude: () => fetchClaudeQuota(force),
+    codex: () => fetchCodexQuota(cfg.agents.codex.bin, force),
+    gemini: () => fetchGeminiQuota(cfg.agents.gemini.bin, force),
+  };
+  const quotas = await Promise.all(
+    AGENT_IDS.map(async (id): Promise<AgentQuota> => {
+      const read = readers[id];
+      if (!read) return { id, supported: false, available: false, buckets: [], note: '未提供额度接口' };
+      try {
+        return await read();
+      } catch {
+        return { id, supported: true, available: false, buckets: [], note: '暂时无法读取额度' };
+      }
+    }),
+  );
   saveQuotaSnapshot(cfg, quotas, at);
   return quotas;
 }

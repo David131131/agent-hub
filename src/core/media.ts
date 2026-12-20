@@ -2,7 +2,7 @@ import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AdapterMap } from './adapters/index.js';
 import { checkFiles, imageFormat, inMediaFolder } from './attachments.js';
-import { MODES, provider, selectableAgent, type Asset, type MediaRequest } from './mediaTypes.js';
+import { MODES, mediaAgent, provider, selectableAgent, type Asset, type MediaRequest } from './mediaTypes.js';
 import {
   makeMesh,
   renderAnimation,
@@ -13,7 +13,7 @@ import {
   scoreSchema,
   scoreTask,
 } from './studio.js';
-import { AGENT_IDS } from './types.js';
+import { isAgentId, providerId } from './types.js';
 import { extractJson } from './json.js';
 
 export interface GeneratedFile {
@@ -34,7 +34,7 @@ export function validateMedia(prompt: string, request: MediaRequest) {
   const { mode, agent, files } = request;
   if (typeof mode !== 'string' || !Object.hasOwn(MODES, mode)) throw new Error('不支持的媒体类型。');
   checkFiles(files, mode);
-  if (selectableAgent(mode) && agent !== undefined && !AGENT_IDS.includes(agent))
+  if (selectableAgent(mode) && agent !== undefined && !isAgentId(agent))
     throw new Error('请选择可用的 Agent。');
   const vendor = provider(mode);
   if (vendor) {
@@ -157,12 +157,13 @@ export async function generateMedia(
   const signal = abort ? AbortSignal.any([abort, timeout]) : timeout;
   signal.throwIfAborted();
   if (provider(mode)) return generateApi(prompt, req, signal);
-  const id = mode === 'codex-image' ? 'codex' : mode === 'gemini-image' ? 'gemini' : (req.agent ?? 'codex');
+  const id = mediaAgent(mode, req.agent);
+  if (!id || !adapters[id]) throw new Error('请先在团队中启用相应的创作成员。');
   const adapter = adapters[id];
   return inMediaFolder(files, async (cwd, images) => {
     const base = { cwd, signal, images, isolatedMedia: true, timeoutMs: 540000 };
     if (mode === 'codex-image' || mode === 'gemini-image') {
-      const tool = id === 'codex' ? 'image_generation' : 'generate_image';
+      const tool = providerId(id) === 'codex' ? 'image_generation' : 'generate_image';
       const result = await adapter.run(
         `只使用原生 ${tool} 图片生成工具，根据末尾需求和参考图生成一张原始位图。把生成结果复制为工作目录下的 result.png。不要用代码绘图、调用其他服务或读取无关文件。若无该工具或无法保存请报告失败。需求为以下 JSON 字符串：\n${JSON.stringify(prompt)}`,
         { ...base, mode: 'worker' },

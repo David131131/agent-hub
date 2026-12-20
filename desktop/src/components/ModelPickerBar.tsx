@@ -1,21 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronUp, Users } from 'lucide-react';
-import { AGENT_META } from '../shared/routing';
+import { DSH_MODELS, EFFORT_LABELS, modelSettings, providerId } from '../shared/types';
+import { agentMeta } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, HubConfig } from '../shared/types';
 import { AgentDot } from './ui/Icons';
 
-const EFFORT_SHORT: Record<string, string> = {
-  none: '关',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '超高',
-  max: '最大',
-};
+const EFFORT_SHORT: Record<string, string> = EFFORT_LABELS;
 
 function shortModelLabel(agent: AgentId, model?: string): string {
   if (!model) return '默认';
-  if (agent === 'gemini') {
+  if (providerId(agent)==='dsh') {
+    const option=DSH_MODELS.find(item=>item.id===model);
+    if (option) return option.label.replace('DeepSeek ', '');
+  }
+  if (agentMeta(agent).modelEffortSuffix) {
     return model
       .replace(/^gemini-4-/, '')
       .replace(/^gemini-/, '')
@@ -27,7 +25,7 @@ function shortModelLabel(agent: AgentId, model?: string): string {
 
 function modelEffort(agent: AgentId, model?: string, explicitEffort?: string): string | undefined {
   if (explicitEffort) return explicitEffort;
-  if (agent === 'gemini' && model) {
+  if (agentMeta(agent).modelEffortSuffix && model) {
     const m = /-(none|low|medium|high|xhigh|max)$/i.exec(model);
     if (m) return m[1]!.toLowerCase();
   }
@@ -51,7 +49,9 @@ export function ModelPickerBar({
   onToggleMeeting,
   onUpdateAgent,
 }: ModelPickerBarProps) {
+  const [alignRight, setAlignRight] = useState(false);
   const [openAgent, setOpenAgent] = useState<AgentId | null>(null);
+  const [selectedMember, setSelectedMember] = useState<AgentId | null>(null);
   const [customModel, setCustomModel] = useState('');
   const [busy, setBusy] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -75,6 +75,16 @@ export function ModelPickerBar({
 
   const catalogById = new Map(catalogs.map((c) => [c.id, c]));
 
+  const { enabledAgents, lead, reviewer, review } = config;
+  const priority = new Set([
+    lead,
+    ...(review ? [reviewer] : []),
+    ...(selectedMember && enabledAgents.includes(selectedMember) ? [selectedMember] : []),
+    ...enabledAgents,
+  ]);
+  const visible = enabledAgents.length > 4 ? [...priority].slice(0, 3) : enabledAgents;
+  const others = enabledAgents.filter((id) => !visible.includes(id));
+
   const applyPatch = async (agent: AgentId, patch: { model?: string; effort?: string }) => {
     setBusy(true);
     try {
@@ -84,63 +94,61 @@ export function ModelPickerBar({
     }
   };
 
-  const openMenu = (id: AgentId) => {
+  const openMenu = (id: AgentId, anchor: HTMLElement) => {
+    setAlignRight(anchor.getBoundingClientRect().left + 292 > window.innerWidth);
     if (openAgent === id) {
       setOpenAgent(null);
       return;
     }
-    setCustomModel(config.agents[id].model ?? '');
+    setCustomModel(modelSettings(config.agents, id).model ?? '');
     setOpenAgent(id);
   };
 
   return (
     <div ref={wrapRef} className="relative flex flex-wrap items-center justify-between gap-2 pt-2">
-      {/* Three compact per-agent model & reasoning effort pills */}
       <div className="flex flex-wrap items-center gap-1.5">
-        {config.enabledAgents.map((id) => {
-          const agentCfg = config.agents[id];
+        {visible.map((id) => {
+          const agentCfg = modelSettings(config.agents, id);
           const effortVal = modelEffort(id, agentCfg.model, agentCfg.effort);
           const isOpen = openAgent === id;
-          const catalog = catalogById.get(id);
+          const catalog = catalogById.get(providerId(id));
 
           return (
-            <div key={id} className="relative">
+            <div key={id} className="relative min-w-0">
               <button
                 disabled={disabled}
-                onClick={() => openMenu(id)}
+                onClick={(e) => openMenu(id, e.currentTarget)}
                 className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg border text-[11.5px] transition-colors cursor-pointer ${
                   isOpen
                     ? 'bg-surface border-line-strong text-ink shadow-xs'
                     : 'bg-hover border-transparent text-ink-secondary hover:text-ink hover:bg-active'
                 }`}
-                title={`选择 ${AGENT_META[id].name} 的模型与思考强度`}
+                title={`选择 ${agentMeta(id).name} 的模型与思考强度`}
               >
                 <AgentDot agent={id} size="xs" />
-                <span className="font-medium text-ink">{AGENT_META[id].shortName}</span>
+                <span className="max-w-[88px] truncate font-medium text-ink">{agentMeta(id).shortName}</span>
                 <span className="max-w-[72px] truncate text-ink-muted font-mono text-[10.5px]">
                   {shortModelLabel(id, agentCfg.model)}
                 </span>
                 {effortVal ? (
                   <>
                     <span className="text-line-strong">·</span>
-                    <span className="text-ink-secondary text-[10.5px]">
-                      {EFFORT_SHORT[effortVal] ?? effortVal}
-                    </span>
+                    <span className="text-ink-secondary text-[10.5px]">{EFFORT_SHORT[effortVal] ?? effortVal}</span>
                   </>
                 ) : null}
-                <ChevronUp
-                  className={`w-3 h-3 text-ink-muted transition-transform ${isOpen ? 'rotate-180' : ''}`}
-                />
+                <ChevronUp className={`w-3 h-3 text-ink-muted transition-transform ${isOpen ? 'rotate-180' : ''}`} />
               </button>
 
               {isOpen ? (
-                <div className="absolute bottom-9 left-0 z-30 w-[280px] elevated-panel rounded-2xl border border-line p-3 space-y-3 animate-fade-up">
+                <div
+                  className={`absolute bottom-9 ${alignRight ? 'right-0' : 'left-0'} z-30 w-[280px] max-h-[65vh] overflow-y-auto elevated-panel rounded-2xl border border-line p-3 space-y-3 animate-fade-up`}
+                >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 text-[12.5px] font-semibold text-ink">
                       <AgentDot agent={id} size="sm" />
-                      {AGENT_META[id].name}
+                      {agentMeta(id).name}
                     </div>
-                    <span className="text-[10.5px] font-mono text-ink-muted">{AGENT_META[id].cli}</span>
+                    <span className="text-[10.5px] font-mono text-ink-muted">{agentMeta(id).cli}</span>
                   </div>
 
                   {/* Model picker */}
@@ -154,7 +162,9 @@ export function ModelPickerBar({
                           void applyPatch(id, { model: undefined, effort: agentCfg.effort });
                         }}
                         className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[12px] text-left cursor-pointer transition-colors ${
-                          !agentCfg.model ? 'bg-active text-ink font-medium' : 'text-ink-secondary hover:bg-hover hover:text-ink'
+                          !agentCfg.model
+                            ? 'bg-active text-ink font-medium'
+                            : 'text-ink-secondary hover:bg-hover hover:text-ink'
                         }`}
                       >
                         <span>默认（跟随 CLI 最新）</span>
@@ -170,13 +180,15 @@ export function ModelPickerBar({
                             onClick={() => {
                               setCustomModel(m.id);
                               const nextEffort =
-                                id === 'gemini' && /-(none|low|medium|high|xhigh|max)$/i.test(m.id)
+                                agentMeta(id).modelEffortSuffix && /-(none|low|medium|high|xhigh|max)$/i.test(m.id)
                                   ? undefined
                                   : agentCfg.effort;
                               void applyPatch(id, { model: m.id, effort: nextEffort });
                             }}
                             className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[12px] text-left cursor-pointer transition-colors ${
-                              selected ? 'bg-active text-ink font-medium' : 'text-ink-secondary hover:bg-hover hover:text-ink'
+                              selected
+                                ? 'bg-active text-ink font-medium'
+                                : 'text-ink-secondary hover:bg-hover hover:text-ink'
                             }`}
                           >
                             <span className="truncate">{m.label}</span>
@@ -219,9 +231,7 @@ export function ModelPickerBar({
                         disabled={busy}
                         onClick={() => void applyPatch(id, { model: agentCfg.model, effort: undefined })}
                         className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                          !effortVal
-                            ? 'bg-accent text-accent-ink'
-                            : 'bg-hover text-ink-secondary hover:text-ink'
+                          !effortVal ? 'bg-accent text-accent-ink' : 'bg-hover text-ink-secondary hover:text-ink'
                         }`}
                       >
                         默认
@@ -233,7 +243,11 @@ export function ModelPickerBar({
                             key={ef.id}
                             disabled={busy}
                             onClick={() => {
-                              if (id === 'gemini' && agentCfg.model && /-(none|low|medium|high|xhigh|max)$/i.test(agentCfg.model)) {
+                              if (
+                                agentMeta(id).modelEffortSuffix &&
+                                agentCfg.model &&
+                                /-(none|low|medium|high|xhigh|max)$/i.test(agentCfg.model)
+                              ) {
                                 const swapped = agentCfg.model.replace(
                                   /-(none|low|medium|high|xhigh|max)$/i,
                                   `-${ef.id}`,
@@ -248,9 +262,7 @@ export function ModelPickerBar({
                               void applyPatch(id, { model: agentCfg.model, effort: ef.id });
                             }}
                             className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-accent text-accent-ink'
-                                : 'bg-hover text-ink-secondary hover:text-ink'
+                              active ? 'bg-accent text-accent-ink' : 'bg-hover text-ink-secondary hover:text-ink'
                             }`}
                           >
                             {ef.label}
@@ -264,11 +276,37 @@ export function ModelPickerBar({
             </div>
           );
         })}
+        {others.length > 0 && (
+          <label className="relative inline-flex items-center h-7 px-2 text-xs bg-hover rounded-lg text-ink-secondary focus-within:ring-1 ring-line-strong">
+            另 {others.length} 位
+            <select
+              aria-label="其他成员的模型"
+              className="absolute inset-0 w-full cursor-pointer opacity-0"
+              disabled={disabled || busy}
+              value=""
+              onChange={(event) => {
+                const id = event.target.value as AgentId;
+                setSelectedMember(id);
+                openMenu(id, event.currentTarget);
+              }}
+            >
+              <option value="" disabled>
+                选择成员
+              </option>
+              {others.map((id) => (
+                <option value={id} key={id}>
+                  {agentMeta(id).name} · {modelSettings(config.agents, id).model || '默认'}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
 
       {/* Kickoff meeting toggle */}
       <button
-        aria-pressed={meetingEnabled} onClick={onToggleMeeting}
+        aria-pressed={meetingEnabled}
+        onClick={onToggleMeeting}
         title={
           meetingEnabled
             ? '已开启全员评审：需求明确后，Lead 会先召集已启用成员并行讨论分工与实现，再汇总生成计划卡片。'

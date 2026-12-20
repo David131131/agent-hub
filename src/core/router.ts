@@ -1,3 +1,4 @@
+import { agentMeta, memberOrder, providerId, supportsRole } from './registry.js';
 import type { HubConfig } from './config.js';
 import type { AgentId, AgentStatus, PlannedTask, TaskType } from './types.js';
 
@@ -35,31 +36,34 @@ export function chooseAgent(
   signals: RoutingSignals = {},
   manual?: AgentId,
 ): Assignment {
-  const names = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
   const lead = (config.trustLeadAgentChoice || (config.parallelWorkers && signals.sameModel)) && task.agent;
-  const preferred = manual || lead || config.routing[task.type] || task.agent || 'claude';
+  const preferred = manual || lead || config.routing[task.type] || task.agent || config.lead;
   const { enabled, balanceLoad, useHistory, reservePercent } = config.smartRouting;
   const remaining = enabled ? signals.remaining : undefined;
   const stats = enabled && useHistory ? signals.history?.[task.type] : undefined;
   const load = (id: AgentId) => signals.active?.[id] ?? 0;
-  const low = (id: AgentId) => (remaining?.[id] ?? Infinity) <= reservePercent;
+  const quota = (id: AgentId) => remaining?.[providerId(id)] ?? remaining?.[id];
+  const low = (id: AgentId) => (quota(id) ?? Infinity) <= reservePercent;
   const unreliable = (id: AgentId) => {
     const s = stats?.[id];
     return s && s.total >= 3 && s.ok * 2 < s.total;
   };
   const percent = (id: AgentId) => {
-    const value = remaining?.[id];
-    if (value === undefined) return `${names[id]} 额度未知`;
+    const value = quota(id);
+    if (value === undefined) return `${agentMeta(id).shortName} 额度未知`;
     const amount = value > 0 && value < 1 ? '不足 1%' : `${Math.round(value)}%`;
-    return `${names[id]} 额度剩余 ${amount}`;
+    return `${agentMeta(id).shortName} 额度剩余 ${amount}`;
   };
   const history = (id: AgentId) => `同类任务近期成功 ${stats![id]!.ok}/${stats![id]!.total}`;
-  const order = manual ? [manual] : [...new Set([preferred, ...config.fallbackOrder])];
-  const installed = order.filter((id) => available.has(id) && config.enabledAgents.includes(id));
-  let candidates = installed.filter((id) => remaining?.[id] !== 0);
+  // A named member can stand in for its disabled base provider.
+  const order = manual ? [manual] : memberOrder([preferred, ...config.fallbackOrder], config.enabledAgents);
+  const installed = order.filter(
+    (id) => available.has(id) && config.enabledAgents.includes(id) && supportsRole(id, 'worker'),
+  );
+  let candidates = installed.filter((id) => quota(id) !== 0);
   if (!candidates.length) {
     const reason = manual
-      ? `指定的 ${names[manual]}${installed.length ? ' 额度已用完' : ' 不可用'}，请重新选择`
+      ? `指定的 ${agentMeta(manual).shortName}${installed.length ? ' 额度已用完' : ' 不可用'}，请重新选择`
       : installed.length
         ? '可选 Agent 额度均已用完，请等待重置'
         : '没有可用的 Agent，请检查安装和登录状态';
@@ -67,8 +71,8 @@ export function chooseAgent(
   }
 
   const reasons: string[] = [];
-  if (!available.has(preferred)) reasons.push(`${names[preferred]} 不可用`);
-  else if (remaining?.[preferred] === 0) reasons.push(`${names[preferred]} 额度已用完`);
+  if (!available.has(preferred)) reasons.push(`${agentMeta(preferred).shortName} 不可用`);
+  else if (remaining?.[preferred] === 0) reasons.push(`${agentMeta(preferred).shortName} 额度已用完`);
 
   if (enabled && !manual) {
     // A missing reading must not, by itself, displace a positive preferred agent.
@@ -79,21 +83,22 @@ export function chooseAgent(
     }
     const reliable = candidates.filter((id) => !unreliable(id));
     if (reliable.length) {
-      if (unreliable(candidates[0])) reasons.push(`${names[candidates[0]]} ${history(candidates[0])}`);
+      if (unreliable(candidates[0])) reasons.push(`${agentMeta(candidates[0]).shortName} ${history(candidates[0])}`);
       candidates = reliable;
     }
     // Explicit model assignments and matching lead suggestions can share a provider.
     // Keep ordinary cross-project load balancing when the plan has no such preference.
     if (balanceLoad && !(config.parallelWorkers && signals.sameModel && task.agent === candidates[0])) {
       const min = Math.min(...candidates.map(load));
-      if (load(candidates[0]) > min) reasons.push(`${names[candidates[0]]} 正在执行 ${load(candidates[0])} 项任务`);
+      if (load(candidates[0]) > min)
+        reasons.push(`${agentMeta(candidates[0]).shortName} 正在执行 ${load(candidates[0])} 项任务`);
       candidates = candidates.filter((id) => load(id) === min);
     }
   }
 
   const agent = candidates[0];
   if (config.parallelWorkers && load(agent) > 0) reasons.push('同模型独立子任务');
-  if (agent !== preferred) reasons.push(`改派给 ${names[agent]}`);
+  if (agent !== preferred) reasons.push(`改派给 ${agentMeta(agent).shortName}`);
   else reasons.push(manual ? '本次手动指定' : lead || !config.routing[task.type] ? '按 Lead 建议' : '按任务类型分配');
   if (enabled) reasons.push(percent(agent));
   if ((stats?.[agent]?.total ?? 0) >= 3) reasons.push(history(agent));

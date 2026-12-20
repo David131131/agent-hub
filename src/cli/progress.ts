@@ -1,3 +1,4 @@
+import { isAgentId } from '../core/registry.js';
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -28,16 +29,16 @@ function alive(pid: number) {
 
 // Older releases checkpoint a whole batch at once. A final log marker is only evidence
 // of an agent response, never proof that the task passed or its changes were merged.
-function logEvidence(dir: string, file: string) {
+function logEvidence(dir: string, file: string, taskId:string) {
   const path = join(dir, file);
   const stat = lstatSync(path);
   if (!stat.isFile()) return;
   const fd = openSync(path, 'r');
   try {
-    const buf = Buffer.alloc(65536 + 128);
+    const buf = Buffer.alloc(65536 + 384);
     // The filename keeps the first agent's name even after a handoff. Scan
     // bounded chunks, retaining enough raw bytes to join a split marker.
-    let agent = file.split('-').at(-1)!.slice(0, -4);
+    let agent = file.slice(taskId.length + 1, -4);
     let reported = false;
     let offset = 0;
     let carry = 0;
@@ -46,12 +47,12 @@ function logEvidence(dir: string, file: string) {
       if (!n) break;
       offset += n;
       const text = buf.toString('utf8', 0, carry + n);
-      const markers = /\n## (?:Handoff: \w+ → (claude|codex|gemini)|开始重试|Final message \(\w+\))/g;
+      const markers = /\n## (?:Handoff: \S+ → (\S+)|开始重试|Final message \(\S+\))/g;
       for (const match of text.matchAll(markers)) {
-        if (match[1]) agent = match[1];
+        if (isAgentId(match[1])) agent = match[1];
         reported = match[0].startsWith('\n## Final message');
       }
-      if (offset < stat.size) carry = buf.copy(buf, 0, Math.max(0, carry + n - 128), carry + n);
+      if (offset < stat.size) carry = buf.copy(buf, 0, Math.max(0, carry + n - 384), carry + n);
     }
     return { reported, agent, updated: stat.mtimeMs };
   } finally {
@@ -82,9 +83,9 @@ export function readProgress(id?: string) {
   const tasks = (data?.effectivePlan ?? plan).tasks.map((task) => {
     const result = data?.results.find((r) => r.task.id === task.id);
     const filename = files.find((file) =>
-      ['codex', 'claude', 'gemini'].some((agent) => file === task.id + '-' + agent + '.log'),
+      file.startsWith(task.id+'-') && file.endsWith('.log') && isAgentId(file.slice(task.id.length+1,-4)),
     );
-    const log = !result && filename ? logEvidence(dir, filename) : undefined;
+    const log = !result && filename ? logEvidence(dir, filename,task.id) : undefined;
     const state = result
       ? statusNames[result.status]
       : done

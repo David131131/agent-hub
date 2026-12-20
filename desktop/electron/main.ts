@@ -1,4 +1,5 @@
-import { codexInstall, runtimeSetup, runtimeCommandPrefix } from './nodeRuntime.js';
+import { prepareDshKeyFile } from '../../src/core/adapters/dsh.js';
+import { cachedNodeArchive, codexInstall, dshInstall, supportsDshNode, runtimeSetup, runtimeCommandPrefix } from './nodeRuntime.js';
 import { AppUpdates } from './updates.js';
 import { releases } from './release.js';
 import type { UpdateAction } from '../src/shared/updates.js';
@@ -25,7 +26,7 @@ import { taskNotice, type NotificationTarget } from '../src/shared/notifications
 import { resolveCommand, system32, windows } from '../../src/core/commands.js';
 import { app, Menu, Tray, Notification, BrowserWindow, dialog, ipcMain, shell, protocol } from 'electron';
 import {
-  AGENT_IDS,
+  DshAdapter, isAgentId, providerId, agentMeta,
   createAdapters,
   createProject as coreCreateProject,
   expandHome,
@@ -71,9 +72,11 @@ const runtime = runtimeSetup({
   path: enrichProcessPath(),
   userData: app.getPath('userData'),
   archive:
-    app.isPackaged ? join(process.resourcesPath, process.platform === 'win32' ? 'node-runtime.zip' : 'node-runtime.tar.gz') : undefined,
+    app.isPackaged ? join(process.resourcesPath, process.platform === 'win32' ? 'node-runtime.zip' : 'node-runtime.tar.gz') : cachedNodeArchive(),
   arch: process.arch,
 });
+
+DshAdapter.runtimePath = async () => (await runtime.forDsh()).path;
 
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
@@ -192,16 +195,17 @@ const updates = new AppUpdates({
 function buildAgentSnapshots(statuses: Awaited<ReturnType<typeof Hub.detect>>, dir?: string): AgentSnapshot[] {
   const adapters = createAdapters(loadConfig(dir));
   return statuses.map((s) => {
-    const adapter = adapters[s.id];
+    const adapter = adapters[s.id] ?? adapters[providerId(s.id)];
     const login = adapter.loginCommand();
-    const node = runtime.current;
-    const codex = s.id === 'codex' && node && node.info.source !== 'unavailable' ? node : undefined;
+    const dsh = providerId(s.id) === 'dsh';
+    const current = dsh ? runtime.dsh : runtime.current;
+    const node = agentMeta(s.id).needsNode && current?.info.source !== 'unavailable' ? current : undefined;
     const loginCommandText = formatLogin(login);
     return {
       ...s,
       strengths: adapter.strengths,
-      commandPrefix: codex ? runtimeCommandPrefix(codex) : undefined,
-      installCommand: codex ? codexInstall(codex) : adapter.installCommand,
+      commandPrefix: node && (!dsh || !s.installed) ? runtimeCommandPrefix(node) : undefined,
+      installCommand: node ? (dsh ? dshInstall(node) : codexInstall(node)) : adapter.installCommand,
       loginHint: login.hint,
       loginCommandText,
     };
@@ -291,7 +295,7 @@ function createWindow() {
 }
 
 function assertAgentId(id: string): AgentId {
-  if (!(AGENT_IDS as readonly string[]).includes(id)) {
+  if (!isAgentId(id)) {
     throw new Error(`不认识的 agent：${id}`);
   }
   return id as AgentId;
@@ -507,7 +511,9 @@ function registerIpc() {
     if (dir) assertOpenProject(dir);
     const id = assertAgentId(rawId);
     const config = loadConfig(dir);
-    if (!config.enabledAgents.includes(id)) throw new Error('请先在团队设置中启用该 Agent。');
+    // The initial connection guide has no project yet. Its explicit test sends
+    // only the fixed greeting from a new temporary directory.
+    if (!config.enabledAgents.includes(id) && (dir || id !== 'dsh')) throw new Error('请先在团队设置中启用该 Agent。');
     const status = await createAdapters(config)[id].detect({ ping: true });
     return buildAgentSnapshots([status], dir)[0];
   });
@@ -520,8 +526,18 @@ function registerIpc() {
 
   handle('hub:launchInstall', async (_e, rawId: string, dir?: string): Promise<ActionFeedback> => {
     const id = assertAgentId(rawId);
-    const adapter = createAdapters(loadConfig(dir))[id];
-    if (id === 'codex') {
+    const adapter = createAdapters(loadConfig(dir))[providerId(id)];
+    if (providerId(id) === 'dsh') {
+      const node = await runtime.forDsh(true);
+      if (node.info.source === 'unavailable') return { ok: false, message: node.info.message };
+      if (!supportsDshNode(node.info.node))
+        return {
+          ok: false,
+          message: 'DSH 需要 Node.js 24.22.3+（24 系列）或 26.13.1+。请升级 Node 或使用内置运行环境的安装包。',
+        };
+      return openInTerminal(runtimeCommandPrefix(node) + dshInstall(node));
+    }
+    if (providerId(id) === 'codex') {
       const node = await runtime.ensure();
       if (node.info.source === 'unavailable') return { ok: false, message: node.info.message };
       return openInTerminal(codexInstall(node));
@@ -531,7 +547,8 @@ function registerIpc() {
 
   handle('hub:launchLogin', async (_e, rawId: string, dir?: string): Promise<ActionFeedback> => {
     const id = assertAgentId(rawId);
-    const adapter = createAdapters(loadConfig(dir))[id];
+    const adapter = createAdapters(loadConfig(dir))[providerId(id)];
+    if (providerId(id) === 'dsh') prepareDshKeyFile();
     const login = adapter.loginCommand();
     const cmd = formatLogin(login);
     return openInTerminal(cmd);

@@ -7,7 +7,7 @@ import { transientFailure } from './retry.js';
 import { isQuotaOrRateLimitError } from './quota.js';
 import type { RunResult } from './executor.js';
 import type { AgentNumbers, RoutingSignals } from './router.js';
-import { AGENT_IDS, TASK_TYPES, type AgentId } from './types.js';
+import { isAgentId, TASK_TYPES, type AgentId } from './types.js';
 
 /** Only count attributable worker outcomes, never other projects, cancellations or infrastructure failures. */
 export async function projectHistory(cwd: string): Promise<RoutingSignals['history']> {
@@ -30,7 +30,7 @@ export async function projectHistory(cwd: string): Promise<RoutingSignals['histo
       )
         continue;
       for (const r of run.results) {
-        if (!r?.task || !TASK_TYPES.includes(r.task.type) || !AGENT_IDS.includes(r.agent)) continue;
+        if (!r?.task || !TASK_TYPES.includes(r.task.type) || !isAgentId(r.agent)) continue;
         if (r.status === 'failed' && r.ok === false) {
           if (!r.check && !(r.durationMs > 0)) continue;
           if (

@@ -1,6 +1,5 @@
-/** The three agents Agent Hub can drive. "gemini" is run through the Antigravity CLI (`agy`). */
-export const AGENT_IDS = ['claude', 'codex', 'gemini'] as const;
-export type AgentId = (typeof AGENT_IDS)[number];
+import type { AgentId } from './registry.js';
+export * from './registry.js';
 
 /** Kinds of work the lead can assign. Routing maps each kind to an agent. */
 export const TASK_TYPES = [

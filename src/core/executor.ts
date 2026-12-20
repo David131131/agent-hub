@@ -1,3 +1,5 @@
+import { requireAdapter } from './adapters/index.js';
+import { providerId } from './registry.js';
 import { canonicalPath } from './windowsPaths.js';
 import { captureDirect } from './directUndo.js';
 import { workRoot } from './review.js';
@@ -194,7 +196,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const overrides = recovering?.data.overrides ?? opts.overrides;
   const history = opts.routingHistory ?? (await routing.snapshot(cwd, config)).history;
   const exhausted = new Set<AgentId>();
-  const eligible = () => new Set([...available].filter((id) => !exhausted.has(id)));
+  const eligible = () => new Set([...available].filter((id) => !exhausted.has(providerId(id))));
   const initial = routing.signals(config, history);
   const initialWaves = planWaves(plan);
   for (const task of plan.tasks) {
@@ -468,7 +470,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           const before = mode === 'in-place' ? snapshot(cwd) : undefined;
           const tried = new Set<AgentId>();
           let currentPrompt = originalPrompt;
-          let run!: Awaited<ReturnType<AdapterMap[AgentId]['run']>>;
+          let run!: Awaited<ReturnType<NonNullable<AdapterMap[AgentId]>['run']>>;
 
           for (;;) {
             tried.add(currentAgent);
@@ -490,7 +492,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               },
               run: (prompt, remaining) => {
                 promptChars += prompt.length;
-                return adapters[currentAgent].run(prompt, {
+                return requireAdapter(adapters,currentAgent).run(prompt, {
                   cwd: workDir,
                   mode: 'worker',
                   timeoutMs: remaining,
@@ -530,7 +532,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             if (run.ok || signal?.aborted || !isQuotaOrRateLimitError(run.error, run.text, run.stderr)) break;
             let next: AgentId | undefined;
             if (config.smartRouting.enabled) {
-              exhausted.add(currentAgent);
+              exhausted.add(providerId(currentAgent));
               const untried = new Set([...eligible()].filter((id) => !tried.has(id)));
               const fallback = chooseAgent(task, config, untried, routing.signals(config, history));
               if (!fallback.noneAvailable) next = fallback.agent;
@@ -718,7 +720,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           results,
           waveIds: waveResults.map((r) => r.task.id),
           afterWave: index + 1,
-          adapter: adapters[planner],
+          adapter: requireAdapter(adapters,planner),
           signal,
           timeoutMs,
         });
@@ -886,7 +888,7 @@ async function mergeBranch(
   }
   const resolver = available.has(lead) ? lead : available.values().next().value;
   if (resolver && !signal?.aborted) {
-    const resolution = await adapters[resolver]
+    const resolution = await requireAdapter(adapters,resolver)
       .run(conflictPrompt(branch, m.conflicts), {
         cwd,
         mode: 'worker',

@@ -1,5 +1,5 @@
 import { GitPullRequest } from 'lucide-react';
-import { AGENT_META } from '../shared/routing';
+import { agentMeta } from '../shared/routing';
 import type { PlanReview } from '../shared/types';
 
 const labels: Record<PlanReview['status'], string> = {
@@ -25,7 +25,7 @@ export function PlanReviews({ reviews }: { reviews?: PlanReview[] }) {
       {reviews.map((r, i) => (
         <details key={i} open={r.status === 'applied'} className="border-t border-line px-4 py-2.5">
           <summary className="cursor-pointer text-[12px] leading-relaxed">
-            第 {r.afterWave} 批后 · {AGENT_META[r.agent].shortName} · {labels[r.status]}
+            第 {r.afterWave} 批后 · {agentMeta(r.agent).shortName} · {labels[r.status]}
           </summary>
           <p className="mt-1.5 leading-relaxed break-words">{r.reason}</p>
           {r.changes.map((c) => (

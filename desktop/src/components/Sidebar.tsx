@@ -1,7 +1,7 @@
 import { shortcut } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
 import { AGENT_IDS } from '../shared/types';
-import { AGENT_META } from '../shared/routing';
+import { agentMeta } from '../shared/routing';
 import {
   ChevronUp,
   Search,
@@ -15,9 +15,11 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Sun,
 } from 'lucide-react';
 import { AppUpdate } from './AppUpdate';
+import { MASCOT_MODE_LABELS, type MascotMode } from './pixel/registry';
 import { formatUsd } from '../shared/routing';
 import type { AgentQuota, AgentSnapshot, NavTab, ProjectActivity, ProjectEntry, WorkspaceState } from '../shared/types';
 import { ProjectActionsMenu } from './ProjectActionsMenu';
@@ -55,6 +57,8 @@ interface SidebarProps {
   totalCostUsd: number;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  mascotMode: MascotMode;
+  onCycleMascotMode: () => void;
   isElectron: boolean;
 }
 
@@ -100,7 +104,7 @@ function QuotaBlock({
   onAccounts: () => void;
   count: number;
 }) {
-  const agentColor = `var(--agent-${agent})`;
+  const agentColor = `var(--agent-${agentMeta(agent).color})`;
   return (
     <div className="space-y-2">
       <button
@@ -130,7 +134,7 @@ function QuotaBlock({
       </button>
       {(!quota?.available || quota.note) && (
         <p className="text-[11px] text-ink-muted break-words pl-4">
-          {quota?.note || (loading ? '读取中…' : '暂无额度数据')}
+          {agent === 'dsh' ? '按 DeepSeek API 用量计费，无订阅额度数据' : quota?.note || (loading ? '读取中…' : '暂无额度数据')}
         </p>
       )}
       {quota?.available ? (
@@ -166,7 +170,6 @@ function QuotaBlock({
   );
 }
 
-const quotaInitial = { claude: 'C', codex: 'X', gemini: 'G' };
 function TeamSummary({
   sessions,
   quotas,
@@ -204,7 +207,7 @@ function TeamSummary({
       window.removeEventListener('blur', close);
     };
   }, [mode]);
-  const members = AGENT_IDS.map((id) => {
+  const members = AGENT_IDS.filter(id => !statuses.length || statuses.some(s=>s.id===id)).map((id) => {
     const quota = quotas.find((q) => q.id === id);
     return {
       id,
@@ -242,7 +245,7 @@ function TeamSummary({
           members
             .map(
               (m) =>
-                AGENT_META[m.id].shortName +
+                agentMeta(m.id).shortName +
                 (m.count ? '工作中' : '') +
                 (m.pct === undefined ? '暂无数据' : m.pct + '%'),
             )
@@ -260,7 +263,7 @@ function TeamSummary({
         {members.map(({ id, pct, count }) => (
           <span key={id} className="flex gap-1 items-center">
             <span className="relative font-semibold" style={{ color: 'var(--agent-' + id + ')' }}>
-              {quotaInitial[id]}
+              {agentMeta(id).initial}
               {!!count && (
                 <span
                   aria-hidden
@@ -321,7 +324,7 @@ function TeamSummary({
                 <div key={id} className="py-3 last:pb-0">
                   <QuotaBlock
                     agent={id}
-                    name={AGENT_META[id].shortName}
+                    name={agentMeta(id).shortName}
                     quota={quota}
                     state={state}
                     count={count}
@@ -367,6 +370,8 @@ export function Sidebar({
   totalCostUsd,
   theme,
   onToggleTheme,
+  mascotMode,
+  onCycleMascotMode,
   isElectron,
 }: SidebarProps) {
   const background = Object.values(sessions).filter(
@@ -564,15 +569,26 @@ export function Sidebar({
           onSelectTab={onSelectTab}
           onRefreshQuotas={onRefreshQuotas}
         />
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-1.5">
           <AppUpdate blocker={updateBlocker} />
-          <button
-            onClick={onToggleTheme}
-            title={theme === 'light' ? '切换到深色模式' : '切换到浅色模式'}
-            className="ml-auto w-7 h-7 rounded-lg flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-hover transition-colors cursor-pointer"
-          >
-            {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
-          </button>
+          <div className="ml-auto flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={onCycleMascotMode}
+              title="切换像素角色显示：常驻 / 仅运行时 / 关闭"
+              className="inline-flex items-center gap-1 px-1.5 h-7 rounded-lg text-[10.5px] text-ink-muted hover:text-ink hover:bg-hover transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Sparkles className="w-3 h-3 shrink-0" />
+              <span>{MASCOT_MODE_LABELS[mascotMode]}</span>
+            </button>
+            <button
+              onClick={onToggleTheme}
+              title={theme === 'light' ? '切换到深色模式' : '切换到浅色模式'}
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-hover transition-colors cursor-pointer"
+            >
+              {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+            </button>
+          </div>
         </div>
       </div>
     </aside>

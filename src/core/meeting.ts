@@ -1,8 +1,9 @@
+import { requireAdapter } from './adapters/index.js';
 import type { AdapterMap } from './adapters/index.js';
 import type { LeadSession, LeadTurn } from './lead.js';
 import { meetingPrompt, meetingSynthesisPrompt, readProjectContext } from './prompts.js';
 import { isQuotaOrRateLimitError } from './quota.js';
-import type { AgentId, Plan } from './types.js';
+import { AGENT_IDS, agentMeta, supportsRole, type AgentId, type Plan } from './types.js';
 
 export interface MeetingEntry {
   agent: AgentId;
@@ -30,12 +31,6 @@ export type MeetingEvent =
   | { type: 'meeting-synthesizing' }
   | { type: 'meeting-done'; result: MeetingResult };
 
-const ROLE_LABELS: Record<AgentId, string> = {
-  claude: ' 前端 / 设计与统筹',
-  codex: '后端 / 架构与测试',
-  gemini: '全栈实现 / 数据调研与总结',
-};
-
 export interface RunMeetingOptions {
   goal: string;
   initialTurn: LeadTurn;
@@ -52,9 +47,9 @@ export interface RunMeetingOptions {
 }
 
 /**
- * Run a read-only kickoff roundtable: after Claude drafts an initial proposal, every other
+ * Run a read-only kickoff roundtable: after the lead drafts an initial proposal, every other
  * available agent reviews ownership, technical approach, risks and contracts in parallel;
- * Claude then synthesizes their feedback into the final executable plan.
+ * The lead then synthesizes their feedback into the final executable plan.
  */
 export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn: LeadTurn; meeting: MeetingResult }> {
   const { goal, initialTurn, leadAgent, lead, cwd, adapters, available, signal } = opts;
@@ -63,14 +58,17 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
   const projectContext = readProjectContext(cwd, opts.compact ? 1800 : undefined);
   const timeoutMs = opts.timeoutMs ?? 3 * 60_000;
 
-  const peers = (['claude', 'codex', 'gemini'] as AgentId[]).filter((id) => id !== leadAgent && available.has(id));
+  const team = [...new Set<AgentId>(opts.enabled ?? [...AGENT_IDS, ...available])].filter(
+    (id) => id !== leadAgent && supportsRole(id, 'review'),
+  );
+  const peers = team.filter((id) => available.has(id));
   const participants: AgentId[] = [leadAgent, ...peers];
 
   emit({ type: 'meeting-start', goal, participants, proposal: initialTurn.reply });
 
   const leadEntry: MeetingEntry = {
     agent: leadAgent,
-    role: 'Lead · ' + ROLE_LABELS[leadAgent],
+    role: 'Lead · ' + agentMeta(leadAgent).role,
     status: 'ok',
     message: initialTurn.reply,
     durationMs: initialTurn.raw.durationMs,
@@ -79,7 +77,7 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
 
   const peerEntries = await Promise.all(
     peers.map(async (agent): Promise<MeetingEntry> => {
-      const role = ROLE_LABELS[agent];
+      const role = agentMeta(agent).role;
       if (signal?.aborted) {
         const entry: MeetingEntry = { agent, role, status: 'skipped', message: '', durationMs: 0, error: '已取消' };
         emit({ type: 'meeting-speaker-done', entry });
@@ -94,7 +92,7 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
         draftPlan,
         projectContext,
       });
-      const r = await adapters[agent].run(prompt, {
+      const r = await requireAdapter(adapters,agent).run(prompt, {
         cwd,
         mode: 'readonly',
         timeoutMs,
@@ -114,7 +112,9 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
             status: 'failed',
             message: '',
             durationMs: r.durationMs,
-            error: isQuotaOrRateLimitError(r.error, r.text, r.stderr) ? `额度不足或受限：${r.error ?? ''}` : r.error ?? '发言失败',
+            error: isQuotaOrRateLimitError(r.error, r.text, r.stderr)
+              ? `额度不足或受限：${r.error ?? ''}`
+              : (r.error ?? '发言失败'),
           };
       emit({ type: 'meeting-speaker-done', entry });
       return entry;
@@ -122,11 +122,11 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
   );
 
   // Include unavailable agents as skipped so the user can see the full team roster clearly.
-  const skippedEntries: MeetingEntry[] = (['claude', 'codex', 'gemini'] as AgentId[])
-    .filter((id) => id !== leadAgent && !available.has(id) && (!opts.enabled || opts.enabled.includes(id)))
+  const skippedEntries: MeetingEntry[] = team
+    .filter((id) => !available.has(id))
     .map((agent) => ({
       agent,
-      role: ROLE_LABELS[agent],
+      role: agentMeta(agent).role,
       status: 'skipped',
       message: '',
       durationMs: 0,
@@ -152,10 +152,7 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
   emit({ type: 'meeting-synthesizing' });
   let finalTurn: LeadTurn;
   try {
-    const synthesized = await lead.send(
-      meetingSynthesisPrompt({ goal, draftPlan, entries: peerEntries }),
-      signal,
-    );
+    const synthesized = await lead.send(meetingSynthesisPrompt({ goal, draftPlan, entries: peerEntries }), signal);
     // Keep the original valid plan if the synthesis somehow produced an invalid or empty plan.
     if (synthesized.plan && !synthesized.planErrors.length) {
       finalTurn = synthesized;
