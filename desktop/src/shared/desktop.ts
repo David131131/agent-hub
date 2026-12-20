@@ -11,11 +11,14 @@ export const desktopCommands = [
 export type DesktopCommand = (typeof desktopCommands)[number];
 
 export type DesktopIssue = 'unexpected' | 'renderer' | 'memory' | 'utility' | 'main';
+export type DiagnosticPhase = WorkspaceState['activity'] | 'mixed';
 export interface Diagnostic {
   at: number;
   issue: DesktopIssue;
   active: number;
   code?: number;
+  phase?: DiagnosticPhase;
+  uptimeMinutes?: number;
 }
 export interface QuietTask {
   path: string;

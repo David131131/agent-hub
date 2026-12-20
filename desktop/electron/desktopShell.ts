@@ -133,7 +133,9 @@ export class DesktopShell {
     this.refresh();
   }
   changed() {
-    this.store.running(this.activeCount());
+    const active = this.states().filter((s) => s.activity !== 'idle');
+    const phases = new Set(active.map((s) => s.activity));
+    this.store.running(active.length, phases.size > 1 ? 'mixed' : (active[0]?.activity ?? 'idle'));
     // Observe transitions even if the next event is a quick resume.
     this.observe();
     this.refreshTimer ??= setTimeout(() => {

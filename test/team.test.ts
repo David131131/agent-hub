@@ -35,8 +35,12 @@ it.each(['worktree', 'snapshot'] as const)(
       writeFileSync(join(cwd, 'untracked.txt'), 'keep');
       writeFileSync(join(cwd, '.env'), 'test credentials');
     }
-    let active = 0,
-      peak = 0;
+    // A slower Windows worktree setup must not turn real overlap into a race
+    // against a fixed sleep. Only the two independent tasks can open this gate.
+    const active = new Set<string>();
+    let release!: () => void;
+    const together = new Promise<void>((resolve) => { release = resolve; });
+    let overlapped = false;
     const dirs = new Set<string>();
     const claude = new MockAdapter('claude', async (prompt, opts) => {
       const id = /你的任务：(\w+)/.exec(prompt)![1];
@@ -53,12 +57,23 @@ it.each(['worktree', 'snapshot'] as const)(
         expect(prompt.length).toBeLessThan(2200);
         expect(readFileSync(join(opts.cwd, 'a.txt'), 'utf8')).toBe('a');
       }
-      active++;
-      peak = Math.max(peak, active);
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      if (id === 'a' || id === 'b') {
+        active.add(id);
+        if (active.size === 2) {
+          overlapped = true;
+          release();
+        }
+        // Fail a serial scheduler without hanging the executor or its cleanup.
+        const watchdog = setTimeout(release, 15_000);
+        try {
+          await together;
+        } finally {
+          clearTimeout(watchdog);
+          active.delete(id);
+        }
+      }
       opts.onOutput?.('Claude · 写入文件\n', 'stdout', 'write');
       writeFileSync(join(opts.cwd, id + '.txt'), id);
-      active--;
       return { text: id === 'a' ? 'x'.repeat(5000) + '\n交接约定：contract-A' : 'irrelevant-B' };
     });
     const run = await executePlan(plan, {
@@ -69,7 +84,7 @@ it.each(['worktree', 'snapshot'] as const)(
       available: new Set(['claude', 'codex', 'gemini']),
     });
     expect(run.ok, JSON.stringify(run.results.map((r) => r.error)) + run.delivery?.error).toBe(true);
-    expect(peak).toBe(2);
+    expect(overlapped, 'workers a and b must both enter before either can finish').toBe(true);
     expect(dirs.size).toBe(3);
     expect(readFileSync(join(run.logDir, 'steps/a.md'), 'utf8')).toContain('contract-A');
     expect(readFileSync(join(run.logDir, 'steps/a.jsonl'), 'utf8')).toContain('写入文件');

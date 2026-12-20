@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { projectKey } from '../src/core/projectIdentity.js';
 import { basename, join } from 'node:path';
 import { tempDir } from './helpers.js';
 import { getHistoricalRunDetail, listHistoricalRuns } from '../desktop/electron/runs.js';
@@ -97,22 +98,84 @@ describe('desktop history and project lists', () => {
   it('refreshes both lists from a single scan, including edits, additions and removals', async () => {
     recordRecentProject(project);
     const first = sample(1);
-    const refresh = async (count: number) => {
+    const refresh = async (count: number, changed = count) => {
       resetReads();
       const runs = listHistoricalRuns();
       const projects = await listProjects(runs);
-      expect(reads).toMatchObject({ listings: 1, plans: count, results: count, state: 1 });
+      expect(reads).toMatchObject({ listings: 1, plans: changed, results: changed, state: 1 });
       expect(projects).toMatchObject([{ runCount: count }]);
       return runs;
     };
     expect((await refresh(1))[0].doneTasks).toBe(1);
+    expect((await refresh(1, 0))[0].doneTasks).toBe(1);
     writeFileSync(join(first.dir, 'result.json'), '{}');
     const second = sample(2);
     expect((await refresh(2)).find(r => r.runId === first.id)).toMatchObject({ unreadable: 'result.json' });
     rmSync(first.dir, { recursive: true });
-    expect(await refresh(1)).toMatchObject([{ runId: second.id }]);
+    expect(await refresh(1, 0)).toMatchObject([{ runId: second.id }]);
     rmSync(second.dir, { recursive: true });
     expect(await refresh(0)).toEqual([]);
+  });
+
+  it('rereads only changed rows and keeps task bodies out of summaries and cached snapshots', () => {
+    const first = sample(1, 'private'.repeat(80_000));
+    sample(2);
+    const third = sample(3);
+    const initial = listHistoricalRuns();
+    initial[0].goal = 'changed in the renderer';
+    resetReads();
+    expect(JSON.stringify(listHistoricalRuns())).not.toMatch(/private|changed in the renderer/);
+    expect(reads).toMatchObject({ plans: 0, results: 0 });
+    const path = join(first.dir, 'plan.json');
+    const text = readFileSync(path, 'utf8');
+    const before = statSync(path);
+    writeFileSync(path, text.replace('run 1', 'run A'));
+    utimesSync(path, before.atime, before.mtime);
+    resetReads();
+    expect(listHistoricalRuns(project).find((r) => r.runId === first.id)?.summary).toBe('run A');
+    expect(reads).toMatchObject({ plans: 1, results: 1 });
+    writeFileSync(join(third.dir, 'result.json'), '{');
+    expect(listHistoricalRuns().find((r) => r.runId === third.id)?.unreadable).toBe('result.json');
+    sample(3);
+    expect(listHistoricalRuns().find((r) => r.runId === third.id)?.ok).toBe(true);
+    rmSync(join(first.dir, 'result.json'));
+    expect(listHistoricalRuns().find((r) => r.runId === first.id)?.ok).toBeNull();
+    sample(1, 'replacement');
+    expect(getHistoricalRunDetail(first.id)?.result?.results[0].text).toBe('replacement');
+    expect(listHistoricalRuns().find((r) => r.runId === first.id)?.ok).toBe(true);
+  });
+
+  it('keeps an oversized goal available in detail without retaining a long list entry', () => {
+    const { id, dir } = sample(1);
+    const long = 'large'.repeat(3000);
+    writeFileSync(join(dir, 'plan.json'), JSON.stringify({ cwd: project, plan: { goal: long, tasks: [task] } }));
+    sample(2);
+    listHistoricalRuns();
+    resetReads();
+    expect(listHistoricalRuns().find((r) => r.runId === id)?.goal).toBe(long);
+    expect(reads).toMatchObject({ plans: 1, results: 1 });
+    expect(getHistoricalRunDetail(id)?.plan.goal).toBe(long);
+  });
+
+  it('refreshes reviews and folder identity even when result bytes do not change', () => {
+    const { id, dir } = sample(1);
+    const planFile = join(dir, 'plan.json');
+    const plan = JSON.parse(readFileSync(planFile, 'utf8'));
+    writeFileSync(planFile, JSON.stringify({ ...plan, projectKey: projectKey(project) }));
+    expect(listHistoricalRuns(project)).toMatchObject([{ runId: id, hasReview: false }]);
+    writeFileSync(join(dir, 'review.md'), 'review');
+    const reviewer = join(dir, 'review-meta.json');
+    writeFileSync(reviewer, '{"reviewer":"claude"}');
+    expect(listHistoricalRuns()).toMatchObject([{ hasReview: true, reviewer: 'claude' }]);
+    writeFileSync(reviewer, '{"reviewer":"gemini"}');
+    expect(listHistoricalRuns()).toMatchObject([{ reviewer: 'gemini' }]);
+    rmSync(join(dir, 'review.md'));
+    expect(listHistoricalRuns()).toMatchObject([{ hasReview: false }]);
+    renameSync(project, join(home, 'renamed'));
+    mkdirSync(project);
+    expect(listHistoricalRuns(project)).toEqual([]);
+    expect(listHistoricalRuns()).toMatchObject([{ previousProject: true }]);
+    expect(getHistoricalRunDetail(id)).toBeNull();
   });
 
   it('migrates the old 20-item state before eviction and keeps removal, hiding and reimport consistent', async () => {
@@ -211,15 +274,22 @@ if (process.env.AGENT_HUB_HISTORY_BENCH === '1') {
     const text = 'x'.repeat(4096);
     for (let i = 0; i < count; i++) sample(i, text);
     const times: number[] = [];
-    for (let pass = 0; pass < 3; pass++) {
+    let cold = 0;
+    for (let pass = 0; pass < 4; pass++) {
       resetReads();
       const start = performance.now();
       const runs = listHistoricalRuns();
       await listProjects(runs);
-      times.push(Math.round((performance.now() - start) * 10) / 10);
+      const elapsed = Math.round((performance.now() - start) * 10) / 10;
+      if (pass === 0) cold = elapsed;
+      else times.push(elapsed);
+      expect(reads).toMatchObject({ listings: 1, plans: pass === 0 ? count : 0, results: pass === 0 ? count : 0 });
       expect(runs).toHaveLength(count);
     }
-    console.log({ count, times, median: [...times].sort((a, b) => a - b)[1], ...reads });
-    expect(reads).toMatchObject({ listings: 1, plans: count, results: count });
+    console.log({ count, cold, times, median: [...times].sort((a, b) => a - b)[1], ...reads });
+    sample(0, 'updated');
+    resetReads();
+    listHistoricalRuns();
+    expect(reads).toMatchObject({ listings: 1, plans: 1, results: 1 });
   }, 30_000);
 }

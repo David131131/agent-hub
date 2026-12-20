@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Activity, AlertCircle, ChevronRight, Clock, Folder, KeyRound, Monitor, Plus } from 'lucide-react';
 import type { HubClient } from '../shared/client';
-import type { DesktopCommand, DesktopIssue, DesktopStatus, QuietTask } from '../shared/desktop';
+import type { DesktopCommand, DesktopIssue, DesktopStatus, DiagnosticPhase, QuietTask } from '../shared/desktop';
 import type { ProjectEntry, WorkspaceState } from '../shared/types';
 import { Button } from './ui/Button';
 
@@ -11,6 +11,9 @@ const issueText: Record<DesktopIssue, string> = {
   memory: '进程内存不足',
   utility: '辅助进程意外退出',
   main: '主进程遇到异常',
+};
+const phaseText: Record<DiagnosticPhase, string> = {
+  idle: '空闲', thinking: '规划', meeting: '讨论', running: '执行', reviewing: '评审', mixed: '多个阶段',
 };
 interface Controls {
   status: DesktopStatus;
@@ -167,7 +170,7 @@ export function DesktopPreferences({ accountOnly = false }: { accountOnly?: bool
             <ChevronRight size={14} className="group-open:rotate-90" />
           </summary>
           <p className="my-2 text-ink-muted">
-            只在本机保留最近 12 条。记录时间、故障类别、退出码与运行项目数，不包含路径、对话或凭证。
+            仅在本机保留最近 12 条。异常退出时显示最后记录的阶段、运行项目数和启动时长。不会记录路径、对话或凭证。
           </p>
           {status.diagnostics
             .slice()
@@ -177,6 +180,10 @@ export function DesktopPreferences({ accountOnly = false }: { accountOnly?: bool
                 <time>{new Date(d.at).toLocaleString()}</time>
                 <span>{issueText[d.issue]}</span>
                 <span>{d.active} 个项目运行中</span>
+                {d.phase && <span>{phaseText[d.phase]}</span>}
+                {d.uptimeMinutes !== undefined && (
+                  <span>启动后 {d.uptimeMinutes ? d.uptimeMinutes + ' 分钟' : '不足 1 分钟'}</span>
+                )}
                 {d.code !== undefined && <span>退出码 {d.code}</span>}
               </div>
             ))}

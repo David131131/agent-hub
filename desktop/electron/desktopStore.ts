@@ -1,6 +1,7 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DesktopIssue, Diagnostic } from '../src/shared/desktop.js';
+import { atomicJson as write } from '../../src/core/configFiles.js';
+import type { DesktopIssue, Diagnostic, DiagnosticPhase } from '../src/shared/desktop.js';
 
 export interface Rect {
   x: number;
@@ -50,25 +51,37 @@ export function visibleBounds(saved: Rect | undefined, workAreas: Rect[], primar
 }
 
 function read(file: string) {
+  let fd: number | undefined;
   try {
-    return JSON.parse(readFileSync(file, 'utf8')) ?? {};
+    const original = lstatSync(file);
+    if (!original.isFile() || original.nlink !== 1 || original.size > 32_768) return {};
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.nlink !== 1 || info.ino !== original.ino ||
+        info.dev !== original.dev || info.size !== original.size) return {};
+    const bytes = Buffer.alloc(info.size);
+    if (readSync(fd, bytes, 0, bytes.length, 0) !== bytes.length) return {};
+    return JSON.parse(bytes.toString('utf8')) ?? {};
   } catch {
     return {};
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
-}
-function write(file: string, value: unknown) {
-  writeFileSync(file + '.tmp', JSON.stringify(value), { mode: 0o600 });
-  renameSync(file + '.tmp', file);
 }
 
 const issues: DesktopIssue[] = ['unexpected', 'renderer', 'main', 'utility', 'memory'];
+const phases: DiagnosticPhase[] = ['idle', 'thinking', 'meeting', 'running', 'reviewing', 'mixed'];
+const activeCount = (n: number) => Number.isSafeInteger(n) && n >= 0 ? Math.min(999, n) : 0;
 // Construct a new record from an allowlist even when reading an older or damaged file.
 // No exception strings, command lines, paths, project names, IDs, or prompts.
-function diagnostic(issue: DesktopIssue, active: number, code?: number, at = Date.now()): Diagnostic {
+function diagnostic(issue: DesktopIssue, active: number, context: Partial<Diagnostic>, code?: number, at = Date.now()): Diagnostic {
+  const { phase, uptimeMinutes } = context;
   return {
     issue,
     at,
-    active: Number.isSafeInteger(active) && active >= 0 ? Math.min(999, active) : 0,
+    active: activeCount(active),
+    ...(phase && phases.includes(phase) ? { phase } : {}),
+    ...(Number.isSafeInteger(uptimeMinutes) && uptimeMinutes! >= 0 ? { uptimeMinutes } : {}),
     ...(Number.isSafeInteger(code) && Math.abs(code!) < 2 ** 32 ? { code } : {}),
   };
 }
@@ -79,6 +92,8 @@ export class DesktopStore {
   diagnostics: Diagnostic[] = [];
   claude = false;
   private active = -1;
+  private phase?: DiagnosticPhase;
+  private readonly started = Date.now();
   private readonly prefs: string;
   private readonly journal: string;
   constructor(folder: string) {
@@ -102,11 +117,11 @@ export class DesktopStore {
     const previous = read(this.journal);
     if (Array.isArray(previous.events)) {
       for (const row of previous.events.slice(-12)) {
-        if (row && issues.includes(row.issue) && Number.isSafeInteger(row.at))
-          this.diagnostics.push(diagnostic(row.issue, row.active, row.code, row.at));
+        if (row && issues.includes(row.issue) && Number.isSafeInteger(row.at) && row.at >= 0 && row.at <= 8.64e15)
+          this.diagnostics.push(diagnostic(row.issue, row.active, row, row.code, row.at));
       }
     }
-    if (previous.open === true) this.record('unexpected', previous.active);
+    if (previous.open === true) this.add(diagnostic('unexpected', previous.active, previous));
     this.running(0);
   }
 
@@ -134,22 +149,31 @@ export class DesktopStore {
     }
   }
 
+  private context() {
+    return { phase: this.phase, uptimeMinutes: Math.max(0, Math.floor((Date.now() - this.started) / 60_000)) };
+  }
   private flush(open = true) {
     try {
-      write(this.journal, { open, active: Math.max(0, this.active), events: this.diagnostics });
+      write(this.journal, { open, active: activeCount(this.active), ...this.context(), events: this.diagnostics });
     } catch {
       /* best effort */
     }
   }
-  running(count: number) {
-    if (count === this.active) return;
-    this.active = count;
+  running(count: number, phase?: DiagnosticPhase) {
+    const active = activeCount(count);
+    const next = active === 0 ? 'idle' : phase && phases.includes(phase) ? phase : undefined;
+    if (active === this.active && next === this.phase) return;
+    this.active = active;
+    this.phase = next;
     this.flush();
   }
-  record(issue: DesktopIssue, active: number, code?: number) {
-    const event = diagnostic(issue, active, code);
+  private add(event: Diagnostic) {
     this.diagnostics = [...this.diagnostics.slice(-11), event];
     this.problem = event;
+  }
+  record(issue: DesktopIssue, active: number, code?: number) {
+    if (!issues.includes(issue)) return;
+    this.add(diagnostic(issue, active, this.context(), code));
     this.flush();
   }
   close() {
