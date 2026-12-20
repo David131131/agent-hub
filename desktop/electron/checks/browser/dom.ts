@@ -175,7 +175,7 @@ function inspectPage(request: Request) {
     return { control, sensitive };
   }
   function identity(c: Omit<Control, 'id'>) {
-    return JSON.stringify([c.role, c.type, c.name, c.href]);
+    return JSON.stringify([c.role, c.type, c.name, c.href, c.value, c.checked, c.expanded, c.selected]);
   }
   function center(el: HTMLElement) {
     const r = el.getBoundingClientRect();
@@ -217,7 +217,8 @@ function inspectPage(request: Request) {
       )
         return null;
       el.focus({ preventScroll: true });
-      if (document.activeElement !== el || describe(el).control.sensitive) return null;
+      const focused = describe(el).control;
+      if (document.activeElement !== el || focused.sensitive || identity(focused) !== item.key) return null;
       el.select();
     }
     return point;

@@ -333,6 +333,18 @@ export class PageView {
       current.ready = true;
     }
     await wc.loadURL(page.url);
+    // loadURL resolves on did-finish-load, before Electron clears the loading flag.
+    if (!wc.isDestroyed() && wc.isLoadingMainFrame()) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          wc.off('did-stop-loading', done);
+          wc.off('destroyed', done);
+          resolve();
+        };
+        wc.once('did-stop-loading', done);
+        wc.once('destroyed', done);
+      });
+    }
     if (this.active !== current || parent.isDestroyed() || current.view !== view) return;
     if (dynamic && page.kind === 'next') {
       wc.invalidate();
