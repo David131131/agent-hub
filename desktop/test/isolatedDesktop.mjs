@@ -1,0 +1,47 @@
+import { app, session } from 'electron';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+
+// The cold-start runner owns its disposable profile across two launches.
+// Standalone smoke tests create and clean up their own profile.
+export function isolatedDesktop({ profile, restarted = false, review = true } = {}) {
+  const parent = realpathSync(tmpdir());
+  const home = profile ? realpathSync(profile) : mkdtempSync(join(parent, 'hub-smoke-'));
+  if (profile && (dirname(home) !== parent || !/^hub-restart-[\w-]{6}$/.test(basename(home)))) {
+    throw Error('Expected a temporary test profile');
+  }
+  const data = join(home, 'data');
+  const projectsDir = join(home, 'projects');
+  if (!restarted) mkdirSync(data);
+  for (const key of Object.keys(process.env)) {
+    if (!['PATH', 'TMPDIR', 'LANG', 'LC_ALL'].includes(key)) delete process.env[key];
+  }
+  Object.assign(process.env, {
+    HOME: home,
+    AGENT_HUB_HOME: data,
+    npm_config_offline: 'true',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Test',
+    GIT_COMMITTER_NAME: 'Test',
+    GIT_AUTHOR_EMAIL: 'test@example.invalid',
+    GIT_COMMITTER_EMAIL: 'test@example.invalid',
+  });
+  app.setPath('home', home);
+  app.setPath('userData', home);
+  app.commandLine.appendSwitch('disable-background-networking');
+  app.on('ready', () => {
+    session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_, cb) =>
+      cb({ cancel: true }),
+    );
+  });
+  globalThis.fetch = async () => {
+    throw Error('no network in startup tests');
+  };
+  const agents = Object.fromEntries(
+    ['claude', 'codex', 'gemini', 'kimi', 'dsh'].map((id) => [id, { bin: join(home, id) }]),
+  );
+  if (!restarted) writeFileSync(join(data, 'config.json'), JSON.stringify({ agents, projectsDir, review }));
+  if (!profile) app.once('quit', () => rmSync(home, { recursive: true, force: true }));
+  return { agents, projectsDir, data };
+}

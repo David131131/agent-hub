@@ -67,7 +67,8 @@ jobs:
       - name: Check startup handlers and production Electron bridge
         run: |
           node desktop/test/startup.mjs
-          desktop/node_modules/.bin/electron desktop/test/startup.electron.mjs
+          node desktop/test/restart.mjs
+          desktop/node_modules/.bin/electron desktop/test/projectOverview.electron.mjs
       - name: Create and verify disk image
         run: |
           set -euo pipefail

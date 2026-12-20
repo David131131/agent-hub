@@ -1,7 +1,7 @@
 // Run after desktop:build on macOS. Only the native window is simulated.
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -65,7 +65,10 @@ try {
     assert.equal(result.project.path, p.path);
     const overview = await invoke('projectOverview');
     assert.deepEqual(overview.runs, []);
-    assert.deepEqual(overview.projects.map(item => item.path), [p.path]);
+    assert.deepEqual(
+      overview.projects.map((item) => item.path),
+      [p.path],
+    );
     assert.equal(result.leadReady, false);
   });
   await check('没有 API 配置时返回未连接状态', async () => {
@@ -105,6 +108,30 @@ esac
       ['codex'],
     );
     assert.ok((await invoke('openProject', join(projectsDir, 'sample'))).leadReady);
+  });
+  await check('Git 初始化中断后允许原目录续建一次，保留用户内容与团队', async () => {
+    const previousPath = process.env.PATH;
+    writeFileSync(join(root, 'git'), '#!/bin/sh\n[ "$1" = "--version" ] || exit 13\necho "git version 2.43.0"\n', {
+      mode: 0o700,
+    });
+    process.env.PATH = root + ':' + previousPath;
+    const team = { lead: 'codex', enabledAgents: ['codex'] };
+    try {
+      const partial = await invoke('createProject', { name: 'partial', initGit: true, context: 'note' }, team);
+      assert.match(partial.setupError, /Git/);
+      assert.equal(partial.path, join(projectsDir, 'partial'));
+      const note = join(partial.path, 'PROJECT.md');
+      assert.match(readFileSync(note, 'utf8'), /note/);
+      writeFileSync(note, 'user content');
+      const input = { name: 'partial', existingDir: partial.path, initGit: false };
+      const project = await invoke('createProject', input, team);
+      assert.equal(project.path, partial.path);
+      assert.equal(readFileSync(note, 'utf8'), 'user content');
+      await assert.rejects(invoke('createProject', input, team), /保留原团队/);
+      assert.deepEqual((await invoke('openProject', project.path)).config.effective.enabledAgents, ['codex']);
+    } finally {
+      process.env.PATH = previousPath;
+    }
   });
 } finally {
   app.emit('will-quit');

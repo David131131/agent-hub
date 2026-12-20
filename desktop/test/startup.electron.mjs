@@ -1,42 +1,13 @@
 // macOS CI smoke test. Use the production renderer, preload, IPC validation and main process.
 import { app, session, dialog } from 'electron';
-import { existsSync, readFileSync, mkdtempSync, realpathSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { isolatedDesktop } from './isolatedDesktop.mjs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
-const home = realpathSync(mkdtempSync(join(tmpdir(), 'hub-bridge-')));
-const data = join(home, 'data');
-const projectsDir = join(home, 'projects');
-mkdirSync(data);
-for (const key of Object.keys(process.env)) {
-  if (!['PATH', 'TMPDIR', 'LANG', 'LC_ALL'].includes(key)) delete process.env[key];
-}
-Object.assign(process.env, {
-  HOME: home,
-  AGENT_HUB_HOME: data,
-  npm_config_offline: 'true',
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_AUTHOR_NAME: 'Test',
-  GIT_COMMITTER_NAME: 'Test',
-  GIT_AUTHOR_EMAIL: 'test@example.invalid',
-  GIT_COMMITTER_EMAIL: 'test@example.invalid',
-});
-app.setPath('home', home);
-app.setPath('userData', home);
-app.commandLine.appendSwitch('disable-background-networking');
-app.on('ready', () => {
-  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_, cb) =>
-    cb({ cancel: true }),
-  );
-});
-globalThis.fetch = async () => {
-  throw Error('no network in startup tests');
-};
-const agents = Object.fromEntries(
-  ['claude', 'codex', 'gemini', 'kimi', 'dsh'].map((id) => [id, { bin: join(home, id) }]),
-);
-writeFileSync(join(data, 'config.json'), JSON.stringify({ agents, projectsDir, review: false }));
+const profile = process.env.AGENT_HUB_BRIDGE_PROFILE;
+const restarted = !!profile && process.argv.includes('--check-restart');
+const { projectsDir, agents } = isolatedDesktop({ profile, restarted, review: false });
 const cli = `#!/bin/sh
 case "$1" in
   --version) echo 'codex-cli 1.0' ;;
@@ -79,6 +50,19 @@ app.once('browser-window-created', (_, win) => {
   };
   win.webContents.once('did-finish-load', async () => {
     try {
+      if (restarted) {
+        const dir = join(projectsDir, 'sample');
+        await until("document.body.innerText.includes('fixture handshake completed')");
+        assert.equal(await run("localStorage.getItem('agent-hub-setup')"), 'done');
+        assert.equal(await run("localStorage.getItem('agent-hub-last-project')"), dir);
+        const { workspace } = await run('agentHub.openProject(' + JSON.stringify(dir) + ')');
+        assert.equal(workspace.messages.filter((m) => m.delivery?.outcome === 'reverted').length, 1);
+        assert.equal(existsSync(join(dir, 'bridge.txt')), false);
+        console.log('PASS cold restart reopened the saved project and preserved the undo');
+        clearTimeout(timeout);
+        app.exit(0);
+        return;
+      }
       await until("document.querySelector('#setup-title')");
       assert.equal(await run('typeof window.require'), 'undefined');
       assert.equal(await run('typeof agentHub.openProject'), 'function');
@@ -160,6 +144,7 @@ app.once('browser-window-created', (_, win) => {
         (await open()).workspace.messages.some((m) => m.delivery?.outcome === 'reverted'),
         true,
       );
+      session.defaultSession.flushStorageData();
       console.log('PASS real IPC plan, isolated edit, diff, acceptance, undo, reload');
       clearTimeout(timeout);
       app.exit(0);
@@ -169,5 +154,4 @@ app.once('browser-window-created', (_, win) => {
     }
   });
 });
-app.once('quit', () => rmSync(home, { recursive: true, force: true }));
 await import('../dist-electron/main.mjs');
