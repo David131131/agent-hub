@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { LiveTaskRecord } from '../desktop/src/shared/types.js';
+import { AGENT_IDS, type LiveTaskRecord } from '../desktop/src/shared/types.js';
+import { MASCOT_REGISTRY } from '../desktop/src/components/pixel/registry.js';
 import { pickDialogue } from '../desktop/src/components/pixel/dialogue.js';
 import {
   findNewlyCompletedAgents,
@@ -109,14 +110,24 @@ describe('PixelBoardStudio state derivation', () => {
     }
   });
 
-  it('provides cute mutter lines for all 4 active providers across every mood', () => {
-    const agents = ['claude', 'codex', 'gemini', 'dsh'] as const;
+  it('provides cute mutter lines for all 8 built-in v0.7.0 providers across every mood', () => {
     const moods = ['workingMutter', 'quietMutter', 'idleMutter', 'doneMutter', 'errorMutter'] as const;
-    for (const agent of agents) {
+    for (const agent of AGENT_IDS) {
       for (const mood of moods) {
         const line = pickDialogue(agent, mood);
         expect(line.length).toBeGreaterThan(2);
         expect(pickDialogue(agent, mood, line)).not.toBe(line);
+      }
+    }
+  });
+
+  it('registers all 6 sprite poses for every built-in v0.7.0 provider', () => {
+    const poses = ['idle', 'working', 'happy', 'thinking', 'typing1', 'typing2'] as const;
+    for (const id of AGENT_IDS) {
+      const profile = MASCOT_REGISTRY[id];
+      expect(profile, `missing mascot profile for ${id}`).toBeDefined();
+      for (const pose of poses) {
+        expect(profile!.sprites[pose]).toBe(`./mascots/${id}-${pose}.png`);
       }
     }
   });

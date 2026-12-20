@@ -51,8 +51,9 @@ export function AgentSprite({
       setFrame(0);
       return;
     }
-    // Natural asymmetric blink rhythm for sprites whose frame 2 closes eyes (claude/codex).
-    const blinksOnFrame2 = agent.startsWith('claude') || agent.startsWith('codex');
+    // Natural asymmetric blink rhythm for sprites whose frame 2 closes eyes.
+    const pid = agent.split('@', 1)[0];
+    const blinksOnFrame2 = pid === 'claude' || pid === 'codex' || pid === 'kimi' || pid === 'lmstudio';
     let timer: number | undefined;
     let cancelled = false;
     let current: 0 | 1 = 0;

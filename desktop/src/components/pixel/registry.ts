@@ -16,7 +16,8 @@ export interface MascotProfile {
  * Extensible mascot registry keyed by built-in provider ID.
  * Named team members (e.g. `claude@设计师`, `codex@后端`) automatically inherit
  * their provider's mascot via `providerId(id)`.
- * Future slots (grok 黑曜血姬 / kimi 月光书姬 / glm 黑狐娘) can be added here
+ * All 8 built-in v0.7.0 providers now have original chibi pixel sprites.
+ * Future slots (grok 黑曜血姬 / glm 黑狐娘 / qwen 千问蝶姬 / etc.) can be added
  * directly once their adapters land.
  */
 export const MASCOT_REGISTRY: Partial<Record<ProviderId, MascotProfile>> = {
@@ -70,6 +71,58 @@ export const MASCOT_REGISTRY: Partial<Record<ProviderId, MascotProfile>> = {
       thinking: './mascots/dsh-thinking.png',
       typing1: './mascots/dsh-typing1.png',
       typing2: './mascots/dsh-typing2.png',
+    },
+  },
+  kimi: {
+    id: 'kimi',
+    persona: '月光书姬',
+    roleLine: '长文精读与温柔规划',
+    sprites: {
+      idle: './mascots/kimi-idle.png',
+      working: './mascots/kimi-working.png',
+      happy: './mascots/kimi-happy.png',
+      thinking: './mascots/kimi-thinking.png',
+      typing1: './mascots/kimi-typing1.png',
+      typing2: './mascots/kimi-typing2.png',
+    },
+  },
+  ollama: {
+    id: 'ollama',
+    persona: '羊驼娘',
+    roleLine: '本地安静推理与整理',
+    sprites: {
+      idle: './mascots/ollama-idle.png',
+      working: './mascots/ollama-working.png',
+      happy: './mascots/ollama-happy.png',
+      thinking: './mascots/ollama-thinking.png',
+      typing1: './mascots/ollama-typing1.png',
+      typing2: './mascots/ollama-typing2.png',
+    },
+  },
+  lmstudio: {
+    id: 'lmstudio',
+    persona: '魔导工坊娘',
+    roleLine: '本地核心调优与评审',
+    sprites: {
+      idle: './mascots/lmstudio-idle.png',
+      working: './mascots/lmstudio-working.png',
+      happy: './mascots/lmstudio-happy.png',
+      thinking: './mascots/lmstudio-thinking.png',
+      typing1: './mascots/lmstudio-typing1.png',
+      typing2: './mascots/lmstudio-typing2.png',
+    },
+  },
+  compatible: {
+    id: 'compatible',
+    persona: '赛博精灵娘',
+    roleLine: '全息接口与自定义模型',
+    sprites: {
+      idle: './mascots/compatible-idle.png',
+      working: './mascots/compatible-working.png',
+      happy: './mascots/compatible-happy.png',
+      thinking: './mascots/compatible-thinking.png',
+      typing1: './mascots/compatible-typing1.png',
+      typing2: './mascots/compatible-typing2.png',
     },
   },
 };
