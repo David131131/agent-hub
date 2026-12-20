@@ -1,7 +1,7 @@
 import type { AgentAdapter } from './base.js';
 import { CLOUD_ENDPOINTS, PROVIDERS, type ApiProvider } from '../registry.js';
 import type { AgentRunOptions, AgentRunResult, AgentStatus } from '../types.js';
-import { apiCredentials, apiConfigured, apiEnvPrefix } from '../connections.js';
+import { apiCredentials, apiConfigured, apiEnvPrefix, type ApiSelection } from '../connections.js';
 import { canSendText, failedText, modelInstructions, readOnlyHint, textAnswer } from './text.js';
 import { reportedTokens } from './usage.js';
 
@@ -50,8 +50,18 @@ export class CompatibleAdapter implements AgentAdapter {
     const base = { id: this.id, name: this.name, installed: true };
     try {
       if (opts.ping) {
-        const r = await this.run('Reply with OK.', { cwd: '', mode: 'readonly', timeoutMs: 60000 });
-        return { ...base, auth: r.ok ? 'ok' : 'missing', detail: r.ok ? '测试调用成功' : r.error };
+        const config = apiCredentials(this.id);
+        if (!config) return { ...base, auth: 'missing', detail: '尚未配置此服务。' };
+        const r = await this.request('Reply with OK.', { cwd: '', mode: 'readonly', timeoutMs: 60000 }, config);
+        if (!r.ok) return { ...base, auth: 'missing', detail: r.error };
+        return {
+          ...base,
+          auth: 'ok',
+          pingPassed: true,
+          pingTarget: this.id,
+          pingModel: this.model || config.model,
+          detail: '测试调用成功',
+        };
       }
       const ready = apiConfigured(this.id);
       return {
@@ -64,14 +74,23 @@ export class CompatibleAdapter implements AgentAdapter {
     }
   }
   async run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
+    const refused = (reason: string) => ({ ...failedText(reason), dispatched: false });
+    if (!canSendText(opts)) return refused(readOnlyHint);
+    if (opts.signal?.aborted) return refused('已取消');
+    let config;
+    try {
+      config = apiCredentials(this.id);
+    } catch {
+      return refused('请检查本机连接设置。');
+    }
+    if (!config) return refused('请先在账号页连接此服务。');
+    return this.request(prompt, opts, config);
+  }
+  private async request(prompt: string, opts: AgentRunOptions, config: ApiSelection): Promise<AgentRunResult> {
     const start = Date.now();
-    if (!canSendText(opts)) return failedText(readOnlyHint, start);
-    if (opts.signal?.aborted) return failedText('已取消', start);
     const timeout = AbortSignal.timeout(opts.timeoutMs ?? 180000);
     const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
     try {
-      const config = apiCredentials(this.id);
-      if (!config) return failedText('请先在账号页连接此服务。', start);
       const res = await fetch(config.url + '/chat/completions', {
         method: 'POST',
         redirect: 'error',
@@ -86,23 +105,22 @@ export class CompatibleAdapter implements AgentAdapter {
           ],
         }),
       });
+      // Token usage belongs to the request, even when a reply cannot be used.
+      const body = res.ok ? await readResponse(res) : await readResponse(res).catch(() => undefined);
+      const tokens = reportedTokens(body?.usage);
+      const failure = (message: string, errorKind: AgentRunResult['errorKind'] = 'service'): AgentRunResult =>
+        ({ ...failedText(message, start), tokens, errorKind });
       if (!res.ok) {
-        await res.body?.cancel();
-        return failedText(
-          [401, 403].includes(res.status)
-            ? '接口授权失败，请检查密钥。'
-            : res.status === 429
-              ? '接口限流（429）'
-              : '接口请求失败（HTTP ' + res.status + '）',
-          start,
-        );
+        if (res.status === 429) return failure('接口限流（429）', 'rate-limit');
+        if ([401, 403].includes(res.status)) return failure('接口授权失败，请检查密钥。', 'auth');
+        return failure('接口请求失败（HTTP ' + res.status + '）');
       }
-      const body = await readResponse(res);
-      const choice = body.choices?.[0];
-      if (choice?.message?.tool_calls?.length || choice?.message?.function_call) return failedText(readOnlyHint, start);
+      const choice = body?.choices?.[0];
+      if (choice?.message?.tool_calls?.length || choice?.message?.function_call) return failure(readOnlyHint);
       if (typeof choice?.message?.content !== 'string' || (choice.finish_reason && choice.finish_reason !== 'stop'))
-        return failedText('接口未返回完整的文本回复。', start);
-      return textAnswer(choice.message.content, start, opts, reportedTokens(body.usage));
+        return failure('接口未返回完整的文本回复。');
+      if (!choice.message.content.trim()) return failure('模型没有返回文字。');
+      return textAnswer(choice.message.content, start, opts, tokens);
     } catch {
       return failedText(
         opts.signal?.aborted

@@ -221,7 +221,14 @@ export function roster(enabled: readonly AgentId[], custom?: object): AgentId[] 
 }
 
 // Connection state belongs to a provider. Execution identity belongs to a member.
-export function memberStatuses<T extends { id: AgentId; name: string }>(
+export function memberStatuses<T extends {
+  id: AgentId;
+  name: string;
+  auth?: string;
+  installed?: boolean;
+  pingTarget?: AgentId;
+  pingPassed?: boolean;
+}>(
   statuses: readonly T[],
   enabled: readonly AgentId[],
 ): T[] {
@@ -232,7 +239,16 @@ export function memberStatuses<T extends { id: AgentId; name: string }>(
     // Local members may use distinct model files. An online service alone is insufficient.
     const own = isLocalAgent(id) ? statuses.find(s => s.id === id) : undefined;
     const source = own ?? base.find((s) => s.id === providerId(id));
-    if (source) extra.push({ ...source, id, name: agentMeta(id).name });
+    if (!source) continue;
+    const member = { ...source, id, name: agentMeta(id).name };
+    if (!own && (source.pingTarget || source.pingPassed) && source.installed && source.auth === 'ok') {
+      const tested = source.pingTarget === id;
+      extra.push({
+        ...member,
+        pingPassed: tested,
+        detail: tested ? '测试调用成功' : '账号已连通，此成员的模型尚未测试。',
+      });
+    } else extra.push(own ? member : { ...member, pingPassed: false });
   }
   return [...base, ...extra];
 }

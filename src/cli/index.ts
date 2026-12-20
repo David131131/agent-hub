@@ -22,6 +22,9 @@ import {
   createAdapters,
   createProject,
   Hub,
+  TeamUnavailableError,
+  agentMeta,
+  providerId,
   loadConfig,
   projectConfig,
   decideProjectConfig,
@@ -112,10 +115,17 @@ const sessionFlags = (cmd: Command) =>
     .option('-v, --verbose', '实时显示 agent 的原始输出')
     .option('--adaptive', '允许 Lead 在隔离任务的批次间调整后续计划')
     .option('--no-adaptive', '本次关闭动态计划调整')
+    .option('--review', '本次执行后调用总结人（默认沿用团队设置）')
     .option('--no-review', '跳过执行后的审查总结')
     .option('--ping', '启动时测试每个 agent 是否已登录（会消耗少量额度）');
 
-const sessionOpts = (f: SessionFlags) => ({ adaptive: f.adaptive, inPlace: !!f.inPlace, yes: !!f.yes, verbose: !!f.verbose, review: f.review !== false });
+const sessionOpts = (f: SessionFlags) => ({
+  adaptive: f.adaptive,
+  inPlace: !!f.inPlace,
+  yes: !!f.yes,
+  verbose: !!f.verbose,
+  review: f.review,
+});
 
 sessionFlags(program.command('chat', { isDefault: true }).description('进入对话（默认命令）'))
   .argument('[message...]', '第一句话（可选）')
@@ -145,10 +155,11 @@ program
   .option('-v, --verbose', '实时显示 agent 的原始输出')
   .option('--adaptive', '允许 Lead 在隔离任务的批次间调整后续计划')
   .option('--no-adaptive', '本次关闭动态计划调整')
+  .option('--review', '本次执行后调用总结人（默认沿用团队设置）')
   .option('--no-review', '跳过执行后的审查总结')
   .action(async (runId: string, f: SessionFlags) => {
     const hub = await Hub.open(f.dir);
-    await retryFailedTasks(hub, runId, { ...sessionOpts(f), review: hub.config.review && f.review !== false });
+    await retryFailedTasks(hub, runId, sessionOpts(f));
   });
 
 attach(program.command('plan'))
@@ -324,6 +335,18 @@ program
   });
 
 program.parseAsync().catch((e: Error) => {
-  ui.error(e.message);
+  if (e instanceof TeamUnavailableError) {
+    ui.error((e.localOnly ? e.message : '没有已就绪的团队成员。') + '请在项目目录运行 agent-hub doctor 检查连接。');
+    const accounts = e.members.filter(s => !agentMeta(s.id).connection);
+    const cli = accounts.find(s => s.installed) ?? accounts[0];
+    if (cli) {
+      const id = providerId(cli.id);
+      ui.info(cli.installed
+        ? '请运行 agent-hub login ' + id
+        : '请先运行 agent-hub install ' + id + '，再运行 agent-hub login ' + id);
+    } else if (!e.localOnly && e.members.length) {
+      ui.info('配置方法请运行 agent-hub login ' + providerId(e.members[0].id));
+    }
+  } else ui.error(e.message);
   process.exit(1);
 });

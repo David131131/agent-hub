@@ -23,6 +23,7 @@ import { availableAgents } from './router.js';
 import {
   AGENT_IDS,
   DEFAULT_AGENT_IDS,
+  agentMeta,
   isLocalAgent,
   memberStatuses,
   supportsRole,
@@ -38,6 +39,14 @@ export interface HubOptions {
   adapters?: AdapterMap;
   /** Send a tiny test prompt to each agent to confirm sign-in. Costs a little usage. */
   ping?: boolean;
+}
+
+export class TeamUnavailableError extends Error {
+  constructor(readonly members: AgentStatus[], readonly localOnly: boolean) {
+    super(localOnly
+      ? '仅本地模式需要可用的本机模型。请先连接并在项目团队中启用。'
+      : '没有已就绪的团队成员，请在「项目团队」切换成员，或在账号页完成安装和登录。');
+  }
 }
 
 /**
@@ -89,11 +98,9 @@ export class Hub {
     const mode = usageSettings(cwd);
     const selected = applyUsageSettings(config, mode);
     const statuses = await Hub.detect(adapters, opts.ping, selected.enabledAgents);
-    if (mode.mode === 'local-only' && !statuses.some(s => selected.enabledAgents.includes(s.id) && isLocalAgent(s.id) && s.installed && s.auth !== 'missing'))
-      throw new Error('仅本地模式需要可用的本机模型。请先连接并在项目团队中启用。');
-    if (!statuses.some((s) => s.installed && s.auth !== 'missing' && config.enabledAgents.includes(s.id))) {
-      throw new Error('没有已就绪的团队成员，请在「项目团队」切换成员，或在账号页完成安装和登录。');
-    }
+    const members = statuses.filter((s) => selected.enabledAgents.includes(s.id));
+    if (!members.some((s) => s.installed && s.auth !== 'missing'))
+      throw new TeamUnavailableError(members, mode.mode === 'local-only');
     return new Hub(cwd, config, meteredAdapters(cwd, adapters), statuses);
   }
 
@@ -102,23 +109,30 @@ export class Hub {
     ping = false,
     enabled: readonly AgentId[] = DEFAULT_AGENT_IDS,
   ): Promise<AgentStatus[]> {
-    // One account probe per CLI even if a project has several named members.
-    const owners = new Set(enabled.map(providerId));
+    // Probe the first enabled target per account. Local models still need their
+    // individual non-inference readiness checks, even when sharing a server.
     const localMembers = enabled.filter(id => isLocalAgent(id) && providerId(id) !== id);
     const probes = [...AGENT_IDS, ...localMembers].flatMap(id => {
-      const adapter = adapters[id];
+      const selected = enabled.find(member => providerId(member) === providerId(id));
+      const test = ping && !!selected && (!isLocalAgent(id) || selected === id);
+      const target = test && selected && adapters[selected] ? selected : id;
+      const adapter = adapters[target];
       if (!adapter) return [];
-      const owner = providerId(id);
-      // Check model-specific local readiness, but send only one test prompt per service.
-      const selected = !isLocalAgent(id) || enabled.find(member => providerId(member) === owner) === id;
-      const test = ping && owners.has(owner) && selected;
+      const name = adapters[id]?.name ?? agentMeta(id).name;
       // A broken adapter must not prevent opening projects or connecting other accounts.
       const probe = async (): Promise<AgentStatus> => {
         try {
-          const status = await adapter.detect({ ping: test });
-          return test && status.installed && status.auth === 'ok' ? { ...status, pingPassed: true } : status;
+          const { pingPassed, pingTarget: _target, pingModel, ...raw } = await adapter.detect({ ping: test });
+          const status = { ...raw, id, name };
+          if (!test || pingPassed === false || !status.installed || status.auth !== 'ok') return status;
+          return {
+            ...status,
+            pingTarget: target,
+            pingModel,
+            pingPassed: target === id,
+            detail: target === id ? status.detail : '账号已连通，本次测试了成员 ' + target + '。',
+          };
         } catch {
-          const name = adapter.name;
           return { id, name, installed: false, auth: 'missing', detail: name + ' 检测失败，请检查连接设置后重新检测。' };
         }
       };
@@ -203,6 +217,13 @@ export class Hub {
   updateRuntime(config: HubConfig, adapters?: AdapterMap): void {
     const prev = this.lead.serialize();
     const changed = JSON.stringify(config) !== JSON.stringify(this.inputConfig);
+    if (changed) {
+      this.statuses = this.statuses.map(status => {
+        if (!status.pingTarget) return status;
+        const { pingPassed, pingTarget, pingModel, ...account } = status;
+        return { ...account, detail: '配置已更改，当前模型尚未测试。' };
+      });
+    }
     this.statuses = memberStatuses(this.statuses, config.enabledAgents);
     (this as { config: HubConfig }).config = applyUsageSettings(
       config, usageSettings(this.cwd), availableAgents(this.statuses),
