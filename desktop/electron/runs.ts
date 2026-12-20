@@ -8,6 +8,7 @@ import type { HistoricalRunDetail } from '../src/shared/types.js';
 import { z } from 'zod';
 import { PlanReviewsSchema } from '../../src/core/adaptive.js';
 import { agentIdSchema } from '../../src/core/agentSchema.js';
+import { deliveryFields } from './deliveryFields.js';
 import type { HistoryRow } from '../src/shared/history.js';
 
 // Guard the fields consumed by the history list and its detail drawer. Keep the
@@ -17,9 +18,6 @@ const planFields = z.object({
   goal: z.string().optional(),
   summary: z.string().optional(),
   tasks: z.array(taskFields),
-});
-const checkFields = z.object({
-  name: z.string(), state: z.enum(['passed', 'failed', 'existing', 'skipped']), detail: z.string().optional(),
 });
 const resultFields = z.object({
   ok: z.boolean(),
@@ -34,25 +32,13 @@ const resultFields = z.object({
     agent: agentIdSchema,
     status: z.enum(['done', 'failed', 'skipped', 'merge-failed', 'cancelled', 'held']),
     filesChanged: z.array(z.string()),
+    assignReason: z.string().optional(),
+    durationMs: z.number().optional(),
     error: z.string().optional(),
     keptWorktree: z.string().optional(),
     retries: z.array(z.object({ agent: agentIdSchema, number: z.number(), reason: z.string() })).optional(),
   })),
-  delivery: z.object({
-    outcome: z.enum(['completed', 'partial', 'failed', 'cancelled', 'interrupted', 'pending', 'discarded', 'reverted']),
-    error: z.string().optional(),
-    cleanupWarning: z.string().optional(),
-    candidateDir: z.string().optional(),
-    verification: z.object({
-      status: z.enum(['passed', 'failed', 'unverified', 'cancelled']),
-      files: z.array(z.string()),
-      checks: z.array(checkFields),
-      baseline: z.array(checkFields),
-      repairs: z.array(z.object({ agent: agentIdSchema, errors: z.array(z.string()), error: z.string().optional() })),
-      added: z.number().optional(),
-      removed: z.number().optional(),
-    }),
-  }).optional(),
+  delivery: deliveryFields.optional(),
 });
 
 function runsRoot(): string {

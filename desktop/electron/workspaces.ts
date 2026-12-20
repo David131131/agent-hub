@@ -2,6 +2,7 @@ import { memoryFile } from '../../src/core/memoryStore.js';
 import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
 export { pendingProjectData } from './projectMigration.js';
 import { canonicalPath } from '../../src/core/windowsPaths.js';
+import { deliveryFields } from './deliveryFields.js';
 import { deliveryRecord } from '../../src/core/review.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -79,7 +80,7 @@ function reconcileReviews(projectDir: string, ws: PersistedWorkspace) {
     if (!lookup.has(id)) {
       try {
         const { d, cwd } = deliveryRecord(id);
-        if (cwd === projectDir) lookup.set(id, d);
+        if (cwd === projectDir && deliveryFields.safeParse(d).success) lookup.set(id, d);
       } catch {
         /* Keep the report visible when the underlying project is offline. */
       }
@@ -197,6 +198,7 @@ export function parseConversation(raw: string, id?: string, allowLegacy = false)
     !chat ||
     (!(allowLegacy && chat.conversationId === undefined) && !validId.test(chat.conversationId ?? '')) ||
     (id !== undefined && chat.conversationId !== id) ||
+    (chat.delivery !== undefined && !deliveryFields.safeParse(chat.delivery).success) ||
     !Array.isArray(chat.messages) ||
     !Array.isArray(chat.liveTasks) ||
     !Array.isArray(chat.runWarnings) ||
@@ -210,6 +212,7 @@ export function parseConversation(raw: string, id?: string, allowLegacy = false)
         typeof m?.content !== 'string' ||
         typeof m.id !== 'string' ||
         typeof m.timestamp !== 'string' ||
+        (m.delivery !== undefined && !deliveryFields.safeParse(m.delivery).success) ||
         (m.plan && (!Array.isArray(m.plan.tasks) || m.plan.tasks.some((t) => !t || typeof t.id !== 'string'))) ||
         (m.meeting && (!Array.isArray(m.meeting.entries) || m.meeting.entries.some((e) => !e))),
     ) ||
