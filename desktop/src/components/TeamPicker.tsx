@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Plus, UsersRound, X } from 'lucide-react';
 import {
   AGENT_IDS,
@@ -39,13 +39,20 @@ export function TeamPicker({
   statuses,
   busy,
   save,
+  openSignal = 0,
+  highlighted = false,
+  onOpen,
 }: {
   snapshot: ConfigSnapshot;
   statuses: AgentSnapshot[];
   busy: boolean;
   save: (team: TeamSettings | null) => Promise<void>;
+  openSignal?: number;
+  highlighted?: boolean;
+  onOpen?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const handledSignal = useRef(openSignal);
   const [draft, setDraft] = useState(() => projectSettings(snapshot));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -102,19 +109,32 @@ export function TeamPicker({
       reviewer: next.includes(draft.reviewer) ? draft.reviewer : next[0],
     });
   };
+  const openModal = () => {
+    setDraft(projectSettings(snapshot));
+    setAdding(false);
+    setLabel('');
+    setSource(providerId(config.lead));
+    setError('');
+    onOpen?.();
+    dialog.current?.showModal();
+  };
+  useEffect(() => {
+    if (openSignal && openSignal !== handledSignal.current) {
+      handledSignal.current = openSignal;
+      openModal();
+    }
+  }, [openSignal]);
   return (
     <>
       <button
-        className="app-no-drag flex items-center gap-1.5 rounded-lg text-ink-secondary hover:bg-hover hover:text-ink text-xs px-2.5 h-7 whitespace-nowrap cursor-pointer"
+        data-highlighted={highlighted ? 'true' : undefined}
+        className={`app-no-drag flex items-center gap-1.5 rounded-lg text-xs px-2.5 h-7 whitespace-nowrap cursor-pointer transition-all ${
+          highlighted
+            ? 'bg-hover text-ink ring-2 ring-line-strong team-picker-highlight'
+            : 'text-ink-secondary hover:bg-hover hover:text-ink'
+        }`}
         title={'项目团队 · ' + agentMeta(config.lead).shortName + ' 负责'}
-        onClick={() => {
-          setDraft(projectSettings(snapshot));
-          setAdding(false);
-          setLabel('');
-          setSource(providerId(config.lead));
-          setError('');
-          dialog.current?.showModal();
-        }}
+        onClick={openModal}
       >
         <UsersRound size={14} /> 团队
       </button>

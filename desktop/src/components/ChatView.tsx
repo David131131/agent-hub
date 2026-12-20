@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowUp, CheckCircle2, Loader2, Terminal } from 'lucide-react';
+import { AlertCircle, ArrowUp, CheckCircle2, Loader2, Terminal, UsersRound, X } from 'lucide-react';
 import { DEFAULT_LEAD, DEFAULT_REVIEWER } from '../shared/types';
 import { agentMeta, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
@@ -55,6 +55,10 @@ interface ChatViewProps {
   onLocated: () => void;
   onOpenBoard: () => void;
   onOpenAccounts: () => void;
+  onOpenTeam?: () => void;
+  showTeamHint?: boolean;
+  onDismissTeamHint?: () => void;
+  onHighlightTeam?: (active: boolean) => void;
 }
 
 const STARTERS = [
@@ -97,6 +101,10 @@ export function ChatView({
   onLocated,
   onOpenBoard,
   onOpenAccounts,
+  onOpenTeam,
+  showTeamHint,
+  onDismissTeamHint,
+  onHighlightTeam,
 }: ChatViewProps) {
   const mascotMode = useMascotMode();
   const busy = isThinking || isRunning || !leadReady;
@@ -258,13 +266,84 @@ export function ChatView({
                   )}
                 />
               ) : null}
-              <div className="inline-flex flex-wrap max-w-full justify-center items-center gap-2 px-3 py-1 rounded-2xl bg-hover border border-line text-[11px] font-medium text-ink-secondary mb-5">
-                {config.enabledAgents.filter(id=>config.enabledAgents.length<=4 || id===config.lead || (config.review && id===config.reviewer)).map(id=><span key={id} className="flex items-center gap-1">
-                  <AgentDot agent={id} size="xs"/>{agentMeta(id).shortName}
-                  {id===config.lead?' 负责':''}{config.review && id===config.reviewer?' 总结':''}
-                </span>)}
-                {config.enabledAgents.length > 4 && <span>共 {config.enabledAgents.length} 位成员</span>}
-              </div>
+              {(() => {
+                const visibleSummary = config.enabledAgents.filter(
+                  (id) => config.enabledAgents.length <= 4 || id === config.lead || (config.review && id === config.reviewer),
+                );
+                const pillContent = (
+                  <>
+                    {visibleSummary.map((id) => (
+                      <span key={id} className="flex items-center gap-1">
+                        <AgentDot agent={id} size="xs" />
+                        {agentMeta(id).shortName}
+                        {id === config.lead ? ' 负责' : ''}
+                        {config.review && id === config.reviewer ? ' 总结' : ''}
+                      </span>
+                    ))}
+                    {config.enabledAgents.length > 4 && <span>共 {config.enabledAgents.length} 位成员</span>}
+                  </>
+                );
+                const pillClass = `inline-flex flex-wrap max-w-full justify-center items-center gap-2 px-3 py-1 rounded-2xl bg-hover border border-line text-[11px] font-medium text-ink-secondary ${
+                  showTeamHint && !setupRequired && !isRunning && !isThinking && onOpenTeam ? 'mb-2.5' : 'mb-5'
+                }`;
+                return onOpenTeam ? (
+                  <button
+                    type="button"
+                    onClick={onOpenTeam}
+                    onMouseEnter={() => onHighlightTeam?.(true)}
+                    onMouseLeave={() => onHighlightTeam?.(false)}
+                    onFocus={() => onHighlightTeam?.(true)}
+                    onBlur={() => onHighlightTeam?.(false)}
+                    title="点击调整项目团队、Lead 与交付总结"
+                    className={`${pillClass} hover:bg-active hover:border-line-strong hover:text-ink transition-colors cursor-pointer`}
+                  >
+                    {pillContent}
+                  </button>
+                ) : (
+                  <div className={pillClass}>{pillContent}</div>
+                );
+              })()}
+              {showTeamHint && !setupRequired && !isRunning && !isThinking && onOpenTeam ? (
+                <div
+                  role="note"
+                  className="mb-5 flex justify-center"
+                >
+                  <div className="inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1 max-w-[640px] px-3 py-1.5 rounded-xl bg-surface border border-line text-[11.5px] text-ink-secondary">
+                    <UsersRound className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                    <span>
+                      {config.review
+                        ? `开工前可点右上角「团队」调整成员、Lead（${agentMeta(config.lead).shortName}）和总结（${agentMeta(config.reviewer).shortName}）`
+                        : `开工前可点右上角「团队」调整成员、Lead（${agentMeta(config.lead).shortName}）或开启交付总结`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onHighlightTeam?.(false);
+                        onOpenTeam();
+                      }}
+                      onMouseEnter={() => onHighlightTeam?.(true)}
+                      onMouseLeave={() => onHighlightTeam?.(false)}
+                      onFocus={() => onHighlightTeam?.(true)}
+                      onBlur={() => onHighlightTeam?.(false)}
+                      className="font-medium text-ink underline-offset-2 hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      去设置
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="关闭团队提醒"
+                      title="本项目中不再提醒"
+                      onClick={() => {
+                        onHighlightTeam?.(false);
+                        onDismissTeamHint?.();
+                      }}
+                      className="p-0.5 rounded-md text-ink-muted hover:text-ink hover:bg-hover transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               <h2 className="text-[24px] font-semibold tracking-[-0.025em] text-ink mb-2">直接说你想做什么</h2>
               <p className="text-[14px] text-ink-muted max-w-[460px] mx-auto leading-relaxed mb-8">
                 {agentMeta(config.lead).shortName} 会先读项目说明，按依赖拆分任务。
