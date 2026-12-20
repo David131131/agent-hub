@@ -1,6 +1,6 @@
 # Agent Hub
 
-在一个桌面应用里使用 Codex、Claude Code、Gemini 和 DeepSeek。你提出需求并确认计划，Agent 分工执行。打开看板就能跟踪进度、查看成果。**只接入一个 Agent 就能开始。**
+在一个桌面应用里使用 Codex、Claude Code、Gemini、DeepSeek、Kimi Code 和本地模型。你可以让本地模型先做分析，也可以确认计划后，交给执行成员改文件、跑测试。打开看板就能跟踪进度、查看成果。
 
 **[下载最新桌面版](https://github.com/David131131/agent-hub/releases/latest)** · [接入自己的 Agent](#接入自己的-agent) · [第一次使用](#第一次使用) · [详细指南](docs/GUIDE.md)
 
@@ -8,18 +8,18 @@
 
 直接下载安装包即可，无需克隆仓库、编译源码或手动安装 Node.js。首次打开后，按向导连接自己的账号。
 
-| 你的电脑 | v0.6.3 直接下载 | 安装方法 |
+| 你的电脑 | v0.7.0 直接下载 | 安装方法 |
 | --- | --- | --- |
-| Mac（Apple 芯片） | [下载 DMG](https://github.com/David131131/agent-hub/releases/download/v0.6.3/Agent-Hub-0.6.3-mac-arm64.dmg) | 打开 DMG，将 Agent Hub 拖到「应用程序」。 |
-| Windows 11 x64（测试版） | [下载安装程序](https://github.com/David131131/agent-hub/releases/download/v0.6.3/Agent-Hub-0.6.3-win-x64-Setup.exe) · [免安装 ZIP](https://github.com/David131131/agent-hub/releases/download/v0.6.3/Agent-Hub-0.6.3-win-x64.zip) | 运行安装程序，或完整解压 ZIP 后打开 `Agent Hub.exe`。 |
+| Mac（Apple 芯片） | [下载 DMG](https://github.com/David131131/agent-hub/releases/download/v0.7.0/Agent-Hub-0.7.0-mac-arm64.dmg) | 打开 DMG，将 Agent Hub 拖到「应用程序」。 |
+| Windows 11 x64（测试版） | [下载安装程序](https://github.com/David131131/agent-hub/releases/download/v0.7.0/Agent-Hub-0.7.0-win-x64-Setup.exe) · [免安装 ZIP](https://github.com/David131131/agent-hub/releases/download/v0.7.0/Agent-Hub-0.7.0-win-x64.zip) | 运行安装程序，或完整解压 ZIP 后打开 `Agent Hub.exe`。 |
 
 在[发布页](https://github.com/David131131/agent-hub/releases/latest)下载时，请在 **Assets** 中选择对应的安装包。`Source code` 是源码。Mac 版尚未通过 Apple 公证，Windows 版尚未签名，请核对下载来源和同一版本的 `SHA256SUMS`。
 
-开发分支 v0.7.0 新增 Kimi Code、Ollama、LM Studio 和自定义 API。详见[模型与连接](docs/MODELS.md)。上方下载链接仍指向已发布的版本。
+**v0.7.0** 新增 [Kimi Code、本地模型和自定义 API](docs/MODELS.md)，并包含[项目长期记忆与存储管理](docs/MEMORY.md)。每个项目可以在「用量」里选择「本地优先」或「仅本地」。
 
 ## 接入自己的 Agent
 
-首次打开会出现连接向导。以后可从左侧 **「账号 → 连接向导」** 添加其他 Agent。Agent Hub 通过本机的命令行工具（CLI）使用你的账号。
+首次打开会出现连接向导。以后可从左侧 **「账号 → 连接向导」** 添加其他 Agent。连接本地模型或自定义接口时，在向导中选择「本地模型或 API」。使用官方命令行工具（CLI）时，按下面三步操作。
 
 1. **选择一个 Agent**。如果之前已在这台电脑上安装并登录了它的 CLI，向导会跳过已完成的步骤。
 2. **安装并登录**。例如，选了 Codex 就点「安装 Codex」。等终端安装完成，回到向导点「登录 Codex」，在浏览器中完成登录。
@@ -31,8 +31,13 @@
 | Claude Code | 在浏览器中完成 Claude 官方登录。 |
 | Gemini（Antigravity） | 使用 Google 账号登录 Antigravity CLI（`agy`），完成后输入 `/quit` 返回。 |
 | DeepSeek Harness（DSH） | 点「配置 API Key」，在打开的本机文件里将密钥填到 `DEEPSEEK_API_KEY=` 后并保存。[查看详细步骤](docs/GUIDE.md#接入-deepseek) |
+| Kimi Code | 在向导中安装新版 Kimi Code CLI 并登录。 |
+| Ollama / LM Studio | 在本机启动服务，进入「账号 → 本地模型」检测连接，选择并测试模型。 |
+| 自定义 API | 在「账号 → 自定义 API」填写兼容 Chat Completions 的 HTTPS 基础地址、模型 ID 和密钥。 |
 
-测试连接会发送一次简短请求，可能消耗少量额度。DeepSeek API 按用量单独计费。请勿把密码、验证码或密钥发到聊天里。
+新接入的四种连接可用于文字对话、规划、评审和总结。请在「团队」中勾选成员并指定负责人。执行文件任务时，需要启用 Codex、Claude Code、Gemini 或 DSH。
+
+测试模型会发送一次简短请求，可能消耗少量额度。DeepSeek API 和自定义接口可能单独计费。请勿把密码、验证码或密钥发到聊天里。
 
 ## 第一次使用
 
