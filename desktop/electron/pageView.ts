@@ -1,25 +1,61 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { dialog, session, WebContentsView, type BrowserWindow } from 'electron';
-import type { PageRequest, PreviewBounds } from '../src/shared/previews.js';
+import type { DevPageRequest, DevPageStatus, PageRequest, PreviewBounds } from '../src/shared/previews.js';
 import { scheme, isPageOrigin, pageResources } from './projectPreview.js';
+import { devPolicy, devResource } from './devPreviewConfig.js';
+import { DevServer, type DevAccess } from './devServer.js';
 
-// The embedded page has no preload, project IPC, shared origin or persistent browser profile.
+type OpenPage = {
+  token: string;
+  bounds: PreviewBounds;
+  parent: BrowserWindow;
+  view?: WebContentsView;
+  server?: DevServer;
+  ready?: boolean;
+};
+type Page = { url: string; port: number } | (Awaited<ReturnType<typeof pageResources>> & { host: string });
+
+// Neither page type gets the application preload, Node, project IPC or a persistent browser profile.
 export class PageView {
-  private active?: { token: string; bounds: PreviewBounds; view?: WebContentsView; parent: BrowserWindow };
+  private active?: OpenPage;
+
   close(token?: string) {
     const current = this.active;
     if (!current || (token && current.token !== token)) return;
     this.active = undefined;
-    const { view, parent } = current;
-    if (!view) return;
-    if (!parent.isDestroyed()) parent.contentView.removeChildView(view);
-    if (!view.webContents.isDestroyed()) {
-      const ses = view.webContents.session;
-      ses.protocol.unhandle(scheme);
-      ses.webRequest.onBeforeRequest((_details, reply) => reply({ cancel: true }));
-      view.webContents.close({ waitForBeforeUnload: false });
+    current.server?.stop();
+    this.detach(current);
+    // App-driven closes (e.g. hide to tray) leave the React dialog mounted.
+    if (!token && !current.parent.isDestroyed() && !current.parent.webContents.isDestroyed()) {
+      current.parent.webContents.send('hub:pageExit', current.token, '预览已停止，请重启服务或刷新预览。');
     }
+  }
+
+  private detach(current: OpenPage) {
+    const { view, parent } = current;
+    current.view = undefined;
+    if (!view) return;
+    if (!parent.isDestroyed() && current.ready) parent.contentView.removeChildView(view);
+    current.ready = false;
+    const wc = view.webContents;
+    if (wc.isDestroyed()) return;
+    const ses = wc.session;
+    if (!current.server) ses.protocol.unhandle(scheme);
+    ses.webRequest.onBeforeRequest((_details, reply) => reply({ cancel: true }));
+    wc.close({ waitForBeforeUnload: false });
+    if (current.server) {
+      void ses.closeAllConnections().catch(() => {});
+      void ses.clearStorageData().catch(() => {});
+    }
+  }
+
+  private failed(current: OpenPage, error: string) {
+    if (this.active !== current) return;
+    current.server?.stop();
+    this.detach(current);
+    if (!current.parent.isDestroyed()) current.parent.webContents.send('hub:pageExit', current.token, error);
   }
 
   resize(token: string, bounds: PreviewBounds) {
@@ -40,81 +76,172 @@ export class PageView {
   }
 
   async open(parent: BrowserWindow, request: PageRequest, root: () => Promise<string>) {
-    this.close();
+    this.close(this.active?.token);
     const { token, interactive, name } = request;
-    this.active = { token, bounds: request.bounds, parent };
+    const current = (this.active = { token, bounds: request.bounds, parent });
     try {
       const host = randomUUID();
       const page = await pageResources(await root(), name, host, interactive);
-      if (this.active?.token !== token || parent.isDestroyed()) return;
-      const ses = session.fromPartition('agent-hub-page-preview', { cache: false });
-      ses.setPermissionCheckHandler(() => false);
-      ses.setPermissionRequestHandler((_wc, _permission, reply) => reply(false));
-      ses.setDevicePermissionHandler(() => false);
-      ses.setDisplayMediaRequestHandler((_req, reply) => reply({}));
-      if (!ses.listenerCount('will-download')) ses.on('will-download', (e) => e.preventDefault());
-      ses.webRequest.onBeforeRequest((details, reply) => reply({ cancel: !isPageOrigin(details.url, host) }));
-      const view = new WebContentsView({
-        webPreferences: {
-          session: ses,
-          nodeIntegration: false,
-          contextIsolation: true,
-          sandbox: true,
-          webSecurity: true,
-          webviewTag: false,
-          javascript: interactive,
-          devTools: false,
-          disableDialogs: true,
-          spellcheck: false,
-          allowRunningInsecureContent: false,
+      await this.show(current, { ...page, host }, interactive);
+    } catch (error) {
+      if (this.active !== current) return;
+      this.close(token);
+      throw error;
+    }
+  }
+
+  async startDev(
+    parent: BrowserWindow,
+    request: DevPageRequest,
+    root: DevAccess['root'],
+    permission: DevAccess['permission'],
+  ) {
+    this.close(this.active?.token);
+    const current: OpenPage = (this.active = { token: request.token, bounds: request.bounds, parent });
+    const server = (current.server = new DevServer((error) => this.failed(current, error)));
+    try {
+      const page = await server.start({
+        root,
+        permission,
+        confirm: async ({ root: path, command, mode, framework }) => {
+          const level = mode === 'ask' ? '每次询问' : mode === 'auto' ? '自动' : '完全访问';
+          const choice = await dialog.showMessageBox(parent, {
+            type: 'warning',
+            message: '启动 ' + framework + ' 开发预览？',
+            detail: [
+              path,
+              command,
+              '当前权限 · ' + level,
+              '将以当前用户身份执行本地 Vite、项目配置和插件。它们可以读写文件、访问网络，请只启动可信项目。',
+              '预览页仅连接本次本机服务。不安装依赖，不运行 npm 脚本。关闭预览会停止服务。',
+            ].join('\n\n'),
+            buttons: ['取消', '信任并启动'],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          return choice.response === 1 && this.active === current && !parent.isDestroyed();
         },
       });
-      this.active.view = view;
-      ses.protocol.handle(scheme, page.respond);
-      const wc = view.webContents;
-      wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
-      wc.setWindowOpenHandler(() => ({ action: 'deny' }));
-      wc.on('will-navigate', (e) => e.preventDefault());
-      wc.on('will-frame-navigate', (e) => e.preventDefault());
-      wc.on('will-redirect', (e) => e.preventDefault());
-      wc.on('will-attach-webview', (e) => e.preventDefault());
-      wc.on('will-prevent-unload', (e) => e.preventDefault());
-      wc.on('before-input-event', (event, input) => {
-        if (input.type === 'keyDown' && input.key === 'Escape' && !parent.isDestroyed()) {
-          event.preventDefault();
-          parent.webContents.send('hub:pageExit', token, '');
-        }
-      });
-      wc.once('render-process-gone', () => {
-        if (this.active?.token === token && !parent.isDestroyed()) {
-          parent.webContents.send('hub:pageExit', token, '页面进程已退出，请刷新或关闭交互后重试。');
-          this.close(token);
-        }
-      });
-      view.setBackgroundColor('#ffffff');
-      this.resize(token, this.active.bounds);
-      await wc.loadURL(page.url);
-      if (this.active?.token !== token || parent.isDestroyed()) return;
-      parent.contentView.addChildView(view);
-    } catch (err) {
-      if (this.active?.token !== token) return;
-      this.close(token);
-      throw err;
+      await this.show(current, page, true);
+    } catch (error) {
+      if (this.active !== current) return;
+      server.stop();
+      this.detach(current);
+      throw error;
     }
+  }
+
+  status(token: string): DevPageStatus {
+    const current = this.active;
+    if (!current?.server || current.token !== token) {
+      return { phase: 'error', logs: [], command: '', error: '预览已停止，请重启服务或刷新预览。' };
+    }
+    return current.server.status;
+  }
+
+  private async show(current: OpenPage, page: Page, javascript: boolean) {
+    const { parent, token, server } = current;
+    if (this.active !== current || parent.isDestroyed()) return;
+    const dynamic = 'port' in page;
+    const ses = session.fromPartition('agent-hub-page-' + (dynamic ? randomUUID() : 'static'), { cache: false });
+    ses.setPermissionCheckHandler(() => false);
+    ses.setPermissionRequestHandler((_wc, _permission, reply) => reply(false));
+    ses.setDevicePermissionHandler(() => false);
+    ses.setDisplayMediaRequestHandler((_req, reply) => reply({}));
+    if (!ses.listenerCount('will-download')) ses.on('will-download', (e) => e.preventDefault());
+    if (dynamic) {
+      await ses.setProxy({ mode: 'direct' });
+      if (this.active !== current || parent.isDestroyed()) return;
+      const policy = devPolicy(page.port);
+      ses.webRequest.onBeforeRequest(({ url, resourceType, method }, reply) => {
+        const allow = ['GET', 'HEAD'].includes(method) && devResource(url, page.port, resourceType === 'webSocket');
+        reply({ cancel: !allow });
+      });
+      ses.webRequest.onHeadersReceived(({ responseHeaders, resourceType }, reply) => {
+        if (resourceType !== 'mainFrame') return reply({});
+        const headers = { ...responseHeaders };
+        const csp =
+          Object.keys(headers).find((k) => k.toLowerCase() === 'content-security-policy') ?? 'Content-Security-Policy';
+        headers[csp] = [...(headers[csp] ?? []), policy];
+        headers['X-DNS-Prefetch-Control'] = ['off'];
+        reply({ responseHeaders: headers });
+      });
+    } else {
+      ses.webRequest.onBeforeRequest(({ url }, reply) => reply({ cancel: !isPageOrigin(url, page.host) }));
+    }
+    const view = (current.view = new WebContentsView({
+      webPreferences: {
+        session: ses,
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+        webviewTag: false,
+        javascript,
+        devTools: false,
+        disableDialogs: true,
+        spellcheck: false,
+        allowRunningInsecureContent: false,
+      },
+    }));
+    if (!dynamic) ses.protocol.handle(scheme, page.respond);
+    const wc = view.webContents;
+    wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', (e) => {
+      if (!dynamic || !devResource(e.url, page.port, false)) e.preventDefault();
+    });
+    wc.on('will-frame-navigate', (e) => {
+      if (!dynamic || !e.isMainFrame || !devResource(e.url, page.port, false)) e.preventDefault();
+    });
+    wc.on('will-redirect', (e) => e.preventDefault());
+    wc.on('will-attach-webview', (e) => e.preventDefault());
+    wc.on('will-prevent-unload', (e) => e.preventDefault());
+    if (server)
+      wc.on('console-message', ({ level, message }) => {
+        if (level === 'warning' || level === 'error') server.log(message);
+      });
+    wc.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape' && !parent.isDestroyed()) {
+        event.preventDefault();
+        parent.webContents.send('hub:pageExit', token, '');
+      }
+    });
+    wc.once('render-process-gone', () => this.failed(current, '页面进程已退出，请重新打开预览。'));
+    view.setBackgroundColor('#ffffff');
+    this.resize(token, current.bounds);
+    await wc.loadURL(page.url);
+    if (this.active !== current || parent.isDestroyed() || current.view !== view) return;
+    parent.contentView.addChildView(view);
+    current.ready = true;
+  }
+
+  async capture(token: string): Promise<Uint8Array> {
+    const current = this.active;
+    if (!current?.ready || !current.view || current.token !== token) throw new Error('请先打开页面。');
+    // loadURL may finish before the first compositor frame after restoring a hidden window.
+    const wc = current.view.webContents;
+    for (let i = 0; i < 6; i++) {
+      if (i) await delay(80);
+      if (this.active !== current || !current.ready || wc.isDestroyed()) break;
+      const image = await wc.capturePage();
+      if (this.active !== current || !current.ready) break;
+      if (!image.isEmpty()) return new Uint8Array(image.toPNG());
+    }
+    throw new Error(this.active === current ? '页面尚未绘制完成，请稍后再试。' : '页面已切换，请重新截图。');
   }
 
   async save(token: string) {
     const current = this.active;
-    if (!current?.view || current.token !== token) throw new Error('请先打开页面。');
-    const image = await current.view.webContents.capturePage();
-    if (image.isEmpty() || this.active !== current) throw new Error('页面已切换，请重新截图。');
+    if (!current) throw new Error('请先打开页面。');
+    const bytes = await this.capture(token);
     const result = await dialog.showSaveDialog(current.parent, {
       title: '保存预览截图',
       defaultPath: 'Agent-Hub-' + Date.now() + '.png',
       filters: [{ name: 'PNG', extensions: ['png'] }],
     });
     if (result.canceled || !result.filePath) return false;
-    await writeFile(result.filePath, image.toPNG());
+    await writeFile(result.filePath, bytes);
     return true;
   }
 }
