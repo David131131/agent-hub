@@ -102,9 +102,10 @@ describe('executePlan in a git repo (worktrees)', () => {
         writeFileSync(join(opts.cwd, 'README.md'), `# from ${id}\n`);
         return { text: 'ok' };
       });
+    const combined = '# from codex\n# from gemini\n';
     const resolver = new MockAdapter('claude', (prompt, opts) => {
       expect(prompt).toContain('README.md');
-      writeFileSync(join(opts.cwd, 'README.md'), '# merged\n');
+      writeFileSync(join(opts.cwd, 'README.md'), combined);
       git(opts.cwd, 'add', 'README.md');
       return { text: 'resolved' };
     });
@@ -115,7 +116,9 @@ describe('executePlan in a git repo (worktrees)', () => {
       available: all,
     });
     expect(run.ok).toBe(true);
-    expect(readFileSync(join(repo, 'README.md'), 'utf8')).toBe('# merged\n');
+    expect(resolver.calls).toHaveLength(1);
+    expect(resolver.calls[0].opts.usageTag?.kind).toBe('conflict');
+    expect(readFileSync(join(repo, 'README.md'), 'utf8')).toBe(combined);
     expect(git(repo, 'status', '--porcelain')).toBe('');
   });
 
