@@ -75,12 +75,12 @@ function Media({ data }: { data: ProjectPreview }) {
   );
 }
 
-export function ResultContent({ data }: { data: ProjectPreview }) {
+export function ResultContent({ data, expanded = false }: { data: ProjectPreview; expanded?: boolean }) {
   const [mobile, setMobile] = useState(false);
   const [page] = useState(() => (data.type === 'text/html' ? staticPage(data) : ''));
   if (page)
     return (
-      <div className="bg-hover">
+      <div className={expanded ? 'bg-hover flex flex-col h-full' : 'bg-hover'}>
         <div className="flex items-center gap-2 px-3 py-1.5 text-[11px] text-ink-muted">
           <span className="flex-1">静态预览 · 脚本及外部资源已停用</span>
           {[false, true].map((v) => (
@@ -101,7 +101,7 @@ export function ResultContent({ data }: { data: ProjectPreview }) {
           sandbox=""
           referrerPolicy="no-referrer"
           srcDoc={page}
-          className="block mx-auto bg-white h-[40vh] border-0 w-full"
+          className={'block mx-auto bg-white border-0 w-full ' + (expanded ? 'flex-1 min-h-0' : 'h-[40vh]')}
           style={{ maxWidth: mobile ? 390 : '100%' }}
         />
       </div>

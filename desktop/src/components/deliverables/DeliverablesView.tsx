@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Box, Braces, ChevronLeft, ChevronRight, Columns2, Download, File, FileText, Film,
   FolderOpen, Globe, Image, LayoutGrid, List, Maximize2, Minimize2, Monitor, Music, PencilLine,
   Play, RefreshCw, Search, Table2 } from 'lucide-react';
@@ -9,15 +9,20 @@ import { RuntimeConsole } from '../runtime/RuntimeConsole';
 import { Reader } from './Reader';
 import { changes, failureMessage, filterFiles, groupFiles, orders, sources, toRef, types } from './model';
 import { dateLabel, sizeLabel } from './format';
-import { Panel, selectStyle } from './Panel';
+import { ExportPanel } from './ExportPanel';
+import { FeedbackPanel } from './FeedbackPanel';
+import { Thumbnail } from './MediaReader';
+import { selectStyle } from './Panel';
 
+// Keep selections only for this renderer session, scoped by project, conversation and run.
+const lastFile = new Map<string, string>();
 const icons = { image: Image, video: Film, audio: Music, model: Box, document: FileText, web: Globe, app: Monitor,
   table: Table2, code: Braces, archive: Archive, other: File };
 const outcomes = { completed: '已完成', partial: '部分完成', failed: '执行失败', cancelled: '已取消',
   interrupted: '运行中断', pending: '待审阅', discarded: '已丢弃', reverted: '已撤销' };
 const checks = { passed: '验收通过', failed: '验收失败', unverified: '未完整验证', cancelled: '验收取消' };
 
-function Center({ props, query, selectRun }: { props: DeliverablesProps; query: ArtifactQuery; selectRun: (id?: string) => void }) {
+function Center({ props, query, selectRun, only, toggle }: { props: DeliverablesProps; query: ArtifactQuery; selectRun: (id?: string) => void; only: boolean; toggle: (value: boolean) => void }) {
   const { client, runs, onReview, onPreview } = props;
   const { dir, runId } = query;
   const run = runs.find(r => r.runId === runId);
@@ -29,7 +34,8 @@ function Center({ props, query, selectRun }: { props: DeliverablesProps; query: 
   const [sort, order] = useState<keyof typeof orders>('default');
   const [grid, layout] = useState(false);
   const [full, expand] = useState(false);
-  const [key, choose] = useState('');
+  const scopeKey = JSON.stringify(query);
+  const [key, choose] = useState(() => lastFile.get(scopeKey) ?? '');
   const [version, view] = useState('');
   const [compare, versus] = useState('');
   const [panel, show] = useState<'edit' | 'export' | 'runtime'>();
@@ -58,20 +64,27 @@ function Center({ props, query, selectRun }: { props: DeliverablesProps; query: 
   const item = group?.versions.find(f => f.id === version) ?? group?.file;
   const other = group?.versions.find(f => f.id === compare && f.id !== item.id);
   const alternatives = group?.versions.filter(f => f.id !== item.id && f.availability === 'available') ?? [];
-  const select = (value: string) => { choose(value); view(''); versus(''); notify(''); warn(''); };
+  const select = (value: string) => {
+    if (value) {
+      lastFile.set(scopeKey, value);
+      if (lastFile.size > 40) lastFile.delete(lastFile.keys().next().value!);
+    }
+    choose(value); view(''); versus(''); notify(''); warn(''); };
   const open = (which: typeof panel) => { show(which); warn(''); notify(''); };
   const available = item?.availability === 'available';
   const runnable = !runId || pending;
   const runtime = !!(client.detectRuntime && client.startRuntime && client.stopRuntime && client.getRuntimeStatus);
   const prev = () => select(visible[(index + visible.length - 1) % visible.length].key);
   const next = () => select(visible[(index + 1) % visible.length].key);
+  const locked = useRef(false);
   const actions = async (job: () => Promise<void>) => {
-    if (busy) return;
+    if (locked.current) return;
+    locked.current = true;
     wait(true);
     warn('');
     try { await job(); }
     catch (e) { warn(failureMessage(e)); }
-    finally { wait(false); }
+    finally { locked.current = false; wait(false); }
   };
   const exportAs = (format: 'file' | 'zip' | 'reveal' | 'report', items: Artifact[]) => void actions(async () => {
     const saved = await client.exportArtifacts!({ ...query, format, items: items.map(toRef) });
@@ -94,10 +107,14 @@ function Center({ props, query, selectRun }: { props: DeliverablesProps; query: 
     }}>
     <header className="flex flex-wrap gap-2 items-center">
       <h1 className="mr-auto font-semibold text-base">成果中心</h1>
+      {query.conversationId && <label className="flex items-center gap-1 text-xs text-ink-secondary cursor-pointer" title="只列出能确认属于本对话的历史运行">
+        <input type="checkbox" checked={only} onChange={e => toggle(e.target.checked)}/>仅本对话
+      </label>}
       <select aria-label="历史版本" className={selectStyle + ' w-48'} value={runId ?? ''} disabled={busy}
         onChange={e => selectRun(e.target.value || undefined)}>
         <option value="">当前项目与对话</option>
         {runId && !run && <option value={runId}>{runId}</option>}
+        {only && !runs.length && <option disabled>无关联运行</option>}
         {runs.map(r => <option key={r.runId} value={r.runId}>{dateLabel(Date.parse(r.startedAt))} · {r.goal || r.runId}</option>)}
       </select>
       <Button size="sm" aria-label="刷新成果" title="刷新成果" onClick={() => { refresh(nonce + 1); warn(''); }}><RefreshCw size={13}/></Button>
@@ -118,6 +135,7 @@ function Center({ props, query, selectRun }: { props: DeliverablesProps; query: 
           delivery && delivery.verification.files.length + ' 个文件',
           collection?.tokens != null && collection.tokens.toLocaleString() + ' Token'].filter(Boolean).join('  ·  ')}</div>
       </div>
+      {client.exportArtifacts && !available && collection && <Button size="sm" onClick={() => open('export')}>导出报告</Button>}
       <Button size="sm" onClick={() => onReview(runId)}>{pending ? '审阅改动' : '验收报告'}</Button>
     </div>}
     {!!warnings.length && <div className="bg-warn-soft text-warn rounded-lg text-xs px-3 py-2 max-h-20 overflow-auto break-all">{warnings.join(' ')}</div>}
@@ -152,10 +170,10 @@ function Center({ props, query, selectRun }: { props: DeliverablesProps; query: 
               return <button key={k} type="button" data-file={file.name} title={file.name} aria-pressed={selected} onClick={() => select(k)}
                 className={'flex shrink-0 rounded-lg gap-2 p-2 min-w-0 items-center cursor-pointer ' +
                   (grid ? 'flex-col text-center' : 'text-left') + (selected ? ' bg-active text-ink' : ' hover:bg-hover text-ink-secondary')}>
-                <Icon className={file.type === 'image' ? 'text-gemini' : file.type === 'web' ? 'text-codex' : 'text-ink-muted'} size={grid ? 28 : 17}/>
-                <span className="min-w-0 max-w-full">
+                {grid && file.type === 'image' ? <Thumbnail item={file} client={client}/> : <Icon className={file.type === 'image' ? 'text-gemini' : file.type === 'web' ? 'text-codex' : 'text-ink-muted'} size={grid ? 28 : 17}/>}
+                <span className="min-w-0 max-w-full flex-1">
                   <span className="block truncate font-medium">{file.name.split('/').at(-1)}</span>
-                  <span className="block mt-0.5 truncate text-[11px] text-ink-muted">{file.change ? changes[file.change] + ' · ' : ''}{types[file.type]}</span>
+                  <span className="block mt-0.5 truncate text-[11px] text-ink-muted">{file.change ? changes[file.change] + ' · ' : ''}{!grid && file.name.includes('/') ? file.name.slice(0, file.name.lastIndexOf('/')) : types[file.type]}{file.source === 'generated' && ' · 对话'}</span>
                 </span>
               </button>;
             })}
@@ -184,13 +202,18 @@ function Center({ props, query, selectRun }: { props: DeliverablesProps; query: 
                 {alternatives.map(v => <option key={v.id} value={v.id}>{sources[v.source]}</option>)}
               </select> → {sources[item.source]}
             </div>}
+            {(!!item.agents?.length || !!item.taskIds?.length) && <div className="flex gap-2 py-1.5 px-3 text-[11px] border-b border-line bg-sidebar/40 text-ink-muted">
+              <span className="truncate">{item.agents?.map(agentShortName).join('、')}</span>
+              <span className="truncate font-mono" title={item.taskIds?.join('、')}>{item.taskIds?.join(' · ')}</span>
+              <span className="ml-auto shrink-0">{item.change && changes[item.change]}</span>
+            </div>}
             <Reader key={group.key} client={client} item={item} other={other}/>
             <footer className="flex flex-wrap gap-1.5 items-center border-t border-line p-2">
               <span className="flex-1 truncate text-ink-muted" title={item.name}>{sizeLabel(item.size)}</span>
               {available && item.type === 'web' && ['candidate','current'].includes(item.source) &&
                 <Button size="sm" onClick={() => onPreview(toRef(item))}>打开网页</Button>}
               {available && client.exportArtifacts && <>
-                {item.source === 'current' && <Button size="sm" aria-label="定位文件" title="定位文件" disabled={busy}
+                {['current','generated','candidate'].includes(item.source) && <Button size="sm" aria-label="定位文件" title="定位文件" disabled={busy}
                   onClick={() => exportAs('reveal',[item])}><FolderOpen size={14}/></Button>}
                 <Button size="sm" disabled={busy} onClick={() => open('export')}><Download size={13}/>导出</Button>
               </>}
@@ -205,39 +228,11 @@ function Center({ props, query, selectRun }: { props: DeliverablesProps; query: 
         </div>
       </div>}
     {panel === 'runtime' && <RuntimeConsole client={client} onFeedback={props.onFeedback} source={{ dir, ...(runId ? {runId} : {}) }} close={() => show(undefined)}/>}
-    {panel === 'edit' && item && <Panel title="继续修改" close={() => show(undefined)}>
-      <p className="break-all text-ink-secondary">{sources[item.source]} · {item.name}</p>
-      <form className="space-y-3" onSubmit={e => {
-        e.preventDefault();
-        const data = new FormData(e.currentTarget);
-        const agent = props.agents.find(a => a === data.get('agent'));
-        void actions(async () => {
-          await props.onFeedback({ item: toRef(item), text: String(data.get('text')).trim(), agent });
-          show(undefined);
-        });
-      }}>
-        <label className="flex items-center gap-2">执行成员
-          <select className={selectStyle} name="agent" aria-label="执行成员">
-            <option value="">自动分配</option>
-            {props.agents.map(a => <option key={a} value={a}>{agentShortName(a)}{item.agents?.includes(a) && ' · 原成员'}</option>)}
-          </select>
-        </label>
-        <textarea name="text" required className="w-full p-3 min-h-28 rounded-lg border border-line" maxLength={5000} autoFocus
-          aria-label="修改要求" placeholder="想调整哪些内容？"/>
-        <p className="text-xs text-ink-muted">将成果信息和要求追加到当前对话草稿，确认后再发送。</p>
-        {actionError && <p role="alert" className="text-err">{actionError}</p>}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={() => show(undefined)}>取消</Button>
-          <Button type="submit" variant="primary" disabled={busy}>添加到对话</Button>
-        </div>
-      </form>
-    </Panel>}
-    {panel === 'export' && item && <Panel title="导出成果" close={() => show(undefined)}>
-      <p className="break-all">{item.name} · {sources[item.source]} · {sizeLabel(item.size)}</p>
-      <Button disabled={busy} variant="primary" onClick={() => exportAs('file', [item])}>另存为</Button>
-      {runId && <Button disabled={busy} onClick={() => exportAs('report', [])}>导出交付报告</Button>}
-      {actionError && <p role="alert" className="text-err">{actionError}</p>}
-    </Panel>}
+    {panel === 'edit' && item && <FeedbackPanel item={item} agents={props.agents} busy={busy} error={actionError}
+      close={() => show(undefined)} submit={draft => actions(async () => { await props.onFeedback(draft); show(undefined); })}/>}
+    {panel === 'export' && <ExportPanel item={available ? item : undefined}
+      files={visible.map(g => g === group ? item : g.file)} runId={runId} busy={busy} error={actionError}
+      save={exportAs} close={() => show(undefined)}/>}
   </section>;
 }
 
@@ -247,5 +242,21 @@ export function DeliverablesView(props: DeliverablesProps) {
   const [selection, set] = useState<{scope: string; id?: string}>();
   const runId = scope === selection?.scope ? selection.id : initialRunId;
   const query = useMemo(() => ({ dir, ...(conversationId ? {conversationId} : {}), ...(runId ? {runId} : {}) }), [dir, runId, conversationId]);
-  return <Center key={JSON.stringify(query)} props={props} query={query} selectRun={id => { set({scope,id}); props.onSelectRun?.(id); }}/>;
+  const [filter, limit] = useState('');
+  const only = !!conversationId && filter === JSON.stringify([dir,conversationId]);
+  const runs = props.runs.filter(r => r.cwd === dir && (!only ||
+    (r as typeof r & { conversationId?: string }).conversationId === conversationId));
+  function selectRun(id?: string) {
+    set({scope,id});
+    props.onSelectRun?.(id);
+  }
+  return <Center key={JSON.stringify(query)} props={{...props, runs}} query={query} selectRun={selectRun}
+    only={only} toggle={value => {
+      limit(value ? JSON.stringify([dir,conversationId]) : '');
+      if (value && runId) {
+        const related = runs.filter(r => (r as typeof r & { conversationId?: string }).conversationId === conversationId);
+        if (!related.some(r => r.runId === runId)) selectRun(related[0]?.runId);
+      }
+    }}/>;
+
 }
