@@ -1,4 +1,5 @@
 import { applyUsageSettings, forecastPlan } from '../../../src/core/usage';
+import { PlanSummary } from './PlanSummary';
 import { PlanForecast, useUsage } from './UsageControls';
 import { useState } from 'react';
 import {
@@ -21,7 +22,7 @@ import {
   groupPlanWaves,
   type RoutingSignals,
 } from '../shared/routing';
-import type { AgentId, ChatMessage, AgentSnapshot, HubConfig, Plan, PlanDecision } from '../shared/types';
+import type { AgentId, ChatMessage, AgentSnapshot, HubConfig, IsolationMode, Plan, PlanDecision } from '../shared/types';
 import { AgentBadge, TaskTypeBadge } from './ui/Badge';
 import { Button } from './ui/Button';
 
@@ -32,6 +33,8 @@ interface PlanCardProps {
   config: HubConfig;
   statuses: AgentSnapshot[];
   signals?: RoutingSignals;
+  planIsolation?: IsolationMode;
+  fullAccess?: boolean;
   overrides?: ChatMessage['overrides'];
   assignments?: ChatMessage['assignments'];
   adaptive: boolean;
@@ -50,6 +53,8 @@ export function PlanCard({
   config,
   statuses,
   signals,
+  planIsolation,
+  fullAccess,
   overrides,
   assignments,
   adaptive,
@@ -60,16 +65,24 @@ export function PlanCard({
   onCancel,
   onOpenBoard,
 }: PlanCardProps) {
+  const [showTasks, setShowTasks] = useState(false);
   const [expandedTask, setExpandedTask] = useState<string | null>(null);
   const [revising, setRevising] = useState(false);
   const [feedback, setFeedback] = useState('');
 
   const usage = useUsage();
-  const runtime = usage ? applyUsageSettings(config, usage.settings) : config;
-  const waves = groupPlanWaves(plan);
-  const slots = signals?.slotLimit ?? config.concurrency;
   const available = availableAgentSet(statuses);
-  const preview = previewAssignments(waves, runtime, available, signals, overrides);
+  const runtime = usage ? applyUsageSettings(config, usage.settings, available) : config;
+  const waves = groupPlanWaves(plan);
+  const inPlace = !signals?.snapshotAvailable &&
+    (planIsolation === 'in-place' || (!planIsolation && signals?.snapshotAvailable === false));
+  const slots = inPlace ? 1 : signals?.slotLimit ?? runtime.concurrency;
+  const preview = previewAssignments(waves, runtime, available, signals, overrides, slots);
+  const estimate = decision === 'pending' && forecastPlan(
+    waves, slots,
+    id => preview.get(id)?.noneAvailable ? undefined : preview.get(id)?.agent,
+    usage?.report?.records ?? [], runtime, adaptive && !inPlace,
+  );
   const budgetBlocked =
     usage?.report?.settingsInvalid ||
     (!!usage?.settings.dailyLimit && usage.settings.dailyLimit - (usage.report?.today ?? 0) < plan.tasks.length);
@@ -84,7 +97,7 @@ export function PlanCard({
   };
 
   return (
-    <div className="surface-card rounded-2xl overflow-hidden mt-3 animate-fade-up">
+    <div className="surface-card rounded-2xl overflow-hidden mt-3 animate-fade-up [overflow-wrap:anywhere]">
       {/* Header */}
       <div className="px-4 pt-4 pb-2 flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -128,15 +141,33 @@ export function PlanCard({
         ) : null}
       </div>
 
-      {decision === 'pending' && usage && (
-        <PlanForecast
-          config={runtime}
-          taskCount={plan.tasks.length}
-          estimate={forecastPlan(waves, slots, id => preview.get(id)?.agent, usage.report?.records ?? [], runtime, adaptive)}
-        />
+      {estimate && (
+        <>
+          <section aria-label="执行前摘要">
+            <PlanSummary
+              plan={plan}
+              preview={preview}
+              calls={usage ? undefined : estimate.calls}
+              isolation={planIsolation}
+              snapshotAvailable={signals?.snapshotAvailable}
+              fullAccess={fullAccess}
+            />
+            {usage && <PlanForecast config={runtime} taskCount={plan.tasks.length} estimate={estimate} />}
+          </section>
+          <button
+            type="button"
+            aria-expanded={showTasks}
+            onClick={() => setShowTasks(!showTasks)}
+            className="w-full flex items-center gap-1.5 px-4 py-2.5 text-xs text-ink-secondary hover:text-ink hover:bg-hover cursor-pointer"
+          >
+            {showTasks ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            任务明细与分工
+            {hasUnavailable && <span className="text-warn">有任务待分配</span>}
+          </button>
+        </>
       )}
       {/* Wave-grouped tasks */}
-      <div className="space-y-4 px-4 py-3">
+      <div hidden={decision === 'pending' && !showTasks} className="space-y-4 px-4 py-3">
         {waves.map((wave, wIdx) => (
           <div key={wIdx}>
             <div className="flex items-center gap-2 mb-2">
@@ -179,12 +210,13 @@ export function PlanCard({
                       <span className="font-mono text-[11px] font-semibold text-ink-muted w-12 shrink-0 truncate">
                         {task.id}
                       </span>
-                      {pending || assigned ? <AgentBadge agent={assign.agent} /> : null}
+                      {unavailable ? <span className="text-xs text-warn">待分配</span>
+                        : pending || assigned ? <AgentBadge agent={assign.agent} /> : null}
                       <span className="text-[13px] text-ink font-medium truncate flex-1 min-w-0">{task.title}</span>
                       <div className="hidden sm:flex items-center gap-2 shrink-0">
                         <TaskTypeBadge type={task.type} />
                         {task.dependsOn.length > 0 ? (
-                          <span className="font-mono text-[10px] text-ink-muted">← {task.dependsOn.join(', ')}</span>
+                          <span className="font-mono text-[10px] text-ink-muted max-w-24 truncate">← {task.dependsOn.join(', ')}</span>
                         ) : null}
                       </div>
                     </button>
@@ -193,15 +225,15 @@ export function PlanCard({
                       <div className="mx-3 pb-2.5 flex flex-wrap gap-x-3 gap-y-1.5 items-center">
                         {pending && (
                           <select
-                            className="ml-6 h-7 rounded-lg bg-surface border border-line px-2 text-[11.5px] text-ink cursor-pointer disabled:opacity-60"
+                            className="ml-6 max-w-[calc(100%-1.5rem)] h-7 rounded-lg bg-surface border border-line px-2 text-[11.5px] text-ink cursor-pointer disabled:opacity-60"
                             aria-label={`${task.title}的负责人`}
                             disabled={busy}
                             value={manual ?? ''}
                             onChange={(e) => onAssign(task.id, (e.target.value || undefined) as AgentId | undefined)}
                           >
                             <option value="">自动分配</option>
-                            {roster(config.enabledAgents).filter(id=>supportsRole(id,'worker')).map((id) => {
-                              const why = !config.enabledAgents.includes(id) ? '未启用' : !available.has(id)
+                            {roster(runtime.enabledAgents).filter(id=>supportsRole(id,'worker')).map((id) => {
+                              const why = !runtime.enabledAgents.includes(id) ? '未启用' : !available.has(id)
                                 ? '不可用'
                                 : config.smartRouting.enabled && (signals?.remaining?.[providerId(id)] ?? signals?.remaining?.[id]) === 0
                                   ? '额度已用完'
@@ -254,7 +286,7 @@ export function PlanCard({
       {/* Action footer */}
       {decision === 'pending' ? (
         <div className="px-4 py-3 bg-canvas border-t border-line space-y-2.5">
-          {onAdaptive && waves.length > 1 && (
+          {onAdaptive && !inPlace && waves.length > 1 && (
             <label className="flex items-start gap-2.5 cursor-pointer">
               <input type="checkbox" className="mt-0.5 w-4 h-4 accent-current shrink-0" checked={adaptive}
                 disabled={busy} onChange={e => onAdaptive(e.target.checked)} aria-label="本次动态调整计划" />
@@ -287,7 +319,7 @@ export function PlanCard({
                   if (e.key === 'Escape') setRevising(false);
                 }}
                 placeholder="说说你想怎么调整，比如「去掉测试任务」或「文案改用英文」..."
-                className="flex-1 min-h-14 max-h-40 resize-y py-2 px-3 rounded-lg bg-surface border border-line text-[13px] text-ink placeholder:text-ink-muted focus:outline-none focus:border-line-strong"
+                className="flex-1 min-w-0 min-h-14 max-h-40 resize-y py-2 px-3 rounded-lg bg-surface border border-line text-[13px] text-ink placeholder:text-ink-muted focus:outline-none focus:border-line-strong"
               />
               <Button variant="primary" size="sm" onClick={submitRevision} disabled={busy || !feedback.trim()}>
                 发送修改
