@@ -8,10 +8,10 @@
 
 直接下载安装包即可，无需克隆仓库、编译源码或手动安装 Node.js。首次打开后，按向导连接自己的账号。
 
-| 你的电脑 | v0.6.1 直接下载 | 安装方法 |
+| 你的电脑 | v0.6.3 直接下载 | 安装方法 |
 | --- | --- | --- |
-| Mac（Apple 芯片） | [下载 DMG](https://github.com/David131131/agent-hub/releases/download/v0.6.1/Agent-Hub-0.6.1-mac-arm64.dmg) | 打开 DMG，将 Agent Hub 拖到「应用程序」。 |
-| Windows 11 x64（测试版） | [下载安装程序](https://github.com/David131131/agent-hub/releases/download/v0.6.1/Agent-Hub-0.6.1-win-x64-Setup.exe) · [免安装 ZIP](https://github.com/David131131/agent-hub/releases/download/v0.6.1/Agent-Hub-0.6.1-win-x64.zip) | 运行安装程序，或完整解压 ZIP 后打开 `Agent Hub.exe`。 |
+| Mac（Apple 芯片） | [下载 DMG](https://github.com/David131131/agent-hub/releases/download/v0.6.3/Agent-Hub-0.6.3-mac-arm64.dmg) | 打开 DMG，将 Agent Hub 拖到「应用程序」。 |
+| Windows 11 x64（测试版） | [下载安装程序](https://github.com/David131131/agent-hub/releases/download/v0.6.3/Agent-Hub-0.6.3-win-x64-Setup.exe) · [免安装 ZIP](https://github.com/David131131/agent-hub/releases/download/v0.6.3/Agent-Hub-0.6.3-win-x64.zip) | 运行安装程序，或完整解压 ZIP 后打开 `Agent Hub.exe`。 |
 
 在[发布页](https://github.com/David131131/agent-hub/releases/latest)下载时，请在 **Assets** 中选择对应的安装包。`Source code` 是源码。Mac 版尚未通过 Apple 公证，Windows 版尚未签名，请核对下载来源和同一版本的 `SHA256SUMS`。
 
@@ -51,6 +51,6 @@
 
 ## 更多帮助
 
-- [Windows 安装与常见问题](docs/WINDOWS.md) · [账号与额度](docs/GUIDE.md#账号与额度说明) · [权限设置](docs/GUIDE.md#在左下角选择-agent-权限)
+- [Windows 安装与常见问题](docs/WINDOWS.md) · [账号与额度](docs/GUIDE.md#账号与额度说明) · [用量与预算](docs/USAGE.md) · [权限设置](docs/GUIDE.md#在左下角选择-agent-权限)
 - [团队与并行工作](docs/GUIDE.md#项目团队与并行工作) · [附件与媒体创作](docs/GUIDE.md#发送附件与创作媒体) · [审阅与回滚](docs/GUIDE.md#审阅改动与回滚)
 - [命令行用法](docs/GUIDE.md#命令行版) · [配置文件](docs/GUIDE.md#配置) · [从源码运行](docs/GUIDE.md#从源码运行) · [开发计划](docs/PLAN.md)
