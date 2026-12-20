@@ -1,25 +1,26 @@
-import { byTask, dependency, requestStatus, taskGroups, toneClass } from './assistance/displayState';
+import { byTask, taskGroups } from './assistance/displayState';
 import { PlanReviews } from './PlanReviews';
 import { ResultsGallery } from './ResultsGallery';
 import { DeliveryReport } from './DeliveryReport';
 import { useEffect, useState } from 'react';
-import { AlertTriangle, FileCode2, GitBranch, KanbanSquare, Layers, MessageSquare } from 'lucide-react';
-import { TaskActivity } from './TaskActivity';
+import { AlertTriangle, KanbanSquare, Layers, MessageSquare } from 'lucide-react';
+import { StudioTaskCard, type RenderTaskControls } from './StudioTaskCard';
+import { isWaiting, waitingFor } from './taskProgress';
 import { agentMeta } from '../shared/routing';
 import type { AgentId, PlanReview, Delivery, IsolationMode, LiveTaskRecord } from '../shared/types';
 import { LogDrawer } from './LogDrawer';
-import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
 import { AgentDot } from './ui/Icons';
 import { RichText } from './ui/RichText';
 import { AgentSprite } from './pixel/AgentSprite';
 import { PixelBoardStudio } from './pixel/PixelBoardStudio';
-import { shouldShowMascot, useMascotMode, visualStateForTaskStatus } from './pixel/registry';
+import { shouldShowMascot, useMascotMode } from './pixel/registry';
 
 type GroupMode = 'waves' | 'status' | 'agent';
 
 interface BoardViewProps {
+  renderTaskControls?: RenderTaskControls;
   focusTask?: { taskId: string };
   requests?: import('../shared/types').HelpCard[];
   runId: string | null;
@@ -38,98 +39,8 @@ interface BoardViewProps {
   onRetry?: (id: string) => void;
 }
 
-function TaskCard({ rec, waiting, help, onClick }: { rec: LiveTaskRecord; help?:import('../shared/types').HelpCard; waiting?: string; onClick: () => void }) {
-  const mascotMode = useMascotMode();
-  const dependencyWait = !!waiting && !!rec.task.dependsOn.length && waiting.startsWith('等待前置任务');
-  const isActive = !help && (rec.status === 'running' || rec.status === 'merging');
-  const showSprite = shouldShowMascot(mascotMode, isActive || !!help);
-  const status = help && requestStatus(help);
-  return (
-    <button
-      onClick={onClick}
-      data-task={rec.task.id}
-      className="w-full [overflow-wrap:anywhere] text-left surface-card rounded-xl p-3.5 hover:bg-hover/70 transition-colors cursor-pointer space-y-2.5"
-    >
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2 min-w-0">
-          {showSprite ? (
-            <AgentSprite
-              agent={rec.agent}
-              state={help ? status?.tone==='err'?'error':'thinking' : visualStateForTaskStatus(rec.status)}
-              size={30}
-              shadow={isActive}
-            />
-          ) : null}
-          <span className="font-mono text-[11px] font-semibold text-ink-muted truncate">{rec.task.id}</span>
-          <AgentBadge agent={rec.agent} pulse={!help && rec.status === 'running'} />
-        </div>
-        {status ? <span className={'text-[11px] rounded-md px-2 py-1 shrink-0 '+toneClass[status.tone]}>{status.label}</span>
-          : dependencyWait ? <span className="text-xs text-ink-secondary">等待前置任务</span> : <TaskStatusPill status={rec.status} />}
-      </div>
-
-      <div className="text-[13.5px] font-medium text-ink leading-snug line-clamp-2">{rec.task.title}</div>
-
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pt-0.5 text-[11px] text-ink-muted">
-        <div className="flex items-center gap-1.5">
-          <TaskTypeBadge type={rec.task.type} />
-          {rec.task.dependsOn.length > 0 ? (
-            <span className="font-mono text-[10px]">← {rec.task.dependsOn.join(', ')}</span>
-          ) : null}
-        </div>
-        <div className="flex min-w-0 items-center gap-2 font-mono tabular-nums">
-          {rec.filesChanged.length > 0 ? (
-            <span className="inline-flex items-center gap-0.5">
-              <FileCode2 className="w-3 h-3" />
-              {rec.filesChanged.length}
-            </span>
-          ) : null}
-          {help ? <span className="text-warn">处理请求 →</span> : rec.status === 'running' || rec.durationMs !== undefined ? <TaskActivity record={rec} /> : null}
-        </div>
-      </div>
-
-      {waiting && <div className="text-[11px] text-ink-muted">{waiting}</div>}
-      {help ? <div className="text-xs text-ink-secondary line-clamp-2">{help.query.question}</div> : rec.status === 'running' && rec.steps?.length ? (
-        <div className="text-[11px] text-ink-secondary truncate">
-          {[rec.steps.at(-1)?.label, rec.steps.at(-1)?.files?.[0] ?? rec.workerId].filter(Boolean).join(' · ')}
-        </div>
-      ) : null}
-      {rec.retries?.length ? (
-        <div className="rounded-lg px-2.5 py-1.5 text-[11.5px] bg-hover text-ink-secondary">
-          {rec.status === 'running' && !rec.retries.at(-1)?.started
-            ? `${rec.retries.at(-1)?.reason} · 等待第 ${rec.retries.length} 次重试`
-            : rec.retries.some((r) => r.started)
-              ? `已自动重试 ${rec.retries.filter((r) => r.started).length} 次`
-              : '重试前已停止'}
-        </div>
-      ) : null}
-      {rec.handoffHistory?.length ? (
-        <div
-          className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[10.5px] truncate"
-          style={{ color: 'var(--status-warn)', backgroundColor: 'var(--status-warn-soft)' }}
-          title="原 agent 额度不足，已自动保留文件并交接给新 agent 接力完成"
-        >
-          <span className="truncate">
-            接力：{rec.handoffHistory.map((h) => `${agentMeta(h.fromAgent).shortName} → ${agentMeta(h.toAgent).shortName}`).join(' · ')}
-          </span>
-        </div>
-      ) : null}
-
-      {rec.keptBranch ? (
-        <div
-          className="flex items-center gap-1.5 px-2 py-1 rounded-md font-mono text-[10px] truncate"
-          style={{ color: 'var(--status-warn)', backgroundColor: 'var(--status-warn-soft)' }}
-        >
-          <GitBranch className="w-3 h-3 shrink-0" />
-          <span className="truncate">{rec.keptBranch}</span>
-        </div>
-      ) : rec.mergeDetail && rec.status === 'done' ? (
-        <div className="text-[11px] text-ok truncate">↳ {rec.mergeDetail}</div>
-      ) : null}
-    </button>
-  );
-}
-
 export function BoardView({
+  renderTaskControls,
   focusTask,
   requests,
   runId,
@@ -147,6 +58,13 @@ export function BoardView({
   onRequest,
   onRetry,
 }: BoardViewProps) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!isRunning) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [isRunning, runId]);
   const requestMap = byTask(requests,runId);
   const selectTask = (id:string) => {
     const request = requestMap.get(id);
@@ -188,18 +106,7 @@ export function BoardView({
   }
 
   const { help, queued, running, merging, finished } = taskGroups(tasks, requestMap);
-  function waitReason(t: LiveTaskRecord) {
-    const request = requestMap.get(t.task.id);
-    if (request) return requestStatus(request).label;
-    if (!isRunning || t.status !== 'queued') return;
-    const deps = dependency(t,tasks);
-    if (deps) return deps;
-    if (running.some((r) => r.waveIndex === t.waveIndex))
-      return mode === 'in-place' ? '原目录串行，等待 ' + running[0].task.id + ' 结束' : '等待空闲执行名额';
-    if (merging.length) return '等待本批合并';
-    if (running.length) return '等待前一批结束';
-    return '等待调度';
-  }
+  const waitReason = (task: LiveTaskRecord) => waitingFor(task, tasks, requestMap, mode, isRunning);
   const retryCount = tasks.filter((t) => ['failed', 'merge-failed', 'skipped'].includes(t.status)).length;
   const canRetry =
     !isRunning &&
@@ -212,11 +119,7 @@ export function BoardView({
   const failCount = tasks.filter(
     (t) => t.status === 'failed' || t.status === 'held' || t.status === 'merge-failed',
   ).length;
-  const pct = Math.round(
-    ((doneCount + failCount + tasks.filter((t) => t.status === 'skipped' || t.status === 'cancelled').length) /
-      tasks.length) *
-      100,
-  );
+  const pct = Math.round(finished.length / tasks.length * 100);
 
   const maxWave = Math.max(...tasks.map((t) => t.waveIndex), 0);
   const waveGroups = Array.from({ length: maxWave + 1 }, (_, idx) => ({
@@ -226,14 +129,16 @@ export function BoardView({
     items: tasks.filter((t) => t.waveIndex === idx),
   }));
 
+  const waiting = [...queued, ...running, ...merging].filter(isWaiting);
   const statusGroups = [
     ...(help.length ? [{ key:'help', label:'协助请求', sub:help.length+' 项任务',items:help }] : []),
-    { key: 'queued', label: '待执行', sub: '排队或等待依赖', items: queued },
+    ...(waiting.length ? [{ key: 'paused', label: '暂停与等待', sub: '暂停 / 受阻 / 重试', items: waiting }] : []),
+    { key: 'queued', label: '待执行', sub: '排队或等待依赖', items: queued.filter(t => !isWaiting(t)) },
     {
       key: 'running',
       label: '执行中',
-      sub: merging.length ? `${merging.length} 项待合并` : mode === 'in-place' ? '依次执行' : '独立执行',
-      items: [...running, ...merging],
+      sub: merging.some(t => !isWaiting(t)) ? merging.filter(t => !isWaiting(t)).length + ' 项待合并' : mode === 'in-place' ? '依次执行' : '独立执行',
+      items: [...running, ...merging].filter(t => !isWaiting(t)),
     },
     {
       key: 'finished',
@@ -275,7 +180,9 @@ export function BoardView({
           className="h-1 rounded-full bg-hover overflow-hidden"
           role="progressbar"
           aria-label="任务进度"
-          aria-valuenow={pct}
+          aria-valuenow={finished.length}
+          aria-valuemax={tasks.length}
+          aria-valuetext={finished.length + ' 项已结束，' + doneCount + ' 项完成'}
         >
           <div
             className={
@@ -367,7 +274,7 @@ export function BoardView({
                 style={{ color: 'var(--status-warn)', backgroundColor: 'var(--status-warn-soft)' }}
               >
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span>{w}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{w}</span>
               </div>
             ))}
           </div>
@@ -452,12 +359,15 @@ export function BoardView({
                 <div className="space-y-2.5">
                   {col.items.length ? (
                     col.items.map((rec) => (
-                      <TaskCard
+                      <StudioTaskCard
                         key={rec.task.id}
-                        rec={rec}
+                        now={now}
+                        record={rec}
+                        renderTaskControls={renderTaskControls}
+                        onLog={() => setSelectedId(rec.task.id)}
                         waiting={waitReason(rec)}
                         help={requestMap.get(rec.task.id)}
-                        onClick={() => selectTask(rec.task.id)}
+                        onOpen={() => selectTask(rec.task.id)}
                       />
                     ))
                   ) : (

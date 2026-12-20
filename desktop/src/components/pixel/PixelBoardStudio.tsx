@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Sparkles } from 'lucide-react';
 import type { AgentId, LiveTaskRecord, LiveTaskStatus } from '../../shared/types';
+import { isWaiting, quietAfterMs } from '../taskProgress';
 import { requestSummary, type Card } from '../assistance/displayState';
 import { pickDialogue } from './dialogue';
 import { PixelDesk } from './PixelDesk';
@@ -61,7 +62,8 @@ export function PixelBoardStudio({
 
   const anyRunning = slots.some((s) => s.status === 'running' || s.status === 'merging');
   const activeWorkersCount = slots.filter(s => s.activeCount>0).length;
-  const attention = requestSummary([...new Set(requests?.values())]);
+  const controlled = tasks.filter(task => !requests?.has(task.task.id) && isWaiting(task)).length;
+  const attention = [requestSummary([...new Set(requests?.values())]), controlled ? controlled + ' 项暂停或等待' : ''].filter(Boolean).join(' · ');
   const doneWorkersCount = slots.filter((s) => s.status === 'done').length;
 
   useEffect(() => {
@@ -127,7 +129,7 @@ export function PixelBoardStudio({
 
   // Slow, cozy ambient muttering loop ("碎碎念"), priority 0 so pokes/done/start always win.
   useEffect(() => {
-    if (collapsed || !slots.length) return;
+    if (collapsed || !slots.length || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     let cancelled = false;
     let timer: number | undefined;
     let first = true;
@@ -145,7 +147,7 @@ export function PixelBoardStudio({
       first = false;
       timer = window.setTimeout(() => {
         if (cancelled) return;
-        const currentSlots = slotsRef.current.filter(s=>!s.request);
+        const currentSlots = slotsRef.current.filter(s => !s.request && !s.waitLabel);
         const ts = Date.now();
         const activeBubbles = Object.values(bubblesRef.current).filter((b) => b.expiresAt > ts);
         // Only emit an ambient whisper when at most 1 bubble is currently on screen and none is priority >= 2.
@@ -156,7 +158,7 @@ export function PixelBoardStudio({
           const slot = pool[mutterCursorRef.current % pool.length]!;
           mutterCursorRef.current += 1;
           const mood =
-            slot.status === 'running' && (slot.quietSeconds ?? 0) >= 90
+            slot.status === 'running' && (slot.quietSeconds ?? 0) * 1000 >= quietAfterMs
               ? 'quietMutter'
               : slot.status === 'running' || slot.status === 'merging'
                 ? 'workingMutter'
@@ -287,7 +289,7 @@ export function PixelBoardStudio({
                 pokeKind={activePoke?.kind}
                 pokeNonce={activePoke?.nonce ?? 0}
                 now={now}
-                onPoke={() => slot.request ? onSelectTask(slot.task.task.id) : handlePoke(slot.agent, slot.status)}
+                onPoke={() => slot.request || slot.waitLabel ? onSelectTask(slot.task.task.id) : handlePoke(slot.agent, slot.status)}
                 onOpenTask={() => onSelectTask(slot.task.task.id)}
               />
             );
