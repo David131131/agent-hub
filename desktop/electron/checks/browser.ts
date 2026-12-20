@@ -30,8 +30,7 @@ async function bounded<T>(promise: Promise<T>, ms = 5000) {
 }
 
 export function createBrowserProbe(contents: WebContents): BrowserProbe {
-  if (contents.isDestroyed() || contents.isLoadingMainFrame() || contents.session.isPersistent())
-    throw Error('仅允许验收已就绪的隔离预览。');
+  if (contents.isDestroyed() || contents.session.isPersistent()) throw Error('仅允许验收已就绪的隔离预览。');
   const origin = localOrigin(contents.getURL());
   if (!origin) throw Error('仅允许验收本次本地预览。');
   if (owners.has(contents) || contents.debugger.isAttached()) throw Error('本页已在验收或调试中。');
@@ -50,6 +49,8 @@ class Probe implements BrowserProbe {
   private key?: keyof typeof keyCodes;
   private initialSize?: { width: number; height: number };
   private attached = true;
+  private sending = 0;
+  private scale = 1;
 
   constructor(
     private readonly wc: WebContents,
@@ -90,7 +91,7 @@ class Probe implements BrowserProbe {
     if (event.isMainFrame && localOrigin(event.url) !== this.origin) this.stop();
   };
   private physicalInput = (event: { preventDefault(): void }) => {
-    if (!this.manual && !this.signal.aborted) event.preventDefault();
+    if (!this.manual && !this.signal.aborted && !this.sending) event.preventDefault();
   };
 
   private check(epoch: number) {
@@ -108,7 +109,14 @@ class Probe implements BrowserProbe {
 
   // Commands and isolated scripts never cross IPC. Only the closed probe API does.
   private command(method: string, params?: Record<string, unknown>) {
-    return bounded(this.wc.debugger.sendCommand(method, params));
+    if (method === 'Input.dispatchMouseEvent' && params) {
+      params = { ...params, x: Number(params.x) * this.scale, y: Number(params.y) * this.scale };
+    }
+    const input = method.startsWith('Input.');
+    if (input) this.sending++;
+    return bounded(this.wc.debugger.sendCommand(method, params)).finally(() => {
+      if (input) this.sending--;
+    });
   }
   private evaluate<T>(request: Request): Promise<T> {
     return bounded(this.wc.executeJavaScriptInIsolatedWorld(world, [{ code: script(request) }]));
@@ -133,7 +141,7 @@ class Probe implements BrowserProbe {
       this.initialSize ??= await this.evaluate({ op: 'viewport' });
       this.check(epoch);
       const { width, height } = size;
-      const scale = Math.min(1, this.initialSize.width / width, this.initialSize.height / height);
+      const scale = (this.scale = Math.min(1, this.initialSize.width / width, this.initialSize.height / height));
       await this.command('Emulation.setDeviceMetricsOverride', {
         width,
         height,
@@ -230,6 +238,11 @@ class Probe implements BrowserProbe {
           const first = await this.point(action.id, epoch, true);
           await this.move(first, epoch);
           await delay(150);
+          if (action.type === 'hover') {
+            this.check(epoch);
+            await this.evaluate({ op: 'settle' });
+            return;
+          }
           const point = await this.point(action.id, epoch, false, action.type === 'fill');
           if (Math.abs(first.x - point.x) > 2 || Math.abs(first.y - point.y) > 2) throw blocked();
           this.check(epoch);
@@ -273,9 +286,10 @@ class Probe implements BrowserProbe {
       if (await sensitive()) throw denied();
       this.check(epoch);
       const metrics = await this.command('Page.getLayoutMetrics');
-      const { clientWidth, clientHeight, pageX, pageY } = metrics.cssLayoutViewport;
-      const width = Math.ceil(full ? metrics.cssContentSize.width : clientWidth);
-      const height = Math.ceil(full ? metrics.cssContentSize.height : clientHeight);
+      const { pageX, pageY } = metrics.cssLayoutViewport;
+      const viewport = await this.evaluate<{ width: number; height: number }>({ op: 'viewport' });
+      const width = Math.ceil(full ? Math.max(viewport.width, metrics.cssContentSize.width) : viewport.width);
+      const height = Math.ceil(full ? Math.max(viewport.height, metrics.cssContentSize.height) : viewport.height);
       screenshotBounds(width, height);
       this.check(epoch);
       const { data } = await this.command('Page.captureScreenshot', {
