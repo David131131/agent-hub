@@ -1,21 +1,81 @@
 import type { HubClient } from '../shared/client';
 import { ConnectionsPanel } from './ConnectionsPanel';
 import { DesktopPreferences } from './DesktopPreferences';
-import { isProvider } from '../shared/types';
+import { isProvider, providerId } from '../shared/types';
 import { WindowsGit } from './WindowsGit';
 import { isWindows } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
-import { Activity, Check, Copy, Download, Loader2, LogIn, RefreshCw, ShieldCheck, Terminal } from 'lucide-react';
+import { Activity, Check, ChevronRight, Copy, Download, Loader2, LogIn, RefreshCw, ShieldCheck, Terminal } from 'lucide-react';
 import { agentMeta } from '../shared/routing';
-import type { ActionFeedback, AgentId, AgentSnapshot, DesktopMeta } from '../shared/types';
+import type { ActionFeedback, AgentId, AgentSnapshot, DesktopMeta, HubConfig } from '../shared/types';
 import { AuthStatusPill } from './ui/Badge';
 import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
+import { teamHealth, type AccountChecks, type ConnectionTab } from './teamHealth';
+import { useUsage } from './UsageControls';
 
-export type ConnectionTab = 'cli' | 'cloud' | 'local' | 'api';
+export type { ConnectionTab };
+const tabs = [['cli','官方 CLI'],['cloud','云端 API'],['local','本地模型'],['api','自定义 API']] as const;
+
+function TeamHealthSummary({ health, choose }: {
+  health: ReturnType<typeof teamHealth>;
+  choose: (tab: ConnectionTab) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const { members, issues, passed, paused } = health;
+  const active = members.length - paused;
+  const priority = { issue: 0, unchecked: 1, passed: 2, paused: 3 };
+  const sorted = [...members].sort((a, b) => priority[a.state] - priority[b.state]);
+  const visible = expanded ? sorted : sorted.slice(0, 4);
+  return (
+    <section aria-label="项目团队连接状态" className="surface-card rounded-2xl px-4 py-3 space-y-2">
+      <div className="flex items-center flex-wrap gap-x-3 gap-y-1 text-xs text-ink-muted">
+        <h3 className="text-[13px] font-semibold text-ink">项目团队连接状态</h3>
+        {active > 0 && <span>测试通过 {passed} / {active}</span>}
+        {issues > 0 && <span className="font-medium text-warn">{issues} 项待处理</span>}
+        {paused > 0 && <span>{paused} 人已暂停</span>}
+        {members.length > 4 && (
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+            className="ml-auto cursor-pointer text-ink-secondary hover:text-ink">
+            {expanded ? '收起' : '查看全部 ' + members.length + ' 人'}
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {visible.map(({ id, label, state, tab }) => {
+          const provider = providerId(id);
+          const name = isProvider(id) ? agentMeta(id).shortName : agentMeta(id).name;
+          const group = tabs.find(([key]) => key === tab)![1];
+          const title = '前往' + group + (tab === 'cloud' ? '，请选择 ' : '，查看 ') + agentMeta(provider).shortName;
+          return (
+            <button type="button" key={id} title={title} aria-label={name + '，' + label + '，' + title}
+              className="inline-flex max-w-full items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-canvas border border-line hover:bg-hover cursor-pointer text-xs"
+              onClick={() => {
+                choose(tab);
+                requestAnimationFrame(() => {
+                  const target = document.getElementById('connection-' + provider) ?? document.getElementById('tab-' + tab);
+                  target?.focus({ preventScroll: true });
+                  target?.scrollIntoView({ block: 'nearest' });
+                });
+              }}>
+              <AgentDot agent={id} size="xs" />
+              <span className="truncate font-medium text-ink">{name}</span>
+              <span className={'shrink-0 ' + (state === 'passed' ? 'text-ok' : state === 'issue' ? 'text-warn' : 'text-ink-secondary')}>
+                {label}
+              </span>
+              <ChevronRight size={12} aria-hidden="true" className="shrink-0 text-ink-muted" />
+            </button>
+          );
+        })}
+      </div>
+      {active > 0 && <p className="text-xs text-ink-muted">重新检测只更新状态。「官方 CLI」页的 Ping 会测试每个账号的首位成员，可能消耗额度。</p>}
+    </section>
+  );
+}
 
 interface AccountsViewProps {
   dir?: string;
+  config?: HubConfig;
   client: HubClient;
   onVerified: (agent: AgentId) => void;
   onInvalidate: (agent: AgentId) => void;
@@ -31,7 +91,7 @@ interface AccountsViewProps {
 }
 
 export function AccountsView({
-  client, dir, onVerified, onInvalidate, tab, choose, onGuide,
+  client, dir, config, onVerified, onInvalidate, tab, choose, onGuide,
   statuses,
   meta,
   onDetect,
@@ -47,6 +107,17 @@ export function AccountsView({
   const [feedback, setFeedback] = useState<Record<string, ActionFeedback>>({});
   const lastAutoCheckRef = useRef(0);
   const pendingRefreshRef = useRef<AgentId | undefined>(undefined);
+  const localOnly = useUsage()?.settings.mode === 'local-only';
+  const [checks, setChecks] = useState<AccountChecks>({});
+  useEffect(() => setChecks({}), [dir, config, statuses]);
+  const invalidate = (id: AgentId) => {
+    setChecks((previous) => ({ ...previous, [providerId(id)]: 'changed' }));
+    onInvalidate(id);
+  };
+  const verify = (id: AgentId) => {
+    setChecks((previous) => ({ ...previous, [providerId(id)]: 'passed' }));
+    onVerified(id);
+  };
 
   // Automatically re-check agent auth status (free, no ping) when returning from Terminal.
   useEffect(() => {
@@ -99,7 +170,10 @@ export function AccountsView({
   const handleLogin = async (id: AgentId) => {
     try {
       const res = await onLogin(id);
-      if (res.ok) pendingRefreshRef.current = id;
+      if (res.ok) {
+        invalidate(id);
+        pendingRefreshRef.current = id;
+      }
       setFeedback((prev) => ({ ...prev, [id]: res }));
     } catch (error) {
       setFeedback((prev) => ({ ...prev, [id]: { ok: false, message: String(error) } }));
@@ -122,7 +196,7 @@ export function AccountsView({
                 连接向导
               </Button>
             )}
-            {tab==='cli' && <><Button variant="secondary" size="sm" onClick={() => void runCheck(false)} disabled={checking !== null}>
+            <Button variant="secondary" size="sm" onClick={() => void runCheck(false)} disabled={checking !== null}>
               {checking === 'detect' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
@@ -130,12 +204,12 @@ export function AccountsView({
               )}
               重新检测
             </Button>
-            <Button
+            {tab === 'cli' && <Button
               variant="primary"
               size="sm"
               onClick={() => void runCheck(true)}
               disabled={checking !== null}
-              title="给每个 agent 发一个极小的测试请求，会消耗少量额度"
+              title="向每个启用账号的首位成员发送测试请求，可能消耗额度"
             >
               {checking === 'ping' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -143,17 +217,18 @@ export function AccountsView({
                 <Activity className="w-3.5 h-3.5" />
               )}
               测试连接 (Ping)
-            </Button></>}
+            </Button>}
           </div>
         </div>
 
+        {dir && config && <TeamHealthSummary health={teamHealth(config, statuses, localOnly, checks)} choose={choose} />}
+        {detectError && <p role="alert" className="text-warn text-sm">{detectError}</p>}
         <nav aria-label="连接类型" className="inline-flex gap-1 bg-hover p-1 rounded-xl">
-          {([['cli','官方 CLI'],['cloud','云端 API'],['local','本地模型'],['api','自定义 API']] as const).map(([id,label])=>
-            <button key={id} aria-pressed={tab===id} onClick={()=>choose(id)}
+          {tabs.map(([id,label])=>
+            <button key={id} id={'tab-' + id} aria-pressed={tab===id} onClick={()=>choose(id)}
               className={'text-[13px] font-medium rounded-lg px-4 py-1.5 cursor-pointer '+(tab===id?'text-ink bg-surface shadow-sm':'text-ink-muted hover:text-ink')}>{label}</button>)}
         </nav>
-        {tab !== 'cli' ? <ConnectionsPanel key={tab} dir={dir} kind={tab} client={client} onVerified={onVerified} onInvalidate={onInvalidate} onRefresh={()=>onDetect(false)} /> : <>
-        {detectError && <p role="alert" className="text-warn text-sm">{detectError}</p>}
+        {tab !== 'cli' ? <ConnectionsPanel key={tab} dir={dir} kind={tab} client={client} onVerified={verify} onInvalidate={invalidate} onRefresh={()=>onDetect(false)} /> : <>
         <DesktopPreferences accountOnly />
         <WindowsGit />
         {runtime && (
@@ -214,7 +289,7 @@ export function AccountsView({
               const display = s.installed ? s.loginCommandText : s.installCommand;
               const command = (s.commandPrefix ?? '') + display;
               return (
-                <div key={s.id} className="surface-card rounded-2xl p-5 space-y-4">
+                <div key={s.id} id={'connection-' + s.id} tabIndex={-1} className="surface-card rounded-2xl p-5 space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2.5">
@@ -266,7 +341,7 @@ export function AccountsView({
                       <div className="font-mono text-[12px] text-ink truncate">
                         {s.installed ? s.version || '已安装' : '未检测到命令行工具'}
                       </div>
-                      {s.pingTarget && s.auth === 'ok' && (
+                      {s.pingTarget && s.pingPassed && s.auth === 'ok' && !checks[providerId(s.id)] && (
                         <div className="text-xs text-ink-secondary">
                           已测试 {agentMeta(s.pingTarget).name}{s.pingModel && ' · ' + s.pingModel}
                         </div>
