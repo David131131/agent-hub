@@ -4,6 +4,8 @@ import { writeFile } from 'node:fs/promises';
 import { dialog, session, WebContentsView, type BrowserWindow } from 'electron';
 import type { DevPageRequest, DevPageStatus, PageRequest, PreviewBounds } from '../src/shared/previews.js';
 import { scheme, isPageOrigin, pageResources } from './projectPreview.js';
+import type { RuntimeKind } from '../src/shared/runtime.js';
+import { docsFallback } from './runtime/docs.js';
 import { devPolicy, devResource } from './devPreviewConfig.js';
 import { DevServer, type DevAccess } from './devServer.js';
 
@@ -17,7 +19,8 @@ type OpenPage = {
   unwatch?: () => void;
   ready?: boolean;
 };
-type Page = { url: string; port: number } | (Awaited<ReturnType<typeof pageResources>> & { host: string });
+type LocalPage = { url: string; port: number; signal?: AbortSignal; kind?: RuntimeKind; docs?: boolean };
+type Page = LocalPage | (Awaited<ReturnType<typeof pageResources>> & { host: string });
 
 // Neither page type gets the application preload, Node, project IPC or a persistent browser profile.
 export class PageView {
@@ -59,7 +62,9 @@ export class PageView {
     if (this.active !== current) return;
     current.server?.stop();
     this.detach(current);
-    if (!current.parent.isDestroyed()) current.parent.webContents.send('hub:pageExit', current.token, error);
+    if (current.runtime) this.active = undefined;
+    if (!current.parent.isDestroyed() && !current.parent.webContents.isDestroyed())
+      current.parent.webContents.send('hub:pageExit', current.token, error);
   }
 
   resize(token: string, bounds: PreviewBounds) {
@@ -135,12 +140,7 @@ export class PageView {
     }
   }
 
-  async showRuntime(
-    parent: BrowserWindow,
-    token: string,
-    bounds: PreviewBounds,
-    endpoint: { url: string; port: number; signal?: AbortSignal },
-  ) {
+  async showRuntime(parent: BrowserWindow, token: string, bounds: PreviewBounds, endpoint: LocalPage) {
     if (
       !Number.isInteger(endpoint.port) ||
       endpoint.port < 1 ||
@@ -184,7 +184,7 @@ export class PageView {
     if (dynamic) {
       await ses.setProxy({ mode: 'direct' });
       if (this.active !== current || parent.isDestroyed()) return;
-      const policy = devPolicy(page.port);
+      const policy = devPolicy(page.port, page.kind === 'next');
       ses.webRequest.onBeforeRequest(({ url, resourceType, method }, reply) => {
         const allow = ['GET', 'HEAD'].includes(method) && devResource(url, page.port, resourceType === 'webSocket');
         reply({ cancel: !allow });
@@ -244,6 +244,8 @@ export class PageView {
     this.resize(token, current.bounds);
     await wc.loadURL(page.url);
     if (this.active !== current || parent.isDestroyed() || current.view !== view) return;
+    if (dynamic && page.kind === 'fastapi' && page.docs)
+      void wc.executeJavaScriptInIsolatedWorld(1001, [{ code: docsFallback }]).catch(() => {});
     parent.contentView.addChildView(view);
     current.ready = true;
   }

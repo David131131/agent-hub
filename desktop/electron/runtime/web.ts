@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspectDev, host } from '../devPreviewConfig.js';
-import { nodeExecutable } from '../devServer.js';
+import { nodeExecutable } from './nodeHost.js';
 import { bounded } from '../preview.js';
 import { viteRunner } from '../viteRunner.js';
 import type { RuntimeDetection } from '../../src/shared/runtime.js';
@@ -16,6 +16,22 @@ async function regular(root: string, name: string) {
   const st = await lstat(file, { bigint: true });
   if (!st.isFile() || st.nlink !== 1n || (await realpath(file)) !== file) throw Error('仅支持项目内普通文件。');
   return [name, st.dev, st.ino, st.size, st.ctimeNs].join('/');
+}
+
+// Next may otherwise try to download a missing compiler on first launch.
+// Only standard npm installs with this host's native package are eligible.
+export function nextCompiler() {
+  const os = process.platform;
+  const abi =
+    os === 'win32'
+      ? '-msvc'
+      : os === 'linux'
+        ? 'glibcVersionRuntime' in (process.report.getReport() as { header: object }).header
+          ? '-gnu'
+          : '-musl'
+        : '';
+  const target = os + '-' + process.arch + abi;
+  return 'node_modules/@next/swc-' + target + '/next-swc.' + target + '.node';
 }
 
 async function inspect(root: string) {
@@ -32,7 +48,11 @@ async function inspect(root: string) {
   const script = pkg?.scripts?.dev ?? pkg?.scripts?.start;
   const digest = () => createHash('sha256').update(bytes);
   const { dev, fingerprint } = await inspectDev(root);
-  if (dev && dev.framework !== 'Next.js' && (deps.vite || (!deps.next && !nodeScript.test(script)))) {
+  if (
+    dev &&
+    dev.framework !== 'Next.js' &&
+    (deps.vite || (!deps.next && !(typeof script === 'string' && nodeScript.test(script))))
+  ) {
     found.push({
       kind: 'vite',
       title: dev.framework === 'Vite' ? 'Vite' : dev.framework + ' · Vite',
@@ -51,6 +71,8 @@ async function inspect(root: string) {
     else
       try {
         hash.update(await regular(root, nextEntry));
+        hash.update(await regular(root, 'node_modules/next/package.json'));
+        hash.update(await regular(root, nextCompiler()));
         for (const file of ['next.config.js', 'next.config.ts', 'next.config.mjs', 'next.config.cjs']) {
           try {
             hash.update(file).update((await bounded(root, file, 1024 * 1024)).bytes);
@@ -59,7 +81,7 @@ async function inspect(root: string) {
           }
         }
       } catch {
-        unavailable = '缺少项目本地 Next.js，或配置文件不是普通文件。请检查依赖后重新检测。';
+        unavailable = '缺少项目本地 Next.js 或本机 SWC 编译器，或配置不是普通文件。请检查依赖后重新检测。';
       }
     found.push({
       kind: 'next',
@@ -107,15 +129,28 @@ async function inspect(root: string) {
 const nodeGuard = String.raw`
 const net = require('node:net');
 const original = net.Server.prototype.listen;
+const port = Number(process.env.PORT);
 net.Server.prototype.listen = function (first, ...rest) {
   const options = first && typeof first === 'object' ? first : {port:first,host:typeof rest[0]==='string'?rest[0]:undefined};
-  if (Number(options.port)!==Number(process.env.PORT) || options.path ||
+  if (Number(options.port)!==port || options.path ||
       (options.host && !['127.0.0.1','localhost'].includes(options.host))) {
     throw Error('Only the assigned 127.0.0.1 port is supported.');
   }
-  const args=[{port:Number(process.env.PORT),host:'127.0.0.1',exclusive:true}];
+  const args=[{port,host:'127.0.0.1',exclusive:true}];
   if(typeof rest.at(-1)==='function')args.push(rest.at(-1));
   return original.apply(this,args);
+};
+`;
+
+// Next dev checks npm for updates even when npm_config_offline is set.
+// Keep its built-in fetch on the assigned loopback server, including workers.
+// Project code still runs as the user. This is not an OS network sandbox.
+const nextGuard = String.raw`
+const local = 'http://127.0.0.1:' + process.env.PORT;
+const original = globalThis.fetch;
+globalThis.fetch = async function(input, init) {
+  if (new URL(input?.url ?? input).origin !== local) throw Error('Local preview fetch only.');
+  return original(input,{...init,redirect:'error'});
 };
 `;
 
@@ -123,11 +158,12 @@ export const webProvider: RuntimeProvider = {
   inspect,
   async prepare(ctx, detection) {
     const { root, home, port } = ctx;
+    ctx.signal.throwIfAborted();
     const executable = await nodeExecutable(root);
     const base = { executable, cwd: root, fingerprint: detection.fingerprint };
     if (detection.kind === 'vite') {
       const script = join(home, 'agent-hub-vite.mjs');
-      await writeFile(script, viteRunner, { mode: 0o600, flag: 'wx' });
+      await writeFile(script, viteRunner, { mode: 0o600, flag: 'wx', signal: ctx.signal });
       return { ...base, ready: 'ipc', args: [script, '--host', host, '--port', String(port), '--strictPort'] };
     }
     if (detection.kind === 'next') {
@@ -135,6 +171,8 @@ export const webProvider: RuntimeProvider = {
       const flag = /^next dev (--(?:turbo|turbopack|webpack))$/.exec(
         (pkg.scripts?.dev ?? pkg.scripts?.start ?? '').trim(),
       );
+      const guard = join(home, 'hub-next.cjs');
+      await writeFile(guard, nextGuard, { mode: 0o600, flag: 'wx', signal: ctx.signal });
       const env = {
         CI: '1',
         NEXT_TELEMETRY_DISABLED: '1',
@@ -147,12 +185,22 @@ export const webProvider: RuntimeProvider = {
         env,
         ready: 'http',
         timeoutMs: 90000,
-        args: [join(root, nextEntry), 'dev', ...(flag ? [flag[1]] : []), '--hostname', host, '--port', String(port)],
+        args: [
+          '--require',
+          guard,
+          join(root, nextEntry),
+          'dev',
+          ...(flag ? [flag[1]] : []),
+          '--hostname',
+          host,
+          '--port',
+          String(port),
+        ],
       };
     }
     if (detection.kind === 'node' && nodeScript.test('node ' + detection.entry)) {
       const script = join(home, 'hub-listen.cjs');
-      await writeFile(script, nodeGuard, { mode: 0o600, flag: 'wx' });
+      await writeFile(script, nodeGuard, { mode: 0o600, flag: 'wx', signal: ctx.signal });
       return { ...base, ready: 'http', args: ['--require', script, join(root, detection.entry)] };
     }
     throw Error('不支持的服务类型。');

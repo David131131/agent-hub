@@ -7,7 +7,7 @@ import { projectKey } from '../../../src/core/projectIdentity.js';
 import type { PreviewSource } from '../../src/shared/previews.js';
 import type { RuntimeDetection, RuntimeRequest, RuntimeStatus } from '../../src/shared/runtime.js';
 import { host } from '../devPreviewConfig.js';
-import { previewEnvironment } from '../devServer.js';
+import { previewEnvironment } from './nodeHost.js';
 import type { RuntimeManagerApi, RuntimeOptions, RuntimeProvider, RuntimeLaunchPlan } from './contract.js';
 import { collectLogs, contains, localPath, redact, reservePort, scopedEnv, terminate, waitForHttp } from './process.js';
 export { webProvider } from './web.js';
@@ -23,6 +23,9 @@ type Entry = {
   deadline?: NodeJS.Timeout;
   cleanup?: Promise<void>;
   guard?: () => void;
+  preparing?: Promise<RuntimeLaunchPlan>;
+  notifyReady?: () => void;
+  wait?: Promise<void>;
 };
 type Terminal = 'stopped' | 'failed' | 'exited';
 const changed = () => new Error('项目、权限或启动环境已变化，请重新检测。');
@@ -60,11 +63,9 @@ export class RuntimeManager implements RuntimeManagerApi {
       if (resolve(r.dir) === resolve(request.dir) && r.runId === request.runId && r.kind === request.kind)
         throw Error('同一项目的该服务正在运行或启动中，请先停止。');
     }
-    const active = [...this.entries.values()].filter((e) => !e.controller.signal.aborted);
-    if (active.length >= 12) throw Error('同时运行的服务已达上限，请先停止不需要的服务。');
     for (const [id, e] of this.entries) {
       if (this.entries.size < 64) break;
-      if (e.controller.signal.aborted) this.entries.delete(id);
+      if (e.controller.signal.aborted && !e.child && !e.home) this.entries.delete(id);
     }
     const id = randomUUID();
     const entry: Entry = {
@@ -102,7 +103,25 @@ export class RuntimeManager implements RuntimeManagerApi {
     }
     const { port, docsPath } = entry.status;
     if (docs && !docsPath) throw Error('当前服务没有接口文档入口。');
-    return { url: localPath(port, docs ? docsPath : entry.path), port, signal: entry.controller.signal };
+    return {
+      url: localPath(port, docs ? docsPath : entry.path),
+      port,
+      signal: entry.controller.signal,
+      kind: entry.request.kind,
+      docs,
+    };
+  }
+
+  // Legacy Vite previews wait for the initial endpoint. The console uses status() instead.
+  async waitForWeb(id: string) {
+    const entry = this.entries.get(id);
+    if (!entry) throw Error('未找到运行记录。');
+    if (entry.status.phase !== 'running' && !entry.controller.signal.aborted)
+      await (entry.wait ??= new Promise<void>((done) => {
+        entry.notifyReady = done;
+      }));
+    if (entry.controller.signal.aborted) throw Error(entry.status.error || '开发预览已停止。');
+    return this.webEndpoint(id);
   }
 
   async stop(id: string) {
@@ -118,9 +137,9 @@ export class RuntimeManager implements RuntimeManagerApi {
     );
   }
 
-  dispose() {
+  async dispose() {
     this.disposed = true;
-    for (const entry of this.entries.values()) void this.finish(entry, 'stopped');
+    await Promise.all([...this.entries.values()].map((entry) => this.finish(entry, 'stopped')));
   }
 
   private fail(entry: Entry, error: unknown) {
@@ -136,6 +155,8 @@ export class RuntimeManager implements RuntimeManagerApi {
     clearTimeout(entry.deadline);
     entry.status.phase = phase === 'stopped' ? 'stopping' : phase;
     entry.controller.abort();
+    entry.notifyReady?.();
+    entry.notifyReady = undefined;
     entry.guard = undefined;
     const child = entry.child;
     if (child) terminate(child);
@@ -149,12 +170,15 @@ export class RuntimeManager implements RuntimeManagerApi {
           });
         });
       }
+      // A provider may still be creating files in HOME. Never wait on a native prompt.
+      if (entry.preparing) await entry.preparing.catch(() => {});
       if (entry.home)
         await rm(entry.home, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
           entry.status.logs.push('临时运行目录清理失败，请检查系统权限。');
         });
       entry.status.phase = phase;
       entry.child = undefined;
+      entry.home = undefined;
     })();
     return entry.cleanup;
   }
@@ -170,28 +194,31 @@ export class RuntimeManager implements RuntimeManagerApi {
     const root = await this.options.root(request);
     signal.throwIfAborted();
     const identity = projectKey(root);
-    entry.guard = () => {
+    const guard = (entry.guard = () => {
       signal.throwIfAborted();
       if (projectKey(root) !== identity || this.options.permission(request) !== mode) throw changed();
-    };
+    });
     const found = (await this.inspect(root)).find(
       ({ detection: d }) => d.kind === request.kind && d.fingerprint === request.fingerprint,
     );
-    entry.guard();
+    guard();
     if (!found) throw changed();
     const { provider, detection } = found;
     if (detection.unavailable) throw Error(detection.unavailable);
     status.web = detection.web;
     const reserved = await reservePort(signal);
     const { port } = reserved;
-    const home = await mkdtemp(join(await realpath(tmpdir()), 'agent-hub-runtime-'));
-    if (signal.aborted) {
-      await rm(home, { recursive: true, force: true });
-      return;
-    }
-    entry.home = home;
-    const plan = await provider.prepare({ root, home, host, port, signal }, detection);
-    entry.guard();
+    guard();
+    entry.preparing = (async () => {
+      const home = (entry.home = await mkdtemp(join(await realpath(tmpdir()), 'agent-hub-runtime-')));
+      guard();
+      return provider.prepare({ root, home, host, port, signal }, detection);
+    })();
+    const plan = await entry.preparing.finally(() => {
+      entry.preparing = undefined;
+    });
+    const home = entry.home!;
+    guard();
     if (!isAbsolute(plan.executable) || !isAbsolute(plan.cwd) || plan.fingerprint !== detection.fingerprint)
       throw changed();
     const cwd = await realpath(plan.cwd);
@@ -211,13 +238,13 @@ export class RuntimeManager implements RuntimeManagerApi {
     status.command = redact(
       [plan.executable, ...plan.args].map((arg) => (/\s/.test(arg) ? JSON.stringify(arg) : arg)).join(' '),
     );
-    entry.guard();
+    guard();
     status.phase = 'confirming';
     if (!(await this.options.confirm(request, detection, plan))) throw Error('已取消启动。');
-    entry.guard();
+    guard();
     await this.recheck(root, provider, detection);
-    if ((await realpath(plan.cwd)) !== cwd) throw changed();
-    entry.guard();
+    if ((await this.options.root(request)) !== root || (await realpath(plan.cwd)) !== cwd) throw changed();
+    guard();
     reserved.release();
     this.spawn(entry, plan, port, home);
   }
@@ -273,6 +300,8 @@ export class RuntimeManager implements RuntimeManagerApi {
       if (!check()) return;
       if (plan.ready !== 'exit') clearTimeout(entry.deadline);
       status.phase = 'running';
+      entry.notifyReady?.();
+      entry.notifyReady = undefined;
     };
     child.once('spawn', () => {
       if (signal.aborted) return;

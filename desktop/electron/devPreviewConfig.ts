@@ -27,7 +27,7 @@ export async function inspectDev(root: string): Promise<{ dev?: DevPreview; fing
       dev: {
         framework: 'Next.js',
         command: '',
-        unavailable: 'Next.js 项目可预览静态导出的 out/index.html。当前仅支持启动 Vite 开发服务。',
+        unavailable: '可在成果的运行面板启动 Next.js 服务，或在这里预览静态导出的 out/index.html。',
       },
     };
   }
@@ -88,7 +88,7 @@ export function devResource(raw: string, port: number, socket: boolean) {
   }
 }
 
-export function devPolicy(port: number) {
+export function devPolicy(port: number, next = false) {
   return [
     "default-src 'self'",
     "base-uri 'self'",
@@ -97,7 +97,8 @@ export function devPolicy(port: number) {
     "object-src 'none'",
     "frame-src 'none'",
     "worker-src 'none'",
-    "script-src 'self' 'unsafe-inline'",
+    // Next uses eval for Turbopack Fast Refresh and Webpack source maps.
+    "script-src 'self' 'unsafe-inline'" + (next ? " 'unsafe-eval'" : ''),
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "media-src 'self' blob:",

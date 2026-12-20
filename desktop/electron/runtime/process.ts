@@ -12,14 +12,15 @@ import type { RuntimeLaunchPlan } from './contract.js';
 export function redact(text: string) {
   return stripVTControlCharacters(text)
     .replace(/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[已隐藏]')
     .replace(/\b(?:bearer|basic)\s+\S+/gi, '[已隐藏]')
     .replace(
-      /(?:[\w-]*(?:authorization|password|passwd|token|secret|key|cookie|credential|sessionid)["']?\s*[:=]\s*|-----BEGIN .*PRIVATE KEY-----).*/gi,
+      /(?:\b[\w-]*(?:authorization|password|passwd|token|secret|key|cookie|credential|sessionid)["']?\s*[:=]\s*|-----BEGIN .*PRIVATE KEY-----).*/gi,
       '[已隐藏]',
     )
     .replace(/\b(?:sk-|gh[pousr]_|github_pat_|AIza|xox[baprs]-)[\w.-]{8,}/g, '[已隐藏]')
-    .replace(/([a-z][\w+.-]*:\/\/)[^/\s@]*@/gi, '$1…@')
-    .replace(/(\S+)\?[^\s]*/g, '$1?…')
+    .replace(/(\b[a-z][\w+.-]*:\/\/)[^/\s@]*@/gi, '$1…@')
+    .replace(/(?<!\S)(\S+)\?[^\s]*/g, '$1?…')
     .slice(0, 600);
 }
 
@@ -38,6 +39,7 @@ export function collectLogs(child: ChildProcess, lines: string[]) {
       skip = false,
       privateBlock = false;
     function line(raw: string) {
+      if (raw.length > 8192) skip = true;
       if (/-----BEGIN .*PRIVATE KEY-----/.test(raw)) privateBlock = true;
       if (!privateBlock && !skip) addLog(lines, raw);
       if (/-----END .*PRIVATE KEY-----/.test(raw)) privateBlock = false;
@@ -59,7 +61,14 @@ export function collectLogs(child: ChildProcess, lines: string[]) {
 
 export function localPath(port: number, path = '/') {
   const url = 'http://' + host + ':' + port + path;
-  if (!/^\/(?!\/)/.test(path) || /[\s?#\\]/.test(path) || !devResource(url, port, false))
+  if (
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535 ||
+    !/^\/(?!\/)/.test(path) ||
+    /[\s?#\\\x00-\x1f]|%(?:00|2e|2f|5c|25)|(?:^|\/)\.{1,2}(?:\/|$)/i.test(path) ||
+    !devResource(url, port, false)
+  )
     throw Error('开发服务返回了无效的本地路径。');
   return url;
 }
@@ -75,6 +84,7 @@ export async function reservePort(signal: AbortSignal) {
         server.listen({ host, port, exclusive: true }, resolve);
       });
       const release = () => {
+        signal.removeEventListener('abort', release);
         if (server.listening) server.close();
       };
       signal.addEventListener('abort', release, { once: true });
