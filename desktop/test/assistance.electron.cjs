@@ -132,6 +132,25 @@ app
     await click('[aria-label="移除资料"]');
     await step("drop('案例.csv','名称,简介')");
     await button('研究笔记', 300);
+    await button('去设置');
+    await step(`{
+      const save = window.agentHub.saveTeam;
+      window.agentHub.saveTeam = async () => {
+        window.agentHub.saveTeam = save;
+        throw new Error('模拟保存失败');
+      };
+    }`);
+    await button('保存团队');
+    await check("el('dialog[open]').innerText.includes('模拟保存失败') && !!el('[aria-label=关闭团队提醒]')");
+    await button('保存团队');
+    await check("!document.querySelector('dialog[open], [aria-label=关闭团队提醒]') && !!el('button[title^=点击调整项目团队]')");
+    await button('我的网站', 300);
+    await button('研究笔记', 300);
+    await check("!document.querySelector('[aria-label=关闭团队提醒]') && !!el('button[title^=点击调整项目团队]')");
+    await click('button[title^=点击调整项目团队]');
+    await check("!btn('保存团队').disabled");
+    await step("el('dialog[open]').close()");
+    console.log('PASS team hint, failed save, retry, project switch and reopened team picker');
     await button('我的网站', 300);
     await check("el('article').innerText.includes('案例.csv')");
     await click('[aria-label="上一项请求"]');
