@@ -4,6 +4,7 @@ import { BudgetExceeded, checkBudget, meteredAdapters, usageSettings } from './u
 import type { Ask, Interaction } from './assistance.js';
 import { invalidWindowsName } from './windowsPaths.js';
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { gitAvailable, ProjectSetupError } from './projectSetup.js';
 import { join, resolve } from 'node:path';
 import { createAdapters, requireAdapter, type AdapterMap } from './adapters/index.js';
 import { expandHome, loadConfig, type HubConfig } from './config.js';
@@ -342,11 +343,18 @@ export async function createProject(nameOrOpts: string | CreateProjectOptions, c
     throw new Error('Windows 不支持此文件夹名称，请避开设备保留名和末尾的点。');
   const dir = join(expandHome(config.projectsDir), name);
   if (existsSync(dir)) throw new Error(`已存在：${dir}`);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'PROJECT.md'), defaultProjectMd);
+  if (initGit && !(await gitAvailable())) throw Error('未找到可用的 Git。请安装 Git，或取消初始化后再创建。');
+  mkdirSync(expandHome(config.projectsDir), { recursive: true });
+  // Claim the final directory exclusively even if a second window started creation during preflight.
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'PROJECT.md'), defaultProjectMd, { flag: 'wx' });
   if (initGit) {
-    await initRepo(dir);
-    await commitAll(dir, 'Add PROJECT.md');
+    try {
+      await initRepo(dir);
+      await commitAll(dir, 'Add PROJECT.md');
+    } catch (error) {
+      throw new ProjectSetupError(dir, error);
+    }
   }
   return dir;
 }

@@ -560,7 +560,8 @@ export function createMockClient(): HubClient {
       return '~/AgentHub/projects/我的网站';
     },
 
-    async createProject(input: string | CreateProjectInput): Promise<ProjectEntry> {
+    async gitAvailable() { return true; },
+    async createProject(input: string | CreateProjectInput, team): Promise<ProjectEntry> {
       const opts: CreateProjectInput = typeof input === 'string' ? { name: input } : input;
       const name = opts.name.trim();
       if (!/^[\w.\- \u4e00-\u9fff]+$/.test(name)) {
@@ -587,6 +588,10 @@ export function createMockClient(): HubClient {
         runCount: 0,
         source: opts.existingDir ? 'recent' : 'projectsDir',
       };
+      if (team && !opts.existingDir) {
+        const { compactContext, parallelWorkers, review, concurrency } = buildConfig().effective;
+        teams.set(path, { ...team, reviewer:team.lead, compactContext, parallelWorkers, review, concurrency });
+      }
       projects.unshift(proj);
       return clone(proj);
     },

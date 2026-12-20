@@ -51,8 +51,11 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   listProjects: [],
   pickFolder: [],
   getOpenWorkspaces: [],
+  gitAvailable: [],
   createProject: [
     z.union([id, z.object({ name: id, existingDir: optionalDir, context, initGit: z.boolean().optional() }).strict()]),
+    z.object({ enabledAgents: z.array(agent).min(1).max(48), lead: agent }).strict()
+      .refine(team => team.enabledAgents.includes(team.lead) && new Set(team.enabledAgents).size === team.enabledAgents.length).optional(),
   ],
   updateProject: [z.object({ dir: path, name: id.optional(), context }).strict()],
   deleteProject: [path, z.boolean().optional()],

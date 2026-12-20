@@ -150,6 +150,7 @@ export interface PersistedWorkspace {
   lead?: PersistedLeadState;
 }
 
+export type InitialTeam = Pick<TeamSettings, 'enabledAgents' | 'lead'>;
 export interface CreateProjectInput {
   name: string;
   existingDir?: string;

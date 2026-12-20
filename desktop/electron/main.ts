@@ -1,5 +1,6 @@
 import { cancelConnections, changeApi, localAction, useSystemVault } from './connections.js';
 import { connectionSummary } from '../../src/core/connections.js';
+import { gitAvailable, ProjectSetupError } from '../../src/core/projectSetup.js';
 import { KimiAdapter } from '../../src/core/adapters/kimi.js';
 import { isApiProvider, isLocalAgent } from '../../src/core/registry.js';
 import { CompatibleAdapter } from '../../src/core/adapters/compatible.js';
@@ -55,6 +56,7 @@ import type {
   ActionFeedback,
   AgentSnapshot,
   CreateProjectInput,
+  InitialTeam,
   DesktopMeta,
   OpenProjectResult,
   WorkspaceAction,
@@ -505,10 +507,20 @@ function registerIpc() {
     return res.filePaths[0]!;
   });
 
-  handle('hub:createProject', async (_e, input: string | CreateProjectInput) => {
+  handle('hub:gitAvailable', gitAvailable);
+  const unfinished = new Map<string, string>();
+  const folderKey = (dir: string) => {
+    const stat = statSync(dir, { bigint: true });
+    return [stat.dev, stat.ino, stat.birthtimeNs].join('-');
+  };
+  handle('hub:createProject', async (_e, input: string | CreateProjectInput, team?: InitialTeam) => {
     const cfg = loadConfig();
     const opts = typeof input === 'string' ? { name: input } : input;
-    if (opts.existingDir) {
+    const existing = opts.existingDir && resolve(expandHome(opts.existingDir.trim()));
+    const continued = !!existing && unfinished.has(existing) && opts.initGit === false && !opts.context &&
+      unfinished.get(existing) === folderKey(existing);
+    if (existing && team && !continued) throw Error('导入项目时请保留原团队，在项目内调整成员。');
+    if (opts.existingDir && !continued) {
       const target = resolve(expandHome(opts.existingDir.trim()));
       if (!known(target)) {
         const answer = await dialog.showMessageBox(mainWindow!, {
@@ -523,8 +535,20 @@ function registerIpc() {
       }
     }
     sessions.assertFree(opts.existingDir?.trim() || join(expandHome(cfg.projectsDir), opts.name.trim()));
-    const dir = await coreCreateProject(input, cfg);
-    if (typeof input !== 'string' && input.existingDir) updateProjectMeta({ dir, name: input.name });
+    let dir: string;
+    try {
+      dir = await coreCreateProject(input, cfg);
+    } catch (error) {
+      if (!(error instanceof ProjectSetupError)) throw error;
+      dir = resolve(error.createdDir);
+      unfinished.set(dir, folderKey(dir));
+      return { ...(await inspectProject(dir, 'projectsDir')), setupError: error.message };
+    }
+    if (continued && unfinished.get(dir) !== folderKey(dir)) throw Error('文件夹已经改变，请重新选择项目。');
+    unfinished.delete(dir);
+    if (team) saveTeam(dir, { ...team, reviewer: team.lead, review: cfg.review,
+      compactContext: cfg.compactContext, parallelWorkers: cfg.parallelWorkers, concurrency: cfg.concurrency });
+    if (existing && !continued) updateProjectMeta({ dir, name: opts.name });
     recordRecentProject(dir);
     return inspectProject(dir, 'projectsDir', new Date().toISOString());
   });

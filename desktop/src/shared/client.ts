@@ -11,6 +11,7 @@ import type {
   ConfigSnapshot,
   ConversationSummary,
   CreateProjectInput,
+  InitialTeam,
   DeleteProjectResult,
   DesktopMeta,
   HistoricalRun,
@@ -70,7 +71,8 @@ export interface HubClient {
   listProjects(): Promise<ProjectEntry[]>;
   openProject(dir: string): Promise<OpenProjectResult>;
   pickFolder(): Promise<string | null>;
-  createProject(input: string | CreateProjectInput): Promise<ProjectEntry>;
+  gitAvailable?(): Promise<boolean>;
+  createProject(input: string | CreateProjectInput, team?: InitialTeam): Promise<ProjectEntry & { setupError?: string }>;
   updateProject(input: UpdateProjectInput): Promise<ProjectEntry>;
   deleteProject(dir: string, moveToTrash?: boolean): Promise<DeleteProjectResult>;
   detectAgents(ping?: boolean, dir?: string): Promise<AgentSnapshot[]>;
