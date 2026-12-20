@@ -108,4 +108,16 @@ describe('PixelBoardStudio state derivation', () => {
       expect(pickDialogue('claude', 'idlePoke', first)).not.toBe(first);
     }
   });
+
+  it('provides cute mutter lines for all 4 active providers across every mood', () => {
+    const agents = ['claude', 'codex', 'gemini', 'dsh'] as const;
+    const moods = ['workingMutter', 'quietMutter', 'idleMutter', 'doneMutter', 'errorMutter'] as const;
+    for (const agent of agents) {
+      for (const mood of moods) {
+        const line = pickDialogue(agent, mood);
+        expect(line.length).toBeGreaterThan(2);
+        expect(pickDialogue(agent, mood, line)).not.toBe(line);
+      }
+    }
+  });
 });

@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 import { isAgentId, providerId, type AgentId, type LiveTaskStatus, type ProviderId } from '../../shared/types.js';
 
 export type MascotMode = 'always' | 'running' | 'off';
-export type MascotPose = 'idle' | 'working' | 'happy' | 'thinking';
+export type MascotPose = 'idle' | 'working' | 'happy' | 'thinking' | 'typing1' | 'typing2';
 export type MascotVisualState = 'idle' | 'thinking' | 'working' | 'merging' | 'done' | 'error';
 
 export interface MascotProfile {
@@ -29,6 +29,8 @@ export const MASCOT_REGISTRY: Record<ProviderId, MascotProfile> = {
       working: './mascots/claude-working.png',
       happy: './mascots/claude-happy.png',
       thinking: './mascots/claude-thinking.png',
+      typing1: './mascots/claude-typing1.png',
+      typing2: './mascots/claude-typing2.png',
     },
   },
   codex: {
@@ -40,6 +42,8 @@ export const MASCOT_REGISTRY: Record<ProviderId, MascotProfile> = {
       working: './mascots/codex-working.png',
       happy: './mascots/codex-happy.png',
       thinking: './mascots/codex-thinking.png',
+      typing1: './mascots/codex-typing1.png',
+      typing2: './mascots/codex-typing2.png',
     },
   },
   gemini: {
@@ -51,6 +55,8 @@ export const MASCOT_REGISTRY: Record<ProviderId, MascotProfile> = {
       working: './mascots/gemini-working.png',
       happy: './mascots/gemini-happy.png',
       thinking: './mascots/gemini-thinking.png',
+      typing1: './mascots/gemini-typing1.png',
+      typing2: './mascots/gemini-typing2.png',
     },
   },
   dsh: {
@@ -62,6 +68,8 @@ export const MASCOT_REGISTRY: Record<ProviderId, MascotProfile> = {
       working: './mascots/dsh-working.png',
       happy: './mascots/dsh-happy.png',
       thinking: './mascots/dsh-thinking.png',
+      typing1: './mascots/dsh-typing1.png',
+      typing2: './mascots/dsh-typing2.png',
     },
   },
 };

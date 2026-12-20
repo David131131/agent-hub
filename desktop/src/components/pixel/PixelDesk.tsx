@@ -49,10 +49,10 @@ export function PixelDesk({
     displayState = 'thinking';
   }
 
-  // Seated behind the right side of the desk right beside the glowing monitor (face 100% clear!).
-  // Stands up in front/right of the desk when idle, merging, celebrating, or errored.
+  // Seated behind the right side of the desk so her knees tuck behind the desk front
+  // while BOTH typing hands and the compact keyboard rest cleanly on the tabletop!
   const charTransform = seated
-    ? 'translate(14px, 13px)'
+    ? 'translate(18px, 3px)'
     : isMerging
       ? 'translate(22px, 2px)'
       : isDone
@@ -124,7 +124,7 @@ export function PixelDesk({
           <div
             role="status"
             aria-live="polite"
-            className={`absolute -top-2 z-50 px-2.5 py-1 rounded-full bg-elevated border border-line shadow-sm text-[11px] font-medium text-ink whitespace-nowrap max-w-[164px] truncate pointer-events-none ${
+            className={`absolute -top-2 z-50 px-2.5 py-1 rounded-full bg-elevated border border-line shadow-sm text-[11px] font-medium text-ink whitespace-nowrap max-w-[208px] truncate pointer-events-none ${
               bubbleAlign === 'center' ? 'studio-bubble-pop' : ''
             } ${bubblePositionClass}`}
           >
@@ -159,7 +159,7 @@ export function PixelDesk({
           onClick={onPoke}
           title={tooltip}
           aria-label={`与 ${name}（${persona}）互动`}
-          className={`studio-character absolute bottom-[6px] left-1/2 -ml-[30px] cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-line-strong ${
+          className={`studio-character absolute bottom-[6px] left-1/2 -ml-[32px] cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-line-strong ${
             seated ? 'z-10' : 'z-30'
           }`}
           style={{ transform: charTransform }}
@@ -170,7 +170,14 @@ export function PixelDesk({
               pokeKind === 'spam' ? 'studio-poke-spam' : pokeKind === 'hop' ? 'studio-poke-hop' : ''
             }`}
           >
-            <AgentSprite agent={agent} state={displayState} size={60} shadow={!seated} />
+            <AgentSprite
+              agent={agent}
+              state={displayState}
+              size={64}
+              seatedTyping={seated}
+              slowTyping={isQuiet}
+              shadow={!seated}
+            />
           </span>
         </button>
 

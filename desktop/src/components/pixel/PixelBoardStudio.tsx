@@ -48,8 +48,13 @@ export function PixelBoardStudio({
   const lastBubbleTextRef = useRef<Map<AgentId, string>>(new Map());
   const pokeTimesRef = useRef<Map<AgentId, number[]>>(new Map());
   const lastPokeAtRef = useRef<Map<AgentId, number>>(new Map());
+  const mutterCursorRef = useRef(0);
+  const slotsRef = useRef<ReturnType<typeof studioSlotsForTasks>>([]);
+  const bubblesRef = useRef<Record<string, BubbleEntry>>({});
 
   const slots = useMemo(() => studioSlotsForTasks(tasks, now, waitReason), [tasks, now, waitReason]);
+  slotsRef.current = slots;
+  bubblesRef.current = bubbles;
 
   const anyRunning = slots.some((s) => s.status === 'running' || s.status === 'merging');
   const activeWorkersCount = slots.filter((s) => s.status === 'running' || s.status === 'merging').length;
@@ -115,6 +120,61 @@ export function PixelBoardStudio({
 
     prevStatusesRef.current = new Map(slots.map((s) => [s.agent, s.status]));
   }, [slots]);
+
+  // Slow, cozy ambient muttering loop ("碎碎念"), priority 0 so pokes/done/start always win.
+  useEffect(() => {
+    if (collapsed || !slots.length) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    let first = true;
+
+    const schedule = () => {
+      if (cancelled) return;
+      const live = slotsRef.current.some((s) => s.status === 'running' || s.status === 'merging');
+      const delayMs = first
+        ? live
+          ? 5200
+          : 7500
+        : live
+          ? 8500 + Math.floor(Math.random() * 5000)
+          : 13000 + Math.floor(Math.random() * 6000);
+      first = false;
+      timer = window.setTimeout(() => {
+        if (cancelled) return;
+        const currentSlots = slotsRef.current;
+        const ts = Date.now();
+        const activeBubbles = Object.values(bubblesRef.current).filter((b) => b.expiresAt > ts);
+        // Only emit an ambient whisper when at most 1 bubble is currently on screen and none is priority >= 2.
+        const busyWithUrgent = activeBubbles.some((b) => b.priority >= 2);
+        if (currentSlots.length > 0 && activeBubbles.length < 1 && !busyWithUrgent) {
+          const runningSlots = currentSlots.filter((s) => s.status === 'running' || s.status === 'merging');
+          const pool = runningSlots.length && Math.random() < 0.72 ? runningSlots : currentSlots;
+          const slot = pool[mutterCursorRef.current % pool.length]!;
+          mutterCursorRef.current += 1;
+          const mood =
+            slot.status === 'running' && (slot.quietSeconds ?? 0) >= 90
+              ? 'quietMutter'
+              : slot.status === 'running' || slot.status === 'merging'
+                ? 'workingMutter'
+                : slot.status === 'failed' || slot.status === 'held' || slot.status === 'merge-failed'
+                  ? 'errorMutter'
+                  : slot.status === 'done'
+                    ? 'doneMutter'
+                    : 'idleMutter';
+          const line = pickDialogue(slot.agent, mood, lastBubbleTextRef.current.get(slot.agent));
+          pushBubble(slot.agent, line, 3800, ts, 0);
+          setNow(ts);
+        }
+        schedule();
+      }, delayMs);
+    };
+
+    schedule();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [collapsed, slots.length > 0]);
 
   // Prune expired bubbles, celebration states, and poke hops.
   useEffect(() => {
