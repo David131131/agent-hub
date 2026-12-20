@@ -4,6 +4,8 @@
 
 开发分支已加入五家的[独立 API 连接](MODELS.md#云端-api)以及千问、MiniMax、GLM 和 Grok 的像素角色。连接测试使用模拟服务，实际账户和计费仍待验证。官方 CLI 的后台执行限制见[核验记录](VENDOR_CLI.md)。豆包暂用静态「豆」字，仓库暂未提供可分发的官方形象素材。可参阅[火山引擎豆包大模型商标使用规范](https://docs.volcengine.com/docs/ark/volcengine-doubao-trademark-usage-specification?lang=zh)。
 
+本地开发分支也已整合 [PR #7](https://github.com/David131131/agent-hub/pull/7) 的 Kimi、Ollama、LM Studio 和自定义 API 角色。共 12 套像素角色，每套包含待机、工作、思考、完成和两帧打字图。同一服务的不同具名成员共用角色形象，分别显示各自的任务状态。
+
 ## 豆包（Doubao）｜已确定
 
 豆包沿用官方形象，保留它原本的喜感。和其他二次元角色站在一起时，这种反差就是笑点。
