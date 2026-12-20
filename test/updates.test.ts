@@ -30,6 +30,8 @@ afterEach(() => {
 });
 it('compares canonical stable versions numerically and never downgrades local builds', () => {
   expect(newer('0.3.10', '0.3.9')).toBe(true);
+  expect(newer('0.4.0', '0.4.0-beta.1')).toBe(true);
+  expect(newer('0.3.8', '0.4.0-beta.1')).toBe(false);
   expect(newer('0.3.4', '0.3.4')).toBe(false);
   expect(newer('0.3.0', '0.3.4')).toBe(false);
   expect(newer('1.0.0', '0.98.76')).toBe(true);

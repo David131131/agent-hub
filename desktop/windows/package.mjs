@@ -18,7 +18,7 @@ try {
   // Stage only production bundles. No developer settings, node_modules, source maps or credentials.
   const app = join(stage, 'app');
   mkdirSync(app);
-  writeFileSync(join(app, 'package.json'), JSON.stringify({ name, version, description, author: 'Agent Hub', main, type: 'module' }));
+  writeFileSync(join(app, 'package.json'), JSON.stringify({ name, productName: 'Agent Hub', version, description, author: 'Agent Hub', main, type: 'module' }));
   for (const path of ['dist', 'dist-electron/main.mjs', 'dist-electron/preload.cjs', 'build/icon.png']) {
     cpSync(join(desktop, path), join(app, path), { recursive: true });
   }

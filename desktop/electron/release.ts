@@ -37,10 +37,12 @@ function tuple(v: string) {
   return v.split('.').map(Number);
 }
 export function newer(latest: string, current: string) {
+  // A beta can move to the stable release of the same version. Remote betas stay excluded.
+  const base = current.replace(/-beta\.[1-9]\d*$/, '');
   const a = tuple(latest),
-    b = tuple(current);
+    b = tuple(base);
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
-  return false;
+  return base !== current;
 }
 export function parseRelease(data: unknown, arch: string, platform: NodeJS.Platform = process.platform): Release {
   const parsed = payload.safeParse(data);

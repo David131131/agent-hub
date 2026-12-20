@@ -143,7 +143,7 @@ function taskbarProgress() {
   const active = sessions.states.filter(s => s.activity !== 'idle');
   const tasks = active.flatMap(s => s.activity === 'running' ? s.liveTasks : []);
   const done = tasks.filter(t => !['queued', 'running', 'merging'].includes(t.status)).length;
-  mainWindow.setProgressBar(!active.length ? -1 : tasks.length ? done / tasks.length : 2);
+  mainWindow.setProgressBar(!active.length ? -1 : done ? done / tasks.length : 2);
   tray?.setToolTip(active.length ? 'Agent Hub · ' + active.length + ' 个项目工作中' : 'Agent Hub');
 }
 

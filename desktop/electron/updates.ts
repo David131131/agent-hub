@@ -28,7 +28,7 @@ function friendly(err: unknown) {
   if (e instanceof TypeError || e instanceof SyntaxError)
     return '未能读取 GitHub 发布信息或下载数据，请检查网络后重试。';
   if (e.message && /^[\u4e00-\u9fff]|^GitHub /.test(e.message)) return e.message;
-  return '安装包读取或签名验证失败。请重试，或前往 GitHub 发布页。';
+  return windows ? '安装包读取或校验失败。请重试，或前往 GitHub 发布页。' : '安装包读取或签名验证失败。请重试，或前往 GitHub 发布页。';
 }
 
 export class AppUpdates {

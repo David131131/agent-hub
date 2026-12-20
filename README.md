@@ -10,25 +10,29 @@
 
 分配规则、负责总结的 Agent、模型与思考强度都可以在桌面端或配置文件里随时修改。
 
-> 当前版本为 **v0.3.8**，包含 CLI 和 macOS 桌面端。规划见 [docs/PLAN.md](docs/PLAN.md)。
+> **v0.4.0-beta.1** 在 macOS 桌面端和 CLI 的基础上加入 Windows x64 测试版。[查看所有发布包](https://github.com/David131131/agent-hub/releases)。规划见 [docs/PLAN.md](docs/PLAN.md)。
 
 ---
 
-## 桌面端（macOS Electron，推荐）
+## 桌面端（Windows / macOS）
 
-桌面端位于 [desktop/](desktop/) 目录，通过 Electron IPC 直接复用 `src/core`（无需另起后端），内置 macOS 应用图标、浅/深色双主题与浏览器 Demo Mock 模式。
+桌面端位于 [desktop/](desktop/) 目录，通过 Electron IPC 直接复用 `src/core`（无需另起后端），内置浅/深色双主题与浏览器 Demo Mock 模式。
 
 ### 启动与安装
 
-**使用 Mac 安装包**　从 v0.3.5 起，首次打开会自动检测 Node.js 和 npm。已有可用的 Node.js 20+ 和 npm 时会优先复用。缺失、版本过低或无法运行时，会从安装包离线安装 Node.js 24 LTS、npm 和 npx，无需管理员权限。可在「账号」查看版本和来源，安装失败时点「重试安装」。
+**Windows x64 测试版**　下载以 `-win-x64-Setup.exe` 结尾的安装程序，按向导安装到当前用户目录。也可以把 `-win-x64.zip` 完整解压到可写文件夹，再运行 `Agent Hub.exe`。两种方式都会在用户目录保存设置、账号连接信息和项目历史。Windows 包尚未做发布者签名，如遇系统提示，请核对来源和 [SHA-256](docs/WINDOWS.md) 后再决定是否安装。
+
+**macOS（Apple 芯片）**　下载 `-mac-arm64.dmg`，打开后将 Agent Hub 拖入「应用程序」。Mac ZIP 同时供应用内更新使用。
+
+**内置运行环境**　首次打开会自动检测 Node.js 和 npm。已有可用的 Node.js 20+ 和 npm 时会优先复用。缺失、版本过低或无法运行时，会从安装包离线安装 Node.js 24 LTS、npm 和 npx，无需管理员权限。可在「账号」查看版本和来源，安装失败时点「重试安装」。
 
 **首次连接**　新用户选择一个 Agent，按向导安装官方 CLI、登录账号，再点击「测试连接」。已完成的步骤会自动跳过。安装和测试需要网络，测试仅向所选 Agent 发送一次简短的只读请求，可能消耗少量额度。选择「稍后设置」仍可浏览项目，首次对话前需要通过测试。老用户可随时在「账号 → 连接向导」打开。
 
-**任务通知**　计划待确认、成果待审阅、运行完成或失败时，macOS 会收到通知。点击通知回到对应项目的对话或看板。Dock 角标按未读项目计数。请在 macOS「系统设置 → 通知」里允许 Agent Hub 发送通知和显示标记。
+**任务通知**　计划待确认、成果待审阅、运行完成或失败时，桌面端会发送系统通知。Windows 任务栏显示进度，运行时点关闭会收进系统托盘，单击托盘图标可恢复。点击通知回到对应项目的对话或看板。Dock 角标按未读项目计数。请在 macOS「系统设置 → 通知」里允许 Agent Hub 发送通知和显示标记。
 
-**查看成果**　交付报告顶部的「查看成果」直接展示本次涉及的文件，优先显示首页、图片和影音。待审阅时读取候选版本，交付后展示项目当前文件。可在 Finder 中定位文件，用文本编辑打开已交付的文本，或打开项目文件夹。网页默认静态显示，在对话或看板中点「打开网页」可进入应用内项目预览、开启交互。
+**查看成果**　交付报告顶部的「查看成果」直接展示本次涉及的文件，优先显示首页、图片和影音。待审阅时读取候选版本，交付后展示项目当前文件。可在文件资源管理器或 Finder 中定位文件，用记事本或文本编辑打开已交付的文本，或打开项目文件夹。网页默认静态显示，在对话或看板中点「打开网页」可进入应用内项目预览、开启交互。
 
-内置环境位于 `~/Library/Application Support/Agent Hub/runtime/`。从桌面端新安装的 Codex 位于同级的 `tools/`，更新 Node.js 后仍可使用。环境仅对 Agent Hub 及其启动的命令生效，保留系统 Node.js、npm 和终端配置。
+内置环境位于 Windows 的 `%APPDATA%\Agent Hub\runtime\` 或 Mac 的 `~/Library/Application Support/Agent Hub/runtime/`。从桌面端新安装的 Codex 位于同级的 `tools/`，更新 Node.js 后仍可使用。环境仅对 Agent Hub 及其启动的命令生效，保留系统 Node.js、npm 和终端配置。
 
 **从源码开发或单独运行 CLI**　请先准备 Node.js 20+ 和 npm。
 
@@ -39,16 +43,20 @@ npm run desktop:dev           # 开发模式启动 Electron（直连本机 CLI �
 npm run desktop:web           # 浏览器预览模式（自动启用 Mock 数据）
 npm run desktop:build         # 类型检查并构建渲染层与 Electron 主进程
 npm run desktop:package       # 生成供 GitHub Release 和应用内更新使用的 Mac ZIP，不替换本机应用
+npm ci --prefix desktop/windows # 仅 Windows 打包需要，安装独立构建工具
+npm run desktop:package:win   # 在 Windows x64 上构建当前用户安装包和 ZIP
 npm run desktop:install-app   # 打包安装 Agent Hub.app 到 /Applications 并创建桌面快捷入口
 ```
 
-### 在 Mac 上更新 Agent Hub
+### 在桌面端更新 Agent Hub
+
+Windows 版采用原生 PowerShell 和 Git for Windows，无需 WSL。快捷键用 `Ctrl` 替代 `⌘`。安装、更新、已知限制与测试清单见 [Windows 指南](docs/WINDOWS.md)。
 
 v0.3.4 起，点侧栏底部的版本号打开「软件更新」。有新版时，更新入口显示在侧栏顶部。首次从旧版升级需要手动退出并替换一次 App。自动检查默认开启，可在这个面板里关闭。窗口打开后会检查一次，之后约每 6 小时检查一次 [GitHub 最新正式版](https://github.com/David131131/agent-hub/releases/latest)。检查不调用模型，不发送项目内容或对话。
 
 1. 看到「新版本」后点「下载更新」。可关闭面板继续工作，也可取消下载。
 2. 校验成功后，处理完所有项目的任务、未发送的草稿、附件和未保存配置，再点「安装并重启」。选「稍后」会保留下载直到退出应用。
-3. 更新助手在旧进程退出后交换应用包。如果新版本无法启动或启动后立即退出，会尝试恢复原版本。更新只替换桌面 App，保留项目和已保存的会话。独立安装的 CLI 不随 App 更新。
+3. 更新助手在旧进程退出后替换程序文件。如果新版本无法启动或启动后立即退出，会尝试恢复原版本。更新只替换桌面 App，保留项目和已保存的会话。独立安装的 CLI 不随 App 更新。
 
 **发布 Mac 版**　构建机需安装 Xcode 命令行工具。首次打包会下载对应芯片的 [Node.js 官方发行包](https://nodejs.org/dist/v24.24.0/)，按 `desktop/node-runtime.json` 校验 SHA-256 后缓存在 `desktop/dist-runtime/`。离线构建可设置 `AGENT_HUB_NODE_ARCHIVE` 指向同一份官方 tar.gz。执行 `npm run desktop:package`，按版本创建正式 Release（如 `v0.3.8`），上传 `dist/Agent-Hub-0.3.8-mac-arm64.zip`。Intel 版本使用 `x64` 后缀。版本号、芯片和附件名需匹配。更新器读取 GitHub 提供的 SHA-256，验证文件大小、应用标识、版本、架构和代码签名，不安装旧版本、预发布版或缺少摘要的包。当前构建使用本地临时签名，尚未公证，发布来源依赖该 GitHub 仓库。安装目录不可写时请手动更新。
 

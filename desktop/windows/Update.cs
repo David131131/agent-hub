@@ -123,6 +123,9 @@ internal static class Update {
                 Move(Path.Combine(backup, name), Path.Combine(root, name));
             }
             Launch(root, true);
+            // No live files remain in the backup after a completed rollback.
+            Directory.Delete(backup, true);
+            Directory.Delete(candidate, true);
             throw;
         }
         Directory.Delete(backup, true);

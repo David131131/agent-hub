@@ -16,7 +16,7 @@ if (args[0] === 'auth' && args[1] === 'status') {
   process.exit(0);
 }
 const get = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : undefined; };
-const prompt = get('-p');
+const prompt = get('-p') === '--output-format' ? require('node:fs').readFileSync(0, 'utf8') : get('-p');
 if (prompt === 'FAIL') { console.log(JSON.stringify({ type: 'result', is_error: true, result: 'Not logged in' })); process.exit(1); }
 const out = { type: 'result', subtype: 'success', is_error: false, result: 'echo:' + prompt,
   session_id: get('--resume') || 'sess-1', total_cost_usd: 0.01, args };
@@ -34,7 +34,7 @@ const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('codex-cli 1.0.0'); process.exit(0); }
 if (args[0] === 'login' && args[1] === 'status') { console.log('Logged in using ChatGPT'); process.exit(0); }
 const o = args[args.indexOf('-o') + 1];
-const prompt = args[args.length - 1];
+const prompt = args.at(-1) === '-' ? fs.readFileSync(0, 'utf8') : args.at(-1);
 process.stderr.write('thinking...\\n');
 fs.writeFileSync(o, 'codex-done:' + prompt + '|sandbox=' + args[args.indexOf('--sandbox') + 1]);
 console.log('codex-done');

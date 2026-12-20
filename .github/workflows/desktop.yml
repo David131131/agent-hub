@@ -25,7 +25,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm run desktop:package:win
-      - run: npm test -- test/windows.test.ts test/plan.test.ts test/markdown.test.ts test/executor.test.ts test/routing.test.ts test/conversations.test.ts --testTimeout=60000
+      - run: npm test -- test/adapters.test.ts test/windows.test.ts test/team.test.ts test/meeting.test.ts test/adaptive.test.ts test/priority.test.ts test/retry.test.ts test/plan.test.ts test/markdown.test.ts test/executor.test.ts test/routing.test.ts test/conversations.test.ts --testTimeout=60000
       - if: success() || failure()
         run: ./desktop/windows/smoke.ps1
       - uses: actions/upload-artifact@v4
