@@ -15,10 +15,67 @@ import { atomicJson } from './configFiles.js';
 import type { RunResult } from './executor.js';
 import type { AgentId, Plan } from './types.js';
 
+// Save only changed names. The job stamp covers the entire in-place snapshot,
+// including pre-existing dirty files, without logging their contents.
+export interface DirectProgress {
+  files: string[];
+  taskFiles: string[];
+  incomplete?: boolean;
+}
+
 // Save task identities, never permission grants, credentials or selected local file contents.
 export type SavedJob = { source: string; head: string } & (
-  { waiting: Interaction; stamp: string; dismissed?: boolean } | { ready: TaskResult }
+  { waiting: Interaction; stamp: string; dismissed?: boolean; direct?: DirectProgress } | { ready: TaskResult }
 );
+
+export function directProgress(
+  saved: DirectProgress | undefined,
+  results: TaskResult[],
+  current: Map<string, string>,
+): DirectProgress {
+  // Older checkpoints only knew the files of already completed tasks.
+  const progress = saved ?? {
+    files: [...new Set(results.flatMap((r) => r.filesChanged))],
+    taskFiles: [],
+    incomplete: true,
+  };
+  const valid = (name: string) => {
+    if (typeof name !== 'string' || /[\\\0]|^[a-z]:/i.test(name)) return false;
+    const parts = name.split('/');
+    return parts.every((p, i) =>
+      p && p !== '.' && p !== '..' && (!i || !current.has(parts.slice(0, i).join('/'))),
+    );
+  };
+  if (
+    !Array.isArray(progress.files) || !Array.isArray(progress.taskFiles) ||
+    !progress.files.every(valid) ||
+    (progress.incomplete !== undefined && typeof progress.incomplete !== 'boolean')
+  ) throw new Error('中断前的改动清单无效，请先复核项目文件。');
+  const names = new Set(progress.files);
+  if (!progress.taskFiles.every((f) => names.has(f))) throw new Error('中断前的任务清单无效，请先复核项目文件。');
+  return progress;
+}
+
+export function withPriorFiles(prior: string[] | undefined, files: string[]) {
+  return prior?.length ? [...new Set([...prior, ...files])] : files;
+}
+
+export function directCheckpoint(
+  current: Map<string, string>,
+  runStart: Map<string, string>,
+  taskStart: Map<string, string>,
+  prior: DirectProgress | undefined,
+  priorTaskFiles: string[] | undefined,
+): DirectProgress {
+  const delta = (before: Map<string, string>) =>
+    [...new Set([...before.keys(), ...current.keys()])].filter((f) => before.get(f) !== current.get(f));
+  const taskFiles = withPriorFiles(priorTaskFiles, delta(taskStart));
+  return {
+    files: withPriorFiles(prior?.files, withPriorFiles(delta(runStart), taskFiles)),
+    taskFiles,
+    incomplete: prior?.incomplete,
+  };
+}
 
 export async function checkedJob(cwd: string, task: Plan['tasks'][number], saved: SavedJob, repository = cwd) {
   if (!/^\d{8}-\d{6}-[a-f0-9]{4}$/.test(saved.source) || !objectId.test(saved.head)) throw new Error('暂停记录无效。');

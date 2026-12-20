@@ -15,7 +15,18 @@ import { hubHome, type HubConfig } from './config.js';
 import { handoff, runJournal, toolActivity, trackEdits, type WorkStep } from './journal.js';
 import * as G from './git.js';
 import { AssistanceDeclined, type Ask } from './assistance.js';
-import { assertRetryBase, failedRetry, interrupted, checkedJob, claimPausedRun, trackTasks } from './recovery.js';
+import {
+  assertRetryBase,
+  failedRetry,
+  interrupted,
+  checkedJob,
+  claimPausedRun,
+  trackTasks,
+  directCheckpoint,
+  directProgress,
+  withPriorFiles,
+  type DirectProgress,
+} from './recovery.js';
 import { runWithRetries, type TaskRetry } from './retry.js';
 import { baseline, emptyReport, validateCandidate, type Delivery } from './delivery.js';
 import { changes, snapshot, taskCheck, electronGuiScripts, type Check } from './verification.js';
@@ -234,9 +245,9 @@ async function pool<T>(
 
 // In-place tasks do not have a HEAD to pin. Never continue a stale local turn
 // if files changed after the assistance checkpoint.
-function fileStamp(cwd: string) {
+function fileStamp(files: Map<string, string>) {
   return createHash('sha256')
-    .update(JSON.stringify([...snapshot(cwd)].sort()))
+    .update(JSON.stringify([...files].sort()))
     .digest('hex');
 }
 
@@ -290,20 +301,22 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   if (retry) assertRetryBase(retry, mode, startSha, ref);
   if (pausedRun && (pausedRun.mode !== mode || pausedRun.ref !== ref || pausedRun.reviewRoot !== canonicalPath(cwd)))
     throw new Error('项目目录、模式或分支已改变，不能恢复暂停的运行。');
+  let priorDirect: DirectProgress | undefined;
   if (pausedRun && mode === 'in-place') {
     const entries = Object.entries(pausedRun.jobs!);
+    const [id, job] = entries[0];
+    const current = snapshot(cwd);
     if (
       entries.length !== 1 ||
-      !entries.every(
-        ([id, j]) =>
-          'waiting' in j &&
-          j.waiting.taskId === id &&
-          available.has(j.waiting.agent) &&
-          plan.tasks.some((t) => t.id === id) &&
-          j.head === fileStamp(cwd),
-      )
+      !('waiting' in job) ||
+      job.waiting.taskId !== id ||
+      !available.has(job.waiting.agent) ||
+      !plan.tasks.some((t) => t.id === id) ||
+      job.head !== job.stamp ||
+      job.head !== fileStamp(current)
     )
       throw new Error('原目录现场已改变，请检查已保留的改动。');
+    priorDirect = directProgress(job.direct, pausedRun.results, current);
   }
   let publishedSha: string | undefined;
   mkdirSync(logDir, { recursive: true });
@@ -346,7 +359,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       if (!job || ('waiting' in job && job.dismissed)) continue;
       const checked = await checkedJob(cwd, task, job, repository);
       if ('waiting' in job) {
-        if (job.stamp !== fileStamp(checked.dir)) throw new Error('暂停期间任务文件发生变化，请检查保留的文件。');
+        if (job.stamp !== fileStamp(snapshot(checked.dir))) throw new Error('暂停期间任务文件发生变化，请检查保留的文件。');
         if (!available.has(job.waiting.agent) || !supportsRole(job.waiting.agent, 'worker')) throw new Error('请先启用原执行成员后恢复。');
       }
     }
@@ -357,6 +370,10 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   if (warning) emit({ type: 'warn', message: warning });
   const candidate = `agent-hub/${runId}/_delivery`;
   const delivery: Delivery = { outcome: 'failed', published: false, verification: emptyReport() };
+  if (priorDirect) {
+    delivery.recovery = { beforeFiles: priorDirect.files, undoFiles: [], incomplete: priorDirect.incomplete };
+    if (priorDirect.incomplete) emit({ type: 'warn', message: '旧检查点缺少完整的文件清单，请人工复核中断前的改动。' });
+  }
   const report = delivery.verification;
   const journal = runJournal(logDir, (message) => emit({ type: 'warn', message }));
   const economy = config.workMode === 'economy';
@@ -567,7 +584,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           try {
             if (saved) {
               const checked = await checkedJob(cwd, task, saved, repository);
-              if ('waiting' in saved && saved.stamp !== fileStamp(checked.dir))
+              if ('waiting' in saved && saved.stamp !== fileStamp(snapshot(checked.dir)))
                 throw new Error('暂停期间任务文件发生变化，请检查保留的文件。');
               branch = checked.branch;
               workDir = checked.dir;
@@ -679,6 +696,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           );
 
           const before = mode === 'in-place' ? snapshot(cwd) : undefined;
+          const priorTaskFiles = before && waiting ? priorDirect?.taskFiles : undefined;
           const tried = new Set<AgentId>();
           let currentPrompt = originalPrompt;
           let restored = waiting;
@@ -693,10 +711,14 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               const started = Date.now();
               step('等待你的协助');
               {
-                const stamp = fileStamp(workDir);
+                const current = snapshot(workDir);
+                const stamp = fileStamp(current);
                 const head = mode === 'in-place' ? stamp : await G.headSha(workDir);
                 if (!head) throw new Error('无法保存任务进度。');
-                savedJobs.set(task.id, { source: saved?.source ?? runId, head, stamp, waiting: request });
+                const direct = beforeRun && before
+                  ? directCheckpoint(current, beforeRun, before, priorDirect, priorTaskFiles)
+                  : undefined;
+                savedJobs.set(task.id, { source: saved?.source ?? runId, head, stamp, waiting: request, direct });
                 checkpoint('等待你的协助');
               }
               try {
@@ -851,7 +873,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             await G.commitAll(workDir, `agent-hub(${task.id}): ${task.title} [${currentAgent}]`);
             filesChanged = await G.changedFiles(workDir, taskBase!, 'HEAD');
           } else {
-            filesChanged = before ? changes(cwd, before) : await safeDirty(workDir);
+            filesChanged = before ? withPriorFiles(priorTaskFiles, changes(cwd, before)) : await safeDirty(workDir);
           }
           const check = !error ? taskCheck(workDir, filesChanged) : undefined;
           if (check?.state === 'failed' && (!filesChanged.length || !config.verification.enabled)) error = check.detail;
@@ -1058,6 +1080,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         opts: { ...opts, available: eligible() },
         dir: target,
         before: beforeRun,
+        recovery: delivery.recovery,
         base: startSha,
         report,
         commands,
@@ -1118,8 +1141,12 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   // A failed or stopped in-place worker can still have written files.
   if (beforeRun && reviewRoot) {
     try {
-      report.files = changes(cwd, beforeRun);
-      if (saveUndo && report.files.length) delivery.undoKey = await saveUndo(logDir, report.files);
+      const currentFiles = changes(cwd, beforeRun);
+      report.files = withPriorFiles(delivery.recovery?.beforeFiles, currentFiles);
+      if (saveUndo && currentFiles.length) {
+        delivery.undoKey = await saveUndo(logDir, currentFiles);
+        if (delivery.recovery) delivery.recovery.undoFiles = currentFiles;
+      }
     } catch {
       delivery.cleanupWarning = '无法为本次改动保存完整恢复点，请手动检查项目文件。';
     }

@@ -17,6 +17,7 @@ import {
 import * as G from './git.js';
 import type { AgentId } from './types.js';
 import { pickNextAgent } from './quota.js';
+import { withPriorFiles } from './recovery.js';
 
 export interface Delivery {
   outcome: 'completed' | 'partial' | 'failed' | 'cancelled' | 'interrupted' | 'pending' | 'discarded' | 'reverted';
@@ -24,6 +25,8 @@ export interface Delivery {
   cleanupWarning?: string;
   /** Digest of the local preimages for a desktop in-place run. */
   undoKey?: string;
+  /** In-place recovery verifies all known edits, but can only undo the resumed segment. */
+  recovery?: { beforeFiles: string[]; undoFiles: string[]; incomplete?: boolean };
   published: boolean;
   error?: string;
   candidate?: string;
@@ -51,7 +54,7 @@ export function deliverySummary(d: Delivery) {
     d.published
       ? '已更新项目'
       : d.outcome === 'reverted'
-        ? '已恢复原文件'
+        ? d.recovery ? '已撤销恢复后有备份的改动' : '已恢复原文件'
         : d.outcome === 'discarded'
           ? '未写入项目'
           : d.candidate
@@ -87,6 +90,7 @@ export async function validateCandidate(input: {
   dir: string;
   base?: string;
   before?: ReturnType<typeof snapshot>;
+  recovery?: Delivery['recovery'];
   report: Verification;
   commands: CheckCommand[];
   tasks: TaskResult[];
@@ -101,7 +105,7 @@ export async function validateCandidate(input: {
   const tried = new Set<AgentId>();
   const check = async (dir: string, report: Verification) => {
     const commands = [...input.commands];
-    report.files = base ? await G.changedFiles(dir, base) : changes(dir, before!);
+    report.files = base ? await G.changedFiles(dir, base) : withPriorFiles(input.recovery?.beforeFiles, changes(dir, before!));
     if (base) Object.assign(report, await G.diffStats(dir, base));
     // Keep baseline commands even when a worker removed a script, and include newly created projects.
     for (const cmd of discoverChecks(dir, settings)) {
@@ -118,6 +122,13 @@ export async function validateCandidate(input: {
       permissions: opts.permissions,
       baseline: report.baseline,
     });
+    if (input.recovery?.incomplete) {
+      checks.push({
+        name: '中断前改动',
+        state: 'skipped',
+        detail: '旧检查点未记录全部改动，请人工复核中断前的文件。只能撤销恢复后有备份的改动。',
+      });
+    }
     const delivered = new Set(report.files);
     const missing = candidates.filter((task) => !task.filesChanged.some((file) => delivered.has(file)));
     if (missing.length)
