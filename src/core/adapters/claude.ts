@@ -1,3 +1,4 @@
+import { reportTool, type ToolAction } from '../toolProgress.js';
 import { reportedTokens } from './usage.js';
 import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
@@ -34,16 +35,16 @@ function workerStream(send: NonNullable<AgentRunOptions['onOutput']>) {
   let pending = '',
     overflow = false,
     result: ClaudeJson | undefined;
-  const tools: Record<string, string> = {
-    Read: '读取文件',
-    Grep: '搜索代码',
-    Glob: '查找文件',
-    Write: '写入文件',
-    Edit: '修改文件',
-    Bash: '执行命令',
-    WebFetch: '读取网页',
-    WebSearch: '搜索资料',
-    TodoWrite: '更新计划',
+  const tools: Record<string, ToolAction> = {
+    Read: 'read',
+    Grep: 'searchCode',
+    Glob: 'find',
+    Write: 'write',
+    Edit: 'modify',
+    Bash: 'command',
+    WebFetch: 'fetch',
+    WebSearch: 'web',
+    TodoWrite: 'plan',
   };
   function line(raw: string) {
     let event;
@@ -62,8 +63,8 @@ function workerStream(send: NonNullable<AgentRunOptions['onOutput']>) {
     if (!Array.isArray(event.message?.content)) return;
     for (const part of event.message.content) {
       if (event.type === 'assistant' && part?.type === 'tool_use' && typeof part.name === 'string') {
-        const activity = Object.hasOwn(tools, part.name) ? tools[part.name] : '使用工具';
-        send(`Claude · ${activity}\n`, 'stdout');
+        const activity = Object.hasOwn(tools, part.name) ? tools[part.name]! : 'tool';
+        reportTool(send, 'Claude', activity);
       }
       if (
         event.type === 'user' &&

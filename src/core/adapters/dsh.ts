@@ -1,3 +1,4 @@
+import { reportTool, type ToolAction } from '../toolProgress.js';
 import { reportedTokens } from './usage.js';
 import { workerAccess } from '../permissions.js';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -76,17 +77,17 @@ function projection(send: AgentRunOptions['onOutput']) {
     sessionId = '',
     complete = false,
     discard = false;
-  const toolNames: Record<string, string> = {
-    read_file: '读取文件',
-    read: '读取文件',
-    write_file: '写入文件',
-    apply_patch: '修改文件',
-    edit: '修改文件',
-    bash: '执行命令',
-    edit_file: '修改文件',
-    shell: '执行命令',
-    exec_command: '执行命令',
-    grep: '搜索内容',
+  const toolNames: Record<string, ToolAction> = {
+    read_file: 'read',
+    read: 'read',
+    write_file: 'write',
+    apply_patch: 'modify',
+    edit: 'modify',
+    bash: 'command',
+    edit_file: 'modify',
+    shell: 'command',
+    exec_command: 'command',
+    grep: 'search',
   };
   let tokens: number | undefined;
   function line(raw: string) {
@@ -105,8 +106,8 @@ function projection(send: AgentRunOptions['onOutput']) {
     }
     if (event.type === 'tool_call') {
       const label =
-        typeof event.tool === 'string' && Object.hasOwn(toolNames, event.tool) ? toolNames[event.tool] : '使用工具';
-      send?.('DSH · ' + label + '\n', 'stdout');
+        typeof event.tool === 'string' && Object.hasOwn(toolNames, event.tool) ? toolNames[event.tool]! : 'tool';
+      reportTool(send, 'DSH', label);
     }
     if (event.type === 'tool_result' && event.status === 'error') send?.('DSH · 工具调用未成功\n', 'stdout');
     if (event.type === 'final') {

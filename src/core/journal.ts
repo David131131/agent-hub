@@ -1,6 +1,7 @@
 import { mkdirSync, appendFileSync, renameSync, writeFileSync, watch } from 'node:fs';
 import { join } from 'node:path';
 import { truncate } from './json.js';
+import { activityLabel, type ToolAction } from './toolProgress.js';
 import type { AgentId } from './types.js';
 import type { TaskResult } from './executor.js';
 import { skippedDirs } from './verification.js';
@@ -67,11 +68,9 @@ export function runJournal(root: string, warn: (s: string) => void) {
 }
 
 // Do not copy raw model output, user code, or tool arguments to the activity UI.
-export function toolActivity(chunk: string) {
-  const label = chunk.match(
-    /^(?:Claude|DSH) · (读取文件|搜索代码|搜索内容|查找文件|写入文件|修改文件|执行命令|读取网页|搜索资料|更新计划|使用工具)\s*$/m,
-  );
-  if (label) return label[1];
+export function toolActivity(chunk: string, tool?: ToolAction) {
+  if (tool) return activityLabel(tool);
+  // Older text-only workers can still emit these fixed progress markers.
   if (/^exec\r?$/m.test(chunk)) return '执行命令';
   if (/^file update\r?$/m.test(chunk)) return '更新文件';
   if (/^(?:apply_patch|patch applied)/im.test(chunk)) return '应用改动';

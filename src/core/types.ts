@@ -63,7 +63,7 @@ export interface AgentRunOptions {
   systemPrompt?: string;
   /** Continue an earlier session of this agent. */
   resumeId?: string;
-  onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
+  onOutput?: (chunk: string, stream: 'stdout' | 'stderr', tool?: import('./toolProgress.js').ToolAction) => void;
   signal?: AbortSignal;
 }
 

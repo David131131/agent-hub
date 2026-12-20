@@ -1,3 +1,6 @@
+import { reportTool } from '../toolProgress.js';
+import type { AgentRunOptions } from '../types.js';
+
 // Accommodate the CLI result envelopes. Never infer usage from generated text or a quota percentage.
 function count(n: unknown): n is number {
   return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
@@ -24,7 +27,7 @@ export function reportedTokens(raw: unknown, anthropic = false): number | undefi
 
 // codex exec --json can include tool arguments and reasoning. Only project safe progress
 // labels, the final user-facing answer and usage. The -o file remains authoritative.
-export function codexEvents(send?: (chunk: string, stream: 'stdout' | 'stderr') => void) {
+export function codexEvents(send?: AgentRunOptions['onOutput']) {
   let line = '',
     oversized = false,
     answer = '',
@@ -47,13 +50,9 @@ export function codexEvents(send?: (chunk: string, stream: 'stdout' | 'stderr') 
       answer = event.item.text;
     if (event.type === 'item.started') {
       const kind = event.item?.type;
-      if (kind === 'command_execution' || kind === 'file_change' || kind === 'mcp_tool_call')
-        send?.(
-          'Codex · ' +
-            (kind === 'command_execution' ? '执行命令' : kind === 'file_change' ? '编辑文件' : '调用工具') +
-            '\n',
-          'stdout',
-        );
+      if (kind === 'command_execution') reportTool(send, 'Codex', 'command');
+      else if (kind === 'file_change') reportTool(send, 'Codex', 'edit');
+      else if (kind === 'mcp_tool_call') reportTool(send, 'Codex', 'call');
     }
   }
   return {

@@ -219,8 +219,8 @@ export class LeadSession {
         cwd: this.cwd,
         mode: 'worker',
         workerAccess: 'full',
-        onOutput(chunk) {
-          const activity = toolActivity(chunk);
+        onOutput(chunk, _stream, tool) {
+          const activity = toolActivity(chunk, tool);
           if (activity) onActivity(activity);
         },
         systemPrompt: [

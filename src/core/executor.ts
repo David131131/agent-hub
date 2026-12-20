@@ -801,7 +801,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                   cwd: workDir,
                   timeoutMs: remaining,
                   signal,
-                  onOutput: (chunk, stream) => {
+                  onOutput: (chunk, stream, tool) => {
                     if (
                       electronIssue !== 'aborted' &&
                       /Electron\.app\/Contents\/MacOS\/Electron exited with signal SIGABRT/.test(
@@ -814,7 +814,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                         message: `${task.id} 启动的项目 Electron 测试异常退出。Agent Hub 仍在运行，请在交付后复核界面测试。`,
                       });
                     }
-                    const activity = toolActivity(chunk);
+                    const activity = toolActivity(chunk, tool);
                     if (activity) step(activity);
                     streamedOut = (streamedOut + chunk).slice(-5000);
                     appendFileSync(logFile, chunk);
