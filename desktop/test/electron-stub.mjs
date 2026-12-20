@@ -1,5 +1,6 @@
 // 仅模拟原生窗口和 Electron 事件，IPC 处理函数来自真实的构建产物。
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 
 export const handlers = new Map();
 export const ipcMain = { handle: (key, listener) => handlers.set(key, listener) };
@@ -7,7 +8,7 @@ export const protocol = { registerSchemesAsPrivileged() {} };
 export const app = Object.assign(new EventEmitter(), {
   whenReady: async () => {},
   isReady: () => true,
-  getVersion: () => '0.7.0',
+  getVersion: () => JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
   requestSingleInstanceLock: () => true,
   getPath: () => process.env.HOME,
 });

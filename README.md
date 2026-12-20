@@ -8,18 +8,18 @@
 
 直接下载安装包即可，无需克隆仓库、编译源码或手动安装 Node.js。首次打开后，按向导连接自己的账号。
 
-| 你的电脑 | v0.7.0 直接下载 | 安装方法 |
+| 你的电脑 | v0.7.1 直接下载 | 安装方法 |
 | --- | --- | --- |
-| Mac（Apple 芯片） | [下载 DMG](https://github.com/David131131/agent-hub/releases/download/v0.7.0/Agent-Hub-0.7.0-mac-arm64.dmg) | 打开 DMG，将 Agent Hub 拖到「应用程序」。 |
-| Windows 11 x64（测试版） | [下载安装程序](https://github.com/David131131/agent-hub/releases/download/v0.7.0/Agent-Hub-0.7.0-win-x64-Setup.exe) · [免安装 ZIP](https://github.com/David131131/agent-hub/releases/download/v0.7.0/Agent-Hub-0.7.0-win-x64.zip) | 运行安装程序，或完整解压 ZIP 后打开 `Agent Hub.exe`。 |
+| Mac（Apple 芯片） | [下载 DMG](https://github.com/David131131/agent-hub/releases/download/v0.7.1/Agent-Hub-0.7.1-mac-arm64.dmg) | 打开 DMG，将 Agent Hub 拖到「应用程序」。 |
+| Windows 11 x64（测试版） | [下载安装程序](https://github.com/David131131/agent-hub/releases/download/v0.7.1/Agent-Hub-0.7.1-win-x64-Setup.exe) · [免安装 ZIP](https://github.com/David131131/agent-hub/releases/download/v0.7.1/Agent-Hub-0.7.1-win-x64.zip) | 运行安装程序，或完整解压 ZIP 后打开 `Agent Hub.exe`。 |
 
 在[发布页](https://github.com/David131131/agent-hub/releases/latest)下载时，请在 **Assets** 中选择对应的安装包。`Source code` 是源码。Mac 版尚未通过 Apple 公证，Windows 版尚未签名，请核对下载来源和同一版本的 `SHA256SUMS`。
 
-**v0.7.0** 新增 [Kimi Code、本地模型和自定义 API](docs/MODELS.md)，并包含[项目长期记忆与存储管理](docs/MEMORY.md)。每个项目可以在「用量」里选择「本地优先」或「仅本地」。
+**v0.7.1** 支持[千问、MiniMax、GLM、Grok 和豆包](docs/MODELS.md#云端-api)，改进首次连接、任务恢复、历史记录和[撤销改动](docs/GUIDE.md#审阅改动与回滚)。旧项目首次打开时，请核对资料导入提示，并在发消息前确认项目团队、预算和「仅本地」设置。
 
 ## 接入自己的 Agent
 
-首次打开会出现连接向导。以后可从左侧 **「账号 → 连接向导」** 添加其他 Agent。源码开发版可在向导中直接选择「云端 API」「本地模型」或「自定义 API」。使用官方命令行工具（CLI）时，按下面三步操作。
+首次打开会出现连接向导。以后可从左侧 **「账号 → 连接向导」** 添加其他 Agent。可以在向导中直接选择「云端 API」「本地模型」或「自定义 API」。使用官方命令行工具（CLI）时，按下面三步操作。
 
 1. **选择一个 Agent**。如果之前已在这台电脑上安装并登录了它的 CLI，向导会跳过已完成的步骤。
 2. **安装并登录**。例如，选了 Codex 就点「安装 Codex」。等终端安装完成，回到向导点「登录 Codex」，在浏览器中完成登录。
@@ -32,7 +32,7 @@
 | Gemini（Antigravity） | 使用 Google 账号登录 Antigravity CLI（`agy`），完成后输入 `/quit` 返回。 |
 | DeepSeek Harness（DSH） | 点「配置 API Key」，在打开的本机文件里将密钥填到 `DEEPSEEK_API_KEY=` 后并保存。[查看详细步骤](docs/GUIDE.md#接入-deepseek) |
 | Kimi Code | 在向导中安装新版 Kimi Code CLI 并登录。 |
-| 千问、MiniMax、GLM、Grok、豆包（开发版） | 在「账号 → 云端 API」选择服务商和区域，填写模型 ID 和对应的标准 API 密钥，保存后单独测试。[连接说明](docs/MODELS.md#云端-api) |
+| 千问、MiniMax、GLM、Grok、豆包 | 在「账号 → 云端 API」选择服务商和区域，填写模型 ID 和对应的标准 API 密钥，保存后单独测试。[连接说明](docs/MODELS.md#云端-api) |
 | Ollama / LM Studio | 在本机启动服务，进入「账号 → 本地模型」检测连接，选择并测试模型。 |
 | 自定义 API | 在「账号 → 自定义 API」填写兼容 Chat Completions 的 HTTPS 基础地址、模型 ID 和密钥。 |
 

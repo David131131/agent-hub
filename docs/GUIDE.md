@@ -73,7 +73,7 @@ Agent Hub 通过本机工具连接账号，不保存你的账号密码。
 
 ### Kimi Code、本地模型与 API
 
-v0.7.0 增加 Kimi Code、Ollama、LM Studio 和 OpenAI 兼容的 HTTPS 服务。开发版还可在「账号 → 云端 API」分别连接千问、MiniMax、GLM、Grok 和豆包。在「账号」配置连接，在项目的「团队」勾选成员。在「用量」切换本地优先或仅本地。新增模型只承担文字对话、规划和评审。查看[连接步骤、隐私与计量](MODELS.md)。
+v0.7.0 增加 Kimi Code、Ollama、LM Studio 和 OpenAI 兼容的 HTTPS 服务。从 v0.7.1 起，可在「账号 → 云端 API」分别连接千问、MiniMax、GLM、Grok 和豆包。在「账号」配置连接，在项目的「团队」勾选成员。在「用量」切换本地优先或仅本地。新增模型只承担文字对话、规划和评审。查看[连接步骤、隐私与计量](MODELS.md)。
 
 ## 团队与分工
 
