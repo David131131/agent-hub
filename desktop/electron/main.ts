@@ -1,3 +1,5 @@
+import { DesktopShell, type DesktopTarget } from './desktopShell.js';
+import { onScreen } from './windowPlacement.js';
 import { prepareDshKeyFile } from '../../src/core/adapters/dsh.js';
 import { cachedNodeArchive, codexInstall, dshInstall, supportsDshNode, runtimeSetup, runtimeCommandPrefix } from './nodeRuntime.js';
 import { AppUpdates } from './updates.js';
@@ -58,7 +60,7 @@ import {
   updateProjectMeta,
 } from './projects.js';
 import { fetchAllQuotas } from './quota.js';
-import { getHistoricalRunDetail, listHistoricalRuns } from './runs.js';
+import { getHistoricalRunDetail, listHistoricalRuns, readRunLog } from './runs.js';
 import { getConfigSnapshot, saveConfigLayer } from './settings.js';
 import { trashWorkspace } from './workspaces.js';
 import type { PermissionMode } from '../../src/core/permissions.js';
@@ -80,6 +82,15 @@ const runtime = runtimeSetup({
 DshAdapter.runtimePath = async () => (await runtime.forDsh()).path;
 
 let mainWindow: BrowserWindow | null = null;
+let desktop: DesktopShell | undefined;
+let menuTarget: DesktopTarget | undefined;
+function openFromMenu(target: DesktopTarget) {
+  if (quitting) return;
+  menuTarget = target;
+  notificationTarget = undefined;
+  focusWindow();
+  mainWindow?.webContents.send('hub:notification');
+}
 let quitting = false;
 let notificationTarget: NotificationTarget | undefined;
 const unread = new Set<string>();
@@ -88,6 +99,7 @@ function focusWindow() {
   if (quitting || !app.isReady()) return;
   if (!mainWindow) createWindow();
   if (mainWindow?.isMinimized()) mainWindow.restore();
+  if (mainWindow?.webContents.isCrashed()) mainWindow.reload();
   mainWindow?.show();
   mainWindow?.focus();
 }
@@ -136,6 +148,7 @@ function notifyTask(update: import('../src/shared/types.js').WorkspaceUpdate) {
   }));
   notification.on('click', () => {
     if (quitting || alerts.get(key) !== entry) return;
+    menuTarget = undefined;
     notificationTarget = target;
     focusWindow();
     mainWindow?.webContents.send('hub:notification');
@@ -182,6 +195,7 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
           request.title.slice(0, 150),
           request.detail.length > 600 ? request.detail.slice(0, 600) + '…' : request.detail,
         ];
+    if (!mainWindow.isVisible() || mainWindow.isMinimized()) focusWindow();
     const answer = await dialog.showMessageBox(mainWindow, {
       type: full ? 'warning' : 'question',
       message,
@@ -192,11 +206,13 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
     return !quitting && !signal?.aborted && answer.response === 1;
   });
   permissionQueue = result.then(() => {}, () => {});
-  return result;
+  desktop?.approval(project, true);
+  return result.finally(() => desktop?.approval(project, false));
 };
 
 const sessions = new ProjectSessions((update) => {
   taskbarProgress();
+  desktop?.changed();
   if (!quitting)
     try {
       notifyTask(update);
@@ -204,7 +220,7 @@ const sessions = new ProjectSessions((update) => {
       /* Do not interrupt a job if macOS declines notifications. */
     }
   const view = mainWindow?.webContents;
-  if (view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:workspace', update);
+  if (view && !view.isDestroyed() && !view.isCrashed()) desktop?.send(view, update);
   if (quitting && !sessions.busy) setImmediate(() => app.quit());
 }, undefined, confirmPermission, {
   login: async change => {
@@ -213,6 +229,7 @@ const sessions = new ProjectSessions((update) => {
   },
   elevate: async (dir,card,signal)=>{
     if(quitting||!mainWindow||mainWindow.isDestroyed()||signal.aborted)return false;
+    if (!mainWindow.isVisible() || mainWindow.isMinimized()) focusWindow();
     const result=await dialog.showMessageBox(mainWindow,{
       type:'warning',message:'允许该成员下一次调用完全访问本机？',
       detail:[dir,card.participants.map(p=>agentMeta(p.agent).name+' · '+p.title).join('、'),
@@ -282,11 +299,11 @@ function createWindow() {
     app.dock?.setIcon(iconPath);
   }
 
+  const bounds = onScreen(desktop?.store.placement?.bounds);
   mainWindow = new BrowserWindow({
-    width: 1360,
-    height: 860,
-    minWidth: 980,
-    minHeight: 640,
+    ...bounds,
+    minWidth: Math.min(bounds.width, 980),
+    minHeight: Math.min(bounds.height, 640),
     title: 'Agent Hub',
     icon: hasIcon ? iconPath : undefined,
     backgroundColor: '#fbfbfb',
@@ -318,6 +335,7 @@ function createWindow() {
   }
 
   const win = mainWindow;
+  desktop?.attach(win, () => quitting || updates.installing);
   if (windows) {
     win.setMenuBarVisibility(false);
     if (!tray && hasIcon) {
@@ -414,7 +432,7 @@ function registerIpc() {
         throw new Error('拒绝非主窗口请求。');
       validateIpc(channel, args);
       // Probes, login and workers all need the same PATH, including during first launch.
-      if (channel !== 'hub:appUpdate' && !runtime.current) await runtime.ensure();
+      if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
         /^hub:(chat|respond|direct|setPermissionMode|executePlan|decideReview|saveConfig|saveTeam|saveAsset|createProject|updateProject|deleteProject|savePage)$/.test(
@@ -430,7 +448,12 @@ function registerIpc() {
       }
       return listener(event, ...args);
     });
+  handle('hub:desktop', (_e, command) => desktop!.command(command));
   handle('hub:takeNotification', () => {
+    const menu = menuTarget;
+    menuTarget = undefined;
+    if (menu && ('action' in menu || sessions.states.some(s =>
+      s.path === menu.path && s.conversationId === menu.conversationId))) return menu;
     const target = notificationTarget;
     notificationTarget = undefined;
     if (target && sessions.states.some((s) => notificationIsCurrent(target,s)))
@@ -531,6 +554,7 @@ function registerIpc() {
       return res;
     });
     clearAlert(resolve(expandHome(dir)));
+    desktop?.changed();
     return removed;
   });
 
@@ -544,6 +568,7 @@ function registerIpc() {
     recordRecentProject(resolved);
     picked.delete(resolved);
     const session = await sessions.open(resolved);
+    desktop?.changed();
     const changed =
       session.hub &&
       !session.workspace.busy &&
@@ -809,7 +834,8 @@ function registerIpc() {
     if (decisionFor(id, action).cwd !== cwd) throw new Error('项目发生变化。');
     return sessions.decide(cwd, id, head, action);
   });
-  handle('hub:getRunDetail', (_e, runId: string) => getHistoricalRunDetail(runId));
+  handle('hub:getRunDetail', (_e, runId: string) => getHistoricalRunDetail(runId, true));
+  handle('hub:readRunLog', (_e, runId: string, name: string) => readRunLog(runId, name));
 
   const resolveSource = ({ dir, runId }: PreviewSource) => resolvePreviewRoot(sessions.previewRoot(dir), runId);
   handle('hub:projectPreviews', async (_e, source: PreviewSource) => projectPreviews(await resolveSource(source)));
@@ -891,6 +917,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', focusWindow);
   app.once('will-quit', () => {
+    desktop?.dispose();
     tray?.destroy();
     for (const key of alerts.keys()) removeAlert(key);
     updates.dispose();
@@ -899,11 +926,10 @@ else {
   });
   app.whenReady().then(() => {
     void runtime.ensure();
+    desktop = new DesktopShell(() => sessions.states, () => mainWindow, focusWindow, openFromMenu);
     registerIpc();
     createWindow();
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
-    });
+    app.on('activate', focusWindow);
   });
 
   app.on('window-all-closed', () => {
@@ -920,7 +946,7 @@ else {
       dialog.showMessageBoxSync({ type: 'info', message: '正在写入审阅结果，请完成后再退出。' });
       return;
     }
-    if (!sessions.busy) return;
+    if (!sessions.busy) { quitting = true; return; }
     event.preventDefault();
     if (quitting) {
       if (

@@ -10,6 +10,7 @@ export function TaskActivity({ record }: { record: LiveTaskRecord }) {
     return () => window.clearInterval(timer);
   }, [record.status]);
   if (record.status !== 'running' || record.startedAt === undefined) return <>{formatDuration(record.durationMs)}</>;
+  if (record.retries?.at(-1)?.started === false) return <>等待重试</>;
   const elapsed = Math.max(0, now - record.startedAt);
   const quiet = Math.max(0, now - (record.lastOutputAt ?? record.startedAt));
   const note =

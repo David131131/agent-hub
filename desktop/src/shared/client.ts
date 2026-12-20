@@ -22,7 +22,11 @@ import type {
 
 import type {PageRequest,PreviewBounds,PreviewIndex,PreviewSource} from './previews.js';
 import type { UpdateAction, UpdateState } from './updates.js';
+import type { DesktopCommand, DesktopStatus, ProgressUpdate } from './desktop.js';
 export interface HubClient {
+  desktop?(command: DesktopCommand): Promise<DesktopStatus>;
+  onDesktopStatus?(fn: (status: DesktopStatus) => void): () => void;
+  onProgress?(fn: (update: ProgressUpdate) => void): () => void;
   appUpdate?(action:UpdateAction):Promise<UpdateState>;
   onUpdateState?(fn:(state:UpdateState)=>void):()=>void;
   projectPreviews?(source:PreviewSource):Promise<PreviewIndex>;
@@ -43,7 +47,7 @@ export interface HubClient {
   editResult?(runId:string,file:string):Promise<void>;
   resultFolder?(runId:string):Promise<void>;
   testAgent?(agent:AgentId, dir?:string):Promise<AgentSnapshot>;
-  takeNotification?():Promise<import('./notifications.js').NotificationTarget | undefined>;
+  takeNotification?():Promise<import('./notifications.js').NotificationTarget | {action:'new-task'} | undefined>;
   onNotification?(fn:()=>void):()=>void;
   revealFile(runId: string, file: string): Promise<void>;
   saveTeam(dir: string, settings: import('./types.js').TeamSettings | null): Promise<ConfigSnapshot>;
@@ -75,6 +79,7 @@ export interface HubClient {
   getOpenWorkspaces(): Promise<WorkspaceState[]>;
   onWorkspace(cb: (update: WorkspaceUpdate) => void): () => void;
   listRuns(filterCwd?: string): Promise<HistoricalRun[]>;
+  readRunLog?(runId: string, name: string): Promise<string>;
   getRunDetail(runId: string): Promise<HistoricalRunDetail | null>;
   reviewConfig?(dir:string, fingerprint:string):Promise<ConfigSnapshot>;
   getConfig(projectDir?: string): Promise<ConfigSnapshot>;

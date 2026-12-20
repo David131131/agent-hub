@@ -1,3 +1,4 @@
+import { pageSize, transcriptPage } from '../shared/desktop';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowUp, CheckCircle2, Loader2, Terminal, UsersRound, X } from 'lucide-react';
 import { DEFAULT_LEAD, DEFAULT_REVIEWER } from '../shared/types';
@@ -112,24 +113,23 @@ export function ChatView({
   const busy = isThinking || isRunning || !leadReady;
   const bottomRef = useRef<HTMLDivElement>(null);
 
-  const [shown, setShown] = useState(120);
+  const [page, setPage] = useState<number>();
   const [highlight, setHighlight] = useState('');
   const matched = target ? messages.findIndex((m) => m.id === target.messageId) : -1;
-  const start = Math.max(0, messages.length - shown);
-  const offset = matched < 0 ? start : Math.min(matched, start);
-  const visible = messages.slice(offset);
+  const {start:offset,end,remaining} = transcriptPage(messages.length,page,matched);
+  const visible = messages.slice(offset,end);
   const hitRef = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const beforeHeight = useRef(0);
+  const paging = useRef<'up'|'down' | undefined>(undefined);
   // A search jump wins over following the latest reply on mount.
   useLayoutEffect(() => {
-    if (!target) bottomRef.current?.scrollIntoView({ behavior: 'instant' });
+    if (!target && page === undefined) bottomRef.current?.scrollIntoView({ behavior: 'instant' });
   }, [messages.length, isThinking]);
 
   useLayoutEffect(() => {
     if (!target) return;
     if (matched >= 0) {
-      if (matched < start) setShown(messages.length - matched);
+      setPage(remaining ? offset : undefined);
       hitRef.current?.scrollIntoView({ block: 'center' });
       setHighlight(target.messageId);
     }
@@ -142,11 +142,10 @@ export function ChatView({
   }, [highlight]);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && beforeHeight.current) {
-      el.scrollTop += el.scrollHeight - beforeHeight.current;
-      beforeHeight.current = 0;
-    }
-  }, [shown]);
+    if (!el || !paging.current) return;
+    el.scrollTop = paging.current === 'up' ? el.scrollHeight : 0;
+    paging.current = undefined;
+  }, [offset, page]);
 
   const [token, setToken] = useState('');
   const [sending, setSending] = useState(false);
@@ -185,6 +184,7 @@ export function ChatView({
   const submit = async () => {
     const trimmed = input.trim();
     if ((!trimmed && !files.length) || disabled) return;
+    setPage(undefined);
     if(localPreview){setInput('');setError('');onPreview?.();return;}
     if (mode === 'chat' && !files.length) return onSend(trimmed);
     setSending(true);
@@ -235,8 +235,8 @@ export function ChatView({
                 size="sm"
                 variant="ghost"
                 onClick={() => {
-                  beforeHeight.current = scroller.current?.scrollHeight ?? 0;
-                  setShown((n) => n + 120);
+                  paging.current='up';
+                  setPage(Math.max(0,offset-pageSize));
                 }}
               >
                 显示更早的消息（还有 {offset} 条）
@@ -516,7 +516,14 @@ export function ChatView({
             })
           )}
 
-          {!assistance && isThinking && !messages.some((m) => m.meetingLive) ? (
+          {remaining > 0 && <div className="flex gap-2 justify-center">
+            <Button size="sm" variant="ghost" onClick={()=>{
+              paging.current='down';
+              setPage(remaining<=pageSize ? undefined : end);
+            }}>显示后续消息（还有 {remaining} 条）</Button>
+            <Button size="sm" onClick={()=>{paging.current='up';setPage(undefined);}}>回到最新</Button>
+          </div>}
+          {!remaining && !assistance && isThinking && !messages.some((m) => m.meetingLive) ? (
             <div className="flex items-center gap-2.5 text-[13px] text-ink-muted animate-fade-up">
               {shouldShowMascot(mascotMode, true) ? (
                 <AgentSprite agent={config.lead} state="thinking" size={38} shadow bubble="…" />

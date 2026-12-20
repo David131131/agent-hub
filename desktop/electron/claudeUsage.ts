@@ -35,6 +35,24 @@ let cooldown: { until: number; quota: AgentQuota } | undefined;
 let tokenCache: OAuthCreds | undefined;
 let resultCache: { at: number; value: AgentQuota } | undefined;
 
+// Consent belongs to the installed app, never to a project or renderer preference.
+// Each grant has its own lifetime so a late reply cannot revive a revoked token.
+let grant: AbortController | undefined;
+export function setClaudeQuotaConsent(enabled: boolean) {
+  if (enabled === !!grant) return;
+  grant?.abort();
+  grant = enabled ? new AbortController() : undefined;
+  tokenCache = resultCache = cooldown = pending = undefined;
+}
+
+export function claudeQuotaGrant() {
+  return grant?.signal;
+}
+
+export function disabledClaudeQuota() {
+  return fail('查询已关闭 · 在账号页开启');
+}
+
 function configDir(): string {
   return process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
 }
@@ -52,7 +70,7 @@ function parseCreds(raw: string): OAuthCreds | undefined {
   return undefined;
 }
 
-async function readKeychain(): Promise<OAuthCreds | undefined> {
+async function readKeychain(signal: AbortSignal): Promise<OAuthCreds | undefined> {
   if (process.platform !== 'darwin') return undefined;
   const services = ['Claude Code-credentials'];
   if (process.env.CLAUDE_CONFIG_DIR) {
@@ -60,7 +78,9 @@ async function readKeychain(): Promise<OAuthCreds | undefined> {
     services.unshift(`Claude Code-credentials-${suffix}`);
   }
   for (const s of services) {
-    const r = await runCommand('/usr/bin/security', ['find-generic-password', '-s', s, '-w'], { timeoutMs: 15_000 });
+    if (signal.aborted) return;
+    const r = await runCommand('/usr/bin/security', ['find-generic-password', '-s', s, '-w'], { timeoutMs: 15_000, signal });
+    if (signal.aborted) return;
     if (r.exitCode === 0) {
       const c = parseCreds(r.stdout.trim());
       if (c) return c;
@@ -84,11 +104,13 @@ function isExpired(c: OAuthCreds): boolean {
   return typeof c.expiresAt === 'number' && c.expiresAt - 60_000 < Date.now();
 }
 
-async function getCreds(forceReload: boolean): Promise<OAuthCreds | undefined> {
+async function getCreds(forceReload: boolean, signal: AbortSignal): Promise<OAuthCreds | undefined> {
+  if (signal.aborted) return;
   if (!forceReload && tokenCache && !isExpired(tokenCache)) return tokenCache;
   // Prefer the file when it is fresher; fall back to Keychain (the macOS default).
   const fromFile = readCredFile();
-  const c = fromFile && !isExpired(fromFile) ? fromFile : ((await readKeychain()) ?? fromFile);
+  const c = fromFile && !isExpired(fromFile) ? fromFile : ((await readKeychain(signal)) ?? fromFile);
+  if (signal.aborted) return;
   tokenCache = c;
   return c;
 }
@@ -117,7 +139,7 @@ function stale(note: string): AgentQuota {
   return resultCache?.value.available ? { ...resultCache.value, note: `${note} · 上次结果` } : fail(note);
 }
 
-async function request(token: string): Promise<Response> {
+async function request(token: string, signal: AbortSignal): Promise<Response> {
   return fetch(USAGE_URL, {
     headers: {
       Authorization: `Bearer ${token}`,
@@ -125,17 +147,20 @@ async function request(token: string): Promise<Response> {
       Accept: 'application/json',
       'User-Agent': 'agent-hub-desktop',
     },
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    redirect: 'error',
   });
 }
 
 // Project switches, window focus and job completion can all request the same account at once.
 export function fetchClaudeQuota(force = false): Promise<AgentQuota> {
+  const signal = grant?.signal;
+  if (!signal) return Promise.resolve(disabledClaudeQuota());
   if (pending) return pending;
   if (cooldown && Date.now() < cooldown.until) return Promise.resolve(cooldown.quota);
   if (!force && resultCache && Date.now() - resultCache.at < CACHE_MS) return Promise.resolve(resultCache.value);
-  pending = readUsage().finally(() => {
-    pending = undefined;
+  pending = readUsage(signal).then(value => signal.aborted ? disabledClaudeQuota() : value).finally(() => {
+    if (!signal.aborted) pending = undefined;
   });
   return pending;
 }
@@ -147,20 +172,24 @@ function unavailable(note: string) {
   cooldown = { quota, until: Date.now() + 60_000 };
   return quota;
 }
-async function readUsage(): Promise<AgentQuota> {
-  const creds = await getCreds(false);
+async function readUsage(signal: AbortSignal): Promise<AgentQuota> {
+  const creds = await getCreds(false, signal);
+  if (signal.aborted) return disabledClaudeQuota();
   if (!creds) return unavailable('未登录 Claude Code');
   if (isExpired(creds)) return unavailable('登录已过期，运行一次 claude 即可');
 
   let res: Response;
   try {
-    res = await request(creds.accessToken);
+    res = await request(creds.accessToken, signal);
+    if (signal.aborted) return disabledClaudeQuota();
     if (res.status === 401) {
       resultCache = undefined;
       tokenCache = undefined;
       // Claude Code may have rotated the token since we cached it.
-      const fresh = await getCreds(true);
-      if (fresh && fresh.accessToken !== creds.accessToken) res = await request(fresh.accessToken);
+      const fresh = await getCreds(true, signal);
+      if (signal.aborted) return disabledClaudeQuota();
+      if (fresh && fresh.accessToken !== creds.accessToken) res = await request(fresh.accessToken, signal);
+      if (signal.aborted) return disabledClaudeQuota();
     }
   } catch {
     return stale('网络错误');
@@ -186,6 +215,7 @@ async function readUsage(): Promise<AgentQuota> {
     return fail('返回格式无法识别');
   }
 
+  if (signal.aborted) return disabledClaudeQuota();
   if (!data || typeof data !== 'object') return fail('返回格式无法识别');
   const buckets = [
     bucket('claude-5h', '5h', '5h', data.five_hour),

@@ -3,7 +3,7 @@ import { runCommand } from '../../src/core/exec.js';
 import { extractJson } from '../../src/core/json.js';
 import type { AgentQuota, QuotaBucket } from '../src/shared/types.js';
 import { fetchCodexQuota } from './codexUsage.js';
-import { fetchClaudeQuota } from './claudeUsage.js';
+import { claudeQuotaGrant, disabledClaudeQuota, fetchClaudeQuota } from './claudeUsage.js';
 
 interface AgyUsageBucket {
   id?: string;
@@ -102,10 +102,11 @@ async function readGemini(bin: string, force = false): Promise<AgentQuota> {
 }
 
 export async function fetchAllQuotas(projectDir?: string, force = false): Promise<AgentQuota[]> {
+  const consent = claudeQuotaGrant();
   const cfg = loadConfig(projectDir);
   const at = Date.now();
   const readers: Partial<Record<ProviderId, () => Promise<AgentQuota>>> = {
-    claude: () => fetchClaudeQuota(force),
+    claude: () => consent ? fetchClaudeQuota(force) : Promise.resolve(disabledClaudeQuota()),
     codex: () => fetchCodexQuota(cfg.agents.codex.bin, force),
     gemini: () => fetchGeminiQuota(cfg.agents.gemini.bin, force),
   };
@@ -120,6 +121,11 @@ export async function fetchAllQuotas(projectDir?: string, force = false): Promis
       }
     }),
   );
+  // Another provider can be slow enough for permission to change mid-refresh.
+  if (consent?.aborted) {
+    const index = quotas.findIndex((q) => q.id === 'claude');
+    if (index >= 0) quotas[index] = disabledClaudeQuota();
+  }
   saveQuotaSnapshot(cfg, quotas, at);
   return quotas;
 }

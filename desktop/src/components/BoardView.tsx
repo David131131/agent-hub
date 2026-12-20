@@ -2,7 +2,7 @@ import { byTask, dependency, requestStatus, taskGroups, toneClass } from './assi
 import { PlanReviews } from './PlanReviews';
 import { ResultsGallery } from './ResultsGallery';
 import { DeliveryReport } from './DeliveryReport';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, FileCode2, GitBranch, KanbanSquare, Layers, MessageSquare } from 'lucide-react';
 import { TaskActivity } from './TaskActivity';
 import { agentMeta } from '../shared/routing';
@@ -20,6 +20,7 @@ import { shouldShowMascot, useMascotMode, visualStateForTaskStatus } from './pix
 type GroupMode = 'waves' | 'status' | 'agent';
 
 interface BoardViewProps {
+  focusTask?: { taskId: string };
   requests?: import('../shared/types').HelpCard[];
   runId: string | null;
   mode: IsolationMode | null;
@@ -129,6 +130,7 @@ function TaskCard({ rec, waiting, help, onClick }: { rec: LiveTaskRecord; help?:
 }
 
 export function BoardView({
+  focusTask,
   requests,
   runId,
   mode,
@@ -159,6 +161,12 @@ export function BoardView({
   const [groupMode, setGroupMode] = useState<GroupMode>('waves');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!focusTask) return;
+    setSection('tasks');
+    setSelectedId(focusTask.taskId);
+  }, [focusTask]);
+
   const selectedRecord = tasks.find((t) => t.task.id === selectedId) ?? null;
 
   if (!tasks.length) {
@@ -181,7 +189,9 @@ export function BoardView({
 
   const { help, queued, running, merging, finished } = taskGroups(tasks, requestMap);
   function waitReason(t: LiveTaskRecord) {
-    if (!isRunning || t.status !== 'queued' || requestMap.has(t.task.id)) return;
+    const request = requestMap.get(t.task.id);
+    if (request) return requestStatus(request).label;
+    if (!isRunning || t.status !== 'queued') return;
     const deps = dependency(t,tasks);
     if (deps) return deps;
     if (running.some((r) => r.waveIndex === t.waveIndex))

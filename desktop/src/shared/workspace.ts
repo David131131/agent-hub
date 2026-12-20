@@ -693,7 +693,7 @@ export class ProjectWorkspace {
           liveTasks: task(e.taskId, (t) => ({
             ...t,
             lastOutputAt: Date.now(),
-            output: (t.output + e.chunk).slice(-25000),
+            output: (t.output + e.chunk.slice(-25000)).slice(-25000),
           })),
         };
         this.outputTimer ??= setTimeout(() => this.update({}), 150);
@@ -710,7 +710,7 @@ export class ProjectWorkspace {
               workerId: toAgent + ' · ' + e.taskId,
               reason: `${fromAgent} → ${toAgent}（额度交接）`,
               handoffHistory: [...(t.handoffHistory ?? []), { fromAgent, toAgent, reason, partialFiles }],
-              output: t.output + '\n' + note + '\n',
+              output: (t.output + '\n' + note + '\n').slice(-25000),
             })),
           },
           true,

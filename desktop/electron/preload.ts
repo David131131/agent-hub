@@ -9,6 +9,17 @@ ipcRenderer.on('hub:fullscreen', (_event, enabled: boolean) => {
 });
 
 const api: HubClient = {
+  desktop: command => ipcRenderer.invoke('hub:desktop',command),
+  onDesktopStatus: fn => {
+    const listener = (_event: Electron.IpcRendererEvent, value: import('../src/shared/desktop.js').DesktopStatus) => fn(value);
+    ipcRenderer.on('hub:desktopStatus', listener);
+    return () => ipcRenderer.removeListener('hub:desktopStatus', listener);
+  },
+  onProgress: fn => {
+    const listener = (_event: Electron.IpcRendererEvent, update: import('../src/shared/desktop.js').ProgressUpdate) => fn(update);
+    ipcRenderer.on('hub:progress', listener);
+    return () => ipcRenderer.removeListener('hub:progress', listener);
+  },
   appUpdate: (action) => ipcRenderer.invoke('hub:appUpdate', action),
   onUpdateState: (fn) => {
     const listener = (_event: Electron.IpcRendererEvent, state: UpdateState) => fn(state);
@@ -69,6 +80,7 @@ const api: HubClient = {
   workspaceAction: (dir, action) => ipcRenderer.invoke('hub:workspaceAction', dir, action),
   getOpenWorkspaces: () => ipcRenderer.invoke('hub:getOpenWorkspaces'),
   listRuns: (filterCwd) => ipcRenderer.invoke('hub:listRuns', filterCwd),
+  readRunLog: (runId, name) => ipcRenderer.invoke('hub:readRunLog',runId,name),
   getRunDetail: (runId) => ipcRenderer.invoke('hub:getRunDetail', runId),
   reviewConfig: (dir,fingerprint)=>ipcRenderer.invoke('hub:reviewConfig',dir,fingerprint),
   getConfig: (projectDir) => ipcRenderer.invoke('hub:getConfig', projectDir),

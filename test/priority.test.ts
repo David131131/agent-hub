@@ -120,7 +120,8 @@ it('invalidates Claude data on 401 and prevents repeated reads during cooldown',
     .mockResolvedValueOnce(new Response(null, { status: 401 }))
     .mockRejectedValueOnce(new Error('offline'));
   vi.stubGlobal('fetch', api);
-  const { fetchClaudeQuota } = await import('../desktop/electron/claudeUsage.js');
+  const { fetchClaudeQuota, setClaudeQuotaConsent } = await import('../desktop/electron/claudeUsage.js');
+  setClaudeQuotaConsent(true);
   expect((await fetchClaudeQuota()).available).toBe(true);
   expect((await fetchClaudeQuota(true)).available).toBe(false);
   await fetchClaudeQuota(true);

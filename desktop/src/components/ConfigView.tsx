@@ -1,3 +1,4 @@
+import { DesktopPreferences } from './DesktopPreferences';
 import { type ReactNode, useEffect, useState } from 'react';
 import {
   ArrowDown,
@@ -256,6 +257,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
             <p className="text-ink-muted my-1 break-all">可在 JSON 中检查原始设置。变更后需重新确认。</p>
             <div className="font-mono break-all max-h-20 overflow-auto">{trust.fields.join(' · ')}</div>
           </div>}
+          {scope === 'global' && viewMode === 'visual' && <DesktopPreferences />}
           {viewMode === 'json' ? (
             <div className="space-y-2">
               <textarea
