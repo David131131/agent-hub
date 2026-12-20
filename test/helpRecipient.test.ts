@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Hub } from '../src/core/index.js';
-import { saveTeam } from '../src/core/config.js';
+import { ConfigSchema, saveTeam } from '../src/core/config.js';
+import { leadRecipient } from '../src/core/leadRecipient.js';
+import { DSH_MODELS } from '../src/core/registry.js';
 import { loadWorkspace, saveWorkspace } from '../desktop/electron/workspaces.js';
 import { ProjectSessions } from '../desktop/electron/sessions.js';
 import { MockAdapter, tempDir } from './helpers.js';
@@ -24,6 +26,14 @@ function team(model: string, claude = 'claude-1') {
     agents: { claude: { model: claude }, codex: { model } },
   });
 }
+
+it('reports the model used by CLI adapters when effort changes the selected model', () => {
+  const config = ConfigSchema.parse({
+    agents: { gemini: { model: 'sample-high', effort: 'low' }, dsh: { effort: 'high' } },
+  });
+  expect.soft(leadRecipient(config, 'gemini').recipient.model).toBe('sample-low');
+  expect(leadRecipient(config, 'dsh').recipient.model).toBe(DSH_MODELS[0].id);
+});
 
 async function interrupted(claudeReady = false) {
   team('codex-1');
@@ -146,4 +156,79 @@ it('checks the same member’s model and allows an unchanged recipient to contin
   await send();
   await job;
   expect(claude.calls).toHaveLength(1);
+});
+
+it('requires a fresh confirmation for old records without proof of the asking model', async () => {
+  const { claude, cid, id } = await interrupted(true);
+  const saved = loadWorkspace(dir)!;
+  delete saved.requests![0].recipient;
+  saveWorkspace(dir, saved);
+  const fresh = new ProjectSessions(() => {}, (cwd) => Hub.open(cwd, { adapters: { claude } }));
+  await fresh.open(dir);
+  expect(fresh.helpRecipient(dir, cid, id)).toMatchObject({
+    original: 'claude', candidate: 'claude', requiresConfirmation: true,
+  });
+  expect(() => fresh.respond(dir, cid, { id, action: 'resume' }, preflight)).toThrow('确认');
+  expect(claude.calls).toHaveLength(0);
+});
+
+it('keeps the request interrupted when nobody is available', async () => {
+  const { recipient, resume, hub, workspace } = await interrupted();
+  hub.statuses = hub.statuses.map((s) => ({ ...s, installed: false }));
+  expect(recipient().candidate).toBeUndefined();
+  expect(() => resume()).toThrow('暂无');
+  expect(workspace.state.requests?.[0].phase).toBe('interrupted');
+});
+
+it('keeps the waiting card when the confirmed candidate becomes unavailable before submission', async () => {
+  const { recipient, resume, send, hub, workspace, sessions, codex } = await interrupted();
+  const job = resume(recipient().confirmation);
+  await ready(() => workspace.state.requests?.[0]?.phase === 'waiting');
+  try {
+    hub.statuses = hub.statuses.map((s) => ({ ...s, installed: false }));
+    expect(() => send()).toThrow('改变');
+    expect(workspace.state.requests?.[0].phase).toBe('waiting');
+    expect(codex.calls).toHaveLength(0);
+  } finally {
+    sessions.stopAll();
+    await job;
+  }
+});
+
+it('binds a named member to its effective API model and destination, excluding connection secrets', async () => {
+  const { cid, id } = await interrupted();
+  const member = 'compatible@writer';
+  saveTeam(dir, {
+    lead: member, reviewer: member, enabledAgents: [member], agents: { [member]: { model: 'writer-only' } },
+  });
+  vi.stubEnv('AGENT_HUB_API_BASE', 'https://alpha.invalid/v1');
+  vi.stubEnv('AGENT_HUB_API_MODEL', 'account-default');
+  vi.stubEnv('AGENT_HUB_API_KEY', 'dummy-local-fixture');
+  const compatible = new MockAdapter('compatible', () => ({ text: 'unused' }));
+  const writer = new MockAdapter(member, () => ({ text: 'ok' }));
+  const sessions = new ProjectSessions(() => {}, (d) =>
+    Hub.open(d, { adapters: { compatible, [member]: writer } }));
+  const { workspace } = await sessions.open(dir);
+  const preview = () => sessions.helpRecipient(dir, cid, id);
+  const resume = (token?: string) => sessions.respond(dir, cid, { id, action: 'resume' }, preflight, token);
+  const info = preview();
+  expect(info).toMatchObject({
+    original: 'claude', candidate: member, candidateModel: 'writer-only', candidateService: 'alpha.invalid',
+  });
+  expect(JSON.stringify(info)).not.toContain('dummy-local-fixture');
+  vi.stubEnv('AGENT_HUB_API_BASE', 'https://beta.invalid/v1');
+  expect(() => resume(info.confirmation)).toThrow('确认');
+  const job = resume(preview().confirmation);
+  await ready(() => workspace.state.requests?.[0]?.phase === 'waiting');
+  expect(JSON.stringify(loadWorkspace(dir))).not.toContain('dummy-local-fixture');
+  vi.stubEnv('AGENT_HUB_API_BASE', 'https://alpha.invalid/v1');
+  try {
+    const response = { id: workspace.state.requests![0].id, ...answer };
+    expect(() => sessions.respond(dir, cid, response, preflight)).toThrow('改变');
+    expect(writer.calls).toHaveLength(0);
+    expect(compatible.calls).toHaveLength(0);
+  } finally {
+    sessions.stopAll();
+    await job;
+  }
 });
