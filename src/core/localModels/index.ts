@@ -15,7 +15,7 @@ import { ollamaModels } from './ollama.js';
 
 export type * from './types.js';
 export { LocalModelError } from './errors.js';
-export { testLocalModel, runLocalModel } from './run.js';
+export { testLocalModel, runLocalModel, localToolTurn } from './run.js';
 
 export async function detectLocalService(
   service: LocalServiceConfig,
