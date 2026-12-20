@@ -1,6 +1,34 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { isQuotaOrRateLimitError } from './quota.js';
 import type { AgentId, AgentRunResult } from './types.js';
+import type { TaskIssue } from './taskControl.js';
+
+// These strings may be shown in notifications and restored from checkpoints.
+// Never copy raw diagnostics, command lines, credentials or prior replies there.
+export function diagnoseTaskFailure(
+  result: Pick<AgentRunResult, 'ok' | 'error' | 'errorKind' | 'stderr' | 'text'>,
+): TaskIssue | undefined {
+  if (result.ok) return;
+  const diagnostic = [result.error?.slice(-2000), result.stderr?.slice(-2000)].join('\n');
+  const issue = (kind: TaskIssue['kind'], title: string, detail: string) => ({ kind, title, detail });
+  if (/项目今日调用预算不足|项目预算已用完/.test(diagnostic))
+    return issue('budget', '今日预算不足', '请在用量中心检查项目预算，调整后再重试，也可以明天继续。');
+  if (result.errorKind === 'rate-limit' || (!result.errorKind && (
+    isQuotaOrRateLimitError(result.error, result.text, result.stderr) || /^\s*429(?:$|\s+rate[ _-]?limit)/im.test(diagnostic)
+  )))
+    return issue('quota', '成员额度不足或达到速率限制', '请等额度恢复后重试，或者选择其他可用的执行成员。');
+  if (result.errorKind === 'auth' || /\b401\b|unauthori[sz]ed|authentication failed|not logged in|login required|please (?:log|sign) in|invalid api key|登录失效|登录已失效|请先登录|认证失败|鉴权失败/i.test(diagnostic))
+    return issue('login', '需要重新登录', '请在官方客户端完成登录或检查账号设置，再重试。不要在对话中发送凭证。');
+  if (/\b(?:EACCES|EPERM|403)\b|permission denied|operation not permitted|read-only file system|forbidden|权限不足|没有权限|拒绝访问|只读文件系统/i.test(diagnostic))
+    return issue('permission', '没有所需的访问权限', '请确认受影响文件的权限和授权范围。修正后再试，重试不会自动提升权限。');
+  if (/command not found|not recognized as an internal|cannot find (?:module|package)|module not found|no module named|ModuleNotFoundError|ERR_MODULE_NOT_FOUND|missing dependency|spawn [^\n]{1,200} ENOENT|未找到命令|无法找到模块|缺少依赖|依赖未安装/i.test(diagnostic))
+    return issue('dependency', '缺少命令或依赖', '请查看任务日志，核对运行环境和缺失的依赖。准备好后重试此项。');
+  if (result.errorKind === 'service' || /ECONNREFUSED|connection refused|service unavailable|\b50[0234]\b|服务(?:未启动|不可用|离线)|无法连接(?:本地)?服务/i.test(diagnostic))
+    return issue('offline', '服务暂时不可用', '请确认服务已启动、连接地址正确，恢复后重试或选择其他执行成员。');
+  if (transientFailure(diagnostic) || /ENOTFOUND|EHOSTUNREACH|ENETUNREACH|network is unreachable|timed? ?out|连接超时|请求超时|网络异常/i.test(diagnostic))
+    return issue('network', '网络连接异常', '请检查网络和代理设置。重试前先确认是否已有外部操作完成。');
+  return issue('failure', '任务执行失败', '请先查看任务日志和已完成的操作，再决定是否重试、换人或停止。');
+}
 
 export interface TaskRetry {
   agent: AgentId;
