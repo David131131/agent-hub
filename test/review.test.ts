@@ -481,3 +481,50 @@ it('backs up only touched files privately, rejects corrupt bytes and preserves u
   expect(read(cwd, 'new.txt')).toBe('later');
   expect(existsSync(folder)).toBe(false);
 }, 20000);
+
+it.each(['private', 'tightened', 'CRLF', 'LF'])('protects Git-clean worktree files with nonportable %s state', async (kind) => {
+  if (process.platform === 'win32' && ['private', 'tightened'].includes(kind)) return;
+  const cwd = makeRepo();
+  const file = join(cwd, 'README.md');
+  if (kind === 'CRLF' || kind === 'LF') {
+    writeFileSync(join(cwd, '.gitattributes'), '*.md text eol=' + (kind === 'CRLF' ? 'lf' : 'crlf') + '\n');
+    git(cwd, 'add', '.gitattributes');
+    git(cwd, 'commit', '-m', 'attributes');
+    writeFileSync(file, kind === 'CRLF' ? '# test\r\n' : '# test\n');
+    git(cwd, 'add', 'README.md');
+  }
+  if (kind === 'private') chmodSync(file, 0o600);
+  expect(git(cwd, 'status', '--porcelain')).toBe('');
+  const { act } = await prepare(cwd);
+  if (kind === 'tightened') {
+    await act('accept');
+    chmodSync(file, 0o600);
+  }
+  const bytes = readFileSync(file);
+  const mode = statSync(file).mode;
+  const head = git(cwd, 'rev-parse', 'HEAD');
+  await expect(act(kind === 'tightened' ? 'undo' : 'accept')).rejects.toThrow(/权限|字节/);
+  expect(readFileSync(file)).toEqual(bytes);
+  expect(statSync(file).mode).toBe(mode);
+  expect(git(cwd, 'rev-parse', 'HEAD')).toBe(head);
+}, 30000);
+
+it.skipIf(process.platform === 'win32').each(['snapshot', 'worktree'] as const)(
+  'never widens permissions during automatic %s delivery', async (isolation) => {
+    const cwd = makeRepo();
+    const file = join(cwd, 'README.md');
+    chmodSync(file, 0o600);
+    const agent = new MockAdapter('claude', (_, opts) => {
+      writeFileSync(join(opts.cwd, 'README.md'), 'changed\n');
+      return { text: 'done' };
+    });
+    const run = await executePlan(plan, {
+      cwd, isolation, config: ConfigSchema.parse({}), adapters: { claude: agent }, available: new Set(['claude']),
+    });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (!run.delivery?.published) {
+      expect(run.delivery?.error).toMatch(/权限/);
+      expect(read(cwd)).toBe('# test\n');
+    }
+  }, 30000,
+);

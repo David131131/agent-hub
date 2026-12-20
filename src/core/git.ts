@@ -1,3 +1,4 @@
+import { checkCheckout } from './checkoutGuard.js';
 import { createHash } from 'node:crypto';
 import { lstat, mkdtemp, realpath, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -213,6 +214,8 @@ export async function assertPublishable(cwd: string, base: string, ref: string) 
 }
 
 export async function publish(cwd: string, base: string, ref: string, candidate: string) {
+  await assertPublishable(cwd, base, ref);
+  await checkCheckout(cwd, base, candidate);
   await assertPublishable(cwd, base, ref);
   const r = await git(cwd, ['merge', '--ff-only', '--no-overwrite-ignore', candidate]);
   if (!r.ok || (await headSha(cwd)) !== candidate || !(await isClean(cwd))) {

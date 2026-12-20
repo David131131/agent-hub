@@ -1,3 +1,4 @@
+import { checkCheckoutMode } from './checkoutGuard.js';
 import { invalidWindowsName } from './windowsPaths.js';
 import { copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -124,7 +125,14 @@ export async function applySnapshot(
   sha: string,
   signal?: AbortSignal,
 ) {
-  await snapshotChanges(cwd, dir, expected, base, sha);
+  const touched = await snapshotChanges(cwd, dir, expected, base, sha);
+  // git apply may recreate a private file with the process default mode.
+  // Manual snapshots use byte-exact backups instead of this fast path.
+  for (const { file, before } of touched) {
+    if (before === '000000') continue;
+    const info = await lstat(join(cwd, file));
+    checkCheckoutMode(info.mode, (before === '100755' ? 0o777 : 0o666) & ~process.umask());
+  }
   const temp = await mkdtemp(join(dirname(dir), 'apply-'));
   try {
     const patch = join(temp, 'delivery.patch');
