@@ -86,8 +86,7 @@ export function AgentSprite({
   }, [useTyping, slowTyping, agent]);
 
   // No licensed official Doubao artwork is bundled. Keep its identity text-only.
-  const provider: string = providerId(agent);
-  if (!profile && provider !== 'doubao') {
+  if (!profile && providerId(agent) !== 'doubao') {
     return <AgentDot agent={agent} size={size >= 40 ? 'md' : 'sm'} pulse={state === 'working' || state === 'thinking'} />;
   }
   const pose = useTyping ? (frame === 0 ? 'typing1' : 'typing2') : poseForState(state);

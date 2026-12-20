@@ -102,8 +102,8 @@ export function AccountsView({
   };
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-6">
-      <div className="max-w-[920px] mx-auto space-y-6">
+    <div className="h-full overflow-y-auto px-6 py-6 [@media(max-height:740px)]:py-3">
+      <div className="max-w-[920px] mx-auto space-y-6 [@media(max-height:740px)]:space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-ink">模型与连接</h2>

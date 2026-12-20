@@ -1,7 +1,7 @@
 import type { AgentAdapter } from './base.js';
-import { PROVIDERS, type ApiProvider } from '../registry.js';
+import { CLOUD_ENDPOINTS, PROVIDERS, type ApiProvider } from '../registry.js';
 import type { AgentRunOptions, AgentRunResult, AgentStatus } from '../types.js';
-import { apiCredentials, apiConfigured } from '../connections.js';
+import { apiCredentials, apiConfigured, apiEnvPrefix } from '../connections.js';
 import { canSendText, failedText, modelInstructions, readOnlyHint, textAnswer } from './text.js';
 import { reportedTokens } from './usage.js';
 
@@ -35,7 +35,16 @@ export class CompatibleAdapter implements AgentAdapter {
     this.strengths = PROVIDERS[id].strengths;
   }
   loginCommand() {
-    return { cmd: '', args: [], hint: '请在「模型与连接」配置 HTTPS 地址、模型和密钥。' };
+    const prefix = apiEnvPrefix(this.id);
+    const endpoints =
+      this.id === 'compatible'
+        ? '兼容 Chat Completions 的 HTTPS 地址'
+        : CLOUD_ENDPOINTS[this.id].map((entry) => entry.url).join(' 或 ');
+    return {
+      cmd: '',
+      args: [],
+      hint: `${this.name} 使用 API 连接。请在当前终端设置 ${prefix}BASE、${prefix}MODEL 和 ${prefix}KEY。基础地址为 ${endpoints}。桌面版请在「模型与连接」中单独配置。`,
+    };
   }
   async detect(opts: { ping?: boolean } = {}): Promise<AgentStatus> {
     const base = { id: this.id, name: this.name, installed: true };

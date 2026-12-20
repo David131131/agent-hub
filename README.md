@@ -19,7 +19,7 @@
 
 ## 接入自己的 Agent
 
-首次打开会出现连接向导。以后可从左侧 **「账号 → 连接向导」** 添加其他 Agent。连接本地模型或自定义接口时，在向导中选择「本地模型或 API」。使用官方命令行工具（CLI）时，按下面三步操作。
+首次打开会出现连接向导。以后可从左侧 **「账号 → 连接向导」** 添加其他 Agent。源码开发版可在向导中直接选择「云端 API」「本地模型」或「自定义 API」。使用官方命令行工具（CLI）时，按下面三步操作。
 
 1. **选择一个 Agent**。如果之前已在这台电脑上安装并登录了它的 CLI，向导会跳过已完成的步骤。
 2. **安装并登录**。例如，选了 Codex 就点「安装 Codex」。等终端安装完成，回到向导点「登录 Codex」，在浏览器中完成登录。
@@ -32,12 +32,13 @@
 | Gemini（Antigravity） | 使用 Google 账号登录 Antigravity CLI（`agy`），完成后输入 `/quit` 返回。 |
 | DeepSeek Harness（DSH） | 点「配置 API Key」，在打开的本机文件里将密钥填到 `DEEPSEEK_API_KEY=` 后并保存。[查看详细步骤](docs/GUIDE.md#接入-deepseek) |
 | Kimi Code | 在向导中安装新版 Kimi Code CLI 并登录。 |
+| 千问、MiniMax、GLM、Grok、豆包（开发版） | 在「账号 → 云端 API」选择服务商和区域，填写模型 ID 和对应的标准 API 密钥，保存后单独测试。[连接说明](docs/MODELS.md#云端-api) |
 | Ollama / LM Studio | 在本机启动服务，进入「账号 → 本地模型」检测连接，选择并测试模型。 |
 | 自定义 API | 在「账号 → 自定义 API」填写兼容 Chat Completions 的 HTTPS 基础地址、模型 ID 和密钥。 |
 
-新接入的四种连接可用于文字对话、规划、评审和总结。请在「团队」中勾选成员并指定负责人。执行文件任务时，需要启用 Codex、Claude Code、Gemini 或 DSH。
+Kimi Code、本地模型及上述 API 连接可用于文字对话、规划、评审和总结。请在「团队」中勾选成员并指定负责人。执行文件任务时，需要启用 Codex、Claude Code、Gemini 或 DSH。
 
-测试模型会发送一次简短请求，可能消耗少量额度。DeepSeek API 和自定义接口可能单独计费。请勿把密码、验证码或密钥发到聊天里。
+测试模型会发送一次简短请求，可能消耗少量额度。DeepSeek API、云端 API 和自定义接口可能单独计费。请勿把密码、验证码或密钥发到聊天里。
 
 ## 第一次使用
 

@@ -20,7 +20,7 @@ import {
 } from '../src/core/connections.js';
 import { meteredAdapters, saveUsageSettings, usageReport } from '../src/core/usageStore.js';
 import { validateIpc } from '../desktop/electron/ipcValidation.js';
-import { runCommand } from '../src/core/exec.js';
+import { runCommand, runInteractive } from '../src/core/exec.js';
 import { tempDir } from './helpers.js';
 
 function form(provider: CloudId) {
@@ -169,4 +169,11 @@ it('does not reuse CLI environment keys or expose them to child agents', async (
   expect(apiCredentials('glm')).toBeUndefined();
   const child = await runCommand(process.execPath, ['-e', 'console.log(Boolean(process.env.AGENT_HUB_QWEN_API_KEY))']);
   expect(child.stdout.trim()).toBe('false');
+  expect(
+    await runInteractive(process.execPath, ['-e', 'process.exit(process.env.AGENT_HUB_QWEN_API_KEY ? 1 : 0)']),
+  ).toBe(0);
+  const hint = createAdapters(ConfigSchema.parse({})).qwen.loginCommand().hint;
+  expect(hint).toContain('AGENT_HUB_QWEN_API_KEY');
+  expect(hint).toContain(qwen.url);
+  expect(hint).not.toContain(qwen.key);
 });

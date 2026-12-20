@@ -65,6 +65,8 @@ module.exports = async ({ win, step, check, button, click, capture, layout }) =>
   await check("testedCloud.at(-1)[0]==='qwen' && !!testedCloud.at(-1)[1] && savedCloud.providers.qwen.model==='qwen-demo'");
   await check("!JSON.stringify(savedCloud).includes('fixture-secret') && !el('input[type=password]').value");
   await layout();
+  await check("btn('测试已保存的连接').getBoundingClientRect().bottom <= innerHeight");
+  await check("el('form').closest('section').querySelector('[role=status]').getBoundingClientRect().bottom <= innerHeight");
   await capture('cloud-dark-minimum');
   await step("memoryText('wipe-on-provider-change','input[type=password]')");
   await click('button[aria-label="MiniMax"]');
@@ -108,6 +110,13 @@ module.exports = async ({ win, step, check, button, click, capture, layout }) =>
   await click('[aria-label="关闭用量中心"]');
   await check(`document.body.innerText.includes('当前团队只读') && !!el('button[title^="选择 Ollama"]')`);
   await check(`!document.querySelector('button[title^="选择 Claude"]')`);
+  await step('agentHub.getConnections=async()=>structuredClone(savedCloud);agentHub.testAgent=async()=>{throw Error("unexpected cloud test")}');
+  await button('账号');
+  await check("btn('官方 CLI').getAttribute('aria-pressed')==='true'");
+  await button('云端 API', 200);
+  await check("btn('测试已保存的连接').disabled && btn('测试已保存的连接').title.includes('仅本地')");
+  await step('Object.assign(agentHub,savedConnections)');
+  await button('对话', 220);
   await button('用量', 300);
   await button('均衡');
   await click('[aria-label="关闭用量中心"]');

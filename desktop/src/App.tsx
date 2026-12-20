@@ -277,6 +277,7 @@ export function App() {
 
   useEffect(() => {
     if (activeTab !== 'board') setFocusTask(undefined);
+    if (activeTab !== 'accounts') setConnectionTab('cli');
   }, [activeTab]);
 
   // Keep the usage panel live: poll every 60s when visible and whenever the window regains focus.

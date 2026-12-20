@@ -252,9 +252,21 @@ const api: HubClient = {
     }
   },
 };
-if (location.search === '?setup=1') {
+if (location.search === '?setup=1' || location.search === '?setup=cloud') {
   api.getMeta = async () => ({ ...(await client.getMeta()), mode: 'electron' });
   api.testAgent = async (id) => (await client.detectAgents()).find((s) => s.id === id)!;
+}
+if (location.search === '?setup=cloud') {
+  api.listProjects = async () => [];
+  api.getOpenWorkspaces = async () => [];
+  api.getConnections = async () => ({
+    ollama: { port: 11434 }, lmstudio: { port: 1234 }, api: undefined,
+    providers: { qwen: { url: 'https://maas.qianwenaiapi.com/compatible-mode/v1', model: 'qwen-demo' } },
+  });
+  api.testAgent = async (id) => {
+    if (id !== 'qwen') throw Error('Unexpected test target');
+    return { ...(await client.detectAgents())[0]!, id, name:'Qwen', auth: 'ok' };
+  };
 }
 window.agentHub = api;
 Object.assign(window, {

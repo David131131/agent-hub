@@ -135,6 +135,9 @@ function getRecord(id: ApiProvider) {
 export function apiConfigured(id: ApiProvider = 'compatible') {
   return vault ? !!getRecord(id) : !!apiCredentials(id);
 }
+export function apiEnvPrefix(id: ApiProvider) {
+  return id === 'compatible' ? 'AGENT_HUB_API_' : 'AGENT_HUB_' + id.toUpperCase() + '_API_';
+}
 export function apiCredentials(id: ApiProvider = 'compatible'): ApiSelection | undefined {
   const provider = id === 'compatible' ? undefined : id;
   if (vault) {
@@ -147,7 +150,7 @@ export function apiCredentials(id: ApiProvider = 'compatible'): ApiSelection | u
     throw Error('无法验证模型接口，请重新配置。');
   }
   // Separate namespaces prevent a missing credential from falling back to a different service.
-  const prefix = provider ? 'AGENT_HUB_' + provider.toUpperCase() + '_API_' : 'AGENT_HUB_API_';
+  const prefix = apiEnvPrefix(id);
   const url = process.env[prefix + 'BASE'];
   const model = process.env[prefix + 'MODEL'];
   const key = process.env[prefix + 'KEY'];

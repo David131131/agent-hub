@@ -12,6 +12,15 @@ export function stopWindowsTree(child: ChildProcess) {
   if (result.status !== 0) child.kill();
 }
 
+// Neither interactive installs nor agent subprocesses should inherit the hub's API credentials.
+function commandEnvironment(source: NodeJS.ProcessEnv = process.env) {
+  const env = { ...source };
+  for (const name of Object.keys(env)) {
+    if (/^AGENT_HUB_(?:[A-Z0-9]+_)?API_KEY$/i.test(name)) delete env[name];
+  }
+  return env;
+}
+
 const liveChildren = new Set<() => void>();
 export function stopHubCommands() {
   for (const stop of liveChildren) stop();
@@ -54,16 +63,11 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
     const group = !windows;
     const launch = () => {
       const command = resolveCommand(cmd, args, opts.env);
-      const env = { ...(opts.env ?? process.env) };
-      // CLI adapters must not inherit API keys intended for other providers.
-      for (const name of Object.keys(env)) {
-        if (/^AGENT_HUB_(?:[A-Z0-9]+_)?API_KEY$/i.test(name)) delete env[name];
-      }
       return spawn(command.cmd, command.args, {
         detached: group,
         windowsHide: true,
         cwd: opts.cwd,
-        env,
+        env: commandEnvironment(opts.env),
         stdio: ['pipe', 'pipe', 'pipe'],
       });
     };
@@ -162,7 +166,7 @@ export function runInteractive(cmd: string, args: string[], cwd?: string): Promi
     } catch {
       return resolve(null);
     }
-    const child = spawn(command.cmd, command.args, { cwd, stdio: 'inherit' });
+    const child = spawn(command.cmd, command.args, { cwd, env: commandEnvironment(), stdio: 'inherit' });
     child.on('error', () => resolve(null));
     child.on('close', (code) => resolve(code));
   });

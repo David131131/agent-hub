@@ -230,7 +230,7 @@ program
   .action(async (f: { ping?: boolean }) => {
     const config = loadConfig(process.cwd());
     const adapters = createAdapters(config);
-    if (f.ping) ui.info('每个已启用的 CLI 账号只发一次测试请求，可能要几十秒…');
+    if (f.ping) ui.info('每个已启用的服务会收到一次测试请求，可能产生费用。');
     const statuses = await Hub.detect(adapters, !!f.ping, applyUsageSettings(config,usageSettings(process.cwd())).enabledAgents);
     const hints = Object.fromEntries(AGENT_IDS.map(id => [id, adapters[id].installCommand])) as Record<AgentId, string>;
     ui.printStatuses(statuses, hints);
@@ -249,7 +249,7 @@ program
   .argument('<agent>', AGENT_IDS.join(' | '))
   .action(async (name: string) => {
     const adapter = createAdapters(loadConfig())[asAgent(name)];
-    if (!adapter.installCommand) throw new Error('请在 Agent Hub 的「模型与连接」中配置此服务。');
+    if (!adapter.installCommand) throw new Error(adapter.loginCommand().hint);
     if (adapter.id === 'dsh') prepareDshKeyFile();
     const { cmd, args, hint } = adapter.loginCommand();
     ui.info(hint);
@@ -263,7 +263,7 @@ program
   .argument('<agent>', AGENT_IDS.join(' | '))
   .action(async (name: string) => {
     const adapter = createAdapters(loadConfig())[asAgent(name)];
-    if (!adapter.installCommand) throw new Error('请在 Agent Hub 的「模型与连接」中配置此服务。');
+    if (!adapter.installCommand) throw new Error(adapter.loginCommand().hint);
     console.log(`将运行：${pc.bold(adapter.installCommand)}`);
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     const answer = (await rl.question('继续吗？[y/N] ')).trim();

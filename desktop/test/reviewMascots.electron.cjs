@@ -23,12 +23,8 @@ import { studioSlotsForTasks } from '../src/components/pixel/studioState';
 import { getMascotProfile } from '../src/components/pixel/registry';
 import { pickDialogue } from '../src/components/pixel/dialogue';
 
-const names = { qwen: 'Qwen', minimax: 'MiniMax', glm: 'GLM', grok: 'Grok', doubao: '豆包' };
-// Only in this isolated renderer, stand in for providers not yet registered by the host.
-for (const [id, name] of Object.entries(names)) {
-  PROVIDERS[id] ??= { ...PROVIDERS.compatible, name, shortName: name };
-}
 const ids = ['qwen', 'minimax', 'glm', 'grok'];
+const names = Object.fromEntries([...ids, 'doubao'].map(id => [id, PROVIDERS[id].shortName]));
 const root = createRoot(document.getElementById('root'));
 const states = ['idle', 'working', 'thinking', 'done', 'error'];
 const layout = {display:'grid', gridTemplateColumns:'160px repeat(5,1fr) 148px', alignItems:'center', justifyItems:'center'};

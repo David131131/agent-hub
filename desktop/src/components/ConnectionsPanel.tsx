@@ -57,7 +57,7 @@ export function ConnectionsPanel({ kind, ...props }: Props & { kind: 'local' | '
                 aria-pressed={provider === item}
                 onClick={() => select(item)}
                 className={
-                  'min-w-0 px-2 py-3 rounded-xl cursor-pointer transition-colors ' +
+                  'min-w-0 px-2 py-3 rounded-xl cursor-pointer transition-colors [@media(max-height:740px)]:py-1.5 ' +
                   (provider === item ? 'surface-card text-ink' : 'hover:bg-hover text-ink-secondary')
                 }
               >
@@ -240,7 +240,7 @@ function Api({
   const input =
     'block w-full text-sm bg-canvas px-3 py-2 mt-1.5 rounded-lg border border-line focus:outline-none focus:border-line-strong text-ink';
   return (
-    <section className="surface-card rounded-2xl p-5 text-ink space-y-5">
+    <section className="surface-card rounded-2xl p-5 text-ink space-y-5 [@media(max-height:740px)]:p-3 [@media(max-height:740px)]:space-y-3">
       <header className="flex gap-3">
         <KeyRound className="mt-1 text-ink-muted" size={18} />
         <div>
@@ -257,7 +257,10 @@ function Api({
           void handle('save');
         }}
       >
-        <fieldset disabled={busy} className="grid grid-cols-2 gap-4 text-xs text-ink-secondary">
+        <fieldset
+          disabled={busy}
+          className="grid grid-cols-2 gap-4 text-xs text-ink-secondary [@media(max-height:740px)]:gap-3"
+        >
           {endpoints ? (
             <div className="col-span-2">
               <label>
@@ -321,8 +324,8 @@ function Api({
           </label>
           <div className="col-span-2 flex items-start gap-2 text-xs text-ink-muted leading-5">
             <ShieldCheck size={16} className="mt-0.5 shrink-0" />
-            密钥由系统加密保存在本机。启用后，项目上下文会发送至所选服务。
-            {!custom && '请使用对应区域的标准 API 密钥，订阅套餐可能另有专用地址。'}
+            密钥在本机加密保存。启用后，项目上下文会发送至所选服务。
+            {!custom && '请使用该区域的标准 API 密钥。'}
           </div>
           <div className="col-span-2 flex items-center gap-2 flex-wrap">
             <Button

@@ -115,7 +115,7 @@ export const PROVIDERS = {
   },
   kimi: textProvider('Kimi Code', 'Moonshot AI', 'kimi', 'K'),
   qwen: textProvider('Qwen', '阿里千问', 'qwen', 'Q', 'api'),
-  minimax: textProvider('MiniMax', 'MiniMax', 'minimax', 'M', 'api'),
+  minimax: textProvider('MiniMax', 'MiniMax 开放平台', 'minimax', 'M', 'api'),
   glm: textProvider('GLM', '智谱 Z.AI', 'glm', 'Z', 'api'),
   grok: textProvider('Grok', 'xAI', 'grok', 'G', 'api'),
   doubao: textProvider('豆包', '火山方舟', 'doubao', '豆', 'api'),

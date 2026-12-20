@@ -239,5 +239,17 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   await button('重新检测', 550);
   await check(`${summary}.includes('Claude') && ${summary}.includes('Codex') && !${summary}.includes('Gemini')`);
   console.log('PASS sidebar quota bindings, setup, reload, logout and reconnect');
+  await step("localStorage.removeItem('agent-hub-setup');localStorage.removeItem('agent-hub-quota-providers')");
+  await win.loadFile(path.join(tmp, 'index.html'), { search: '?setup=cloud' });
+  await wait(850);
+  await check("document.querySelector('#setup-title').innerText.includes('你的第一个')");
+  await capture('cloud-onboarding');
+  await step(`window.btn=t=>[...document.querySelectorAll('dialog[open] button, button')].find(b=>b.getClientRects().length && b.textContent.trim().startsWith(t));
+    [...document.querySelectorAll('dialog[open] button')].find(b=>b.innerText.includes('云端 API')).click()`, 250);
+  await check("document.querySelector('[aria-label=云端服务商] button[aria-pressed=true]').ariaLabel==='Qwen'");
+  await button('测试已保存的连接', 650);
+  await check(`localStorage.getItem('agent-hub-setup')==='done' && localStorage.getItem('agent-hub-quota-providers')==='[]' && !document.querySelector('${strip}')`);
+  await check("document.querySelector('form.elevated-panel')");
+  console.log('PASS first-time cloud setup, no unrelated subscription and project creation');
   await nativeChecks(tmp, wait);
 };

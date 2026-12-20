@@ -1,4 +1,4 @@
-# 千问、MiniMax 与 GLM 的 CLI 接入核验
+# 云端模型的 CLI 接入核验
 
 2026-12-20 核对了[接入备忘](AGENT_MASCOTS.md)中优先级最高的三家。当前使用各自的 API 连接。Agent Hub 不会读取这三家 CLI 的登录凭证，也不会在 API 失败时自动改用 CLI。API 和 CLI 的授权、套餐及计费需要分别确认。
 
@@ -17,6 +17,13 @@
 [参数解析](https://github.com/MiniMax-AI/minimax-code/blob/v0.8.5/packages/tui/src/headless/invocation.ts#L110-L145)要求轻量模式创建新会话，拒绝同时恢复会话。可以通过标准输入提供纯文本，再从 JSON 结果提取最终回答和实际报告的用量。
 
 [回合执行逻辑](https://github.com/MiniMax-AI/minimax-code/blob/v0.8.5/packages/harness/src/agent-host/execution/executor.ts#L199-L249)先进入钩子处理流程，随后才为轻量请求[清空工具列表](https://github.com/MiniMax-AI/minimax-code/blob/v0.8.5/packages/harness/src/agent-host/execution/executor.ts#L741-L752)。[运行时装配](https://github.com/MiniMax-AI/minimax-code/blob/v0.8.5/packages/local-runtime-v2/src/application/session/runtime-plugin-hook-composition.ts#L47-L68)还会注册[用户和项目两处钩子来源](https://github.com/MiniMax-AI/minimax-code/blob/v0.8.5/packages/local-runtime-v2/src/service/hook-config/turn-hook-source.ts#L55-L68)。因此只切到空工作目录、替换配置文件，仍不足以证明用户级钩子已禁用。后续应先验证专用登录配置能否隔离插件、钩子和 MCP，并在条件不满足时拒绝请求。
+
+## Grok 与豆包
+
+- [Grok Build 命令参考](https://docs.grok.com/build/cli/reference)和[非交互模式](https://docs.grok.com/build/cli/headless-scripting)列出了权限规则和部分功能开关。尚未验证后台运行时登录复用、工具限制与项目配置隔离的组合。
+- [Doubao CLI 软件包说明](https://www.npmjs.com/package/@bytedance/doubao-cli)提供单次任务入口。尚未核实如何稳定选择模型、限制工具执行和解析结构化结果。
+
+本机也未找到 `grok` 或 `doubao`。这两家只提供 API 入口。
 
 ## 开放 CLI 前的验收
 
