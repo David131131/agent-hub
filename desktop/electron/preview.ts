@@ -26,7 +26,7 @@ export function assertPreviewName(name: string) {
     throw new Error('仅可预览项目中的普通成果文件。');
 }
 
-async function safeFile(root: string, name: string) {
+export async function safeFile(root: string, name: string) {
   assertPreviewName(name);
   const path = resolve(root, name);
   if (!path.startsWith(root + sep) || (await realpath(path)) !== path) throw new Error('无法预览链接或项目外的文件。');
@@ -40,10 +40,15 @@ export async function bounded(root: string, name: string, limit: number, allowPa
   const f = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
   try {
     const check = await f.stat();
-    if (check.ino !== st.ino || check.dev !== st.dev || check.size !== st.size) throw new Error('文件已变化，请刷新。');
+    const changed = () => new Error('文件已变化，请刷新。');
+    if (!check.isFile() || check.nlink !== 1 || check.ino !== st.ino || check.dev !== st.dev ||
+        check.size !== st.size || check.ctimeMs !== st.ctimeMs || (await realpath(path)) !== path) throw changed();
     const buf = Buffer.alloc(Math.min(limit, st.size));
     const { bytesRead } = await f.read(buf, 0, buf.length, 0);
-    return { bytes: buf.subarray(0, bytesRead), truncated: st.size > limit };
+    const after = await f.stat();
+    if (bytesRead !== buf.length || after.nlink !== 1 || after.ctimeMs !== check.ctimeMs ||
+        after.size !== check.size) throw changed();
+    return { bytes: buf, truncated: st.size > limit };
   } finally {
     await f.close();
   }
@@ -72,12 +77,24 @@ export async function deliveryFile(runId: string, name: string) {
 }
 
 export async function previewFile(runId: string, name: string): Promise<ProjectPreview> {
-  const { root, path, files } = await deliveryFile(runId, name);
+  const { root, files } = await deliveryFile(runId, name);
+  return staticPreview(name, (local, limit, partial) => {
+    if (!files.has(local)) throw new Error('不属于本次交付。');
+    return bounded(root, local, limit, partial);
+  });
+}
+
+// Resolve HTML dependencies against the exact same version as the selected page.
+export async function staticPreview(
+  name: string,
+  load: (file: string, limit: number, partial?: boolean) => Promise<{ bytes: Buffer; truncated: boolean }>,
+): Promise<ProjectPreview> {
+  const root = resolve(sep, 'preview');
+  const path = resolve(root, name);
   const type = previewType(name);
   if (!type) throw new Error('此类型请在文件夹中查看。');
   const binary = /^(?:image|audio|video)\//.test(type);
-  const { bytes, truncated } = await bounded(
-    root,
+  const { bytes, truncated } = await load(
     name,
     binary ? 16 * 1024 * 1024 : type === 'model/obj' ? 1024 * 1024 : 240000,
     type.startsWith('text/') && type !== 'text/html',
@@ -98,10 +115,10 @@ export async function previewFile(runId: string, name: string): Promise<ProjectP
     try {
       const location = ref.startsWith('/') ? resolve(root, ref.slice(1)) : resolve(dirname(path), ref);
       const local = relative(root, location).split(sep).join('/');
-      if (!files.has(local)) continue;
+      assertPreviewName(local);
       const css = /\.css$/i.test(local);
       if (!css && !/\.(?:png|jpe?g|webp|gif)$/i.test(local)) continue;
-      const { bytes } = await bounded(root, local, Math.min(budget, css ? 200000 : 1500000));
+      const { bytes } = await load(local, Math.min(budget, css ? 200000 : 1500000));
       budget -= bytes.length;
       resources[ref] = css
         ? bytes.toString('utf8')
