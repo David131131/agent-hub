@@ -17,6 +17,7 @@ import {
 import * as G from './git.js';
 import type { AgentId } from './types.js';
 import { pickNextAgent } from './quota.js';
+import { isLocalAgent, providerId, supportsRole } from './registry.js';
 import { withPriorFiles } from './recovery.js';
 
 export interface Delivery {
@@ -170,6 +171,14 @@ export async function validateCandidate(input: {
       progress('原目录验收失败，保留现有改动并跳过自动修复。');
     return;
   }
+  // Filter before choosing a preferred member or a fallback. A read-only lead
+  // can still plan and review without taking one of the writable repair rounds.
+  const workers = new Set([...available].filter((id) => {
+    if (!config.enabledAgents.includes(id) || !adapters[id] || !supportsRole(id, 'worker')) return false;
+    if (config.workMode === 'local-only' && !isLocalAgent(id)) return false;
+    const provider = config.agents[providerId(id)];
+    return opts.permissions?.mode === 'full' || !('workerSandbox' in provider) || provider.workerSandbox !== 'read-only';
+  }));
   while (report.status === 'failed' && !signal?.aborted && report.repairs.length < settings.maxRepairRounds) {
     const failures = report.checks.filter((c) => c.state === 'failed');
     if (
@@ -183,9 +192,9 @@ export async function validateCandidate(input: {
       candidates.at(-1)!;
     const preferred = settings.repairAgent ?? owner.agent;
     const agent =
-      available.has(preferred) && !tried.has(preferred)
+      workers.has(preferred) && !tried.has(preferred)
         ? preferred
-        : (pickNextAgent(tried, config, available) ?? (available.has(preferred) ? preferred : undefined));
+        : (pickNextAgent(tried, config, workers) ?? (workers.has(preferred) ? preferred : undefined));
     if (!agent) break;
     tried.add(agent);
     const round = report.repairs.length + 1;
