@@ -120,10 +120,10 @@ app
     await step("press('测试连接');press('刷新列表')");
     await step("input('65536')");
     await check("get('Ollama 端口').getAttribute('aria-invalid')==='true'");
-    await step("press('保存端口')");
+    await step("press('应用端口')");
     await check("!actions.some(x=>x.startsWith('port:'))");
     await step("input('11435')");
-    await step("press('保存端口')");
+    await step("press('应用端口')");
     assert.deepEqual(await run('actions'), [
       'select',
       'test',

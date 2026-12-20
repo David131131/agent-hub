@@ -15,6 +15,8 @@
 
 在[发布页](https://github.com/David131131/agent-hub/releases/latest)下载时，请在 **Assets** 中选择对应的安装包。`Source code` 是源码。Mac 版尚未通过 Apple 公证，Windows 版尚未签名，请核对下载来源和同一版本的 `SHA256SUMS`。
 
+开发分支 v0.7.0 新增 Kimi Code、Ollama、LM Studio 和自定义 API。详见[模型与连接](docs/MODELS.md)。上方下载链接仍指向已发布的版本。
+
 ## 接入自己的 Agent
 
 首次打开会出现连接向导。以后可从左侧 **「账号 → 连接向导」** 添加其他 Agent。Agent Hub 通过本机的命令行工具（CLI）使用你的账号。

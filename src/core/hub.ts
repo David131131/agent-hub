@@ -96,16 +96,23 @@ export class Hub {
     return new Hub(cwd, config, meteredAdapters(cwd, adapters), statuses);
   }
 
-  static detect(
+  static async detect(
     adapters: AdapterMap,
     ping = false,
     enabled: readonly AgentId[] = DEFAULT_AGENT_IDS,
   ): Promise<AgentStatus[]> {
     // One account probe per CLI even if a project has several named members.
     const owners = new Set(enabled.map(providerId));
-    return Promise.all(
-      AGENT_IDS.flatMap((id) => (adapters[id] ? [adapters[id].detect({ ping: ping && owners.has(id) })] : [])),
-    ).then((statuses) => memberStatuses(statuses, enabled));
+    const localMembers = enabled.filter(id => isLocalAgent(id) && providerId(id) !== id);
+    const probes = [...AGENT_IDS, ...localMembers].flatMap(id => {
+      const adapter = adapters[id];
+      if (!adapter) return [];
+      const owner = providerId(id);
+      // Check model-specific local readiness, but send only one test prompt per service.
+      const selected = !isLocalAgent(id) || enabled.find(member => providerId(member) === owner) === id;
+      return [adapter.detect({ ping: ping && owners.has(owner) && selected })];
+    });
+    return memberStatuses(await Promise.all(probes), enabled);
   }
 
   private systemPrompt(query: string): string {
@@ -184,12 +191,14 @@ export class Hub {
   updateRuntime(config: HubConfig, adapters?: AdapterMap): void {
     const prev = this.lead.serialize();
     const changed = JSON.stringify(config) !== JSON.stringify(this.inputConfig);
-    (this as { config: HubConfig }).config = applyUsageSettings(config, usageSettings(this.cwd), availableAgents(this.statuses));
+    this.statuses = memberStatuses(this.statuses, config.enabledAgents);
+    (this as { config: HubConfig }).config = applyUsageSettings(
+      config, usageSettings(this.cwd), availableAgents(this.statuses),
+    );
     this.inputConfig = config;
     if (adapters || changed) {
       (this as { adapters: AdapterMap }).adapters = meteredAdapters(this.cwd, adapters ?? createAdapters(config));
     }
-    this.statuses = memberStatuses(this.statuses, config.enabledAgents);
     const nextLead = this.createLeadSession();
     nextLead.restoreSession(prev);
     (this as { lead: LeadSession }).lead = nextLead;

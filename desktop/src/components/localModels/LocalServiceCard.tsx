@@ -102,7 +102,7 @@ export function LocalServiceCard({
           {changed ? (
             <>
               <Button type="button" size="sm" variant="primary" disabled={!valid || !!busy} onClick={apply}>
-                保存端口
+                应用端口
               </Button>
               <Button type="button" size="sm" variant="ghost" onClick={() => setDraft(String(port))}>
                 取消

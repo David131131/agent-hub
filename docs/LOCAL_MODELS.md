@@ -1,15 +1,15 @@
 # 本地模型接入与集成说明
 
-本模块提供 Ollama 和 LM Studio 的只读推理及独立管理面板。它不注册正式 IPC，不安装服务或下载模型，不创建云端连接。主开发负责将模块接入账号页、项目设置、团队成员和路由。单独检出此分支时可直接运行下方的独立 Electron 检查。
+在「账号 → 本地模型」中连接 Ollama 或 LM Studio。Agent Hub 不安装推理服务或下载权重。连接后请按[模型与连接](MODELS.md)设置团队和工作模式。
 
 ## 用户操作
 
 1. 在本机打开 Ollama，或在 LM Studio 的 Developer 页面启动本地服务器。先用相应应用自行准备模型。
-2. 使用服务默认端口或输入自定义端口后保存。按 Enter 保存，按 Escape 取消编辑。先点「测试连接」，再点「刷新列表」。连接测试只检查服务，模型测试会发送固定的简短提示，可能将已安装的模型载入内存。
+2. 使用默认端口，或输入端口后按 Enter 应用，按 Escape 取消编辑。点击「测试连接」查看列表。选定模型后会保存端口和默认模型。连接测试只检查服务，模型测试会发送固定的简短提示，可能将已安装的模型载入内存。
 3. 查看模型参数、大小、加载状态、上下文和能力。悬停在模型名称上可查看模型 ID 和各项能力。每个服务可以分别选择一个模型。移除模型后，重新选择前不会自动改用其他模型。
 4. 显示来源未知时先检查服务是否支持模型详情。如果使用 LM Studio，请检查本机自带的 lms 是否可用、端口是否一致、LM Link 是否关闭。模块不会代替用户更改 LM Link 设置。无法核实来源时，「测试」和正式推理都会拒绝派发。
 
-## 交给主开发的接口
+## 核心接口
 
 核心入口为 [src/core/localModels/index.ts](../src/core/localModels/index.ts)。完整类型见 [types.ts](../src/core/localModels/types.ts)，错误码见 [errors.ts](../src/core/localModels/errors.ts)。使用 Node 20 及以上版本。无需新增依赖。
 
@@ -73,9 +73,9 @@ const result = await runLocalModel({ service, modelId: selected.id }, prompt, op
 从 [组件入口](../desktop/src/components/localModels/index.ts) 导入 `LocalModelsPanel`。完整受控属性见 [desktop/src/shared/localModels.ts](../desktop/src/shared/localModels.ts)。
 
 - 主进程保存端口和本机默认模型，按项目选择覆盖值。在账号页传入两个 `LocalServiceViewState`，每项提供 `service`、`models`、`status?`、`selectedModelId?`、`busy?`、`testingModelId?` 和 `feedback?`。每项的 selectedModelId 优先于面板级 selected。切换端口或项目时立即清空旧列表和旧选择，丢弃过期响应。
-- 主开发在主进程、preload、IPC 参数校验和 HubClient 中接入回调。渲染端只传服务商、合法端口、模型 ID 和操作 ID。取消通过主进程持有的 AbortController 完成。不要跨 IPC 传函数、AbortSignal、凭证、命令、任意地址或允许派发的信任标记。
-- `onDetect` 只检测连接。主控制器可在进入面板或连接成功时调用列表函数。`onRefresh` 刷新列表，`onTestModel` 只响应明确点击，`onCancelTest` 取消对应请求。`onSelect` 由主控制器持久化用户选择，`onPortChange` 只在保存有效端口时触发。
-- 注册表与 Adapter 由主开发统一包装。只支持只读角色或阶段，禁止映射为可写 worker，不可将模型的工具训练能力等同于操作系统执行权限。模型生成的所有工具请求交给正式权限流程。
+- 主进程、preload、IPC 参数校验和 HubClient 共用本地服务接口。渲染端只传服务商、合法端口、模型 ID 和操作 ID。取消通过主进程持有的 AbortController 完成。不要跨 IPC 传函数、AbortSignal、凭证、命令、任意地址或允许派发的信任标记。
+- `onDetect` 检测连接并获取列表。`onRefresh` 刷新列表，`onTestModel` 只响应明确点击，`onCancelTest` 取消对应请求。`onSelect` 由主控制器持久化用户选择，`onPortChange` 只在保存有效端口时触发。
+- 注册表只允许本地模型担任负责人和评审角色。适配器拒绝工具调用，模型能力标记不会授予操作系统权限。
 
 ## 回归测试
 

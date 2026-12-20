@@ -4,6 +4,7 @@ import type { HubClient } from '../shared/client';
 import type { ConnectionSettings } from '../shared/connections';
 import type { LocalProviderId, LocalServiceViewState, LocalModelRef } from '../shared/localModels';
 import { Button } from './ui/Button';
+import { useUsage } from './UsageControls';
 import { LocalModelsPanel } from './localModels';
 
 type Props = { client: HubClient; onRefresh: () => Promise<void>; onVerified: () => void };
@@ -128,6 +129,7 @@ function Local({ client, settings, onVerified, onRefresh }: Props & { settings: 
 }
 
 function Api({ client, settings, onVerified, onRefresh }: Props & { settings: ConnectionSettings }) {
+  const localOnly = useUsage()?.settings.mode === 'local-only';
   const [saved, set] = useState(settings.api);
   const [url, address] = useState(saved?.url ?? '');
   const [model, choose] = useState(saved?.model ?? '');
@@ -138,6 +140,7 @@ function Api({ client, settings, onVerified, onRefresh }: Props & { settings: Co
   async function handle(action: 'test' | 'save' | 'remove') {
     if (busy) return;
     wait(true);
+    secret('');
     say('');
     try {
       if (action === 'test') {
@@ -155,7 +158,6 @@ function Api({ client, settings, onVerified, onRefresh }: Props & { settings: Co
     } catch (err) {
       say(message(err));
     } finally {
-      secret('');
       wait(false);
     }
   }
@@ -232,7 +234,8 @@ function Api({ client, settings, onVerified, onRefresh }: Props & { settings: Co
               <Button
                 type="button"
                 variant={current ? 'primary' : 'secondary'}
-                disabled={!current}
+                disabled={!current || localOnly}
+                title={localOnly ? '仅本地模式不测试云端接口' : undefined}
                 onClick={() => void handle('test')}
               >
                 测试已保存的连接

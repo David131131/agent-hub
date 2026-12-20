@@ -518,7 +518,9 @@ export function App() {
     const next = await client.saveTeam(path, team);
     if (currentPath.current !== path) return;
     setConfigSnap(next);
-    const members = memberStatuses(statuses,next.effective.enabledAgents);
+    const hasLocal = next.effective.enabledAgents.some(id=>agentMeta(id).connection==='local');
+    const members = hasLocal ? await client.detectAgents(false,path) : memberStatuses(statuses,next.effective.enabledAgents);
+    if (currentPath.current !== path) return;
     setStatuses(members);
     const lead = members.find(s=>s.id===next.effective.lead);
     setLeadReady(members.some(s=>next.effective.enabledAgents.includes(s.id) && s.installed && s.auth!=='missing'));

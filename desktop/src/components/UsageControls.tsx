@@ -195,7 +195,7 @@ export function UsageButton() {
 function ModePicker() {
   const { settings, save, busy, saving, report } = useUsage()!;
   return (
-    <div aria-label="项目工作模式" role="group" className="inline-flex flex-wrap gap-0.5 rounded-lg bg-hover p-0.5 text-xs">
+    <div aria-label="项目工作模式" role="group" className="inline-flex shrink-0 max-w-full flex-wrap gap-0.5 rounded-lg bg-hover p-0.5 text-xs">
       {WORK_MODES.map((mode) => (
         <button
           key={mode}
@@ -403,8 +403,8 @@ function Budget({ config }: { config: HubConfig }) {
   const left = settings.dailyLimit ? Math.max(0, settings.dailyLimit - report!.today) : undefined;
   return (
     <section className="border-t border-line pt-4 space-y-3">
-      <div className="flex justify-between gap-4 items-center">
-        <div>
+      <div className="flex flex-wrap justify-between gap-3 items-center">
+        <div className="min-w-[170px] flex-1">
           <div className="font-medium">项目工作模式</div>
           <p className="text-[11px] text-ink-muted mt-1">
             {busy ? '执行结束后可更改模式，预算可随时调整。' : modeNote(config)}

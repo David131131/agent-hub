@@ -1,5 +1,5 @@
 import { assistedRun, type Ask, type Interaction } from './assistance.js';
-import { DEFAULT_LEAD, agentMeta, providerId, supportsRole } from './registry.js';
+import { DEFAULT_LEAD, agentMeta, isLocalAgent, providerId, supportsRole } from './registry.js';
 import { requireAdapter, type AdapterMap, type AgentAdapter } from './adapters/index.js';
 import { memoryContext } from './memoryStore.js';
 import type { HubConfig } from './config.js';
@@ -99,8 +99,9 @@ export class LeadSession {
   restoreSession(state: SerializedLeadState): void {
     const changed = (state.configuredLead ?? DEFAULT_LEAD) !== this.adapter.id;
     const active = state.activeAgent ?? state.configuredLead ?? DEFAULT_LEAD;
-    const reuse =
-      !changed && supportsRole(active, 'lead') && (!this.config || this.config.enabledAgents.includes(active));
+    const preferLocal = this.config?.workMode === 'local-first' && isLocalAgent(this.adapter.id) && !isLocalAgent(active);
+    const reuse = !changed && !preferLocal && supportsRole(active, 'lead') &&
+      (!this.config || this.config.enabledAgents.includes(active));
     this.activeAgent = reuse ? active : this.adapter.id;
     this.sessionId = reuse ? state.sessionId : undefined;
     this.lastDelivery = state.lastDelivery;

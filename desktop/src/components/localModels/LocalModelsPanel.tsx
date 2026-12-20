@@ -12,7 +12,7 @@ export function LocalModelsPanel(props: LocalModelsPanelProps) {
         </span>
       </div>
       <p className="-mt-2 text-[13px] leading-5 text-ink-secondary">
-        选择用于对话的本机模型。检测连接只读取服务信息，测试模型会发送一条简短的测试消息。
+        先检测连接，再选择并测试模型。选择后会保存端口与默认模型。面板展示模型自身的能力，Agent Hub 只启用文字对话和评审。
       </p>
       {props.services.map((state) => (
         <LocalServiceCard key={state.service.provider} state={state} controls={props} />

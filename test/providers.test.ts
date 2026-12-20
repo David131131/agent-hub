@@ -275,3 +275,32 @@ it('revalidates the selected Ollama model before each call through Hub and recor
     server.close();
   }
 });
+
+it('checks each named model and preserves a separate local reviewer after restoring a cloud handoff', async () => {
+  const dir = tempDir();
+  const first = 'ollama@missing';
+  const second = 'ollama@planner';
+  const last = 'ollama@review';
+  const named = ConfigSchema.parse({ ...team, enabledAgents: ['claude', first, second, last], reviewer: last });
+  saveUsageSettings(dir, { mode: 'local-first', dailyLimit: 0 });
+  const unavailable = new MockAdapter(first, () => ({}), { auth: 'missing' });
+  const planner = new MockAdapter(second, () => ({ structured: { reply: 'local', plan: null } }));
+  const claude = new MockAdapter('claude', () => ({}));
+  const hub = await Hub.open(dir, {
+    config: named,
+    adapters: {
+      claude,
+      ollama: new MockAdapter('ollama', () => ({})),
+      [first]: unavailable,
+      [second]: planner,
+      [last]: new MockAdapter(last, () => ({})),
+    },
+  });
+  hub.restoreLead({ configuredLead: second, activeAgent: 'claude', history: [], totalCostUsd: 0 });
+  hub.updateRuntime(named);
+  expect(hub.config.lead).toBe(second);
+  expect(hub.config.reviewer).toBe(last);
+  expect((await hub.chat('continue')).agent).toBe(second);
+  expect(claude.calls).toHaveLength(0);
+  expect(unavailable.calls).toHaveLength(0);
+});

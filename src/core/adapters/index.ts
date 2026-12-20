@@ -4,6 +4,7 @@ import { KimiAdapter } from './kimi.js';
 import type { HubConfig } from '../config.js';
 import {
   agentMeta,
+  isLocalAgent,
   isProvider,
   modelSettings,
   providerId,
@@ -39,7 +40,9 @@ const factories = {
 
 function createAdapter(config: HubConfig, id: AgentId): AgentAdapter {
   const provider = providerId(id);
-  const adapter = factories[provider](config, modelSettings(config.agents, id));
+  // A model override in a cloned project must not initiate local discovery before opt-in.
+  const selected = !isLocalAgent(id) || config.enabledAgents.includes(id);
+  const adapter = factories[provider](config, selected ? modelSettings(config.agents, id) : {});
   if (isProvider(id)) return adapter;
   const { name } = agentMeta(id);
   return {

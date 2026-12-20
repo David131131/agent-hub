@@ -85,14 +85,15 @@ export function applyUsageSettings(config: HubConfig, settings: UsageSettings, r
   if (mode === 'local-only' || mode === 'local-first') {
     const strict = mode === 'local-only';
     const local = config.enabledAgents.filter(isLocalAgent);
-    const preferred = [config.lead, ...local].find(id => local.includes(id) && (!ready || ready.has(id)));
-    const first = preferred ?? (strict ? local[0] : undefined);
+    const usable = (id: AgentId) => local.includes(id) && (!ready || ready.has(id));
+    const first = [config.lead, ...local].find(usable) ?? (strict ? local[0] : undefined);
     return {
-      ...config, workMode: mode,
-      enabledAgents: strict ? local as HubConfig['enabledAgents'] : config.enabledAgents,
+      ...config,
+      workMode: mode,
+      enabledAgents: strict ? (local as HubConfig['enabledAgents']) : config.enabledAgents,
       lead: first ?? config.lead,
-      reviewer: first ?? config.reviewer,
-      fallbackOrder: [...new Set([...local, ...config.fallbackOrder.filter(id => !strict || isLocalAgent(id))])],
+      reviewer: usable(config.reviewer) ? config.reviewer : first ?? config.reviewer,
+      fallbackOrder: strict ? [...local] : [...new Set([...local, ...config.fallbackOrder])],
     };
   }
   const economy = mode === 'economy';

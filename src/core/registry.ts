@@ -200,7 +200,9 @@ export function memberStatuses<T extends { id: AgentId; name: string }>(
   const extra: T[] = [];
   for (const id of enabled) {
     if (isProvider(id)) continue;
-    const source = base.find((s) => s.id === providerId(id));
+    // Local members may use distinct model files. An online service alone is insufficient.
+    const own = isLocalAgent(id) ? statuses.find(s => s.id === id) : undefined;
+    const source = own ?? base.find((s) => s.id === providerId(id));
     if (source) extra.push({ ...source, id, name: agentMeta(id).name });
   }
   return [...base, ...extra];
