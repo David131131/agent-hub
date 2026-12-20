@@ -3,6 +3,8 @@ import { FileQuestion, LoaderCircle } from 'lucide-react';
 import type { Artifact, ArtifactClient } from '../../shared/artifacts';
 import type { ProjectPreview } from '../../shared/previews';
 import { ResultContent } from '../ResultsGallery';
+import { MediaReader, SplitImages } from './MediaReader';
+import { SourceReader } from './SourceReader';
 import { RichText } from '../ui/RichText';
 import { availability, failureMessage, sources, toRef } from './model';
 import { lineChanges, readTable } from './format';
@@ -47,12 +49,14 @@ function Content({ data, item }: {data: ProjectPreview; item: Artifact}) {
     {data.body.length > 48000 && <p className="text-warn">仅展示开头部分</p>}
   </article>;
   if ((data.type.startsWith('text/') && data.type !== 'text/html') || data.type === 'application/json') {
+    if (item.type === 'code' || /\.json$/i.test(item.name)) return <SourceReader body={data.body} json={/\.json$/i.test(item.name)}/>;
     return <pre className="p-4 font-mono leading-5 text-xs whitespace-pre-wrap">{data.body}</pre>;
   }
   if (!/^(image\/|audio\/|video\/|text\/html$|model\/obj$)/.test(data.type)) {
     return <p className="p-6 text-ink-muted">暂不支持内嵌预览 {item.name}，可另存后在本机打开。</p>;
   }
-  return <ResultContent data={data}/>;
+  if (/^(image|audio|video)\//.test(data.type)) return <MediaReader data={data} name={item.name}/>;
+  return <ResultContent data={data} expanded/>;
 }
 
 function Pane({ item, value, label }: {item: Artifact; value: ReturnType<typeof usePreview>; label: boolean}) {
@@ -85,6 +89,9 @@ function Changes({ old, current }: { old: ProjectPreview; current: ProjectPrevie
 export function Reader({ client, item, other }: {client: ArtifactClient; item: Artifact; other?: Artifact}) {
   const active = usePreview(client, item);
   const compare = usePreview(client, other);
+  if (other && compare.data?.type.startsWith('image/') && active.data?.type.startsWith('image/')) {
+    return <SplitImages key={other.id + item.id} left={compare.data} right={active.data}/>;
+  }
   if (other && compare.data && active.data && [active.data, compare.data].every(p => p.type.startsWith('text/') && p.type !== 'text/html')) {
     return <Changes old={compare.data} current={active.data}/>;
   }

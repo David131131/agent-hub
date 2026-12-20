@@ -30,7 +30,7 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
   const lock = useRef(false);
   const { dir, runId } = source;
   const active = !!state && !['failed', 'exited', 'stopped'].includes(state.phase);
-  const visible = state?.web && state.phase === 'running' && !logs && !busy;
+  const visible = state?.web && state.phase === 'running' && !logs && (!busy || busy === '添加到草稿');
   useEffect(() => {
     alive.current = true;
     let live = true;
@@ -52,7 +52,7 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
     async function poll(instance: string) {
       try {
         const status = await client.getRuntimeStatus!(instance);
-        if (live && id.current === instance) set(status);
+        if (live && id.current === instance && status.id === instance) set(status);
       } catch (e) {
         if (live) fail(failureMessage(e));
       }
@@ -71,16 +71,18 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
       const { x, y, width, height } = el.getBoundingClientRect();
       return { x, y, width, height };
     };
-    const observer = new ResizeObserver(() => {
+    const resize = () => {
       if (live) void client.resizePage?.(token, bounds()).catch(e => { if (live) fail(failureMessage(e)); });
-    });
+    };
+    const observer = new ResizeObserver(resize);
     const hide = () => { void client.closePage?.(token).catch(() => {}); };
     void client.showRuntime(state.id, token, bounds(), docs).then(() => {
       if (!live) return hide();
       setPage(token);
       observer.observe(el);
+      window.addEventListener('resize', resize);
     }, e => { if (live) fail(failureMessage(e)); });
-    return () => { live = false; observer.disconnect(); setPage(''); hide(); };
+    return () => { live = false; observer.disconnect(); window.removeEventListener('resize', resize); setPage(''); hide(); };
   }, [visible, client, docs, state?.id]);
 
   async function act(label: string, job: () => Promise<void>) {
@@ -100,6 +102,7 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
   }
   const launch = () => act(active ? '正在重启' : '等待启动确认', async () => {
     await stop();
+    if (!alive.current) return;
     const list = await client.detectRuntime!(source);
     if (!alive.current) return;
     const next = list.find(d => d.kind === current.kind && d.entry === current.entry);
@@ -114,16 +117,19 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
     id.current = s.id;
     seeLogs(false);
     showDocs(false);
+    setAttachLog(false);
     set(s);
   });
   const diagnostic = error || state?.error || current?.unavailable;
+  const showLog = !!state && (logs || !state.web || !active);
+  const [attachLog, setAttachLog] = useState(false);
   function feedback(image: boolean) {
     void act('添加到草稿', async () => {
       const bytes = image && page ? await client.capturePage!(page) : undefined;
       if (!alive.current) return;
       const text = [current?.title, current?.entry, runId ? '候选版本 ' + runId : '当前项目',
         image ? '请根据运行截图调整界面。' : diagnostic || '请检查以下运行日志。',
-        !image && logs && state?.logs.slice(-20).join('\n').slice(-2500)].filter(Boolean).join('\n');
+        !image && showLog && attachLog && state?.logs.slice(-20).join('\n').slice(-2500)].filter(Boolean).join('\n');
       await onFeedback({ text, attachment: bytes ? new File([new Uint8Array(bytes)], 'preview.png', { type: 'image/png' }) : undefined });
       if (alive.current) close();
     });
@@ -131,7 +137,7 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
   return <Panel title="运行控制台" wide close={close}>
     <div className="flex flex-wrap items-center gap-2">
       {!!options.length && <select aria-label="运行入口" className={selectStyle + ' max-w-60'} value={index}
-        disabled={!!busy || active} onChange={e => { select(+e.target.value); set(undefined); fail(''); }}>
+        disabled={!!busy || active} onChange={e => { select(+e.target.value); set(undefined); setAttachLog(false); fail(''); }}>
         {options.map((d,i) => <option key={i} value={i}>{d.title} · {d.entry}</option>)}
       </select>}
       <span role="status" className={'text-xs ' + (state?.phase === 'running' ? 'text-ok' : 'text-ink-secondary')}>
@@ -143,15 +149,15 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
       {!active && <Button size="sm" disabled={!!busy} onClick={() => void act('重新检测', async () => {
         setOptions(await client.detectRuntime!(source)); select(0); set(undefined);
       })}><RotateCw size={13}/>重新检测</Button>}
-      {current && <Button disabled={!!busy || !!current.unavailable} size="sm" variant="primary" onClick={launch}>
+      {current && <Button disabled={!!busy || !!current.unavailable || (active && state?.phase !== 'running')} size="sm" variant="primary" onClick={launch}>
         <Play size={13}/>{active ? '重新启动' : current.kind === 'electron' ? '试运行应用' : '启动运行'}
       </Button>}
-      {active && <Button size="sm" variant="danger" disabled={!!busy} onClick={() => void act('停止中', stop)}><Square size={12}/>停止运行</Button>}
+      {active && <Button size="sm" variant="danger" disabled={!!busy || state?.phase === 'stopping'} onClick={() => void act('停止中', stop)}><Square size={12}/>{state?.phase === 'confirming' || state?.phase === 'starting' ? '取消启动' : '停止运行'}</Button>}
     </div>
     {diagnostic && <div role="alert" className="rounded-lg p-3 text-warn bg-warn-soft text-xs break-all">{diagnostic}</div>}
     {visible ? <div className="flex-1 min-h-0 rounded-xl bg-hover overflow-hidden">
       <div ref={mount} className="mx-auto h-full max-w-full" style={{ width: width || '100%' }} />
-    </div> : state && (logs || !state.web || !active) ?
+    </div> : state && showLog ?
       <pre className="terminal-surface p-4 rounded-xl overflow-auto flex-1 text-xs whitespace-pre-wrap break-all select-text">
         {[state.command, ...state.logs.slice(-150)].filter(Boolean).join('\n') || '暂无日志'}
       </pre>
@@ -168,10 +174,13 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
         </select>
         {state.docsPath && <Button size="sm" onClick={() => showDocs(!docs)}>{docs ? '返回页面' : 'API 文档'}</Button>}
         {client.capturePage && page && <Button size="sm" disabled={!!busy} onClick={() => feedback(true)}><Camera size={14}/>截图到草稿</Button>}
-        <Button size="sm" onClick={() => seeLogs(!logs)}><Terminal size={14}/>{logs ? '返回页面' : '运行日志'}</Button>
+        <Button size="sm" onClick={() => { seeLogs(!logs); setAttachLog(false); }}><Terminal size={14}/>{logs ? '返回页面' : '运行日志'}</Button>
       </>}
       <span className="flex-1">关闭控制台将停止本次试运行</span>
-      {(diagnostic || state?.logs.length) ? <Button size="sm" disabled={!!busy} onClick={() => feedback(false)}>反馈到草稿</Button> : null}
+      {showLog && !!state?.logs.length && <label className="flex gap-1 items-center cursor-pointer">
+        <input type="checkbox" checked={attachLog} onChange={e => setAttachLog(e.target.checked)}/>附带末尾 20 行日志
+      </label>}
+      {(diagnostic || (showLog && state?.logs.length)) ? <Button size="sm" disabled={!!busy} onClick={() => feedback(false)}>反馈到草稿</Button> : null}
     </div>
   </Panel>;
 }
