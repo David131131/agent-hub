@@ -59,6 +59,8 @@ export function describeConversation(chat: PersistedWorkspace, query: string): C
     matchId,
     updatedAt: chat.messages.at(-1)?.timestamp,
     count: chat.messages.length,
+    pendingAssistance: chat.requests?.filter((r) => r.phase !== 'interrupted').length ?? 0,
+    interruptedAssistance: chat.requests?.filter((r) => r.phase === 'interrupted').length ?? 0,
     pending: chat.messages.filter((m) => m.plan && (!m.planDecision || m.planDecision === 'pending')).length,
   };
 }
