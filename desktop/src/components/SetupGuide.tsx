@@ -1,7 +1,7 @@
 import { WindowsGit } from './WindowsGit';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, RefreshCw } from 'lucide-react';
-import { setupAgent, setupStep } from '../shared/setup';
+import { setupAgent, setupStep, verifiedTarget } from '../shared/setup';
 import { agentMeta } from '../shared/routing';
 import { providerId, type AgentId, type AgentSnapshot, type DesktopMeta } from '../shared/types';
 import type { HubClient } from '../shared/client';
@@ -87,7 +87,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
         return;
       }
       const result = await client.testAgent!(selected, dir);
-      if (result.id !== selected || !result.installed || result.auth !== 'ok')
+      if (!verifiedTarget(result, selected))
         throw new Error(result.detail || '测试未通过，请检查登录状态和网络后重试。');
       await refresh(false);
       pass(true);

@@ -9,9 +9,16 @@ import { shouldShowMascot, useMascotMode } from './pixel/registry';
 import { AgentDot } from './ui/Icons';
 import { Button } from './ui/Button';
 import { useUsage } from './UsageControls';
+import { verifiedTarget } from '../shared/setup';
 import { LocalModelsPanel } from './localModels';
 
-type Props = { dir?: string; client: HubClient; onRefresh: () => Promise<void>; onVerified: (id: AgentId) => void };
+type Props = {
+  dir?: string;
+  client: HubClient;
+  onRefresh: () => Promise<void>;
+  onVerified: (id: AgentId) => void;
+  onInvalidate: (id: AgentId) => void;
+};
 const services = ['ollama', 'lmstudio'] as const;
 const message = (err: unknown) => (err instanceof Error ? err.message : '无法读取连接设置。');
 
@@ -88,7 +95,7 @@ export function ConnectionsPanel({ kind, ...props }: Props & { kind: 'local' | '
   );
 }
 
-function Local({ client, settings, onVerified, onRefresh }: Props & { settings: ConnectionSettings }) {
+function Local({ client, settings, onVerified, onInvalidate, onRefresh }: Props & { settings: ConnectionSettings }) {
   const [states, update] = useState<LocalServiceViewState[]>(() =>
     services.map((provider) => ({
       service: { provider, port: settings[provider].port },
@@ -118,6 +125,7 @@ function Local({ client, settings, onVerified, onRefresh }: Props & { settings: 
     const ticket = ++seq.current[provider];
     const identity = JSON.stringify([provider, port, model]);
     if (kind === 'test') tested.current.delete(identity);
+    if (kind === 'select' || (kind === 'test' && state.selectedModelId === model)) onInvalidate(provider);
     pending.current.add(provider);
     patch(provider, {
       busy: kind === 'select' ? 'refresh' : kind,
@@ -187,6 +195,7 @@ function Api({
   settings,
   update,
   onVerified,
+  onInvalidate,
   onRefresh,
   busy,
   wait,
@@ -215,13 +224,19 @@ function Api({
   async function handle(action: 'test' | 'save' | 'remove') {
     if (busy) return;
     wait(true);
+    onInvalidate(id);
     secret('');
     say('');
     try {
       if (action === 'test') {
         const state = await client.testAgent!(id, dir);
-        if (mounted.current && state.id === id && state.installed && state.auth === 'ok') onVerified(id);
-        say(state.auth === 'ok' ? '测试成功。可在项目团队中启用 ' + name + '。' : state.detail || '测试失败。');
+        if (!mounted.current) return;
+        if (saved && verifiedTarget(state, id, saved.model)) {
+          onVerified(id);
+          say('测试成功。可在项目团队中启用 ' + name + '。');
+        } else {
+          say(state.auth === 'ok' ? '测试结果与已保存的模型不符，请重新检测。' : state.detail || '测试失败。');
+        }
       } else {
         const next = await client.saveApi(
           action === 'remove'

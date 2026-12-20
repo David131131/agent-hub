@@ -250,7 +250,14 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
     agentHub.detectAgents=async ()=>(await freeDetect(false)).map(s=>({...s, pingPassed:false}))`);
   await button('测试连接 (Ping)', 620);
   await check("localStorage.getItem('agent-hub-setup')==='pending'");
-  await step(`agentHub.detectAgents=async (...args)=>(await freeDetect(...args)).map(s=>({...s,pingPassed:args[0] && s.id==='codex'}))`);
+  await step(`agentHub.detectAgents=async (...args)=>(await freeDetect(...args)).map(s=>({
+    ...s, pingPassed:args[0] && s.id==='codex', pingTarget:'claude'
+  }))`);
+  await button('测试连接 (Ping)', 1150);
+  await check("localStorage.getItem('agent-hub-setup')==='pending'");
+  await step(`agentHub.detectAgents=async (...args)=>(await freeDetect(...args)).map(s=>({
+    ...s, pingPassed:args[0] && s.id==='codex', pingTarget:s.id
+  }))`);
   await button('测试连接 (Ping)', 1150);
   await check("localStorage.getItem('agent-hub-setup')==='done' && localStorage.getItem('agent-hub-quota-providers')===JSON.stringify(['codex'])");
   await button('对话');

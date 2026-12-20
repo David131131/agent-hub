@@ -30,7 +30,7 @@ import type {
 } from './shared/types';
 import { OpenResultPage } from './components/ResultsGallery';
 import { SetupGuide } from './components/SetupGuide';
-import { needsSetup, QUOTA_PROVIDERS_KEY, readQuotaProviders } from './shared/setup';
+import { verifiedTarget, needsSetup, QUOTA_PROVIDERS_KEY, readQuotaProviders } from './shared/setup';
 import { AccountsView, type ConnectionTab } from './components/AccountsView';
 import { BoardView } from './components/BoardView';
 import type { RoutingSignals } from './shared/routing';
@@ -591,7 +591,7 @@ export function App() {
       const next = await client.detectAgents(ping, dir);
       if (currentPath.current !== dir || request !== detection.current) return;
       if (ping && setupRequired) {
-        const passed = next.filter(s => s.pingPassed && s.installed && s.auth === 'ok' && !agentMeta(s.id).connection);
+        const passed = next.filter(s => verifiedTarget(s, s.id) && !agentMeta(s.id).connection);
         const selected = passed.find(s => s.id === (login ?? configSnap?.effective.lead)) ?? passed[0];
         if (selected) {
           finishSetup(selected.id);
@@ -942,6 +942,9 @@ export function App() {
               client={client}
               tab={connectionTab}
               choose={setConnectionTab}
+              onInvalidate={(agent) => {
+                setVerifiedAgent(prev => prev && providerId(prev) === providerId(agent) ? undefined : prev);
+              }}
               onVerified={(agent) => {
                 if (currentPath.current !== path) return;
                 finishSetup(agent);

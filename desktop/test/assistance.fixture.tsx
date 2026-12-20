@@ -254,7 +254,9 @@ const api: HubClient = {
 };
 if (location.search === '?setup=1' || location.search === '?setup=cloud') {
   api.getMeta = async () => ({ ...(await client.getMeta()), mode: 'electron' });
-  api.testAgent = async (id) => (await client.detectAgents()).find((s) => s.id === id)!;
+  api.testAgent = async (id) => ({
+    ...(await client.detectAgents()).find((s) => s.id === id)!, pingPassed: true, pingTarget: id,
+  });
 }
 if (location.search === '?setup=cloud') {
   api.listProjects = async () => [];
@@ -265,7 +267,7 @@ if (location.search === '?setup=cloud') {
   });
   api.testAgent = async (id) => {
     if (id !== 'qwen') throw Error('Unexpected test target');
-    return { ...(await client.detectAgents())[0]!, id, name:'Qwen', auth: 'ok' };
+    return { ...(await client.detectAgents())[0]!, id, name:'Qwen', auth: 'ok', pingPassed: true, pingTarget: id, pingModel: 'qwen-demo' };
   };
 }
 window.agentHub = api;

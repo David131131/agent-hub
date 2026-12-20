@@ -22,7 +22,11 @@ module.exports = async ({ win, step, check, button, click, capture, layout }) =>
    else savedCloud.api={url:form.url,model:form.model};
    return structuredClone(savedCloud);
  };
- agentHub.testAgent=async(id,dir)=>{ testedCloud.push([id,dir]);return {auth:'ok'}; };
+ agentHub.testAgent=async(id,dir)=>{
+   testedCloud.push([id,dir]);
+   const saved = id==='compatible' ? savedCloud.api : savedCloud.providers[id];
+   return {id, installed:true, auth:'ok', pingTarget:id, pingPassed:true, pingModel:window.testModel || saved.model};
+ };
  theme(false)`);
   await button('账号', 220);
   await check("document.body.innerText.includes('Kimi Code')");
@@ -47,6 +51,10 @@ module.exports = async ({ win, step, check, button, click, capture, layout }) =>
   await button('保存连接');
   await check("!el('input[type=password]').value && !document.body.innerText.includes('fixture-secret')");
   await step('void 0', 400);
+  await step("window.testModel='old-model'");
+  await button('测试已保存的连接');
+  await check("document.body.innerText.includes('测试结果与已保存的模型不符')");
+  await step("window.testModel=undefined");
   await button('测试已保存的连接');
   await check("document.body.innerText.includes('测试成功')");
   await layout();

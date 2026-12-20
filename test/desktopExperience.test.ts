@@ -8,7 +8,7 @@ import { validateIpc } from '../desktop/electron/ipcValidation.js';
 import { previewFile } from '../desktop/electron/preview.js';
 import { emptyWorkspace } from '../desktop/src/shared/workspace.js';
 import { taskNotice } from '../desktop/src/shared/notifications.js';
-import { needsSetup, setupAgent, setupStep } from '../desktop/src/shared/setup.js';
+import { verifiedTarget, needsSetup, setupAgent, setupStep } from '../desktop/src/shared/setup.js';
 import { previewRank } from '../desktop/src/shared/previews.js';
 import type { AgentSnapshot, WorkspaceUpdate } from '../desktop/src/shared/types.js';
 
@@ -158,6 +158,12 @@ it('requires a real test on first use and keeps upgraded projects accessible', (
   agent.auth = 'ok';
   expect(setupStep(agent, false, false)).toBe(2);
   expect(setupStep(agent, false, true)).toBe(3);
+  const tested = { ...agent, pingPassed: true, pingTarget: agent.id, pingModel: 'a' };
+  expect(verifiedTarget(agent, 'codex')).toBe(false);
+  expect(verifiedTarget(tested, 'codex', 'a')).toBe(true);
+  expect(verifiedTarget(tested, 'codex', 'b')).toBe(false);
+  expect(verifiedTarget({ ...tested, pingPassed: false }, 'codex')).toBe(false);
+  expect(verifiedTarget({ ...tested, pingTarget: 'claude' }, 'codex')).toBe(false);
   expect(setupAgent(['claude', 'codex'], [agent], 'claude')).toBe('codex');
   expect(setupAgent(['claude'], [agent], 'codex')).toBe('claude');
 });

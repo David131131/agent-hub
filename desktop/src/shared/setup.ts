@@ -25,6 +25,13 @@ export function setupAgent(enabled: readonly AgentId[], statuses: AgentSnapshot[
   const best = enabled.includes(preferred) ? preferred : enabled[0];
   return best && enabled.reduce((a, b) => (rank(b) > rank(a) ? b : a), best);
 }
+// Only a test of this exact target can recommend it for a new project.
+export function verifiedTarget(status: AgentSnapshot, id: AgentId, model?: string): boolean {
+  return status.id === id && status.installed && status.auth === 'ok' &&
+    status.pingPassed === true && status.pingTarget === id &&
+    (model === undefined || status.pingModel === model);
+}
+
 export function setupStep(agent: AgentSnapshot | undefined, confirmed: boolean, passed: boolean) {
   if (!agent?.installed) return 0;
   if (agent.auth === 'missing' || (agent.auth !== 'ok' && !confirmed)) return 1;

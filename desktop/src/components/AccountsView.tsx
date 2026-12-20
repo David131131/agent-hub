@@ -18,6 +18,7 @@ interface AccountsViewProps {
   dir?: string;
   client: HubClient;
   onVerified: (agent: AgentId) => void;
+  onInvalidate: (agent: AgentId) => void;
   tab: ConnectionTab;
   choose: (tab: ConnectionTab) => void;
   onGuide?: () => void;
@@ -30,7 +31,7 @@ interface AccountsViewProps {
 }
 
 export function AccountsView({
-  client, dir, onVerified, tab, choose, onGuide,
+  client, dir, onVerified, onInvalidate, tab, choose, onGuide,
   statuses,
   meta,
   onDetect,
@@ -151,7 +152,7 @@ export function AccountsView({
             <button key={id} aria-pressed={tab===id} onClick={()=>choose(id)}
               className={'text-[13px] font-medium rounded-lg px-4 py-1.5 cursor-pointer '+(tab===id?'text-ink bg-surface shadow-sm':'text-ink-muted hover:text-ink')}>{label}</button>)}
         </nav>
-        {tab !== 'cli' ? <ConnectionsPanel key={tab} dir={dir} kind={tab} client={client} onVerified={onVerified} onRefresh={()=>onDetect(false)} /> : <>
+        {tab !== 'cli' ? <ConnectionsPanel key={tab} dir={dir} kind={tab} client={client} onVerified={onVerified} onInvalidate={onInvalidate} onRefresh={()=>onDetect(false)} /> : <>
         {detectError && <p role="alert" className="text-warn text-sm">{detectError}</p>}
         <DesktopPreferences accountOnly />
         <WindowsGit />

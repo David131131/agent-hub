@@ -637,7 +637,8 @@ function registerIpc() {
     }
     if (!config.enabledAgents.includes(id) && (dir || !agentMeta(id).optIn)) throw new Error('请先在团队设置中启用该 Agent。');
     const status = await createAdapters(config)[id].detect({ ping: true });
-    const passed = status.installed && status.auth === 'ok';
+    const passed = status.installed && status.auth === 'ok' && status.pingPassed !== false &&
+      (!status.pingTarget || status.pingTarget === id);
     return buildAgentSnapshots(runtime, [{ ...status, pingPassed: passed, pingTarget: passed ? id : undefined }], dir)[0];
   });
   handle('hub:detectAgents', async (_e, ping?: boolean, dir?: string): Promise<AgentSnapshot[]> =>
