@@ -25,6 +25,7 @@ import type { Asset } from '../../../src/core/mediaTypes';
 import { Button } from './ui/Button';
 import { RichText } from './ui/RichText';
 import { fileSize } from './MediaControls';
+import type { DeliverablesProps } from '../shared/artifacts';
 import { WebPreview } from './WebPreview';
 import { ModelPreview } from './ModelPreview';
 
@@ -36,6 +37,7 @@ type Props = {
   artifacts: Asset[];
   pendingId?: string;
   first?: string;
+  onFeedback?: DeliverablesProps['onFeedback'];
   onAttach?: (file: File) => void | Promise<void>;
   close: () => void;
 };
@@ -210,7 +212,7 @@ function Media({
   );
 }
 
-export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendingId, onAttach, close }: Props) {
+export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendingId, onAttach, onFeedback, close }: Props) {
   const modal = useRef<HTMLDialogElement>(null);
   const [sidebar, setSidebar] = useState(true);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
@@ -288,6 +290,7 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
       }}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if ((e.target as HTMLElement).closest('[data-checks-panel]')) return;
         if ((e.target as HTMLElement).matches('input, select, video, audio, pre')) return;
         if (e.key === 'ArrowRight') move(1);
         if (e.key === 'ArrowLeft') move(-1);
@@ -433,7 +436,7 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
                 </p>
               )}
             </div>
-            <div className="py-3 px-4 border-t border-line text-ink-muted text-[11px]">本地预览 · 无需调用模型</div>
+            <div className="py-3 px-4 border-t border-line text-ink-muted text-[11px]">本地预览 · 模型分析需确认</div>
           </aside>
           {reference && (
             <section className="flex-1 min-w-0 flex flex-col border-r border-line" aria-label="对照画面">
@@ -458,6 +461,8 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
                 source={{ dir, runId }}
                 electron={!!index?.electron}
                 onAttach={onAttach}
+                onFeedback={onFeedback}
+                allowChecks={!reference}
                 onPin={pin}
                 close={close}
               />
@@ -467,6 +472,8 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
               {chosen.type === 'text/html' ? (
                 <WebPreview
                   onAttach={onAttach}
+                  onFeedback={onFeedback}
+                  allowChecks={!reference}
                   onPin={pin}
                   name={chosen.name}
                   source={{ dir, runId }}
