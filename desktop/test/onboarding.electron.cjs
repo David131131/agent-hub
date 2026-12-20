@@ -142,6 +142,53 @@ app.whenReady().then(async () => {
       await step("btn('创建并进入项目').click()");
       await check("calls.length === 1 && !calls[0].team && calls[0].input.existingDir === '/demo/imported' && !calls[0].input.initGit");
     });
+    await test(theme + ' / Git preflight, no installation and no repeated submit', async () => {
+      await step("showCase({modal:true,git:'checking'})");
+      await step("fill('input[type=text]', '计划书')");
+      await check("btn('创建并进入项目').disabled && document.body.innerText.includes('正在检测 Git')");
+      await step("showCase({modal:true,git:false,slow:true},true)");
+      await check("document.body.innerText.includes('未检测到 Git') && el('[aria-label=\"初始化 Git\"]').disabled");
+      await shot('no-git-' + theme);
+      await step("el('form').requestSubmit(); el('form').requestSubmit(); btn('取消').click()");
+      await check('calls.length === 1');
+      await check('!closedModal');
+      await check('!calls[0].input.initGit && !calls[0].team');
+      await step("finish()");
+      await check('closedModal');
+    });
+    await test(theme + ' / recovery requires a click and uses the exact created path only', async () => {
+      await step("showCase({modal:true,git:true,partial:true,verified:'codex'})");
+      await step("fill('input[type=text]', '新项目');fill('textarea','最初的说明');el('input[value=verified]').click()");
+      await step("btn('创建并进入项目').click()");
+      await check("!closedModal && !!btn('继续使用此目录') && document.body.innerText.includes('/demo/已创建的项目')");
+      await check("calls[0].input.context === '最初的说明' && calls[0].input.initGit");
+      await step("el('form').requestSubmit()");
+      await check("calls.length === 1 && !closedModal");
+      await shot('recovery-' + theme);
+      await step("btn('继续使用此目录').click()");
+      await check('closedModal && calls.length === 2');
+      assert.deepEqual(await run('calls[1]'), {
+        input: {name:'新项目', existingDir:'/demo/已创建的项目', initGit:false},
+        team: {enabledAgents:['codex'],lead:'codex'},
+      });
+    });
+    await test(theme + ' / collisions, abandoned recovery and failed import', async () => {
+      await step("showCase({modal:true,git:true,error:true})");
+      await step("fill('input[type=text]', '同名')");
+      await step("btn('创建并进入项目').click()");
+      await check("calls.length === 1 && !closedModal && !btn('继续使用此目录') && document.body.innerText.includes('同名项目已存在')");
+      await step("showCase({modal:true,git:true,partial:true})");
+      await step("fill('input[type=text]', '重试')");
+      await step("btn('创建并进入项目').click()");
+      await step("showCase({modal:true,git:true,error:true},true)");
+      await step("btn('继续使用此目录').click()");
+      await check("calls.length === 2 && !closedModal && document.body.innerText.includes('/demo/已创建的项目')");
+      await step("btn('取消').click()");
+      await check("calls.length === 2 && closedModal");
+      await step("showCase({modal:true,closed:true},true)");
+      await step("showCase({modal:true},true)");
+      await check("!btn('继续使用此目录') && !document.body.innerText.includes('/demo/已创建的项目')");
+    });
   }
   assert.deepEqual(failures, []);
   app.quit();

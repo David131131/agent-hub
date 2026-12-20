@@ -55,6 +55,7 @@ window.showCase = (options = {}, reuse = false) => {
       onPickFolder={async()=>'/demo/imported'} onManageAgents={()=>{window.managed=true}}
       onSubmit={async (input, team)=>{
         window.calls.push({input, team});
+        if (options.slow) await new Promise(resolve => { window.finish = resolve; });
         if (options.error) throw Error('同名项目已存在 /demo/other');
         if (options.partial && window.calls.length === 1) {
           return { createdDir:'/demo/已创建的项目', message:'Git 初始化失败' };
