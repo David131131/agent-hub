@@ -5,7 +5,7 @@ import { questionSchema, type Interaction } from './assistance.js';
 import { isAgentId } from './registry.js';
 import * as G from './git.js';
 import type { TaskResult } from './executor.js';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { normalizePlan, planWaves } from './plan.js';
 import { applyProposal, PlanReviewsSchema } from './adaptive.js';
@@ -16,7 +16,7 @@ import type { AgentId, Plan } from './types.js';
 
 // Save task identities, never permission grants, credentials or selected local file contents.
 export type SavedJob = { source: string; head: string } & (
-  { waiting: Interaction; stamp: string } | { ready: TaskResult }
+  { waiting: Interaction; stamp: string; dismissed?: boolean } | { ready: TaskResult }
 );
 
 export async function checkedJob(cwd: string, task: Plan['tasks'][number], saved: SavedJob, repository = cwd) {
@@ -110,6 +110,8 @@ export function interrupted(
         const w = job.waiting;
         if (
           'ready' in job ||
+          (job.dismissed !== undefined && typeof job.dismissed !== 'boolean') ||
+          (w.stableId !== undefined && (typeof w.stableId !== 'string' || w.stableId.length > 80)) ||
           !isAgentId(w.agent) ||
           w.taskId !== id ||
           typeof w.title !== 'string' ||
@@ -125,10 +127,35 @@ export function interrupted(
       )
         return;
     }
+    const paused = Object.values(data.jobs ?? {}).filter((j) => 'waiting' in j);
+    if (paused.length && paused.every((j) => j.dismissed)) return;
     return { plan: effective, originalPlan: plan, data };
   } catch {
     return;
   }
+}
+
+// Dismissing a card must also affect recovery through project history, even after a second restart.
+// Only modify the existing checkpoint of a stopped run. Never delete its branch or files.
+export function dismissInterrupted(runId: string, cwd: string, ids: string[]) {
+  const record = interrupted(runId, cwd);
+  if (!record || !ids.length) return;
+  const file = join(hubHome(), 'runs', runId, 'checkpoint.json');
+  const snapshot: Checkpoint = JSON.parse(readFileSync(file, 'utf8'));
+  if (snapshot.runId !== runId || snapshot.pid !== record.data.pid) throw new Error('运行现场已改变，请重新打开项目。');
+  let changed = false;
+  for (const id of ids) {
+    if (!snapshot.jobs || !Object.hasOwn(snapshot.jobs, id)) continue;
+    const job = snapshot.jobs[id];
+    if ('waiting' in job && job.waiting.taskId === id) {
+      job.dismissed = true;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  const tmp = file + '.' + crypto.randomUUID() + '.tmp';
+  writeFileSync(tmp, JSON.stringify(snapshot), { flag: 'wx', mode: 0o600 });
+  renameSync(tmp, file);
 }
 
 export interface FailedRetry {

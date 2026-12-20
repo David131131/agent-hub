@@ -2,6 +2,7 @@ import { describeConversation, type ConversationArchive } from './conversations.
 import { isAgentId } from './types.js';
 import { previewAssignments, availableAgentSet, groupPlanWaves, type RoutingSignals } from './routing.js';
 import type {
+  AssistanceHistory,
   AgentId,
   AgentStatus,
   ChatMessage,
@@ -37,11 +38,40 @@ function decision(messages: ChatMessage[], id: string, planDecision: ChatMessage
   return messages.map((m) => (m.id === id ? { ...m, planDecision } : m));
 }
 
-function interruptedCards(cards?: HelpCard[]) {
-  return Array.isArray(cards)
-    ? cards.map((card) => ({ ...card, phase: 'interrupted' as const, info: undefined }))
-    : undefined;
+// Recovery is described by the host, never by persisted permissions or verification flags.
+type CheckRecovery = (snapshot: PersistedWorkspace, card: HelpCard) => string | undefined;
+function interruptedCards(snapshot: PersistedWorkspace, mode: PermissionMode, check?: CheckRecovery) {
+  const cards = snapshot.requests;
+  if (!Array.isArray(cards)) return;
+  return cards.map((card): HelpCard => {
+    const group = card.runId ? cards.filter((c) => c.runId === card.runId) : [card];
+    const reason = card.direct && mode !== 'full' ? '请先在左下角重新开启完全访问权限。' : check?.(snapshot, card);
+    return {
+      ...card,
+      stableId: card.stableId ?? card.id,
+      phase: 'interrupted',
+      info: undefined,
+      verification: undefined,
+      autoVerify: false,
+      verified: false,
+      recovery: {
+        canResume: !reason,
+        reason,
+        scope: card.runId ? 'run' : 'request',
+        taskIds: [...new Set(group.flatMap((c) => c.participants.flatMap((p) => (p.taskId ? [p.taskId] : []))))],
+        requestIds: group.map((c) => c.id),
+      },
+    };
+  });
 }
+
+const results: Record<AssistanceHistory['outcome'], string> = {
+  answered: '已收到答复，继续执行',
+  declined: '已停止此项',
+  skipped: '已要求成员跳过推送',
+  dismissed: '已放弃恢复，保留现有文件',
+  cancelled: '等待已取消',
+};
 
 export function emptyWorkspace(path: string): WorkspaceState {
   return {
@@ -79,12 +109,13 @@ export class ProjectWorkspace {
     private readonly save: (data: PersistedWorkspace) => void,
     private readonly archive?: ConversationArchive,
     private readonly readLead?: () => PersistedLeadState | undefined,
+    private readonly checkRecovery?: CheckRecovery,
   ) {
     const { lead, ...rest } = saved ?? {};
     this.current = {
       ...emptyWorkspace(path),
       ...rest,
-      requests: interruptedCards(saved?.requests),
+      requests: saved ? interruptedCards(saved, saved.askBeforeRun ? 'ask' : 'auto', this.checkRecovery) : undefined,
       path,
       permissionMode: saved?.askBeforeRun === true ? 'ask' : 'auto',
       totalCostUsd: lead?.totalCostUsd ?? 0,
@@ -97,8 +128,9 @@ export class ProjectWorkspace {
   setPermissionMode(mode: PermissionMode) {
     if (this.busy) throw new Error('请等待当前任务结束再切换权限。');
     if (this.current.permissionMode === mode) return;
-    if (mode === 'full') this.update({ permissionMode: mode });
-    else this.update({ permissionMode: mode, askBeforeRun: mode === 'ask' }, true);
+    const requests = interruptedCards(this.current, mode, this.checkRecovery);
+    if (mode === 'full') this.update({ permissionMode: mode, requests });
+    else this.update({ permissionMode: mode, requests, askBeforeRun: mode === 'ask' }, true);
   }
 
   showRequest(card: HelpCard) {
@@ -108,20 +140,41 @@ export class ProjectWorkspace {
     this.update({ requests: next }, true, added ? 'assistance' : 'change');
   }
 
-  closeRequest(id: string, summary: string) {
+  closeRequest(id: string, decision: string, outcome: AssistanceHistory['outcome'] = 'answered') {
+    this.closeRequests([id], decision, outcome);
+  }
+
+  closeRequests(ids: string[], decision: string, outcome: AssistanceHistory['outcome']) {
     const current = this.current;
-    const card = current.requests?.find((r) => r.id === id);
-    if (!card) return;
-    this.update(
-      {
-        requests: current.requests?.filter((r) => r.id !== id),
-        messages: [
-          ...current.messages,
-          message('system', '协助 · ' + card.query.question.slice(0, 90) + ' · ' + summary),
-        ],
-      },
-      true,
-    );
+    const cards = current.requests?.filter((c) => ids.includes(c.id));
+    if (!cards?.length) return;
+    const remaining = current.requests?.filter((c) => !ids.includes(c.id));
+    const messages = cards.map((card) => {
+      const assistance: AssistanceHistory = {
+        requestId: card.id,
+        stableId: card.stableId ?? card.id,
+        kind: card.query.kind,
+        participants: card.participants,
+        question: card.query.question,
+        decision,
+        result: results[outcome],
+        outcome,
+        resolvedAt: Date.now(),
+      };
+      return message('system', '协助 · ' + assistance.question.slice(0, 90) + ' · ' + decision, { assistance });
+    });
+    const requests =
+      outcome === 'dismissed'
+        ? interruptedCards({ ...current, requests: remaining }, current.permissionMode, this.checkRecovery)
+        : remaining;
+    const dismissed = new Set(cards.flatMap((c) => c.participants.map((p) => p.taskId)));
+    const liveTasks =
+      outcome === 'dismissed'
+        ? current.liveTasks.map((t) =>
+            dismissed.has(t.task.id) ? { ...t, status: 'cancelled' as const, error: '已放弃恢复' } : t,
+          )
+        : current.liveTasks;
+    this.update({ requests, liveTasks, messages: [...current.messages, ...messages] }, true);
   }
 
   get busy() {
@@ -226,7 +279,7 @@ export class ProjectWorkspace {
     const next = {
       ...emptyWorkspace(current.path),
       ...saved,
-      requests: interruptedCards('requests' in saved ? saved.requests : undefined),
+      requests: 'requests' in saved ? interruptedCards(saved, current.permissionMode, this.checkRecovery) : undefined,
       permissionMode: current.permissionMode,
       askBeforeRun: current.askBeforeRun,
       path: current.path,

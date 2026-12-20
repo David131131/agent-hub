@@ -325,9 +325,18 @@ it('resumes a crashed wave using its pending worktree, reopens the question and 
   const { workspace: next } = await restarted.open(dir);
   const original = next.state.requests![0];
   expect(original.phase).toBe('interrupted');
+  expect(original.recovery).toMatchObject({
+    canResume: true,
+    scope: 'run',
+    taskIds: ['first'],
+    requestIds: [original.id],
+  });
   const act = (r: HelpResponse) => restarted.respond(dir, next.state.conversationId, r, confirm);
   const work = act({ action: 'resume', id: original.id });
   await wait(() => next.state.requests?.some((r) => r.phase === 'waiting'));
+  expect(next.state.requests![0].stableId).toEqual(original.stableId);
+  expect(next.state.requests![0].id).not.toBe(original.id);
+  expect(() => act({ action: 'answer', id: original.id, selection: [0] })).toThrow();
   await act({ action: 'answer', id: next.state.requests![0].id, selection: [1] });
   await work;
   expect(next.state.delivery?.outcome, JSON.stringify(next.state.liveTasks.map((t) => t.error))).toBe('pending');
@@ -359,11 +368,14 @@ it('can restore a direct question without persisting full access or replaying th
   const b = create();
   const { workspace: n } = await b.open(dir);
   const resume = () => b.respond(dir, cid, { action: 'resume', id: saved.requests![0].id }, confirm);
+  expect(n.state.requests![0].recovery?.canResume).toBe(false);
   expect(resume).toThrow('完全访问');
   await b.setPermissionMode(dir, 'full');
+  expect(n.state.requests![0].recovery).toMatchObject({ scope: 'request', canResume: true });
   const work = resume();
   await wait(() => n.state.requests?.[0]?.phase === 'waiting');
   expect(agent.calls).toHaveLength(1);
+  expect(n.state.requests![0].stableId).toEqual(saved.requests![0].stableId);
   await b.respond(dir, cid, { action: 'answer', selection: [0], id: n.state.requests![0].id }, confirm);
   await work;
   expect(agent.calls).toHaveLength(2);
@@ -447,3 +459,190 @@ it.each(['snapshot', 'in-place'] as const)(
   },
   30000,
 );
+
+it.each(['worktree', 'snapshot'] as const)(
+  'runs only ready dependencies across waves in %s while a sibling waits',
+  async (mode) => {
+    const dir = makeRepo();
+    if (mode === 'snapshot') writeFileSync(join(dir, 'local.txt'), 'local');
+    const calls: string[] = [];
+    const graph = {
+      ...plan,
+      tasks: [
+        task('blocked'),
+        task('a'),
+        task('b'),
+        task('both', ['a', 'b']),
+        task('later', ['both']),
+        task('waiter', ['blocked']),
+      ],
+    };
+    const agent = new MockAdapter('claude', (p, o) => {
+      const id = o.resumeId ? 'resumed' : /你的任务：(\w+)/.exec(p)![1];
+      calls.push(id);
+      if (id === 'blocked') {
+        writeFileSync(join(o.cwd, 'secret.txt'), 'private');
+        return { text: request(choice), sessionId: 'original' };
+      }
+      if (id === 'both') {
+        expect(existsSync(join(o.cwd, 'secret.txt'))).toBe(false);
+        expect(readFileSync(join(o.cwd, 'a.txt'), 'utf8')).toBe('a');
+        expect(readFileSync(join(o.cwd, 'b.txt'), 'utf8')).toBe('b');
+        expect(p).toContain('summary-a');
+        expect(p).toContain('summary-b');
+      }
+      if (id === 'later') expect(existsSync(join(o.cwd, 'both.txt'))).toBe(true);
+      writeFileSync(join(o.cwd, id + '.txt'), id);
+      return { text: 'summary-' + id };
+    });
+    let proceed!: (v: { text: string }) => void;
+    const run = executePlan(graph, {
+      cwd: dir,
+      config: ConfigSchema.parse({ concurrency: 1 }),
+      adapters: { claude: agent },
+      available: new Set(['claude']),
+      signal: new AbortController().signal,
+      isolation: mode,
+      manualReview: true,
+      permissions: {
+        mode: 'auto',
+        assist: () =>
+          new Promise((resolve) => {
+            proceed = resolve;
+          }),
+      },
+    });
+    try {
+      await wait(() => calls.includes('later'));
+      expect(calls).toEqual(['blocked', 'a', 'b', 'both', 'later']);
+      expect(existsSync(join(dir, 'later.txt'))).toBe(false);
+    } finally {
+      proceed?.({ text: 'ok' });
+    }
+    const result = await run;
+    expect(calls.filter((c) => c === 'both')).toHaveLength(1);
+    expect(calls.indexOf('waiter')).toBeGreaterThan(calls.indexOf('resumed'));
+    expect(result.results.map((r) => r.error)).toEqual(graph.tasks.map(() => undefined));
+    expect(result.results.find((r) => r.task.id === 'both')?.filesChanged).toEqual(['both.txt']);
+    expect(result.delivery?.outcome).toBe('pending');
+  },
+  35000,
+);
+
+it.each(['dismiss', 'dismissAll'] as const)(
+  'persists %s across two restarts without replaying declined tasks',
+  async (action) => {
+    const dir = makeRepo();
+    const agent = new MockAdapter('claude', (prompt, o) => {
+      if (o.mode === 'readonly') return { structured: { reply: 'plan', plan } };
+      if (!o.resumeId) {
+        const id = /你的任务：(\w+)/.exec(prompt)![1];
+        writeFileSync(join(o.cwd, id + '.txt'), 'original');
+        return { text: request(choice), sessionId: id };
+      }
+      writeFileSync(join(o.cwd, 'continued.txt'), 'ok');
+      return { text: 'done' };
+    });
+    const make = () =>
+      new ProjectSessions(
+        () => {},
+        (cwd) => Hub.open(cwd, { adapters: { claude: agent } }),
+      );
+    const old = make();
+    const { workspace: w } = await old.open(dir);
+    await old.chat(dir, 'do the work');
+    const pending = old.execute(dir, w.state.messages.at(-1)!.id, undefined, confirm);
+    await wait(() => w.state.requests?.length === 2);
+    const runId = w.state.runId!,
+      cid = w.state.conversationId;
+    const run = join(home, 'runs', runId);
+    const file = join(run, 'checkpoint.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')),
+      chat = loadWorkspace(dir)!;
+    old.action(dir, { type: 'stop', jobId: w.state.jobId! });
+    await pending;
+    renameSync(join(run, 'result.json'), join(run, 'stop-fixture.json'));
+    writeFileSync(file, JSON.stringify({ ...snapshot, pid: 2147483647 }));
+    saveWorkspace(dir, chat);
+    const a = make(),
+      { workspace: one } = await a.open(dir);
+    const first = one.state.requests!.find((c) => c.participants[0].taskId === 'first')!;
+    expect(first.recovery?.requestIds).toHaveLength(2);
+    await a.respond(dir, cid, { id: first.id, action }, confirm);
+    const second = make(),
+      { workspace: two } = await second.open(dir);
+    const all = action === 'dismissAll';
+    expect(two.state.requests?.length ?? 0).toBe(all ? 0 : 1);
+    expect(two.state.messages.filter((m) => m.assistance?.outcome === 'dismissed')).toHaveLength(all ? 2 : 1);
+    const before = agent.calls.length;
+    if (all) {
+      expect(() => second.execute(dir, '', runId, confirm)).toThrow();
+      expect(agent.calls).toHaveLength(before);
+      return;
+    }
+    const card = two.state.requests![0];
+    expect(card.recovery?.taskIds).toEqual(['second']);
+    const resumed = second.respond(dir, cid, { id: card.id, action: 'resume' }, confirm);
+    await wait(() => two.state.requests?.[0]?.phase === 'waiting');
+    expect(two.state.requests).toHaveLength(1);
+    const active = two.state.requests![0];
+    expect(active.stableId).toBe(card.stableId);
+    await second.respond(dir, cid, { id: active.id, action: 'answer', selection: [1] }, confirm);
+    await resumed;
+    expect(
+      agent.calls
+        .slice(before)
+        .filter((c) => c.opts.mode === 'worker')
+        .map((c) => c.opts.resumeId),
+    ).toEqual(['second']);
+    expect(two.state.liveTasks.find((t) => t.task.id === 'first')?.status).toBe('cancelled');
+    expect(two.state.liveTasks.find((t) => t.task.id === 'after')?.status).toBe('skipped');
+  },
+  35000,
+);
+
+it('carries decisions across multiple pauses without replaying an attachment or one-time permissions', async () => {
+  const dir = makeRepo();
+  const api = tools(),
+    w = new ProjectWorkspace(
+      dir,
+      null,
+      () => {},
+      () => {},
+    ),
+    q = new AssistanceQueue(w, api);
+  const agent: MockAdapter = new MockAdapter('codex', () => {
+    const questions = [
+      { kind: 'input', question: '提供文本文件' },
+      choice,
+      { kind: 'permission', question: '需访问本地工具' },
+      choice,
+    ];
+    return { text: agent.calls.length <= questions.length ? request(questions[agent.calls.length - 1]) : 'done' };
+  });
+  const pending = assistedRun(
+    agent,
+    'first instruction',
+    { cwd: dir, mode: 'worker', signal: new AbortController().signal, workerAccess: 'auto' },
+    { title: 'task' },
+    q.ask,
+    (p, o) => agent.run(p, o),
+  );
+  for (const payload of [
+    { file: { name: 'a.md', text: 'UNIQUE-FILE-BODY' } },
+    { selection: [1] },
+    {},
+    { text: 'custom' },
+  ]) {
+    await wait(() => w.state.requests?.length);
+    await q.respond({ id: w.state.requests![0].id, action: 'answer', ...payload });
+  }
+  expect((await pending).text).toBe('done');
+  expect(agent.calls[1].prompt).toContain('UNIQUE-FILE-BODY');
+  expect(agent.calls.slice(2).every((c) => !c.prompt.includes('UNIQUE-FILE-BODY'))).toBe(true);
+  expect(agent.calls[4].prompt).toContain('桌面');
+  expect(agent.calls[4].prompt).toContain('custom');
+  expect(agent.calls.map((c) => c.opts.workerAccess)).toEqual(['auto', 'auto', 'auto', 'full', 'auto']);
+  expect(JSON.stringify(w.state.messages)).not.toMatch(/UNIQUE-FILE-BODY|custom/);
+  expect(new Set(w.state.messages.map((m) => m.assistance?.stableId)).size).toBe(4);
+});

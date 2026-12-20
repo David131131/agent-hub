@@ -22,10 +22,36 @@ import {
 } from '../../src/core/index.js';
 import { generateMedia, validateMedia } from '../../src/core/media.js';
 import { inputKind, mediaAgent, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
-import type { WorkspaceAction, WorkspaceUpdate } from '../src/shared/types.js';
+import type { WorkspaceAction, WorkspaceUpdate, PersistedWorkspace, HelpCard } from '../src/shared/types.js';
 import { ProjectWorkspace } from '../src/shared/workspace.js';
 import { conversationArchive, loadWorkspace, saveWorkspace, storeAsset, findAsset } from './workspaces.js';
-import { failedRetry, interrupted } from '../../src/core/recovery.js';
+import { failedRetry, interrupted, dismissInterrupted } from '../../src/core/recovery.js';
+
+function recoveryReason(path: string, saved: PersistedWorkspace, card: HelpCard) {
+  if (!card.participants.length || !questionSchema.safeParse(card.query).success)
+    return '协助记录不完整，无法安全恢复。';
+  if (card.direct || card.planning) {
+    const user = [...saved.messages].reverse().find((m) => m.role === 'user');
+    if (!user?.content || !!user.direct !== !!card.direct) return '缺少原始任务。';
+    if (user.files?.length) return '请重新附上资料后再提交。';
+    return;
+  }
+  const jobs = card.runId && saved.runId === card.runId ? interrupted(card.runId, path)?.data.jobs : undefined;
+  if (
+    !jobs ||
+    !card.participants.every((p) => {
+      const job = p.taskId && jobs[p.taskId];
+      return (
+        job &&
+        'waiting' in job &&
+        !job.dismissed &&
+        job.waiting.agent === p.agent &&
+        job.waiting.query.kind === card.query.kind
+      );
+    })
+  )
+    return '当前运行没有可安全恢复的检查点，请检查保留的文件。';
+}
 
 interface Session {
   assistance: AssistanceQueue;
@@ -147,6 +173,7 @@ export class ProjectSessions {
         (data) => saveWorkspace(path, data),
         conversationArchive(path),
         () => this.sessions.get(path)?.hub?.serializeLead() ?? loadWorkspace(path)?.lead,
+        (snapshot, card) => recoveryReason(path, snapshot, card),
       );
       session = { workspace, root, assistance: new AssistanceQueue(workspace, this.helpTools) };
       this.sessions.set(path, session);
@@ -235,16 +262,31 @@ export class ProjectSessions {
     if (!card) throw new Error('这个请求已失效。');
     if (card.phase !== 'interrupted') return assistance.respond(response);
     this.assertFree(dir);
-    if (response.action === 'dismiss') {
-      for (const current of workspace.state.requests ?? []) workspace.closeRequest(current.id, '已放弃恢复');
+    if (response.action === 'dismiss' || response.action === 'dismissAll') {
+      const selected =
+        response.action === 'dismissAll' && card.runId
+          ? (workspace.state.requests ?? []).filter((c) => c.phase === 'interrupted' && c.runId === card.runId)
+          : [card];
+      if (card.runId && card.runId === workspace.state.runId) {
+        const ids = selected.flatMap((c) => c.participants.flatMap((p) => (p.taskId ? [p.taskId] : [])));
+        dismissInterrupted(card.runId, dir, ids);
+      }
+      workspace.closeRequests(
+        selected.map((c) => c.id),
+        '已放弃恢复',
+        'dismissed',
+      );
       return Promise.resolve();
     }
     if (response.action !== 'resume') throw new Error('请先恢复任务。');
+    const reason = recoveryReason(dir, workspace.state, card);
+    if (reason) throw new Error(reason);
     if (card.planning) {
       const original = [...workspace.state.messages].reverse().find((m) => m.role === 'user');
       if (!original || original.files?.length || !card.participants[0]) throw new Error('请重新附上资料后再提交。');
       return this.chat(dir, original.content, undefined, cid, undefined, {
         ...card.participants[0],
+        stableId: card.stableId ?? card.id,
         query: questionSchema.parse(card.query),
       });
     }
@@ -253,17 +295,10 @@ export class ProjectSessions {
       if (!original || !card.participants[0]) throw new Error('缺少原始任务。');
       return this.direct(dir, original.content, cid, {
         ...card.participants[0],
+        stableId: card.stableId ?? card.id,
         query: questionSchema.parse(card.query),
       });
     }
-    const saved = card.runId ? interrupted(card.runId, dir)?.data.jobs : undefined;
-    if (
-      !card.runId ||
-      card.runId !== workspace.state.runId ||
-      !saved ||
-      !card.participants.every((p) => !!p.taskId && saved[p.taskId] && 'waiting' in saved[p.taskId])
-    )
-      throw new Error('当前运行没有可安全恢复的检查点，请检查保留的文件。');
     return this.execute(dir, '', card.runId, preflight);
   }
 
@@ -409,6 +444,20 @@ export class ProjectSessions {
     const recovery = resumeId ? interrupted(resumeId, hub.cwd) : undefined;
     const plan: Plan | undefined = retry?.plan ?? (resumeId ? recovery?.plan : workspace.pendingPlan(messageId));
     if (!plan) throw new Error('检查点不存在或不属于这个项目。');
+    const policy = this.policy(workspace);
+    // A shared login may have several tasks and resume in a different order.
+    const previous = new Map(
+      (workspace.state.requests ?? [])
+        .filter((c) => c.phase === 'interrupted' && c.runId === resumeId)
+        .flatMap((c) => c.participants.map((p) => [p.taskId, c.stableId ?? c.id] as const)),
+    );
+    const ask = policy.assist;
+    if (resumeId && previous.size && ask)
+      policy.assist = (request, signal) => {
+        const stableId = previous.get(request.taskId);
+        previous.delete(request.taskId);
+        return ask(stableId ? { ...request, stableId } : request, signal);
+      };
     const adaptive =
       workspace.state.messages.find((m) => m.id === messageId)?.adaptive ?? hub.config.adaptivePlanning.enabled;
     const cap = hub.config.adaptivePlanning.maxReviews;
@@ -438,7 +487,7 @@ export class ProjectSessions {
         const result = await hub.execute(plan, {
           isolation,
           manualReview: true,
-          permissions: this.policy(workspace),
+          permissions: policy,
           resumeRunId: resumeId,
           retryRunId: retryId,
           adaptive,

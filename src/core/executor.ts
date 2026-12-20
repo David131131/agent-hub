@@ -169,9 +169,15 @@ export async function pickMode(
 /** A suspended worker gives up its slot. Resumption waits for a free slot,
  * without changing the plan's stable merge order. */
 type Pause = <T>(work: () => Promise<T>) => Promise<T>;
-async function pool<T, R>(items: T[], limit: number, fn: (item: T, park: Pause) => Promise<R>): Promise<R[]> {
+async function pool<T>(
+  items: T[],
+  limit: number,
+  fn: (item: T, park: Pause) => Promise<void>,
+  nextReady: () => T | undefined,
+) {
   const queue: Array<() => void> = [];
   let free = limit;
+  let parked = 0;
   const acquire = () =>
     new Promise<void>((resolve) => {
       if (free > 0) {
@@ -184,24 +190,45 @@ async function pool<T, R>(items: T[], limit: number, fn: (item: T, park: Pause) 
     if (next) next();
     else free++;
   };
+  // Admit work from a later batch only if a person is holding up this batch.
+  // A resuming worker rejoins the same FIFO, ahead of new speculative work.
+  const extra: Promise<void>[] = [];
+  let failed = false;
+  let failure: unknown;
+  const fill = () => {
+    while (!failed && parked > 0 && free > 0) {
+      const item = nextReady();
+      if (!item) break;
+      extra.push(worker(item));
+    }
+  };
   const park: Pause = async (work) => {
+    parked++;
     release();
     try {
+      fill();
       return await work();
     } finally {
+      parked--;
       await acquire();
     }
   };
-  return Promise.all(
-    items.map(async (item) => {
-      await acquire();
-      try {
-        return await fn(item, park);
-      } finally {
-        release();
-      }
-    }),
-  );
+  async function worker(item: T) {
+    await acquire();
+    try {
+      if (!failed) await fn(item, park);
+    } catch (error) {
+      failed = true;
+      failure = error;
+    } finally {
+      release();
+      fill();
+    }
+  }
+  await Promise.all(items.map(worker));
+  // Jobs started while a sibling waited can themselves ask a question.
+  for (let i = 0; i < extra.length; i++) await extra[i];
+  if (failed) throw failure;
 }
 
 // In-place tasks do not have a HEAD to pin. Never continue a stale local turn
@@ -309,6 +336,20 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       throw new Error('快照或原项目已改变，停止恢复。');
     startSha = snapshotRun.startSha;
   }
+  // Check every preserved directory before run-start clears the recovery cards.
+  // A bad sibling must not launch another worker or lose the original question.
+  if (pausedRun && mode !== 'in-place') {
+    if (startSha !== pausedRun.startSha) throw new Error('原项目已提交新改动，请先核对后恢复。');
+    for (const task of plan.tasks) {
+      const job = pausedRun.jobs?.[task.id];
+      if (!job || ('waiting' in job && job.dismissed)) continue;
+      const checked = await checkedJob(cwd, task, job, repository);
+      if ('waiting' in job) {
+        if (job.stamp !== fileStamp(checked.dir)) throw new Error('暂停期间任务文件发生变化，请检查保留的文件。');
+        if (!available.has(job.waiting.agent)) throw new Error('请先启用原执行成员后恢复。');
+      }
+    }
+  }
   emit({ type: 'run-start', runId, mode, logDir, startSha, planReviews: recovering?.data.planReviews });
 
   if (warning) emit({ type: 'warn', message: warning });
@@ -411,7 +452,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           throw new Error('原项目或分支已改变，无法安全恢复。请在历史记录检查已保留的目录。');
         }
         resumeSha = data.resumeSha;
-        for (const result of data.results.filter((r) => r.ok)) {
+        for (const result of data.results.filter((r) => pausedRun || r.ok)) {
           results.set(result.task.id, result);
           emit({ type: 'task-done', result });
         }
@@ -430,6 +471,9 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     }
     progress('检查执行环境');
     const commands = await baseline(opts, recovering ? cwd : target, report, progress);
+    type Prepared = TaskResult & { branch?: string; worktree?: string };
+    const prepared = new Map<string, Prepared>();
+    const completed = (id: string) => results.get(id) ?? prepared.get(id);
     for (let index = 0; index < waves.length; index++) {
       if (signal?.aborted) break;
       const wave = waves[index];
@@ -461,6 +505,30 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         tasks: jobs.map((j) => ({ id: j.task.id, title: j.task.title, agent: j.agent })),
       });
 
+      const future =
+        mode !== 'in-place' && opts.permissions?.assist && reviews.length >= reviewLimit
+          ? waves
+              .slice(index + 1)
+              .flat()
+              .filter((t) => !completed(t.id))
+          : [];
+      const nextReady = () => {
+        if (signal?.aborted) return;
+        const i = future.findIndex((t) =>
+          t.dependsOn.every((id) => {
+            if (results.has(id)) return results.get(id)!.ok;
+            const saved = savedJobs.get(id);
+            return prepared.get(id)?.ok && saved && 'ready' in saved && saved.ready.check?.state !== 'failed';
+          }),
+        );
+        if (i === -1) return;
+        const [task] = future.splice(i, 1);
+        return {
+          task,
+          failedDep: undefined,
+          ...chooseAgent(task, config, eligible(), routing.signals(config, history), overrideFor(overrides, task.id)),
+        };
+      };
       // Concurrent git worktree add processes can observe a sibling's directory
       // before Git writes its commondir. Queue only registration, not agent work.
       let preparing = Promise.resolve();
@@ -468,14 +536,24 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         job: (typeof jobs)[number],
         transfer: (id: AgentId) => void,
         pause: Pause,
-      ): Promise<TaskResult & { branch?: string; worktree?: string }> => {
+      ): Promise<Prepared | undefined> => {
         const { task, reason, failedDep } = job;
         const saved = savedJobs.get(task.id);
         const waiting = saved && 'waiting' in saved ? saved.waiting : undefined;
         const agent = waiting?.agent ?? job.agent;
         const workerId = agent + ' · ' + task.id;
         const base = { task, agent, workerId, assignReason: reason, filesChanged: [] as string[] };
-        if (job.noneAvailable && !failedDep && !signal?.aborted) {
+        if (saved && 'waiting' in saved && saved.dismissed) {
+          return {
+            ...base,
+            ok: false,
+            status: 'cancelled',
+            text: '',
+            error: '已放弃恢复，保留原任务文件。',
+            durationMs: 0,
+          };
+        }
+        if (job.noneAvailable && !saved && !failedDep && !signal?.aborted) {
           return { ...base, ok: false, status: 'failed', text: '', error: reason, durationMs: 0 };
         }
         if (failedDep || signal?.aborted) {
@@ -490,6 +568,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           return r;
         }
 
+        let taskBase = waveBase;
         let workDir = cwd;
         let branch: string | undefined;
         if (mode !== 'in-place') {
@@ -504,6 +583,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               branch = checked.branch;
               workDir = checked.dir;
               if ('ready' in saved) return { ...saved.ready, branch, worktree: workDir };
+              taskBase = saved.head;
               if (!eligible().has(agent) || !opts.permissions?.assist)
                 throw new Error('请在桌面端启用原执行成员后继续。');
               transfer(agent);
@@ -515,6 +595,23 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               });
               preparing = added.catch(() => {});
               await added;
+              // Only include the named predecessors' committed work, never a
+              // waiting sibling's files. Leave final integration to the normal wave.
+              for (const id of task.dependsOn) {
+                if (results.has(id)) continue;
+                const parent = savedJobs.get(id);
+                if (!parent || !('ready' in parent)) throw new Error('前置任务尚未就绪。');
+                const merged = await G.merge(workDir, parent.head, 'agent-hub: dependency ' + id);
+                if (!merged.ok) {
+                  // No agent has touched this fresh tree. A conflict requires
+                  // normal batch integration before this task can start.
+                  await G.abortMerge(workDir);
+                  await cleanup(workDir, branch);
+                  return;
+                }
+                taskBase = await G.headSha(workDir);
+                if (!taskBase) throw new Error('无法核对前置任务提交。');
+              }
             }
           } catch (e) {
             const r: TaskResult = {
@@ -558,7 +655,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           stopTracking = trackEdits(workDir, (files) => step('文件发生变化', files));
           const logFile = join(logDir, `${task.id}-${agent}.log`);
           const deps = task.dependsOn.map((d) => {
-            const r = results.get(d)!;
+            const r = completed(d)!;
             return {
               task: r.task,
               agent: r.agent,
@@ -725,7 +822,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           let error = signal?.aborted ? '已取消' : run.ok ? undefined : run.error || 'Agent 执行失败';
           if (branch && !error) {
             await G.commitAll(workDir, `agent-hub(${task.id}): ${task.title} [${currentAgent}]`);
-            filesChanged = await G.changedFiles(workDir, waveBase!, 'HEAD');
+            filesChanged = await G.changedFiles(workDir, taskBase!, 'HEAD');
           } else {
             filesChanged = before ? changes(cwd, before) : await safeDirty(workDir);
           }
@@ -766,51 +863,73 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         }
       };
 
-      const waveResults = await pool(jobs, limit, async (job, park) => {
-        const choice = chooseAgent(
-          job.task,
-          config,
-          eligible(),
-          { ...routing.signals(config, history), sameModel: sameModel(pending, job.task) },
-          overrideFor(overrides, job.task.id),
-        );
-        let release: (() => void) | undefined;
-        const reserve = (id: AgentId) => {
-          release?.();
-          release = routing.reserve(id);
-        };
-        try {
-          if (!choice.noneAvailable && !job.failedDep && !signal?.aborted) reserve(choice.agent);
-          const pause: Pause = async (work) => {
-            if (mode === 'in-place') return work();
-            release?.();
-            release = undefined;
-            return park(work);
-          };
-          const result = await runJob({ task: job.task, failedDep: job.failedDep, ...choice }, reserve, pause);
-          // In-place runs have no merge barrier. Record the result before starting the next task.
-          if (mode === 'in-place') {
-            recordTask(result, wavePhase);
-          } else if (result.ok && result.branch) {
-            if (result.worktree && opts.permissions?.assist) {
-              const head = await G.headSha(result.worktree);
-              if (head) {
-                const { branch: _branch, worktree: _worktree, ...ready } = result;
-                savedJobs.set(result.task.id, { source: savedJobs.get(result.task.id)?.source ?? runId, head, ready });
-                checkpoint(wavePhase);
-              }
-            }
-            emit({
-              type: 'task-prepared',
-              taskId: result.task.id,
-              durationMs: result.durationMs,
-              filesChanged: result.filesChanged,
-            });
+      await pool(
+        jobs,
+        limit,
+        async (job, park) => {
+          const cached = prepared.get(job.task.id);
+          if (cached) {
+            if (job.failedDep)
+              Object.assign(cached, { ok: false, status: 'skipped', error: '前置任务合并失败，保留现场。' });
+            return;
           }
-          return result;
-        } finally {
-          release?.();
-        }
+          const choice = chooseAgent(
+            job.task,
+            config,
+            eligible(),
+            { ...routing.signals(config, history), sameModel: sameModel(pending, job.task) },
+            overrideFor(overrides, job.task.id),
+          );
+          let release: (() => void) | undefined;
+          const reserve = (id: AgentId) => {
+            release?.();
+            release = routing.reserve(id);
+          };
+          try {
+            if (!choice.noneAvailable && !job.failedDep && !signal?.aborted) reserve(choice.agent);
+            const pause: Pause = async (work) => {
+              if (mode === 'in-place') return work();
+              release?.();
+              release = undefined;
+              return park(work);
+            };
+            const result = await runJob({ task: job.task, failedDep: job.failedDep, ...choice }, reserve, pause);
+            if (!result) return;
+            prepared.set(result.task.id, result);
+            // In-place runs have no merge barrier. Record the result before starting the next task.
+            if (mode === 'in-place') {
+              recordTask(result, wavePhase);
+            } else if (result.ok && result.branch) {
+              if (result.worktree && opts.permissions?.assist) {
+                const head = await G.headSha(result.worktree);
+                if (head) {
+                  const { branch: _branch, worktree: _worktree, ...ready } = result;
+                  savedJobs.set(result.task.id, {
+                    source: savedJobs.get(result.task.id)?.source ?? runId,
+                    head,
+                    ready,
+                  });
+                  checkpoint(wavePhase);
+                }
+              }
+              emit({
+                type: 'task-prepared',
+                taskId: result.task.id,
+                durationMs: result.durationMs,
+                filesChanged: result.filesChanged,
+              });
+            }
+          } finally {
+            release?.();
+          }
+        },
+        nextReady,
+      );
+      const waveResults = pending.map((t) => {
+        const r = prepared.get(t.id);
+        if (!r) throw new Error('任务缺少执行结果。');
+        prepared.delete(t.id);
+        return r;
       });
       if (mode !== 'in-place') {
         let mergeBlocked: string | undefined;

@@ -22,7 +22,7 @@ import { existsSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { readFile, writeFile, lstat } from 'node:fs/promises';
 import { MODES, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
-import { taskNotice, type NotificationTarget } from '../src/shared/notifications.js';
+import { notificationIsCurrent, notificationKey, taskNotice, type NotificationTarget } from '../src/shared/notifications.js';
 import { resolveCommand, system32, windows } from '../../src/core/commands.js';
 import { app, Menu, Tray, Notification, BrowserWindow, dialog, ipcMain, shell, protocol } from 'electron';
 import {
@@ -94,36 +94,39 @@ function focusWindow() {
 function markRead(path: string) {
   if (unread.delete(path)) app.dock?.setBadge(unread.size ? String(unread.size) : '');
 }
-function clearAlert(path: string) {
-  const old = alerts.get(path);
+function removeAlert(key: string) {
+  const old = alerts.get(key);
   if (!old) return;
-  alerts.delete(path);
+  alerts.delete(key);
+  if (notificationTarget && notificationKey(notificationTarget) === key) notificationTarget = undefined;
   try {
     old.notification?.close();
   } catch {
-    /* System notifications are optional. */
+    /* system notifications are optional */
   }
-  markRead(path);
+  if (!Array.from(alerts.values()).some((a) => a.target.path === old.target.path)) markRead(old.target.path);
+}
+function clearAlert(path: string) {
+  for (const [key, entry] of alerts) if (entry.target.path === path) removeAlert(key);
 }
 function notifyTask(update: import('../src/shared/types.js').WorkspaceUpdate) {
-  const { path, notice, conversationId } = update.state;
+  const { path, notice } = update.state;
   const alert = taskNotice(update);
-  const current = alerts.get(path);
-  if (current) {
+  for (const [key, entry] of alerts) {
+    if (entry.target.path !== path) continue;
     if (
-      alert ||
-      update.reason === 'finished' ||
-      current.target.conversationId !== conversationId ||
-      (update.state.activity !== 'idle' && !update.state.requests?.length)
+      !notificationIsCurrent(entry.target, update.state) ||
+      (!entry.target.requestId && (alert || update.reason === 'finished'))
     )
-      clearAlert(path);
-    // Focus can mark the report as read before the native click event arrives.
-    else if (!notice) markRead(path);
+      removeAlert(key);
+    else if (!notice && !entry.target.requestId) markRead(path);
   }
   if (!alert || quitting) return;
   const { target, title } = alert;
+  const key = notificationKey(target);
+  if (alerts.has(key)) return;
   const entry: { target: NotificationTarget; notification?: Notification } = { target };
-  alerts.set(path, entry);
+  alerts.set(key, entry);
   unread.add(path);
   app.dock?.setBadge(String(unread.size));
   if (!Notification.isSupported()) return;
@@ -132,13 +135,13 @@ function notifyTask(update: import('../src/shared/types.js').WorkspaceUpdate) {
     body: basename(path) + ' · ' + (target.tab === 'board' ? '打开任务看板' : '返回对话'),
   }));
   notification.on('click', () => {
-    if (quitting || alerts.get(path) !== entry) return;
+    if (quitting || alerts.get(key) !== entry) return;
     notificationTarget = target;
     focusWindow();
     mainWindow?.webContents.send('hub:notification');
   });
   notification.on('close', () => {
-    if (alerts.get(path) === entry) entry.notification = undefined;
+    if (alerts.get(key) === entry) entry.notification = undefined;
   });
   notification.show();
 }
@@ -430,7 +433,7 @@ function registerIpc() {
   handle('hub:takeNotification', () => {
     const target = notificationTarget;
     notificationTarget = undefined;
-    if (target && sessions.states.some((s) => s.path === target.path && s.conversationId === target.conversationId))
+    if (target && sessions.states.some((s) => notificationIsCurrent(target,s)))
       return target;
   });
   handle('hub:appUpdate', async (_e, action: UpdateAction) => {
@@ -889,7 +892,7 @@ else {
   app.on('second-instance', focusWindow);
   app.once('will-quit', () => {
     tray?.destroy();
-    for (const path of alerts.keys()) clearAlert(path);
+    for (const key of alerts.keys()) removeAlert(key);
     updates.dispose();
     stopQuotaServers();
     stopHubCommands();
