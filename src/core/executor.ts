@@ -14,6 +14,7 @@ import type { AdapterMap } from './adapters/index.js';
 import { hubHome, type HubConfig } from './config.js';
 import { handoff, runJournal, toolActivity, trackEdits, type WorkStep } from './journal.js';
 import * as G from './git.js';
+import { missingContributions, type PreparedTask } from './mergeEvidence.js';
 import { AssistanceDeclined, type Ask } from './assistance.js';
 import {
   assertRetryBase,
@@ -277,8 +278,11 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const eligible = () => new Set([...available].filter((id) => !exhausted.has(providerId(id))));
   const initial = routing.signals(config, history);
   const initialWaves = planWaves(plan);
+  const restoredResults = recovering?.data.results.filter(
+    (r) => pausedRun || r.ok || r.status === 'cancelled' || r.status === 'held',
+  ) ?? [];
   for (const task of plan.tasks) {
-    if (!recovering?.data.results.some((r) => r.task.id === task.id && (pausedRun || r.ok || r.status === 'cancelled'))) {
+    if (!restoredResults.some((r) => r.task.id === task.id)) {
       assignAgent(
         task,
         config,
@@ -370,6 +374,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   if (warning) emit({ type: 'warn', message: warning });
   const candidate = `agent-hub/${runId}/_delivery`;
   const delivery: Delivery = { outcome: 'failed', published: false, verification: emptyReport() };
+  const held = restoredResults.filter((r) => r.status === 'held');
+  if (held.length) delivery.reviewTaskIds = held.map((r) => r.task.id);
   if (priorDirect) {
     delivery.recovery = { beforeFiles: priorDirect.files, undoFiles: [], incomplete: priorDirect.incomplete };
     if (priorDirect.incomplete) emit({ type: 'warn', message: '旧检查点缺少完整的文件清单，请人工复核中断前的改动。' });
@@ -397,7 +403,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   });
 
   let resumeSha = startSha;
-  const { results, savedJobs, checkpoint, recordTask } = trackTasks(
+  const { results, savedJobs, checkpoint, saveTask } = trackTasks(
     () => ({
       reviewRoot,
       snapshotFingerprint: publishSnapshot?.fingerprint ?? snapshotRun?.snapshotFingerprint,
@@ -414,11 +420,14 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       delivery,
     }),
     recovering?.data.jobs,
-    (result) => {
-      journal.save(result);
-      emit({ type: 'task-done', result });
-    },
   );
+  const reportTask = (result: TaskResult) => {
+    journal.save(result);
+    emit({ type: 'task-done', result });
+  };
+  const recordTask = (result: TaskResult, phase: string) => {
+    if (saveTask(result, phase)) reportTask(result);
+  };
   const progress = (message: string, agent?: AgentId) => {
     checkpoint(message);
     emit({ type: 'progress', message, agent });
@@ -458,7 +467,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           throw new Error('原项目或分支已改变，无法安全恢复。请在历史记录检查已保留的目录。');
         }
         resumeSha = data.resumeSha;
-        for (const result of data.results.filter((r) => pausedRun || r.ok || r.status === 'cancelled')) {
+        for (const result of restoredResults) {
           results.set(result.task.id, result);
           emit({ type: 'task-done', result });
         }
@@ -477,8 +486,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     }
     progress('检查执行环境');
     const commands = await baseline(opts, recovering ? cwd : target, report, progress);
-    type Prepared = TaskResult & { branch?: string; worktree?: string };
-    const prepared = new Map<string, Prepared>();
+    const prepared = new Map<string, PreparedTask>();
     const completed = (id: string) => results.get(id) ?? prepared.get(id);
     for (let index = 0; index < waves.length; index++) {
       if (signal?.aborted) break;
@@ -542,7 +550,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         job: (typeof jobs)[number],
         transfer: (id: AgentId) => void,
         pause: Pause,
-      ): Promise<Prepared | undefined> => {
+      ): Promise<PreparedTask | undefined> => {
         const { task, reason, failedDep } = job;
         const saved = savedJobs.get(task.id);
         const waiting = saved && 'waiting' in saved ? saved.waiting : undefined;
@@ -983,8 +991,9 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       });
       if (mode !== 'in-place') {
         let mergeBlocked: string | undefined;
-        for (const r of waveResults) {
-          if (results.has(r.task.id)) continue;
+        const integrating = waveResults.filter((r) => !results.has(r.task.id));
+        const siblings = new Map(wave.map((t) => [t.id, results.get(t.id)]));
+        for (const r of integrating) {
           if (signal?.aborted && r.ok) Object.assign(r, { ok: false, status: 'cancelled', error: '已取消' });
           if (r.branch && r.worktree) {
             if (r.ok) {
@@ -1004,26 +1013,49 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                     mergeBlocked = (error as Error).message || '合并异常，已暂停交付。';
                     return { ok: false, detail: mergeBlocked };
                   });
-              emit({ type: 'merge', taskId: r.task.id, ok: merged.ok, detail: merged.detail });
               if (!merged.ok) {
                 r.ok = false;
                 r.status = signal?.aborted ? 'cancelled' : 'merge-failed';
                 r.error = merged.detail;
+              } else {
+                const prior = resumeSha;
+                resumeSha = await G.headSha(target);
+                if (!prior || !resumeSha) throw new Error('无法核对合并后的任务版本。');
+                const range = { base: prior, head: resumeSha };
+                if (prior !== resumeSha) r.mergedRange = range;
+                const peers = [...siblings.values()].filter((s): s is TaskResult => !!s?.ok);
+                const missing = await missingContributions(target, r, range, peers, 'resolved' in merged && !!merged.resolved);
+                for (const [id, files] of missing) {
+                  const pending = integrating.find((task) => task.task.id === id);
+                  const change = {
+                    status: 'held' as const,
+                    ok: false,
+                    error: '合并后未能确认以下改动，请对照原任务复核：' + files.join('、'),
+                    keptBranch: pending?.branch,
+                    keptWorktree: pending?.worktree,
+                  };
+                  if (pending) Object.assign(pending, change);
+                  const earlier = results.get(id);
+                  if (earlier) Object.assign(earlier, change);
+                  (delivery.reviewTaskIds ??= []).push(id);
+                }
               }
+              emit({ type: 'merge', taskId: r.task.id, ok: r.ok, detail: r.error ?? merged.detail });
             }
-            if (r.ok) {
-              const prior = resumeSha;
-              resumeSha = await G.headSha(target);
-              if (prior && resumeSha && prior !== resumeSha)
-                Object.assign(r, { mergedRange: { base: prior, head: resumeSha } });
-              await cleanup(r.worktree, r.branch);
-            } else {
+            if (!r.ok) {
               r.keptBranch = r.branch;
               r.keptWorktree = r.worktree;
             }
           }
           const { branch: _b, worktree: _w, ...clean } = r;
-          recordTask(clean, wavePhase);
+          saveTask(clean, wavePhase);
+          siblings.set(clean.task.id, clean);
+        }
+        // A later resolver may drop an earlier contribution. Do not delete its
+        // source branch or announce completion until the entire wave is integrated.
+        for (const r of integrating) {
+          reportTask(results.get(r.task.id)!);
+          if (r.ok && r.worktree && r.branch) await cleanup(r.worktree, r.branch);
         }
         if (mergeBlocked) throw new Error(mergeBlocked);
       }
@@ -1081,6 +1113,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         dir: target,
         before: beforeRun,
         recovery: delivery.recovery,
+        reviewTaskIds: delivery.reviewTaskIds,
         base: startSha,
         report,
         commands,
@@ -1102,6 +1135,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             delivery.outcome = 'pending';
             progress('候选版本已保存，等待人工审阅');
           } else {
+            if (delivery.reviewTaskIds?.length) throw new Error('存在待复核的任务改动，已保留分支并停止自动交付。');
             progress('更新原项目');
             if (publishSnapshot) await publishSnapshot.publish(verified);
             else {
@@ -1221,7 +1255,7 @@ async function mergeBranch(
   signal: AbortSignal | undefined,
   lead: AgentId,
   permissions?: WorkerPolicy,
-): Promise<{ ok: boolean; detail: string }> {
+): Promise<{ ok: boolean; detail: string; resolved?: boolean }> {
   const m = await G.merge(cwd, branch, `agent-hub: merge ${task.id} ${task.title}`);
   if (m.ok) return { ok: true, detail: '已合入候选版本' };
   if (!m.conflicts.length) {
@@ -1238,7 +1272,7 @@ async function mergeBranch(
       { usageTag: { kind: 'conflict', taskId: task.id, taskType: task.type }, cwd, timeoutMs, signal },
     ).catch(() => undefined);
     if (resolution?.ok && !signal?.aborted && !(await G.unmergedFiles(cwd)).length && (await G.finishMerge(cwd))) {
-      return { ok: true, detail: `有冲突（${m.conflicts.join(', ')}），已由 ${resolver} 解决并合入候选版本` };
+      return { ok: true, resolved: true, detail: `有冲突（${m.conflicts.join(', ')}），已由 ${resolver} 解决并合入候选版本` };
     }
   }
   await G.abortMerge(cwd);

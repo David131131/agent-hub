@@ -110,7 +110,6 @@ type RunState = Omit<Checkpoint, 'results' | 'phase' | 'jobs' | 'pid' | 'ok'>;
 export function trackTasks(
   state: () => RunState,
   saved: Checkpoint['jobs'],
-  onDone: (r: TaskResult) => void,
 ) {
   const results = new Map<string, TaskResult>();
   const savedJobs = new Map<string, SavedJob>(Object.entries(saved ?? {}));
@@ -128,14 +127,14 @@ export function trackTasks(
     writeFileSync(file + '.tmp', JSON.stringify(next), { mode: 0o600 });
     renameSync(file + '.tmp', file);
   };
-  const recordTask = (result: TaskResult, phase: string) => {
-    if (results.has(result.task.id)) return;
+  const saveTask = (result: TaskResult, phase: string) => {
+    if (results.has(result.task.id)) return false;
     savedJobs.delete(result.task.id);
     results.set(result.task.id, result);
     checkpoint(phase);
-    onDone(result);
+    return true;
   };
-  return { results, savedJobs, checkpoint, recordTask };
+  return { results, savedJobs, checkpoint, saveTask };
 }
 
 // A saved effective graph must be reproducible from the original plan and the recorded edits.

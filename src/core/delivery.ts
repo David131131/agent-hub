@@ -27,6 +27,8 @@ export interface Delivery {
   undoKey?: string;
   /** In-place recovery verifies all known edits, but can only undo the resumed segment. */
   recovery?: { beforeFiles: string[]; undoFiles: string[]; incomplete?: boolean };
+  /** Original task branches are retained when the merge omits a contribution. */
+  reviewTaskIds?: string[];
   published: boolean;
   error?: string;
   candidate?: string;
@@ -91,6 +93,7 @@ export async function validateCandidate(input: {
   base?: string;
   before?: ReturnType<typeof snapshot>;
   recovery?: Delivery['recovery'];
+  reviewTaskIds?: string[];
   report: Verification;
   commands: CheckCommand[];
   tasks: TaskResult[];
@@ -129,6 +132,13 @@ export async function validateCandidate(input: {
         detail: '旧检查点未记录全部改动，请人工复核中断前的文件。只能撤销恢复后有备份的改动。',
       });
     }
+    if (input.reviewTaskIds?.length) {
+      checks.push({
+        name: '任务成果复核',
+        state: 'skipped',
+        detail: '合并后无法确认以下任务的改动，请对照保留的任务分支复核：' + input.reviewTaskIds.join('、'),
+      });
+    }
     const delivered = new Set(report.files);
     const missing = candidates.filter((task) => !task.filesChanged.some((file) => delivered.has(file)));
     if (missing.length)
@@ -152,6 +162,8 @@ export async function validateCandidate(input: {
     log(JSON.stringify(checks));
   };
   await check(dir, report);
+  // Do not let a repair turn rewrite a candidate while its contents are in dispute.
+  if (input.reviewTaskIds?.length) return;
   // An in-place project may contain unrelated edits. We cannot safely roll it back.
   if (!base) {
     if (report.status === 'failed' && settings.maxRepairRounds)
