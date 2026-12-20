@@ -31,7 +31,7 @@ const plan: Plan = {
 const setup = (confirm?: PermissionDialog) => {
   const worker = new MockAdapter('claude', (_, options) => {
     if (options.mode === 'readonly') return { sessionId: 'read-only', structured: { reply: 'plan', plan } };
-    options.onOutput?.('Claude · 写入文件\n', 'stdout');
+    options.onOutput?.('Claude · 写入文件\n', 'stdout', 'write');
     writeFileSync(join(options.cwd, 'output.txt'), 'done');
     return { text: 'done', sessionId: 'never-resume' };
   });

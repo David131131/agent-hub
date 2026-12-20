@@ -56,7 +56,7 @@ it.each(['worktree', 'snapshot'] as const)(
       active++;
       peak = Math.max(peak, active);
       await new Promise((resolve) => setTimeout(resolve, 250));
-      opts.onOutput?.('Claude · 写入文件\n', 'stdout');
+      opts.onOutput?.('Claude · 写入文件\n', 'stdout', 'write');
       writeFileSync(join(opts.cwd, id + '.txt'), id);
       active--;
       return { text: id === 'a' ? 'x'.repeat(5000) + '\n交接约定：contract-A' : 'irrelevant-B' };

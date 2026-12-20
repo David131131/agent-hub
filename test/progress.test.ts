@@ -108,7 +108,15 @@ it('streams only public Claude activity and the final result, including a split 
  `,
   );
   const claude = new ClaudeAdapter({ ...ConfigSchema.parse({}).agents.claude, bin });
-  const res = await claude.run('task', { cwd, mode: 'worker', onOutput: (s) => out.push(s) });
+  const tools: string[] = [];
+  const res = await claude.run('task', {
+    cwd, mode: 'worker',
+    onOutput: (s, _source, action) => {
+      out.push(s);
+      if (action) tools.push(action);
+    },
+  });
+  expect(tools).toEqual(['modify']);
   expect(res).toMatchObject({ ok: true, text: 'finished', sessionId: 'session', costUsd: 0.1 });
   expect(out.join('')).toContain('修改文件');
   expect(out.join('') + res.stdout).not.toContain('private-test');
