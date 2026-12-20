@@ -10,7 +10,7 @@
 
 分配规则、负责总结的 Agent、模型与思考强度都可以在桌面端或配置文件里随时修改。
 
-> **v0.4.0-beta.2** 在 macOS 桌面端和 CLI 的基础上加入 Windows x64 测试版。[查看所有发布包](https://github.com/David131131/agent-hub/releases)。规划见 [docs/PLAN.md](docs/PLAN.md)。
+> **v0.4.0-beta.3** 在 macOS 桌面端和 CLI 的基础上加入 Windows x64 测试版。[查看所有发布包](https://github.com/David131131/agent-hub/releases)。规划见 [docs/PLAN.md](docs/PLAN.md)。
 
 ---
 

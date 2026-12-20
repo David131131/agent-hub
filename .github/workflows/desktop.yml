@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, codex/windows-desktop]
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 

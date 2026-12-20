@@ -209,7 +209,10 @@ function buildAgentSnapshots(statuses: Awaited<ReturnType<typeof Hub.detect>>, d
 }
 
 function createWindow() {
-  const iconPath = join(import.meta.dirname, '../build/icon.png');
+  // electron-builder excludes its build resources directory from app.asar.
+  const iconPath = windows && app.isPackaged
+    ? join(process.resourcesPath, 'tray.png')
+    : join(import.meta.dirname, '../build/icon.png');
   const hasIcon = existsSync(iconPath);
   if (process.platform === 'darwin' && hasIcon) {
     app.dock?.setIcon(iconPath);

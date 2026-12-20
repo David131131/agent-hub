@@ -22,7 +22,7 @@ try {
     join(app, 'package.json'),
     JSON.stringify({ name, productName: 'Agent Hub', version, description, author: 'Agent Hub', main, type: 'module' }),
   );
-  for (const path of ['dist', 'dist-electron/main.mjs', 'dist-electron/preload.cjs', 'build/icon.png']) {
+  for (const path of ['dist', 'dist-electron/main.mjs', 'dist-electron/preload.cjs']) {
     cpSync(join(desktop, path), join(app, path), { recursive: true });
   }
   const helper = join(stage, 'AgentHubUpdate.exe');
@@ -54,6 +54,7 @@ try {
       extraResources: [
         { from: runtimeArchive(), to: 'node-runtime.zip' },
         { from: helper, to: 'AgentHubUpdate.exe' },
+        { from: join(desktop, 'public/icon.png'), to: 'tray.png' },
       ],
       win: {
         icon: join(desktop, 'build/icon.png'),

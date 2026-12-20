@@ -23,6 +23,8 @@ function Wait-HubWindow($app) {
 function Start-HubWindow([string]$folder) {
     $binary = Join-Path $folder 'Agent Hub.exe'
     if (!(Test-Path $binary)) { throw "Missing launcher $binary" }
+    $icon = Join-Path $folder 'resources\tray.png'
+    if ((Get-FileHash $icon).Hash -ne (Get-FileHash 'desktop/public/icon.png').Hash) { throw 'Missing or invalid tray icon' }
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($binary)
     Write-Host "Launching $binary, $($info.ProductVersion)"
     if ($info.ProductVersion -ne $numericVersion -and $info.ProductVersion -ne "$numericVersion.0") { throw 'Version mismatch' }

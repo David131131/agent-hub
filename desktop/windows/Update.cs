@@ -60,7 +60,8 @@ internal static class Update {
             }
         }
         Require(files.Contains(Exe) && files.Contains("resources/app.asar") &&
-            files.Contains("resources/AgentHubUpdate.exe") && files.Contains("resources/node-runtime.zip"));
+            files.Contains("resources/AgentHubUpdate.exe") && files.Contains("resources/node-runtime.zip") &&
+            files.Contains("resources/tray.png"));
         var binary = Path.Combine(destination, Exe);
         var info = FileVersionInfo.GetVersionInfo(binary);
         Require(info.ProductName == "Agent Hub" && (info.ProductVersion == version || info.ProductVersion == version + ".0"));
