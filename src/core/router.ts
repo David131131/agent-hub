@@ -49,7 +49,9 @@ export function chooseAgent(
   };
   const percent = (id: AgentId) => {
     const value = remaining?.[id];
-    return value === undefined ? '额度未知' : value > 0 && value < 1 ? '剩余不足 1%' : `剩余 ${Math.round(value)}%`;
+    if (value === undefined) return `${names[id]} 额度未知`;
+    const amount = value > 0 && value < 1 ? '不足 1%' : `${Math.round(value)}%`;
+    return `${names[id]} 额度剩余 ${amount}`;
   };
   const history = (id: AgentId) => `同类任务近期成功 ${stats![id]!.ok}/${stats![id]!.total}`;
   const order = manual ? [manual] : [...new Set([preferred, ...config.fallbackOrder])];
@@ -72,7 +74,7 @@ export function chooseAgent(
     // A missing reading must not, by itself, displace a positive preferred agent.
     const healthy = candidates.filter((id) => remaining?.[id] !== undefined && !low(id));
     if (healthy.length) {
-      if (low(candidates[0])) reasons.push(`${names[candidates[0]]} ${percent(candidates[0])}，已到保留线`);
+      if (low(candidates[0])) reasons.push(`${percent(candidates[0])}，已到保留线`);
       candidates = low(preferred) || low(candidates[0]) ? healthy : candidates.filter((id) => !low(id));
     }
     const reliable = candidates.filter((id) => !unreliable(id));

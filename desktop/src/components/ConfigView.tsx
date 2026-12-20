@@ -1,9 +1,14 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
   Code2,
+  FileText,
+  GitBranch,
+  ListChecks,
+  type LucideIcon,
   RotateCcw,
   Save,
   SlidersHorizontal,
@@ -26,6 +31,82 @@ interface ConfigViewProps {
 
 function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v));
+}
+
+function SettingSwitch({ icon: Icon, title, description, checked, onChange }: {
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  checked: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  return (
+    <label className="flex items-center gap-4 px-5 py-5 cursor-pointer hover:bg-hover transition-colors">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-hover text-ink-secondary">
+        <Icon size={18} aria-hidden="true" />
+      </span>
+      <span className="flex-1">
+        <span className="block text-[14px] font-medium text-ink">{title}</span>
+        <span className="block mt-1 text-[12px] leading-relaxed text-ink-muted">{description}</span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label={title}
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+        className="peer sr-only"
+      />
+      <span aria-hidden="true" className="w-9 h-5 p-0.5 shrink-0 rounded-full bg-ink-muted/45 peer-checked:bg-accent peer-focus-visible:ring-2 peer-focus-visible:ring-ink peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-surface transition-colors">
+        <span className={`block size-4 rounded-full shadow-sm transition-transform ${checked ? 'bg-accent-ink translate-x-4' : 'bg-white'}`} />
+      </span>
+    </label>
+  );
+}
+
+function VisualSettings({ draft, onChange, children }: {
+  draft: HubConfig;
+  onChange: (patch: Partial<HubConfig>) => void;
+  children: ReactNode;
+}) {
+  return (
+    <>
+      <section aria-label="常用设置" className="surface-card rounded-2xl overflow-hidden divide-y divide-line/60">
+        <SettingSwitch
+          icon={GitBranch}
+          title="智能分配"
+          description="根据任务类型和剩余额度选择合适的 Agent。"
+          checked={draft.smartRouting.enabled}
+          onChange={(enabled) => onChange({ smartRouting: { ...draft.smartRouting, enabled } })}
+        />
+        <SettingSwitch
+          icon={ListChecks}
+          title="自动验收"
+          description="对比改动前后的构建与测试结果。命令在本机执行，请仅对可信项目开启。"
+          checked={draft.verification.enabled}
+          onChange={(enabled) => onChange({ verification: { ...draft.verification, enabled } })}
+        />
+        <SettingSwitch
+          icon={FileText}
+          title="工作总结"
+          description="任务结束时，自动汇总每位 Agent 的改动和待办事项。"
+          checked={draft.review}
+          onChange={(review) => onChange({ review })}
+        />
+      </section>
+      <details className="group/advanced">
+        <summary className="flex items-center gap-3 cursor-pointer p-4 rounded-xl hover:bg-hover transition-colors list-none">
+          <SlidersHorizontal size={16} className="text-ink-secondary shrink-0" />
+          <span className="font-medium text-[13.5px] text-ink shrink-0">高级设置</span>
+          <span className="text-[12px] text-ink-muted truncate">任务分配、动态计划、并行与降级、验收和 CLI 参数</span>
+          <ChevronDown size={16} className="ml-auto shrink-0 text-ink-muted transition-transform group-open/advanced:rotate-180" />
+        </summary>
+        <div className="mt-3 space-y-4">
+          {children}
+        </div>
+      </details>
+    </>
+  );
 }
 
 export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialScope,reviewTrust }: ConfigViewProps) {
@@ -111,15 +192,15 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
         <div className="max-w-[920px] mx-auto space-y-6">
           {snapshot.team && <p className="text-xs px-3 py-2 bg-hover text-ink-secondary rounded-xl">此项目已使用本机团队设置。负责人、总结、并行和已指定的模型以「项目团队」为准，恢复跟随配置后使用这里的值。</p>}
           {/* Header & switches */}
-          <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-ink">路由规则与运行配置</h2>
+              <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-ink">运行设置</h2>
               <p className="text-[12.5px] font-mono text-ink-muted mt-1 break-all">
                 {activeFilePath ?? '未选择项目'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center rounded-lg bg-hover p-0.5 border border-line">
+              <div className="inline-flex items-center rounded-lg bg-hover p-0.5">
                 <button
                   onClick={() => setScope('global')}
                   className={`px-2.5 py-1 rounded-md text-[12px] font-medium cursor-pointer transition-colors ${
@@ -138,7 +219,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                   项目覆盖
                 </button>
               </div>
-              <div className="inline-flex items-center rounded-lg bg-hover p-0.5 border border-line">
+              <div className="inline-flex items-center rounded-lg bg-hover p-0.5">
                 <button
                   onClick={() => setViewMode('visual')}
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[12px] font-medium cursor-pointer transition-colors ${
@@ -189,13 +270,15 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
               />
             </div>
           ) : (
-            <>
+            <VisualSettings
+              draft={draft}
+              onChange={(patch) => {
+                setDraft((prev) => ({ ...prev, ...patch }));
+                setStatus(null);
+              }}
+            >
               <section className="surface-card rounded-2xl p-5 space-y-3">
-                <label className="flex items-center justify-between gap-3 text-[14px] font-semibold text-ink">
-                  智能任务分配
-                  <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.smartRouting.enabled}
-                    onChange={e => updateSmart({enabled: e.target.checked})} />
-                </label>
+                <h3 className="text-[14px] font-semibold text-ink">智能分配规则</h3>
                 <p className="text-[12px] text-ink-muted">
                   优先按任务分配矩阵或 Lead 建议选人。额度达到保留线时，优先交给额度充足的 Agent。未知额度按原规则处理。
                 </p>
@@ -248,20 +331,20 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
               </section>
               {/* Task Routing Matrix */}
               <section className="surface-card rounded-2xl overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-line">
+                <div className="px-5 pt-5 pb-3">
                   <h3 className="text-[14px] font-semibold text-ink">任务分配矩阵</h3>
                   <p className="text-[12px] text-ink-muted mt-0.5">
                     决定每种任务类型默认交给哪个 agent 执行；改完保存后下次计划立即生效。
                   </p>
                 </div>
-                <div className="divide-y divide-line">
+                <div className="py-2">
                   {TASK_TYPES.map((type) => {
                     const meta = TASK_TYPE_LABELS[type];
                     const selected = draft.routing[type];
                     return (
                       <div
                         key={type}
-                        className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+                        className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 even:bg-hover"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
@@ -271,7 +354,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                           <div className="text-[11px] text-ink-muted mt-0.5">{meta.desc}</div>
                         </div>
 
-                        <div className="inline-flex items-center rounded-xl bg-hover p-0.5 border border-line">
+                        <div className="inline-flex items-center rounded-xl bg-hover p-0.5">
                           {(AGENT_IDS as readonly AgentId[]).map((agent) => {
                             const active = selected === agent;
                             return (
@@ -357,12 +440,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                   </div>
 
                   <fieldset className="border-t border-line pt-4 space-y-3 text-[12.5px]">
-                    <label className="flex justify-between gap-2 items-center font-medium">
-                      自动验收
-                      <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.verification.enabled}
-                        onChange={e => setDraft({ ...draft, verification: { ...draft.verification, enabled: e.target.checked } })} />
-                    </label>
-                    <p className="text-[11.5px] text-ink-muted">对比修改前后的构建与测试。验收命令在本机执行，仅用于可信项目。</p>
+                    <legend className="font-medium text-ink">验收与修复</legend>
                     <label className="flex justify-between items-center">
                       自动修复上限
                       <select className="rounded-lg border border-line px-2 py-1 bg-canvas" disabled={!draft.verification.enabled}
@@ -383,25 +461,10 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                     <p className="text-[11px] text-ink-muted">自定义命令与超时可在 JSON 中设置 verification.commands 和 timeoutSeconds。</p>
                   </fieldset>
                   <div className="space-y-2.5 pt-1">
-                    <label className="flex items-center justify-between gap-3 cursor-pointer">
-                      <div>
-                        <div className="text-[13px] font-medium text-ink">完成后自动生成工作总结</div>
-                        <div className="text-[11.5px] text-ink-muted">汇总做了什么、分工改动与还没做什么</div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={draft.review}
-                        onChange={(e) => {
-                          setDraft((p) => ({ ...p, review: e.target.checked }));
-                          setStatus(null);
-                        }}
-                        className="w-4 h-4 accent-current"
-                      />
-                    </label>
-
                     <label className="flex items-center justify-between gap-3">
                       <span className="text-[12.5px] text-ink-secondary">负责总结的 Agent</span>
                       <select
+                        disabled={!draft.review}
                         value={draft.reviewer ?? 'gemini'}
                         onChange={(e) => {
                           setDraft((p) => ({ ...p, reviewer: e.target.value as AgentId }));
@@ -444,7 +507,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                     {draft.fallbackOrder.map((id, idx) => (
                       <div
                         key={id}
-                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-canvas border border-line"
+                        className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-hover"
                       >
                         <div className="flex items-center gap-2.5">
                           <span className="font-mono text-[11px] text-ink-muted w-4">{idx + 1}.</span>
@@ -490,7 +553,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
 
               {/* Per-agent CLI parameters */}
               <section className="surface-card rounded-2xl overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-line">
+                <div className="px-5 pt-5 pb-3">
                   <h3 className="text-[14px] font-semibold text-ink">各 Agent 模型与沙盒</h3>
                   <p className="text-[12px] text-ink-muted mt-0.5">
                     模型留空则始终使用各官方 CLI 的默认最新模型。
@@ -711,7 +774,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                   </div>
                 </div>
               </section>
-            </>
+            </VisualSettings>
           )}
         </div>
       </div>

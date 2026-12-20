@@ -34,6 +34,12 @@ const reading = (id: AgentId, fraction: number) => ({
   buckets: [{ window: '5h', remainingFraction: fraction }],
 });
 
+it('names the provider whose quota is shown on the plan', () => {
+  const signals = { remaining: { codex: 43, claude: 76 } };
+  expect(chooseAgent(task('a'), cfg, all, signals, 'codex').reason).toContain('Codex 额度剩余 43%');
+  expect(chooseAgent(task('a'), cfg, all, signals, 'claude').reason).toContain('Claude 额度剩余 76%');
+});
+
 beforeEach(() => vi.stubEnv('AGENT_HUB_HOME', tempDir()));
 afterEach(() => {
   vi.restoreAllMocks();

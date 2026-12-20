@@ -1,9 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, FileDiff, GitCompareArrows, Loader2, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  FileDiff,
+  GitCompareArrows,
+  Loader2,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { ChangeFile, ChangeList, FilePatch } from '../../electron/diff';
 import type { ReviewAction } from '../../../src/core/review';
 import type { Delivery } from '../shared/types';
+import { agentShortName } from '../shared/routing';
 import { diffLines } from '../shared/diffLines';
 import { Button } from './ui/Button';
 
@@ -138,6 +150,12 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
   const files = list?.files.filter((f) => f.name.toLowerCase().includes(query.trim().toLowerCase())) ?? [];
   const missing = !!(selected && list && !list.files.some((f) => f.name === selected));
   const current = files.find((f) => f.name === selected) ?? (missing && !query ? undefined : files[0]);
+  const position = current ? files.indexOf(current) : -1;
+  const activeFile = useRef<HTMLButtonElement>(null);
+  const visibleCount = Math.max(visible, position + 1);
+  useEffect(() => {
+    activeFile.current?.scrollIntoView({ block: 'nearest' });
+  }, [current, position]);
   const switchTask = (value?: string) => {
     setSelected(undefined);
     setVisible(200);
@@ -193,7 +211,7 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
             <option value="">全部改动 · 最终版本</option>
             {list?.tasks.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.id} · {t.agent} · {t.title}
+                {t.id} · {agentShortName(t.agent)} · {t.title}
               </option>
             ))}
           </select>
@@ -224,9 +242,10 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
             </div>
             <nav aria-label="改动文件" className="flex-1 min-h-0 overflow-auto p-2 space-y-1">
               {list && !files.length && <div className="p-3 text-ink-muted">没有匹配的文件</div>}
-              {files.slice(0, visible).map((f) => (
+              {files.slice(0, visibleCount).map((f) => (
                 <button
                   key={f.name}
+                  ref={current === f ? activeFile : undefined}
                   aria-pressed={current === f}
                   title={f.name}
                   onClick={() => setSelected(f.name)}
@@ -258,9 +277,9 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
                   {f.binary ? <span className="text-[10px] text-ink-muted">二进制</span> : <Counts files={[f]} />}
                 </button>
               ))}
-              {files.length > visible && (
-                <Button size="sm" className="w-full" onClick={() => setVisible((n) => n + 200)}>
-                  显示更多文件（剩余 {files.length - visible}）
+              {files.length > visibleCount && (
+                <Button size="sm" className="w-full" onClick={() => setVisible(visibleCount + 200)}>
+                  显示更多文件（剩余 {files.length - visibleCount}）
                 </Button>
               )}
             </nav>
@@ -268,11 +287,36 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
           <main className="flex flex-col min-w-0 flex-1">
             {current ? (
               <>
-                <div className="flex items-center gap-2 py-3 px-4 border-b border-line">
-                  <FileDiff size={15} />
+                <div className="flex items-center gap-2 py-2 px-4 border-b border-line">
+                  <FileDiff size={15} className="shrink-0" />
                   <span className="font-mono truncate select-text" title={current.name}>
                     {current.name}
                   </span>
+                  <div className="ml-auto flex shrink-0 items-center gap-1">
+                    <span className="text-[11.5px] text-ink-muted tabular-nums mr-1">
+                      {position + 1} / {files.length}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="上一个文件"
+                      title="上一个文件"
+                      disabled={position === 0}
+                      onClick={() => setSelected(files[position - 1].name)}
+                    >
+                      <ChevronLeft size={15} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="下一个文件"
+                      title="下一个文件"
+                      disabled={position === files.length - 1}
+                      onClick={() => setSelected(files[position + 1].name)}
+                    >
+                      <ChevronRight size={15} />
+                    </Button>
+                  </div>
                 </div>
                 <Patch key={JSON.stringify([id, task, current.name])} id={id} file={current} task={task} />
               </>

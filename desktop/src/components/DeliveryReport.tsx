@@ -1,3 +1,4 @@
+import { agentShortName } from '../shared/routing';
 import { ReviewDialog } from './ReviewDialog';
 import { Button } from './ui/Button';
 import { FileDiff, RotateCcw, Trash2 } from 'lucide-react';
@@ -169,7 +170,7 @@ export function DeliveryReport({
         <div className="space-y-1 text-ink-secondary">
           {v.repairs.map((r, i) => (
             <div className="break-all" key={i}>
-              第 {i + 1} 轮 · {r.agent} · {r.errors.join('、')} {r.error}
+              第 {i + 1} 轮 · {agentShortName(r.agent)} · {r.errors.join('、')} {r.error}
             </div>
           ))}
         </div>

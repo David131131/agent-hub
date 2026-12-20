@@ -38,8 +38,11 @@ export function AgentBadge({
 export function TaskTypeBadge({ type }: { type: TaskType }) {
   const info = TASK_TYPE_LABELS[type];
   return (
-    <span className="inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-muted bg-hover whitespace-nowrap">
-      {info.label} · {type}
+    <span
+      className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium text-ink-muted bg-hover whitespace-nowrap"
+      title={`${type} · ${info.desc}`}
+    >
+      {info.label}
     </span>
   );
 }

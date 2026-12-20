@@ -9,6 +9,11 @@ export interface AgentMeta {
   cli: string;
 }
 
+/** Historical records can contain provider IDs from other versions. */
+export function agentShortName(agent: string) {
+  return Object.hasOwn(AGENT_META, agent) ? AGENT_META[agent as AgentId].shortName : agent;
+}
+
 export const AGENT_META: Record<AgentId, AgentMeta> = {
   claude: {
     id: 'claude',

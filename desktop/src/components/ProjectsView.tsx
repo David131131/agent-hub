@@ -2,13 +2,9 @@ import { PlanReviews } from './PlanReviews';
 import { DeliveryReport } from './DeliveryReport';
 import { useEffect, useState } from 'react';
 import {
-  Check,
   CheckCircle2,
   Clock,
-  ExternalLink,
-  FileText,
   FolderOpen,
-  GitBranch,
   History,
   Loader2,
   Plus,
@@ -126,36 +122,42 @@ export function ProjectsView({
               const active = currentProject?.path === proj.path;
               const activity = projectActivities[proj.path] ?? 'idle';
               const isWorking = activity !== 'idle';
+              const status = isWorking ? ACTIVITY_LABEL[activity] : active ? '当前项目' : '空闲';
+              const folder = proj.path.split(/[\\/]/).filter(Boolean).slice(-2).join('/') || proj.path;
+              const details = [
+                proj.path,
+                status,
+                proj.isGit ? (proj.isClean === false ? 'Git 有改动' : 'Git 就绪') : '非 Git',
+                proj.hasProjectMd && 'PROJECT.md',
+                proj.hasLocalConfig && '.agent-hub.json',
+                `${proj.runCount} 次运行`,
+              ].filter(Boolean).join(' · ');
               return (
                 <div
                   key={proj.path}
-                  className={`surface-card rounded-2xl p-4 flex flex-col gap-3 transition-colors ${
-                    active ? 'ring-1 ring-ink/25' : ''
-                  }`}
+                  className={`relative surface-card rounded-2xl ${active ? 'ring-1 ring-ink/25' : ''}`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-[14px] font-semibold text-ink truncate">{proj.name}</h3>
-                        {isWorking ? (
-                          <span
-                            className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium shrink-0"
-                            style={{ color: 'var(--agent-gemini)', backgroundColor: 'var(--agent-gemini-soft)' }}
-                          >
-                            <span className="w-1.5 h-1.5 rounded-full animate-pulse-dot" style={{ backgroundColor: 'var(--agent-gemini)' }} />
-                            {ACTIVITY_LABEL[activity]}
-                          </span>
-                        ) : active ? (
-                          <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium text-ok bg-ok-soft shrink-0">
-                            <Check className="w-2.5 h-2.5" />
-                            当前
-                          </span>
-                        ) : null}
-                      </div>
-                      <p className="m-0 text-[11px] font-mono text-ink-muted truncate mt-1" title={proj.path}>
-                        {proj.path}
-                      </p>
-                    </div>
+                  <button
+                    type="button"
+                    onClick={() => void onOpenProject(proj.path)}
+                    title={details}
+                    aria-current={active || undefined}
+                    aria-label={`${active ? '重新载入' : '打开'}「${proj.name}」 · ${status} · ${folder}`}
+                    className="w-full rounded-2xl p-4 text-left cursor-pointer hover:bg-hover transition-colors"
+                  >
+                    <span className="flex items-center gap-2 pr-6">
+                      <span
+                        aria-hidden="true"
+                        className={`size-2 shrink-0 rounded-full ${isWorking ? 'bg-activity animate-pulse-dot' : active ? 'bg-ok' : 'bg-ink-muted/40'}`}
+                      />
+                      <span className="truncate text-[14px] font-semibold text-ink">{proj.name}</span>
+                    </span>
+                    <span dir="ltr" className="block mt-1.5 text-[12px] text-ink-muted truncate">{folder}</span>
+                    <span className="block mt-4 text-[11.5px] text-ink-muted tabular-nums">
+                      {proj.lastRunAt ? `最近运行 · ${formatRelativeTime(proj.lastRunAt)}` : '还没有运行记录'}
+                    </span>
+                  </button>
+                  <div className="absolute top-3 right-3">
                     <ProjectActionsMenu
                       project={proj}
                       isElectron={isElectron}
@@ -165,54 +167,6 @@ export function ProjectsView({
                       onOpenFinder={(p) => onOpenPath(p.path)}
                       onRemoveRequest={onRemoveProjectRequest}
                     />
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    {proj.isGit ? (
-                      <span
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-hover text-ink-secondary"
-                      >
-                        <GitBranch className="w-3 h-3" />
-                        {proj.isClean === false ? '有改动' : 'Git 就绪'}
-                      </span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded-md bg-warn-soft text-warn">非 Git</span>
-                    )}
-                    {proj.hasProjectMd ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-hover text-ink-muted font-mono text-[10px]">
-                        <FileText className="w-3 h-3" />
-                        PROJECT.md
-                      </span>
-                    ) : null}
-                    {proj.hasLocalConfig ? (
-                      <span className="px-2 py-0.5 rounded-md bg-hover text-ink-muted font-mono text-[10px]">
-                        .agent-hub.json
-                      </span>
-                    ) : null}
-                  </div>
-
-                  <div className="mt-auto pt-2 border-t border-line flex items-center justify-between gap-2 text-[11px] text-ink-muted">
-                    <span className="tabular-nums">
-                      {proj.runCount} 次运行 · {formatRelativeTime(proj.lastOpenedAt ?? proj.lastRunAt)}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      {isElectron ? (
-                        <button
-                          onClick={() => onOpenPath(proj.path)}
-                          className="p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-hover cursor-pointer"
-                          title="在 Finder 中打开"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </button>
-                      ) : null}
-                      <Button
-                        variant={active ? 'ghost' : 'secondary'}
-                        size="sm"
-                        onClick={() => void onOpenProject(proj.path)}
-                      >
-                        {active ? '重新载入' : '打开'}
-                      </Button>
-                    </div>
                   </div>
                 </div>
               );

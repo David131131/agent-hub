@@ -79,7 +79,7 @@ export function PlanCard({
   return (
     <div className="surface-card rounded-2xl overflow-hidden mt-3 animate-fade-up">
       {/* Header */}
-      <div className="px-4 py-3.5 border-b border-line flex items-start justify-between gap-3">
+      <div className="px-4 pt-4 pb-2 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2 mb-1">
             <span className="text-[11px] font-mono font-medium uppercase tracking-[0.05em] text-ink-muted">
@@ -102,11 +102,11 @@ export function PlanCard({
         ) : decision === 'running' ? (
           <span
             className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium shrink-0"
-            style={{ color: 'var(--agent-gemini)', backgroundColor: 'var(--agent-gemini-soft)' }}
+            style={{ color: 'var(--status-active)', backgroundColor: 'var(--status-active-soft)' }}
           >
             <span
               className="w-1.5 h-1.5 rounded-full animate-pulse-dot"
-              style={{ backgroundColor: 'var(--agent-gemini)' }}
+              style={{ backgroundColor: 'var(--status-active)' }}
             />
             执行中
           </span>
@@ -122,11 +122,11 @@ export function PlanCard({
       </div>
 
       {/* Wave-grouped tasks */}
-      <div className="divide-y divide-line">
+      <div className="space-y-4 px-4 py-3">
         {waves.map((wave, wIdx) => (
-          <div key={wIdx} className="px-4 py-3">
+          <div key={wIdx}>
             <div className="flex items-center gap-2 mb-2">
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
+              <span className="font-mono text-[11px] font-semibold tracking-[0.03em] text-ink-muted">
                 第 {wIdx + 1} 批
               </span>
               {wave.length > 1 && slots > 1 ? (
@@ -150,9 +150,10 @@ export function PlanCard({
                 return (
                   <div
                     key={task.id}
-                    className="rounded-xl border border-line bg-canvas/60 hover:border-line-strong transition-colors"
+                    className="rounded-xl bg-hover hover:bg-active transition-colors"
                   >
                     <button
+                      aria-expanded={open}
                       onClick={() => setExpandedTask(open ? null : task.id)}
                       className="w-full px-3 py-2.5 flex items-center gap-2.5 text-left cursor-pointer"
                     >
@@ -175,7 +176,7 @@ export function PlanCard({
                     </button>
 
                     {(pending || assigned) && (
-                      <div className="mx-3 mb-2.5 flex flex-wrap gap-x-3 gap-y-1.5 items-center">
+                      <div className="mx-3 pb-2.5 flex flex-wrap gap-x-3 gap-y-1.5 items-center">
                         {pending && (
                           <select
                             className="ml-6 h-7 rounded-lg bg-surface border border-line px-2 text-[11.5px] text-ink cursor-pointer disabled:opacity-60"
@@ -211,7 +212,7 @@ export function PlanCard({
                     )}
 
                     {open ? (
-                      <div className="px-3 pb-3 pt-1 border-t border-line/70 space-y-2 text-[12px]">
+                      <div className="px-3 pb-3.5 pt-1.5 space-y-2.5 text-[12px]">
                         <div>
                           <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
                             执行说明
