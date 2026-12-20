@@ -2,6 +2,7 @@ import { assistedRun, type Ask, type Interaction } from './assistance.js';
 import { DEFAULT_LEAD, agentMeta, isLocalAgent, providerId, supportsRole } from './registry.js';
 import { requireAdapter, type AdapterMap, type AgentAdapter } from './adapters/index.js';
 import { memoryContext } from './memoryStore.js';
+import { leadRecipient } from './leadRecipient.js';
 import type { HubConfig } from './config.js';
 import type { RunResult } from './executor.js';
 import { handoff, toolActivity } from './journal.js';
@@ -156,6 +157,10 @@ export class LeadSession {
     if (images?.length && !agentMeta(agentId).supportsImages)
       throw new Error('当前负责人不支持图片，请换一位支持图片的成员。');
     const adapter = this.adapterFor(agentId);
+    const recipient = assist && this.config ? leadRecipient(this.config, agentId).recipient : undefined;
+    if (restored && (!assist || !signal || restored.agent !== agentId || adapter.id !== agentId ||
+        (restored.recipient && restored.recipient.fingerprint !== recipient?.fingerprint)))
+      throw new Error('恢复协助的接收方已改变，请重新确认。');
     const r = await assistedRun(
       adapter,
       prompt,
@@ -171,8 +176,13 @@ export class LeadSession {
         signal,
       },
       { title: '需求与计划' },
-      assist,
-      (text, opts) => adapter.run(text, opts),
+      assist && ((request, controller) => assist({ ...request, recipient }, controller)),
+      (text, opts) => {
+        if (restored && (this.readyAgent() !== agentId || adapter.id !== agentId ||
+            (recipient && leadRecipient(this.config!, agentId).recipient.fingerprint !== recipient.fingerprint)))
+          throw new Error('恢复协助的接收方已改变，未发送回答。');
+        return adapter.run(text, opts);
+      },
       restored,
     );
     // With --resume, Claude reports the whole conversation's cost so far.
