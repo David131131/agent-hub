@@ -14,7 +14,7 @@ import type { AdapterMap } from './adapters/index.js';
 import { hubHome, type HubConfig } from './config.js';
 import { handoff, runJournal, toolActivity, trackEdits, type WorkStep } from './journal.js';
 import * as G from './git.js';
-import { missingContributions, type PreparedTask } from './mergeEvidence.js';
+import { missingContributions, stagedResolution, type PreparedTask } from './mergeEvidence.js';
 import { AssistanceDeclined, type Ask } from './assistance.js';
 import {
   assertRetryBase,
@@ -1017,14 +1017,20 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                 r.ok = false;
                 r.status = signal?.aborted ? 'cancelled' : 'merge-failed';
                 r.error = merged.detail;
-              } else {
+              }
+              const rejected = 'rejectedTree' in merged ? merged.rejectedTree : undefined;
+              if (merged.ok || rejected) {
                 const prior = resumeSha;
-                resumeSha = await G.headSha(target);
-                if (!prior || !resumeSha) throw new Error('无法核对合并后的任务版本。');
-                const range = { base: prior, head: resumeSha };
-                if (prior !== resumeSha) r.mergedRange = range;
+                if (merged.ok) resumeSha = await G.headSha(target);
+                const head = rejected ?? resumeSha;
+                if (!prior || !head) throw new Error('无法核对合并后的任务版本。');
+                const range = { base: prior, head };
+                if (merged.ok && prior !== head) r.mergedRange = range;
                 const peers = [...siblings.values()].filter((s): s is TaskResult => !!s?.ok);
-                const missing = await missingContributions(target, r, range, peers, 'resolved' in merged && !!merged.resolved);
+                const resolved = !!rejected || ('resolved' in merged && !!merged.resolved);
+                const missing = await missingContributions(target, r, range, peers, resolved);
+                // A rejected resolution was rolled back, even if its staged text contained both contributions.
+                if (rejected && !missing.size) missing.set(r.task.id, r.filesChanged);
                 for (const [id, files] of missing) {
                   const pending = integrating.find((task) => task.task.id === id);
                   const change = {
@@ -1256,7 +1262,7 @@ async function mergeBranch(
   signal: AbortSignal | undefined,
   lead: AgentId,
   permissions?: WorkerPolicy,
-): Promise<{ ok: boolean; detail: string; resolved?: boolean }> {
+): Promise<{ ok: boolean; detail: string; resolved?: boolean; rejectedTree?: string }> {
   const m = await G.merge(cwd, branch, `agent-hub: merge ${task.id} ${task.title}`);
   if (m.ok) return { ok: true, detail: '已合入候选版本' };
   if (!m.conflicts.length) {
@@ -1272,8 +1278,16 @@ async function mergeBranch(
       conflictPrompt(branch, m.conflicts),
       { usageTag: { kind: 'conflict', taskId: task.id, taskType: task.type }, cwd, timeoutMs, signal },
     ).catch(() => undefined);
-    if (resolution?.ok && !signal?.aborted && !(await G.unmergedFiles(cwd)).length && (await G.finishMerge(cwd))) {
-      return { ok: true, resolved: true, detail: `有冲突（${m.conflicts.join(', ')}），已由 ${resolver} 解决并合入候选版本` };
+    if (resolution?.ok && !signal?.aborted && !(await G.unmergedFiles(cwd)).length) {
+      if (await G.finishMerge(cwd)) {
+        return { ok: true, resolved: true, detail: `有冲突（${m.conflicts.join(', ')}），已由 ${resolver} 解决并合入候选版本` };
+      }
+      // Git may reject a staged resolution (e.g. blank-at-eof). Inspect it before discarding the index.
+      try {
+        return { ok: false, rejectedTree: await stagedResolution(cwd), detail: '冲突处理结果未能提交，已保留任务分支供复核。' };
+      } finally {
+        await G.abortMerge(cwd);
+      }
     }
   }
   await G.abortMerge(cwd);
