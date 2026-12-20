@@ -1,3 +1,4 @@
+import { OpenDeliverables } from './deliverables/OpenDeliverables';
 import { fileManager } from '../shared/platform';
 import { createPortal } from 'react-dom';
 import { Button } from './ui/Button';
@@ -74,7 +75,7 @@ function Media({ data }: { data: ProjectPreview }) {
   );
 }
 
-function Content({ data }: { data: ProjectPreview }) {
+export function ResultContent({ data }: { data: ProjectPreview }) {
   const [mobile, setMobile] = useState(false);
   const [page] = useState(() => (data.type === 'text/html' ? staticPage(data) : ''));
   if (page)
@@ -285,7 +286,7 @@ export function ResultsGallery({
             {error ? (
               <p className="m-4 text-ink-muted">{error}</p>
             ) : data ? (
-              <Content key={selected} data={data} />
+              <ResultContent key={selected} data={data} />
             ) : (
               <p className="m-4 text-ink-muted">{previewType(selected) ? '读取文件中…' : '正在定位文件…'}</p>
             )}
@@ -297,6 +298,7 @@ export function ResultsGallery({
 }
 
 export function ViewResults({ runId, delivery }: { runId?: string; delivery?: Delivery }) {
+  const open = useContext(OpenDeliverables);
   const ref = useRef<HTMLDialogElement>(null);
   const [show, setShow] = useState(false);
   const [error, setError] = useState('');
@@ -316,7 +318,8 @@ export function ViewResults({ runId, delivery }: { runId?: string; delivery?: De
         size="sm"
         onClick={() => {
           setError('');
-          setShow(true);
+          if (open) open(runId);
+          else setShow(true);
         }}
       >
         <PanelsTopLeft size={14} />

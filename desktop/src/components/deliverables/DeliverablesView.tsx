@@ -1,0 +1,251 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Archive, Box, Braces, ChevronLeft, ChevronRight, Columns2, Download, File, FileText, Film,
+  FolderOpen, Globe, Image, LayoutGrid, List, Maximize2, Minimize2, Monitor, Music, PencilLine,
+  Play, RefreshCw, Search, Table2 } from 'lucide-react';
+import type { Artifact, ArtifactCollection, ArtifactQuery, ArtifactType, DeliverablesProps } from '../../shared/artifacts';
+import { agentShortName, formatDuration } from '../../shared/routing';
+import { Button } from '../ui/Button';
+import { RuntimeConsole } from '../runtime/RuntimeConsole';
+import { Reader } from './Reader';
+import { changes, failureMessage, filterFiles, groupFiles, orders, sources, toRef, types } from './model';
+import { dateLabel, sizeLabel } from './format';
+import { Panel, selectStyle } from './Panel';
+
+const icons = { image: Image, video: Film, audio: Music, model: Box, document: FileText, web: Globe, app: Monitor,
+  table: Table2, code: Braces, archive: Archive, other: File };
+const outcomes = { completed: '已完成', partial: '部分完成', failed: '执行失败', cancelled: '已取消',
+  interrupted: '运行中断', pending: '待审阅', discarded: '已丢弃', reverted: '已撤销' };
+const checks = { passed: '验收通过', failed: '验收失败', unverified: '未完整验证', cancelled: '验收取消' };
+
+function Center({ props, query, selectRun }: { props: DeliverablesProps; query: ArtifactQuery; selectRun: (id?: string) => void }) {
+  const { client, runs, onReview, onPreview } = props;
+  const { dir, runId } = query;
+  const run = runs.find(r => r.runId === runId);
+  const [collection, load] = useState<ArtifactCollection>();
+  const [error, fail] = useState('');
+  const [nonce, refresh] = useState(0);
+  const [search, find] = useState('');
+  const [type, category] = useState<ArtifactType | ''>('');
+  const [sort, order] = useState<keyof typeof orders>('default');
+  const [grid, layout] = useState(false);
+  const [full, expand] = useState(false);
+  const [key, choose] = useState('');
+  const [version, view] = useState('');
+  const [compare, versus] = useState('');
+  const [panel, show] = useState<'edit' | 'export' | 'runtime'>();
+  const [busy, wait] = useState(false);
+  const [notice, notify] = useState('');
+  const [actionError, warn] = useState('');
+  const delivery = collection?.delivery;
+  const outcome = delivery?.outcome ?? run?.outcome;
+  const verification = delivery?.verification.status ?? run?.verification;
+  const pending = outcome === 'pending';
+  const warning = (outcome && outcome !== 'completed') || (verification && verification !== 'passed') ||
+    delivery?.reviewTaskIds?.length || delivery?.comparison?.incomplete;
+  useEffect(() => {
+    let live = true;
+    fail('');
+    load(undefined);
+    if (!client.listArtifacts) fail('当前环境无法访问本地成果。');
+    else void client.listArtifacts(query).then(result => { if (live) load(result); },
+      e => { if (live) fail(failureMessage(e)); });
+    return () => { live = false; };
+  }, [client, query, nonce]);
+  const groups = useMemo(() => groupFiles(collection?.items ?? [], pending), [collection, pending]);
+  const visible = useMemo(() => filterFiles(groups, search, type, sort), [groups, search, type, sort]);
+  const index = Math.max(0, visible.findIndex(g => g.key === key));
+  const group = visible[index];
+  const item = group?.versions.find(f => f.id === version) ?? group?.file;
+  const other = group?.versions.find(f => f.id === compare && f.id !== item.id);
+  const alternatives = group?.versions.filter(f => f.id !== item.id && f.availability === 'available') ?? [];
+  const select = (value: string) => { choose(value); view(''); versus(''); notify(''); warn(''); };
+  const open = (which: typeof panel) => { show(which); warn(''); notify(''); };
+  const available = item?.availability === 'available';
+  const runnable = !runId || pending;
+  const runtime = !!(client.detectRuntime && client.startRuntime && client.stopRuntime && client.getRuntimeStatus);
+  const prev = () => select(visible[(index + visible.length - 1) % visible.length].key);
+  const next = () => select(visible[(index + 1) % visible.length].key);
+  const actions = async (job: () => Promise<void>) => {
+    if (busy) return;
+    wait(true);
+    warn('');
+    try { await job(); }
+    catch (e) { warn(failureMessage(e)); }
+    finally { wait(false); }
+  };
+  const exportAs = (format: 'file' | 'zip' | 'reveal' | 'report', items: Artifact[]) => void actions(async () => {
+    const saved = await client.exportArtifacts!({ ...query, format, items: items.map(toRef) });
+    if (saved) { show(undefined); notify(format === 'reveal' ? '已定位文件' : '已保存'); }
+  });
+  const warnings = [...collection?.warnings ?? []];
+  if (collection?.limited) warnings.push('仅展示部分成果。');
+  if (delivery?.reviewTaskIds?.length) warnings.unshift('需人工核对任务 ' + delivery.reviewTaskIds.join('、'));
+  else if (delivery?.comparison?.incomplete) warnings.unshift('部分任务未完成，请先核对交付范围。');
+  return <section aria-label="成果中心" tabIndex={-1}
+    className={'app-no-drag flex flex-col text-ink min-h-0 gap-3 bg-canvas outline-none ' +
+      (full ? 'fixed z-50 inset-0 p-4' : 'h-full px-4 py-3')}
+    onKeyDown={e => {
+      if (panel || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement).closest('input,select,textarea,video,audio,[contenteditable]')) return;
+      if (e.key === 'Escape' && full) expand(false);
+      if (visible.length > 1 && ['ArrowLeft','ArrowRight'].includes(e.key)) {
+        e.preventDefault();
+        if (e.key === 'ArrowLeft') prev(); else next();
+      }
+    }}>
+    <header className="flex flex-wrap gap-2 items-center">
+      <h1 className="mr-auto font-semibold text-base">成果中心</h1>
+      <select aria-label="历史版本" className={selectStyle + ' w-48'} value={runId ?? ''} disabled={busy}
+        onChange={e => selectRun(e.target.value || undefined)}>
+        <option value="">当前项目与对话</option>
+        {runId && !run && <option value={runId}>{runId}</option>}
+        {runs.map(r => <option key={r.runId} value={r.runId}>{dateLabel(Date.parse(r.startedAt))} · {r.goal || r.runId}</option>)}
+      </select>
+      <Button size="sm" aria-label="刷新成果" title="刷新成果" onClick={() => { refresh(nonce + 1); warn(''); }}><RefreshCw size={13}/></Button>
+      {runnable && runtime && <Button size="sm" variant="primary" onClick={() => open('runtime')}>
+        <Play size={13}/>{runId ? '试运行候选版本' : '运行项目'}
+      </Button>}
+    </header>
+    {!full && runId && <div className="flex gap-2 items-center min-w-0 text-xs text-ink-muted">
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2">
+          <h2 className="text-[14px] font-semibold text-ink truncate" title={run?.goal}>{run?.goal || runId}</h2>
+          <span className={'shrink-0 ' + (warning ? 'text-warn' : verification === 'passed' ? 'text-ok' : '')}>
+            {[outcome && outcomes[outcome], verification && checks[verification]].filter(Boolean).join(' · ')}
+          </span>
+        </div>
+        <div className="mt-1 truncate">{[collection?.agents?.map(agentShortName).join(' / '),
+          collection?.durationMs != null && formatDuration(collection.durationMs),
+          delivery && delivery.verification.files.length + ' 个文件',
+          collection?.tokens != null && collection.tokens.toLocaleString() + ' Token'].filter(Boolean).join('  ·  ')}</div>
+      </div>
+      <Button size="sm" onClick={() => onReview(runId)}>{pending ? '审阅改动' : '验收报告'}</Button>
+    </div>}
+    {!!warnings.length && <div className="bg-warn-soft text-warn rounded-lg text-xs px-3 py-2 max-h-20 overflow-auto break-all">{warnings.join(' ')}</div>}
+    {error || !collection ? <p role="status" className="m-auto p-5 text-[13px] text-ink-secondary break-all">{error || '正在读取成果…'}</p>
+      : <div className="surface-card flex-1 min-h-0 flex rounded-xl overflow-hidden text-xs">
+        {!full && <aside className="w-[29%] min-w-48 max-w-72 flex flex-col border-r border-line bg-sidebar/50">
+          <div className="flex flex-col gap-2 p-2.5 border-b border-line">
+            <label className="flex items-center gap-2 bg-surface border border-line rounded-lg px-2 h-8 text-ink-muted focus-within:border-line-strong">
+              <Search size={14}/><input type="search" className="min-w-0 flex-1 outline-none text-ink" aria-label="搜索成果" placeholder="搜索文件、成员或任务"
+                value={search} onChange={e => { find(e.target.value); select(''); }}/>
+            </label>
+            <div className="flex items-center gap-1">
+              <select aria-label="成果分类" className={selectStyle + ' flex-1'} value={type} onChange={e => { category(e.target.value as typeof type); select(''); }}>
+                <option value="">全部 {groups.length}</option>
+                {Object.entries(types).map(([t,label]) => {
+                  const count = groups.filter(g => g.file.type === t).length;
+                  return count || type === t ? <option key={t} value={t}>{label} {count}</option> : null;
+                })}
+              </select>
+              <select aria-label="成果排序" className={selectStyle + ' flex-1'} value={sort} onChange={e => order(e.target.value as typeof sort)}>
+                {Object.entries(orders).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+              <Button aria-label={grid ? '列表视图' : '网格视图'} size="sm" className="px-1.5!" onClick={() => layout(!grid)}>
+                {grid ? <List size={14}/> : <LayoutGrid size={14}/>}
+              </Button>
+            </div>
+          </div>
+          <div className={'flex-1 overflow-auto p-1.5 gap-1 ' + (grid ? 'grid grid-cols-2 auto-rows-min' : 'flex flex-col')}>
+            {visible.map(({file, key: k}) => {
+              const Icon = icons[file.type] ?? File;
+              const selected = k === group?.key;
+              return <button key={k} type="button" data-file={file.name} title={file.name} aria-pressed={selected} onClick={() => select(k)}
+                className={'flex shrink-0 rounded-lg gap-2 p-2 min-w-0 items-center cursor-pointer ' +
+                  (grid ? 'flex-col text-center' : 'text-left') + (selected ? ' bg-active text-ink' : ' hover:bg-hover text-ink-secondary')}>
+                <Icon className={file.type === 'image' ? 'text-gemini' : file.type === 'web' ? 'text-codex' : 'text-ink-muted'} size={grid ? 28 : 17}/>
+                <span className="min-w-0 max-w-full">
+                  <span className="block truncate font-medium">{file.name.split('/').at(-1)}</span>
+                  <span className="block mt-0.5 truncate text-[11px] text-ink-muted">{file.change ? changes[file.change] + ' · ' : ''}{types[file.type]}</span>
+                </span>
+              </button>;
+            })}
+          </div>
+        </aside>}
+        <div className="flex flex-col min-w-0 flex-1">
+          {item && group ? <>
+            <div className="flex items-center gap-1 p-2 border-b border-line">
+              <Button size="sm" aria-label="上一个成果" variant="ghost" disabled={visible.length < 2} onClick={prev}><ChevronLeft size={14}/></Button>
+              <span className="tabular-nums text-ink-muted">{index+1}/{visible.length}</span>
+              <Button size="sm" aria-label="下一个成果" variant="ghost" disabled={visible.length < 2} onClick={next}><ChevronRight size={14}/></Button>
+              <span className="truncate font-medium mr-auto" title={item.name}>{item.name}</span>
+              <select aria-label="文件版本" className={selectStyle} value={item.id} onChange={e => { view(e.target.value); versus(''); warn(''); }}>
+                {group.versions.map(v => <option key={v.id} value={v.id}>{sources[v.source]}</option>)}
+              </select>
+              {!!alternatives.length && available && <Button size="sm" aria-pressed={!!other} onClick={() => versus(other ? '' : alternatives[0].id)}>
+                <Columns2 size={14}/>{other ? '退出对比' : '对比'}
+              </Button>}
+              <Button size="sm" variant="ghost" aria-label={full ? '退出全屏' : '全屏预览'} onClick={() => expand(!full)}>
+                {full ? <Minimize2 size={14}/> : <Maximize2 size={14}/>}
+              </Button>
+            </div>
+            {runId && item.source === 'current' && <p className="text-warn bg-warn-soft px-3 py-2">正在查看当前文件，内容可能与本次交付时不同。</p>}
+            {other && <div className="flex gap-2 items-center px-3 py-1.5 border-b border-line">
+              <select aria-label="对照版本" value={other.id} className={selectStyle} onChange={e => versus(e.target.value)}>
+                {alternatives.map(v => <option key={v.id} value={v.id}>{sources[v.source]}</option>)}
+              </select> → {sources[item.source]}
+            </div>}
+            <Reader key={group.key} client={client} item={item} other={other}/>
+            <footer className="flex flex-wrap gap-1.5 items-center border-t border-line p-2">
+              <span className="flex-1 truncate text-ink-muted" title={item.name}>{sizeLabel(item.size)}</span>
+              {available && item.type === 'web' && ['candidate','current'].includes(item.source) &&
+                <Button size="sm" onClick={() => onPreview(toRef(item))}>打开网页</Button>}
+              {available && client.exportArtifacts && <>
+                {item.source === 'current' && <Button size="sm" aria-label="定位文件" title="定位文件" disabled={busy}
+                  onClick={() => exportAs('reveal',[item])}><FolderOpen size={14}/></Button>}
+                <Button size="sm" disabled={busy} onClick={() => open('export')}><Download size={13}/>导出</Button>
+              </>}
+              {available && <Button size="sm" variant="primary" onClick={() => open('edit')}><PencilLine size={13}/>继续修改</Button>}
+            </footer>
+            {!panel && (actionError || notice) && <p role="status" className={'px-3 pb-2 break-all ' + (actionError ? 'text-err' : 'text-ok')}>{actionError || notice}</p>}
+          </> : <div className="m-auto p-6 text-center space-y-3 text-ink-secondary">
+            <Box size={28} className="mx-auto text-ink-muted"/>
+            <p>{search || type ? '没有匹配的成果' : runId ? '本次没有可查看的成果，请查看验收报告。' : '还没有成果。完成任务后可在这里查看。'}</p>
+            {(search || type) && <Button size="sm" onClick={() => { find(''); category(''); }}>清除筛选</Button>}
+          </div>}
+        </div>
+      </div>}
+    {panel === 'runtime' && <RuntimeConsole client={client} onFeedback={props.onFeedback} source={{ dir, ...(runId ? {runId} : {}) }} close={() => show(undefined)}/>}
+    {panel === 'edit' && item && <Panel title="继续修改" close={() => show(undefined)}>
+      <p className="break-all text-ink-secondary">{sources[item.source]} · {item.name}</p>
+      <form className="space-y-3" onSubmit={e => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        const agent = props.agents.find(a => a === data.get('agent'));
+        void actions(async () => {
+          await props.onFeedback({ item: toRef(item), text: String(data.get('text')).trim(), agent });
+          show(undefined);
+        });
+      }}>
+        <label className="flex items-center gap-2">执行成员
+          <select className={selectStyle} name="agent" aria-label="执行成员">
+            <option value="">自动分配</option>
+            {props.agents.map(a => <option key={a} value={a}>{agentShortName(a)}{item.agents?.includes(a) && ' · 原成员'}</option>)}
+          </select>
+        </label>
+        <textarea name="text" required className="w-full p-3 min-h-28 rounded-lg border border-line" maxLength={5000} autoFocus
+          aria-label="修改要求" placeholder="想调整哪些内容？"/>
+        <p className="text-xs text-ink-muted">将成果信息和要求追加到当前对话草稿，确认后再发送。</p>
+        {actionError && <p role="alert" className="text-err">{actionError}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={() => show(undefined)}>取消</Button>
+          <Button type="submit" variant="primary" disabled={busy}>添加到对话</Button>
+        </div>
+      </form>
+    </Panel>}
+    {panel === 'export' && item && <Panel title="导出成果" close={() => show(undefined)}>
+      <p className="break-all">{item.name} · {sources[item.source]} · {sizeLabel(item.size)}</p>
+      <Button disabled={busy} variant="primary" onClick={() => exportAs('file', [item])}>另存为</Button>
+      {runId && <Button disabled={busy} onClick={() => exportAs('report', [])}>导出交付报告</Button>}
+      {actionError && <p role="alert" className="text-err">{actionError}</p>}
+    </Panel>}
+  </section>;
+}
+
+export function DeliverablesView(props: DeliverablesProps) {
+  const { dir, conversationId, initialRunId } = props;
+  const scope = JSON.stringify([dir,conversationId,initialRunId]);
+  const [selection, set] = useState<{scope: string; id?: string}>();
+  const runId = scope === selection?.scope ? selection.id : initialRunId;
+  const query = useMemo(() => ({ dir, ...(conversationId ? {conversationId} : {}), ...(runId ? {runId} : {}) }), [dir, runId, conversationId]);
+  return <Center key={JSON.stringify(query)} props={props} query={query} selectRun={id => { set({scope,id}); props.onSelectRun?.(id); }}/>;
+}
