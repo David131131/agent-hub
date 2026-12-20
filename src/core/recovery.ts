@@ -1,7 +1,7 @@
 import { relative } from 'node:path';
 import { canonicalPath } from './windowsPaths.js';
 import { objectId, workRoot } from './review.js';
-import { questionSchema, type Interaction } from './assistance.js';
+import { questionSchema, type AssistanceHistory, type Interaction } from './assistance.js';
 import { isAgentId } from './registry.js';
 import * as G from './git.js';
 import type { TaskResult } from './executor.js';
@@ -147,7 +147,7 @@ export function dismissInterrupted(runId: string, cwd: string, ids: string[]) {
   for (const id of ids) {
     if (!snapshot.jobs || !Object.hasOwn(snapshot.jobs, id)) continue;
     const job = snapshot.jobs[id];
-    if ('waiting' in job && job.waiting.taskId === id) {
+    if ('waiting' in job && !job.dismissed && job.waiting.taskId === id) {
       job.dismissed = true;
       changed = true;
     }
@@ -156,6 +156,32 @@ export function dismissInterrupted(runId: string, cwd: string, ids: string[]) {
   const tmp = file + '.' + crypto.randomUUID() + '.tmp';
   writeFileSync(tmp, JSON.stringify(snapshot), { flag: 'wx', mode: 0o600 });
   renameSync(tmp, file);
+}
+
+// The desktop may persist a decision just before the host stops. Never match by task ID
+// alone: a task can ask several questions and later runs can reuse a plan.
+export function reconcileInterrupted(runId: string, cwd: string, history: readonly AssistanceHistory[]): void {
+  const closed = history.filter((h) =>
+    h?.stableId && Array.isArray(h.participants) && ['declined', 'cancelled', 'dismissed'].includes(h.outcome),
+  );
+  if (!closed.length) return;
+  const jobs = interrupted(runId, cwd)?.data.jobs;
+  if (!jobs) return;
+  const ids = new Set<string>();
+  for (const decision of closed) {
+    const matches = decision.participants.flatMap((p) => {
+      const job = p?.taskId && Object.hasOwn(jobs, p.taskId) && jobs[p.taskId];
+      return job && 'waiting' in job && job.waiting.agent === p.agent && job.waiting.query.kind === decision.kind
+        ? [job.waiting]
+        : [];
+    });
+    // A shared GitHub card takes its stable ID from the first participant.
+    if (!matches.some((w) => w.stableId === decision.stableId)) continue;
+    for (const w of matches) {
+      if (w.taskId && (decision.kind === 'github' || w.stableId === decision.stableId)) ids.add(w.taskId);
+    }
+  }
+  if (ids.size) dismissInterrupted(runId, cwd, [...ids]);
 }
 
 export interface FailedRetry {
