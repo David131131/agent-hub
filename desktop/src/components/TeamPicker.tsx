@@ -18,6 +18,8 @@ import {
 import { agentMeta, TASK_TYPE_LABELS } from '../shared/routing';
 import { AgentDot } from './ui/Icons';
 import { Button } from './ui/Button';
+import { EngineBadge, EnginePanel } from './engines/EnginePanel';
+import { canExecute, engineAction, memberEngine, teamSignature, type ChangeEngine, type EngineMap } from './engines/model';
 
 export function projectSettings(snapshot: ConfigSnapshot): TeamSettings {
   const { lead, reviewer, enabledAgents, concurrency, parallelWorkers, compactContext, review } = snapshot.effective;
@@ -42,6 +44,8 @@ export function TeamPicker({
   openSignal = 0,
   highlighted = false,
   onOpen,
+  engines,
+  onHubEngine,
 }: {
   snapshot: ConfigSnapshot;
   statuses: AgentSnapshot[];
@@ -50,10 +54,16 @@ export function TeamPicker({
   openSignal?: number;
   highlighted?: boolean;
   onOpen?: () => void;
+  engines?: EngineMap;
+  onHubEngine?: ChangeEngine;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const handledSignal = useRef(openSignal);
-  const [draft, setDraft] = useState(() => projectSettings(snapshot));
+  const saved = projectSettings(snapshot);
+  const [edits, setDraft] = useState<TeamSettings>();
+  const draft = edits ?? saved;
+  const [pending, setPending] = useState<{ id: AgentId; enabling: boolean }>();
+  const changing = useRef(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const config = snapshot.effective;
@@ -61,6 +71,31 @@ export function TeamPicker({
   const [source, setSource] = useState<ProviderId>(AGENT_IDS[0]);
   const [label, setLabel] = useState('');
   const members = roster(draft.enabledAgents, draft.agents);
+  const dirty = (adding && !!label.trim()) || (!!edits && teamSignature(draft) !== teamSignature(saved));
+  const locked = busy || saving || !!pending;
+  const workers = draft.enabledAgents.filter(id => canExecute(id, engines));
+  const hasHub = workers.some(id => memberEngine(id, engines).kind === 'hub');
+  const invalidRoute = TASK_TYPES.some(type => {
+    const id = draft.routing?.[type];
+    return id && !workers.includes(id);
+  });
+  const changeEngine = async (id: AgentId) => {
+    const action = engineAction(id, saved, engines);
+    if (!action || !onHubEngine || !draft.enabledAgents.includes(id) || changing.current || locked || dirty) return;
+    changing.current = true;
+    setPending({ id, enabling: action === 'enable' });
+    setError('');
+    // Only the parent's refreshed snapshot and engine map can confer execution rights.
+    setDraft(undefined);
+    try {
+      await onHubEngine(id, action === 'enable');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      changing.current = false;
+      setPending(undefined);
+    }
+  };
   const addMember = () => {
     try {
       const id = memberId(source, label);
@@ -76,6 +111,7 @@ export function TeamPicker({
     }
   };
   const apply = async (team: TeamSettings | null) => {
+    if (locked || changing.current || (team && invalidRoute)) return;
     setSaving(true);
     setError('');
     try {
@@ -110,7 +146,7 @@ export function TeamPicker({
     });
   };
   const openModal = () => {
-    setDraft(projectSettings(snapshot));
+    setDraft(undefined);
     setAdding(false);
     setLabel('');
     setSource(providerId(config.lead));
@@ -155,25 +191,30 @@ export function TeamPicker({
         </div>
         <p className="text-ink-muted text-xs mb-4">只在本机为当前项目保存。切换负责人会保留对话记录。</p>
         {draft.enabledAgents.some((id) => agentMeta(id).connection === 'api') && (
-          <p className="text-xs text-warn leading-5">API 成员会将对话和项目上下文发送至对应服务，测试与调用可能单独计费。</p>
+          <p className="mb-3 text-xs text-warn leading-5">API 成员会将对话和项目上下文发送至对应服务，测试与调用可能单独计费。</p>
         )}
         {draft.enabledAgents.some((id) => providerId(id) === 'dsh') && (
           <p className="mb-3 bg-hover rounded-lg p-2.5 text-xs text-ink-secondary">
             DSH 按 DeepSeek API 用量单独计费，包括自动分配与全员评审。
           </p>
         )}
-        <fieldset disabled={busy || saving} className="space-y-4 disabled:opacity-65">
+        <fieldset disabled={locked} className="min-w-0 space-y-4 disabled:opacity-65">
+          {engines && onHubEngine && (
+            <EnginePanel engines={engines} saved={saved} enabled={draft.enabledAgents}
+              dirty={dirty} pending={pending} change={id => void changeEngine(id)}/>
+          )}
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium">已启用 {draft.enabledAgents.length} 位成员</span>
             <Button
               variant="secondary"
               size="sm"
               onClick={() => {
+                if (adding) setLabel('');
                 setAdding(!adding);
                 setError('');
               }}
             >
-              <Plus size={14} /> 添加成员
+              {adding ? <><X size={14}/> 取消添加</> : <><Plus size={14}/> 添加成员</>}
             </Button>
           </div>
           {adding && (
@@ -219,6 +260,7 @@ export function TeamPicker({
               const selected = draft.enabledAgents.includes(id);
               const s = statuses.find(a => a.id === id) ?? statuses.find(a => a.id === providerId(id));
               const custom = !isProvider(id);
+              const engine = engines && memberEngine(id, engines);
               return (
                 <div className="min-w-0 relative" key={id}>
                   <button
@@ -236,6 +278,7 @@ export function TeamPicker({
                     >
                       <AgentDot agent={id} size="sm" />
                       <span className="truncate">{agentMeta(id).shortName}</span>
+                      {engines && <EngineBadge id={id} engines={engines}/>}
                       {selected && <Check size={14} className={'ml-auto shrink-0 text-ok ' + (custom ? 'mr-4' : '')} />}
                     </div>
                     <div className="text-[11px] text-ink-muted truncate">
@@ -248,16 +291,23 @@ export function TeamPicker({
                           ? agentMeta(id).connection ? '请先连接' : '未安装'
                           : s.auth === 'missing'
                             ? agentMeta(id).connection ? '尚未连接' : '未登录'
-                            : modelSettings(config.agents, id).model || (agentMeta(id).connection ? '连接默认模型' : 'CLI 默认模型')}
+                            : engine?.model || modelSettings(config.agents, id).model || (agentMeta(id).connection ? '连接默认模型' : 'CLI 默认模型')}
                     </div>
                     {selected && s?.pingTarget && s.auth === 'ok' && (
-                      <div className="text-[11px] text-ink-secondary mt-0.5">
+                      <div className="text-[11px] text-ink-secondary mt-0.5 truncate">
                         {s.pingPassed && s.pingTarget === id
                           ? '已验证 · ' + (s.pingModel || modelSettings(config.agents, id).model || '默认模型')
                           : '账号可用 · 此成员未单独验证'}
                       </div>
                     )}
-                    {!supportsRole(id,'worker') && <div className="text-[11px] text-ink-secondary mt-0.5">只读 · 规划与评审</div>}
+                    {!engines && !supportsRole(id, 'worker') && (
+                      <div className="text-[11px] text-ink-secondary mt-0.5">只读 · 规划与评审</div>
+                    )}
+                    {selected && engine?.reason && engine.kind !== 'candidate' && engine.kind !== 'hub' && (
+                      <div className="text-[11px] text-ink-secondary mt-0.5 break-all line-clamp-2" title={engine.reason}>
+                        {engine.reason}
+                      </div>
+                    )}
                   </button>
                   {custom && (
                     <button
@@ -304,7 +354,7 @@ export function TeamPicker({
               </label>
             ))}
           </div>
-          {members.some((id) => !isProvider(id)) && (
+          {(members.some(id => !isProvider(id)) || invalidRoute || hasHub) && (
             <details className="rounded-xl bg-hover px-3 py-2.5">
               <summary className="cursor-pointer text-xs font-medium">
                 按任务类型指定优先成员
@@ -312,7 +362,11 @@ export function TeamPicker({
                   ? ' · 已设置 ' + Object.keys(draft.routing ?? {}).length + ' 项'
                   : ''}
               </summary>
-              <p className="mt-2 text-xs text-ink-muted">仅影响当前项目。执行前仍可在计划卡上调整分工。</p>
+              <p className="mt-2 text-xs text-ink-muted">
+                仅影响当前项目。执行前仍可在计划卡上调整分工。
+                {hasHub && workers.some(id => supportsRole(id, 'worker')) &&
+                  '混合团队默认使用原生引擎。需要 Hub 执行时，请指定对应成员。'}
+              </p>
               <div className="grid grid-cols-2 gap-2 pt-3">
                 {TASK_TYPES.map((type) => (
                   <label className="flex gap-2 items-center min-w-0 text-xs" key={type}>
@@ -329,13 +383,14 @@ export function TeamPicker({
                       }}
                     >
                       <option value="">跟随配置</option>
-                      {draft.enabledAgents
-                        .filter((id) => supportsRole(id, 'worker'))
-                        .map((id) => (
-                          <option value={id} key={id}>
-                            {agentMeta(id).name}
-                          </option>
-                        ))}
+                      {draft.routing?.[type] && !workers.includes(draft.routing[type]) && (
+                        <option disabled value={draft.routing[type]}>{agentMeta(draft.routing[type]).name} · 不可执行</option>
+                      )}
+                      {workers.map((id) => (
+                        <option value={id} key={id}>
+                          {agentMeta(id).name}{memberEngine(id, engines).kind === 'hub' ? ' · Hub' : ''}
+                        </option>
+                      ))}
                     </select>
                   </label>
                 ))}
@@ -376,18 +431,20 @@ export function TeamPicker({
               </label>
             ))}
           </div>
-          <p className="text-xs text-ink-muted">额度用尽时，任务只会交接给已启用的其他账号。</p>
-        </fieldset>
-        {busy && <p className="text-warn text-xs mt-2">当前任务结束后可修改团队。</p>}
-        {error && (
-          <p role="alert" className="text-err text-xs my-2">
-            {error}
+          <p className="text-xs text-ink-muted">
+            {hasHub ? '额度用尽时，任务不会在原生引擎与 Hub 引擎之间自动转交。' : '额度用尽时，任务只会交接给已启用的其他账号。'}
           </p>
-        )}
-        <div className="sticky bottom-0 z-10 bg-surface flex items-center justify-end gap-2 mt-3 py-3 border-t border-line">
+        </fieldset>
+        <div className="sticky bottom-0 z-10 bg-surface flex flex-wrap items-center justify-end gap-2 mt-3 py-3 border-t border-line">
+          {busy && <p className="text-warn text-xs w-full">当前任务结束后可修改团队。</p>}
+          {(error || invalidRoute) && (
+            <p role="alert" className="w-full text-err text-xs max-h-16 overflow-auto break-all">
+              {error || '优先成员已不可执行，请在「按任务类型指定优先成员」中重新选择。'}
+            </p>
+          )}
           {snapshot.team && (
             <button
-              disabled={busy || saving}
+              disabled={locked}
               onClick={() => void apply(null)}
               title="移除这个项目的本机团队和模型选择，重新使用配置文件"
               className="mr-auto text-xs text-ink-muted hover:text-ink cursor-pointer"
@@ -401,7 +458,7 @@ export function TeamPicker({
           <Button
             size="sm"
             variant="primary"
-            disabled={busy || saving || (adding && !!label.trim())}
+            disabled={locked || invalidRoute || (adding && !!label.trim())}
             onClick={() => void apply(draft)}
           >
             {saving ? '保存中…' : '保存团队'}
