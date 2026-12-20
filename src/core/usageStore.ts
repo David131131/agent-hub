@@ -1,8 +1,8 @@
 import { isLocalAgent, supportsRole } from './registry.js';
 import { projectKey, assertProject } from './projectIdentity.js';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { AdapterMap, AgentAdapter } from './adapters/index.js';
 import { atomicJson, hubHome } from './configFiles.js';
@@ -85,7 +85,13 @@ function reserve(dir: string, record: UsageRecord) {
   const path = join(usageFolder(dir), dateKey(new Date(record.start)));
   const { dailyLimit } = usageSettings(dir);
   mkdirSync(path, { recursive: true, mode: 0o700 });
-  for (let i = slotCount(path) + 1; !dailyLimit || i <= dailyLimit; i++) {
+  // A rejected preflight can release an earlier slot while later calls are live.
+  // Reuse the first hole, but count every occupied slot even if the limit fell.
+  for (;;) {
+    const occupied = new Set(readdirSync(path).filter((name) => slot.test(name)));
+    if (dailyLimit && occupied.size >= dailyLimit) throw new BudgetExceeded(dailyLimit, 0);
+    let i = 1;
+    while (occupied.has(i + '.json')) i++;
     const file = join(path, i + '.json');
     try {
       writeFileSync(file, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
@@ -95,7 +101,30 @@ function reserve(dir: string, record: UsageRecord) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
     }
   }
-  throw new BudgetExceeded(dailyLimit, 0);
+}
+
+function finishReservation(file: string, entry: UsageRecord, result: AgentRunResult | undefined, aborted: boolean) {
+  // Only the adapter knows if inference was rejected before dispatch. Missing
+  // metadata, exceptions and timeouts remain counted, even on cancellation.
+  if (result && 'dispatched' in result && result.dispatched === false) {
+    try {
+      unlinkSync(file);
+      cache.delete(dirname(file));
+    } catch {
+      console.warn('无法释放未派发请求的预算名额，请检查项目用量目录。');
+    }
+    return;
+  }
+  entry.duration = Math.max(0, result?.durationMs ?? Date.now() - entry.start);
+  entry.result = aborted ? 'cancelled' : result?.ok ? 'ok' : 'failed';
+  const tokens = result?.tokens;
+  if (tokens !== undefined && Number.isSafeInteger(tokens) && tokens >= 0) entry.tokens = tokens;
+  // A failed telemetry write must never cause a completed command to run again.
+  try {
+    atomicJson(file, entry);
+  } catch {
+    console.warn('用量详情未能保存，本次调用已计入预算。');
+  }
 }
 
 const original = new WeakMap<AgentAdapter, AgentAdapter>();
@@ -132,16 +161,7 @@ export function meteredAdapters(dir: string, adapters: AdapterMap): AdapterMap {
           result = await base.run(prompt, opts);
           return result;
         } finally {
-          entry.duration = Math.max(0, result?.durationMs ?? Date.now() - entry.start);
-          entry.result = opts.signal?.aborted ? 'cancelled' : result?.ok ? 'ok' : 'failed';
-          const tokens = result?.tokens;
-          if (tokens !== undefined && Number.isSafeInteger(tokens) && tokens >= 0) entry.tokens = tokens;
-          // A failed telemetry write must never cause a completed command to run again.
-          try {
-            atomicJson(file, entry);
-          } catch {
-            console.warn('用量详情未能保存，本次调用已计入预算。');
-          }
+          finishReservation(file, entry, result, !!opts.signal?.aborted);
         }
       },
     };
@@ -167,8 +187,9 @@ async function readDay(day: string) {
         try {
           const r = recordSchema.parse(JSON.parse(await readFile(join(day, name), 'utf8')));
           records.push(r);
-        } catch {
-          incomplete = true;
+        } catch (e) {
+          // A preflight may have released this reservation since readdir.
+          if (!missing(e)) incomplete = true;
         }
       }),
     );
