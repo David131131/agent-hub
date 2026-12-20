@@ -57,6 +57,7 @@ export function ChecksPanel({ source, token, client, onFeedback, close }: Props)
   const [screens, pickScreens] = useState<Device[]>(['desktop']);
   const [themes, pickThemes] = useState<Scheme[]>([document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light']);
   const [interact, setInteract] = useState(false);
+  const [fullPage, setFullPage] = useState(false);
   const [vision, setVision] = useState(false);
   const [goal, describe] = useState('');
   const [settings, configure] = useState(true);
@@ -71,7 +72,7 @@ export function ChecksPanel({ source, token, client, onFeedback, close }: Props)
     if (!ready) return;
     const accepted = await issue({
       dir: source.dir, ...(source.runId ? {runId: source.runId} : {}), token,
-      devices: screens, schemes: themes, interact, vision, ...(goal.trim() ? {goal: goal.trim()} : {}),
+      devices: screens, schemes: themes, interact, vision, ...(fullPage ? { fullPage } : {}), ...(goal.trim() ? {goal: goal.trim()} : {}),
     });
     if (accepted) configure(false);
   };
@@ -83,7 +84,11 @@ export function ChecksPanel({ source, token, client, onFeedback, close }: Props)
     <div className="flex items-center gap-1.5 py-2 px-3 border-b border-line">
       <ClipboardCheck size={16} className="text-activity"/>
       <h3 className="font-semibold text-[13px] mr-auto">{settings ? '网页验收' : '验收记录'}</h3>
-      {settings && <span className="text-[11px] text-ink-muted">设备、主题可多选</span>}
+      {settings && <select aria-label="截图范围" className="text-xs bg-surface rounded-md px-1 py-1"
+          value={fullPage ? 'full' : 'visible'} disabled={awaiting}
+          onChange={e => setFullPage(e.target.value === 'full')}>
+        <option value="visible">可见区域</option><option value="full">整页截图</option>
+      </select>}
       {!settings && phase && <span role="status" className={'text-[11px] px-2 py-1 rounded-md ' +
         (phase === 'passed' ? 'text-ok bg-ok-soft' : phase === 'failed' ? 'text-err bg-err-soft' :
           phase === 'running' ? 'text-activity bg-activity-soft' : 'text-warn bg-warn-soft')}>{phases[phase]}</span>}

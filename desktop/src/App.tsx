@@ -1,5 +1,6 @@
 import type { HistoryRow } from './shared/history';
 import { DeliverablesView, OpenDeliverables } from './components/deliverables';
+import { CheckFeedback } from './components/DeliveryReport';
 import { ResultReview } from './components/ResultReview';
 import { feedbackText } from './shared/feedback';
 import type { ArtifactFeedbackDraft } from './shared/artifacts';
@@ -742,9 +743,9 @@ export function App() {
   const availableAgents = (configSnap?.effective.enabledAgents ?? []).filter(
     (a) => supportsRole(a, 'worker') && statuses.some((s) => s.id === a && s.installed && s.auth !== 'missing'),
   );
-  const resultTarget = useRef({ draftKey, activeTab, selectedResult });
-  resultTarget.current = { draftKey, activeTab, selectedResult };
-  const feedback = async (draft: ArtifactFeedbackDraft) => {
+  const resultTarget = useRef({ draftKey, activeTab, selectedResult, preview, report });
+  resultTarget.current = { draftKey, activeTab, selectedResult, preview, report };
+  const feedback = async (draft: ArtifactFeedbackDraft, checkOnly = false) => {
     const { item, attachment } = draft;
     const check = () => {
       const dest = resultTarget.current;
@@ -752,7 +753,8 @@ export function App() {
         !path ||
         currentPath.current !== path ||
         dest.draftKey !== draftKey ||
-        dest.activeTab !== 'deliverables' ||
+        (checkOnly ? !!item || !!draft.attachItem || dest.activeTab !== activeTab ||
+          dest.preview !== preview || dest.report !== report : dest.activeTab !== 'deliverables') ||
         dest.selectedResult !== selectedResult ||
         (item &&
           (item.dir !== path ||
@@ -776,8 +778,13 @@ export function App() {
     const addition = feedbackText(draft, availableAgents, !!draft.attachItem && !!item);
     if (files.length) setMediaDrafts((prev) => ({ ...prev, [draftKey]: { ...media, files: combined } }));
     setDrafts((prev) => ({ ...prev, [draftKey]: [prev[draftKey], addition].filter(Boolean).join('\n\n') }));
+    if (checkOnly) {
+      setPreview(undefined);
+      showReport(undefined);
+    }
     setActiveTab('chat');
   };
+  const checkFeedback = (draft: ArtifactFeedbackDraft) => feedback(draft, true);
   const groups = taskGroups(liveTasks, byTask(active.requests, runId));
   const runningCount = activity === 'running' ? groups.running.length + groups.merging.length : 0;
 
@@ -837,7 +844,7 @@ export function App() {
       <div className="flex-1 min-w-0 flex flex-col h-full">
         {preview?.key===draftKey && path && currentProject &&
           <ProjectPreviewDialog key={draftKey} dir={path} title={currentProject.name} cid={active.conversationId}
-            first={preview.first} pendingId={preview.pendingId} onAttach={attachPreview}
+            first={preview.first} pendingId={preview.pendingId} onAttach={attachPreview} onFeedback={checkFeedback}
             artifacts={messages.flatMap(m=>m.artifact?[m.artifact]:[])} close={()=>setPreview(undefined)}/>}
         {path && memory?.dir === path && currentProject &&
           <MemoryDialog dir={path} client={client} name={currentProject.name} seed={memory.text}
@@ -905,6 +912,7 @@ export function App() {
             )}
           </div>
         )}
+        <CheckFeedback.Provider value={path ? {dir:path, client, onFeedback:checkFeedback} : undefined}>
         {path && activeTab==='deliverables' && report?.key===draftKey &&
           <ResultReview client={client} id={report.id} dir={path} close={()=>showReport(undefined)}
             changed={()=>{showReport(undefined);reloadResults(n=>n+1);void refreshProjectsAndRuns().catch(reportError);}}/>}
@@ -1116,6 +1124,7 @@ export function App() {
         </main>
         </OpenResultPage.Provider>
         </OpenDeliverables.Provider>
+        </CheckFeedback.Provider>
       </div>
       </UsageProvider>
       {guide && meta && configSnap && <SetupGuide key={path} client={client} meta={meta} dir={path}

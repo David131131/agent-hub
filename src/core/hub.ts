@@ -254,6 +254,7 @@ export class Hub {
       available,
       onEvent: opts.onEvent,
       conversationId: opts.conversationId,
+      browserChecks: opts.browserChecks,
       signal: opts.signal,
       isolation: opts.isolation,
       manualReview: opts.manualReview,

@@ -256,7 +256,7 @@ export class TrialSessions {
     await this.resolve(t.source);
     if (t.controller.signal.aborted || this.latestView !== token) throw cancelled();
     t.view = token;
-    return this.page.showRuntime(this.visible(), token, bounds, t.manager.webEndpoint(t.innerId, docs));
+    return this.page.showRuntime(this.visible(), token, bounds, t.manager.webEndpoint(t.innerId, docs), t.source);
   }
   async stop(id: string) {
     const t = this.trials.get(id);

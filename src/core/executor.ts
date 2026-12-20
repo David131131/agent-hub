@@ -135,6 +135,11 @@ export type HubEvent =
   | { type: 'run-done'; result: RunResult };
 
 export interface ExecuteOptions {
+  /** Optional desktop host. No arbitrary browser commands or URLs leave the execution layer. */
+  browserChecks?: (context: {
+    dir: string; runId: string; files: string[]; round: number; signal?: AbortSignal;
+    progress: (message: string) => void;
+  }) => Promise<{checks: Check[]; select?: () => void}>;
   conversationId?: string;
   cwd: string;
   config: HubConfig;
@@ -1337,7 +1342,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     reviewRoot,
     snapshotFingerprint: reviewRoot ? (publishSnapshot?.fingerprint ?? snapshotRun?.snapshotFingerprint) : undefined,
     retryOf: opts.retryRunId,
-    durationMs: Math.max(0,Date.now()-executionStarted),
+    durationMs: Math.max(0, Date.now() - executionStarted),
     ...planState(),
     results: ordered,
     logDir,

@@ -67,7 +67,7 @@ function fixture() {
     stdin: {
       resolveDir: desktop,
       contents:
-        'export {nodeExecutable} from "./electron/runtime/nodeHost";export {RuntimeManager,webProvider} from "./electron/runtime/manager";export {PageView} from "./electron/pageView";export {projectPreviews} from "./electron/projectPreview";',
+        'export {deliveryBrowser} from "./electron/checks/delivery";export {nodeExecutable} from "./electron/runtime/nodeHost";export {RuntimeManager,webProvider} from "./electron/runtime/manager";export {PageView} from "./electron/pageView";export {projectPreviews} from "./electron/projectPreview";',
     },
     bundle: true,
     platform: 'node',
@@ -125,6 +125,46 @@ function card(label) {
       </main>
     }`,
   );
+}
+
+async function checkDelivery({ deliveryBrowser }) {
+  const original = dialog.showMessageBox;
+  const prompts = [];
+  let saved;
+  const visit = deliveryBrowser(project, { remember: (_dir, run) => (saved = run.report) }, () => win);
+  const args = { dir: project, runId: '20261220-191919-aaaa', files: ['Card.jsx'], round: 0, progress() {} };
+  const component = `import {useState} from 'react';
+    export default function Card() {
+      const [n, set] = useState(0);
+      return <button type="button" onClick={() => set(n + 1)}>计数 {n}</button>
+    }`;
+  put('Card.jsx', component);
+  try {
+    dialog.showMessageBox = async (_owner, options) => {
+      prompts.push(options);
+      return { response: prompts.length === 1 ? 0 : 1 };
+    };
+    const denied = await visit(args);
+    assert.equal(prompts.length, 1);
+    assert.equal(denied.checks[0].state, 'skipped');
+    assert.equal(denied.select, undefined);
+    const result = await visit(args);
+    assert.deepEqual(prompts.map((p) => p.buttons[1]), ['创建副本', '创建副本', '信任并启动']);
+    assert.ok(prompts.every((p) => p.defaultId === 0 && p.cancelId === 0));
+    const [, cwd, command] = prompts[2].detail.split('\n\n');
+    assert.notEqual(cwd, project);
+    assert.match(cwd, /agent-hub-trial-/);
+    assert.match(command, /127\.0\.0\.1/);
+    assert.equal(fs.existsSync(cwd), false);
+    assert.equal(fs.readFileSync(path.join(project, 'Card.jsx'), 'utf8'), component);
+    result.select?.();
+    assert.ok(saved?.steps.some((s) => s.title === '计数按钮' && s.state === 'passed'), JSON.stringify(result.checks));
+    assert.ok(!result.checks.some((c) => c.state === 'failed'), JSON.stringify(result.checks));
+    console.log('PASS delivery Vite consent, disposable copy, React counter, evidence and cleanup');
+  } finally {
+    dialog.showMessageBox = original;
+    card('城市漫游');
+  }
 }
 
 async function wait(check, label) {
@@ -515,6 +555,7 @@ app
     await click('关闭项目预览');
     await wait(() => !child(), 'closed');
     console.log('PASS static sandbox and explicit interactions');
+    await checkDelivery(require(path.join(tmp, 'native.cjs')));
     if (vueModules) {
       fs.cpSync(vueModules, path.join(project, 'node_modules'), {
         recursive: true,

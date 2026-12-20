@@ -19,6 +19,9 @@ import { releases } from './release.js';
 import type { UpdateAction } from '../src/shared/updates.js';
 import { ArtifactActions, readConversationAsset } from './artifactActions.js';
 import { artifacts } from './artifacts/index.js';
+import { BrowserCenter } from './checks/center.js';
+import { deliveryBrowser } from './checks/delivery.js';
+import type { CheckRequest, CheckCommand } from '../src/shared/checks.js';
 import { TrialSessions } from './trialSessions.js';
 import { PageView } from './pageView.js';
 import { scheme, projectPreviews, projectMedia, resolvePreviewRoot } from './projectPreview.js';
@@ -231,7 +234,7 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
   return result.finally(() => desktop?.approval(project, false));
 };
 
-const sessions = new ProjectSessions((update) => {
+const sessions: ProjectSessions = new ProjectSessions((update) => {
   taskbarProgress();
   desktop?.changed();
   if (!quitting)
@@ -266,7 +269,8 @@ const sessions = new ProjectSessions((update) => {
     // An optional archive must never change the review decision or lose a delivery.
     console.warn('成果快照未保存，原有交付与撤销记录已保留。');
   }
-});
+}, project => deliveryBrowser(project, browserCenter, () => quitting ? null : mainWindow));
+const browserCenter = new BrowserCenter(sessions, pageView, () => quitting ? null : mainWindow);
 const trials = new TrialSessions(sessions, pageView, () => (quitting ? null : mainWindow));
 const results = new ArtifactActions(sessions, () => {
   if (quitting || !mainWindow || mainWindow.isDestroyed()) throw Error('请重新打开应用。');
@@ -450,7 +454,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|exportArtifacts|manageSnapshot)$/.test(
+        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -590,6 +594,7 @@ function registerIpc() {
     if (!knownProjectPaths().includes(resolve(expandHome(dir))) && !sessions.states.some((s) => s.path === dir))
       throw new Error('请先导入此项目。');
     const removed = await sessions.remove(dir, async () => {
+      browserCenter.forget(dir);
       await trials.stopProject(dir);
       const trash = (target: string) => shell.trashItem(target);
       const trashChats = moveToTrash ? prepareWorkspaceTrash(dir) : undefined;
@@ -952,6 +957,11 @@ function registerIpc() {
       await artifacts.clearSnapshots(dir, [id]);
     });
   });
+  handle('hub:startBrowserCheck', (_e, request: CheckRequest) => browserCenter.start(request));
+  handle('hub:browserCheckStatus', (_e, id: string) => browserCenter.status(id));
+  handle('hub:controlBrowserCheck', (_e, id: string, command: CheckCommand) => browserCenter.control(id, command));
+  handle('hub:browserCheckShot', (_e, id: string, shot: string) => browserCenter.shot(id, shot));
+  handle('hub:latestBrowserCheck', (_e, source: PreviewSource) => browserCenter.latest(source));
   handle('hub:detectRuntime', (_e, source) => trials.detect(source));
   handle('hub:startRuntime', (_e, request) => trials.start(request));
   handle('hub:getRuntimeStatus', (_e, id: string) => trials.status(id));
@@ -1105,6 +1115,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', focusWindow);
   app.once('will-quit', () => {
+    browserCenter.forget();
     trials.closeAll();
     desktop?.dispose();
     tray?.destroy();

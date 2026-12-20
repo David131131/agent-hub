@@ -3,7 +3,11 @@ import { useReviewRecovery } from './useReviewRecovery';
 import { ReviewDialog } from './ReviewDialog';
 import { Button } from './ui/Button';
 import { FileDiff, RotateCcw, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
+import { BrowserReport } from './checks';
+import type { DeliverablesProps } from '../shared/artifacts';
+
+export const CheckFeedback = createContext<Pick<DeliverablesProps, 'dir' | 'client' | 'onFeedback'> | undefined>(undefined);
 import { AlertCircle, CheckCircle2, ChevronDown, FolderOpen } from 'lucide-react';
 import { ViewResults } from './ResultsGallery';
 import type { Check, Delivery } from '../shared/types';
@@ -50,6 +54,7 @@ export function DeliveryReport({
   runId?: string;
   onChanged?: () => void;
 }) {
+  const review = useContext(CheckFeedback);
   const [openError, setOpenError] = useState('');
   const [showDiff, setShowDiff] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -178,6 +183,8 @@ export function DeliveryReport({
           {d.comparison.incomplete ? '部分任务未完成，请检查可交付的改动。' : '采纳或丢弃前，候选版本会保存在本机。'}
         </p>
       )}
+      {review && runId && v.checks.some(c => c.name.startsWith('网页验收 · ')) &&
+        <BrowserReport source={{dir:review.dir, runId}} client={review.client} onFeedback={review.onFeedback}/>}
       {showDiff && runId && (
         <ReviewDialog
           id={runId}

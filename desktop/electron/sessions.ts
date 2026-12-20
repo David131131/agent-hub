@@ -5,7 +5,11 @@ import { TaskControls, type TaskCommand } from '../../src/core/taskControl.js';
 import { AssistanceQueue, type HelpTools } from './assistance.js';
 import { questionSchema, type HelpRecipient, type HelpResponse, type Interaction, type RecipientIdentity } from '../../src/core/assistance.js';
 import { leadRecipient } from '../../src/core/leadRecipient.js';
-import type { AgentId } from '../../src/core/registry.js';
+import { agentMeta, type AgentId } from '../../src/core/registry.js';
+import { availableAgents } from '../../src/core/router.js';
+import { remainingQuota } from '../../src/core/quotaCache.js';
+import { inMediaFolder } from '../../src/core/attachments.js';
+import type { ExecuteOptions } from '../../src/core/executor.js';
 import {
   PERMISSION_MODES,
   type ApprovalRequest,
@@ -122,6 +126,7 @@ export class ProjectSessions {
     private readonly confirm: PermissionDialog = async () => false,
     private readonly helpTools?: HelpTools,
     private readonly saveArtifacts?: (dir:string, runId:string, conversationId?:string)=>Promise<void>,
+    private readonly verifyPage?: (project: string) => ExecuteOptions['browserChecks'],
   ) {}
 
   get states() {
@@ -313,6 +318,42 @@ export class ProjectSessions {
     const assist = this.get(path).assistance.ask;
     if (mode !== 'ask') return { mode, assist };
     return { mode, assist, approve: (request, signal) => this.confirm(path, request, signal) };
+  }
+
+  // Use the existing metered adapter and a fresh, read-only, single-image turn.
+  // Never let a change of recipient or execution mode silently redirect a screenshot.
+  private imageRecipient(dir: string) {
+    const { hub } = this.get(dir);
+    if (!hub) throw Error('请先连接支持图片的成员。');
+    const config = applyUsageSettings(loadConfig(dir), usageSettings(dir), availableAgents(hub.statuses));
+    const remaining = remainingQuota(config);
+    const ready = availableAgents(hub.statuses);
+    const id = [config.reviewer, config.lead, ...config.enabledAgents].find(a =>
+      ready.has(a) && config.enabledAgents.includes(a) && remaining[a] !== 0 &&
+      agentMeta(a).supportsImages && hub.adapters[a]?.id === a);
+    if (!id || config.workMode === 'local-only') throw Error('当前团队或执行模式没有可用的视觉成员。');
+    const target = leadRecipient(config, id).recipient;
+    if (target.fingerprint !== leadRecipient(hub.config, id).recipient.fingerprint) throw Error('接收成员已变更，请重新打开项目。');
+    checkBudget(dir);
+    return { id, target, adapter: hub.adapters[id]!, label: agentMeta(id).name + ' · ' + (target.model || '默认模型') };
+  }
+
+  async inspectScreenshot(dir: string, image: Uint8Array, prompt: string, signal: AbortSignal,
+      approve: (recipient: string) => Promise<boolean>) {
+    const before = this.imageRecipient(dir);
+    if (!(await approve(before.label))) throw Error('未授权发送截图。');
+    signal.throwIfAborted();
+    return this.withIdleProject(dir, () => inMediaFolder([{ name: 'preview.png', bytes: image }], async (cwd, images) => {
+      const after = this.imageRecipient(dir);
+      if (after.id !== before.id || after.target.fingerprint !== before.target.fingerprint || after.adapter !== before.adapter)
+        throw Error('接收成员已变更，请重新确认。');
+      signal.throwIfAborted();
+      const result = await after.adapter.run(prompt, {
+        cwd, images, mode: 'readonly', isolatedMedia: true, timeoutMs: 60000, signal, usageTag: { kind: 'review' },
+      });
+      if (!result.ok) throw Error('未能完成截图复核。');
+      return result.text;
+    }));
   }
 
   private planningTarget(dir: string, cid: string, id: string) {
@@ -642,6 +683,7 @@ export class ProjectSessions {
           conversationId,
           isolation,
           manualReview: true,
+          browserChecks: this.verifyPage?.(hub.cwd),
           permissions: policy,
           resumeRunId: resumeId,
           retryRunId: retryId,

@@ -3,21 +3,39 @@ import { app, session, dialog } from 'electron';
 import { checkDelivery, checkSnapshot } from './centerChecks.mjs';
 import { isolatedDesktop } from './isolatedDesktop.mjs';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 const profile = process.env.AGENT_HUB_BRIDGE_PROFILE;
 const restarted = !!profile && process.argv.includes('--check-restart');
-const { projectsDir, agents } = isolatedDesktop({ profile, restarted, review: false });
+const browserChecks = process.argv.includes('--check-browser');
+const { projectsDir, agents, data } = isolatedDesktop({ profile, restarted, review: false });
+if (browserChecks) {
+  const config = join(data, 'config.json');
+  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config,'utf8')),
+    verification:{ enabled:true, maxRepairRounds:2, browserChecks:true } }));
+}
+// A deliberately broken counter, then a deterministic repair in a new worktree.
+const counter = `if [ -f index.html ]; then
+   echo '<!doctype html><button type="button" onclick="this.innerText=&quot;计数 1&quot;">计数 0</button>' > index.html
+ else
+   echo '<!doctype html><button type="button">计数 0</button>' > index.html
+ fi`;
 const cli = `#!/bin/sh
 case "$1" in
   --version) echo 'codex-cli 1.0' ;;
   login) echo 'Logged in using fixture' ;;
   exec)
     case " $* " in
+      *" --image "*)
+        case " $* " in *" --sandbox read-only "*) ;; *) exit 48 ;; esac
+        [ -s input-1.png ] || exit 47
+        reply='["clear"]' ;;
       *" --sandbox workspace-write "*)
         case "$PWD" in
-          "$HOME"/*) printf '%s\\n' 'bridge fixture' > bridge.txt ;;
+          "$HOME"/*) ${browserChecks ? counter : "printf '%s\\n' 'bridge fixture' > bridge.txt"} ;;
+          ${browserChecks ? '*/agent-hub-repair-*) [ -f index.html ] && [ -f .git ] && grep -q "$HOME" .git || exit 46; ' + counter + ' ;;' : ''}
           *) exit 45 ;;
         esac
         reply='created bridge.txt' ;;
@@ -109,14 +127,30 @@ app.once('browser-window-created', (_, win) => {
       await until("document.body.innerText.includes('fixture handshake completed')");
       console.log('PASS production preload and IPC, no CLI, 6 API slots, create, reload, defer, test, first reply');
       const confirmed = [];
+      let reviews = 0;
       dialog.showMessageBox = async (_win, options) => {
+        if (browserChecks && options.message.includes('首张截图发送给 Codex')) {
+          assert.ok(options.icon && !options.icon.isEmpty());
+          return {response:reviews++ === 0 ? 0 : 1};
+        }
         if (!['确认执行与验收', '确认采纳本次改动？', '确认撤销本次改动？'].includes(options.message))
           throw Error('unexpected prompt ' + options.message);
         confirmed.push(options.message);
         return { response: 0 };
       };
+      if (browserChecks) win.show();
       await until("button('执行计划')");
       await run("button('执行计划').click()");
+      if (browserChecks) {
+        await until("button('验收与总结') && !button('验收与总结').disabled && (document.querySelector('button [aria-label=待审阅]') || document.body.innerText.includes('异常'))");
+        if (!await run("!!document.querySelector('button [aria-label=待审阅]')")) {
+          const [last] = await run('agentHub.listRuns('+target+')');
+          const history = await run('agentHub.getRunDetail('+JSON.stringify(last.runId)+')');
+          console.log('FAILED REPAIR',history.result?.delivery?.verification.repairs);
+          console.log('LOG',readFileSync(join(data,'runs',last.runId,'verification.log'),'utf8').split('\n').map(line=>line.startsWith('[')?JSON.parse(line).filter(s=>s.state!=='passed'):line));
+          throw Error('No verified candidate');
+        }
+      }
       await until("document.querySelector('button [aria-label=待审阅]') && !button('验收与总结').disabled");
       await run("button('验收与总结').click()");
       await until("button('审阅改动')");
@@ -125,6 +159,45 @@ app.once('browser-window-created', (_, win) => {
       const [record] = await run('agentHub.listRuns(' + target + ')');
       const id = JSON.stringify(record.runId);
       const diff = await run('agentHub.changeList(' + id + ')');
+      if (browserChecks) {
+        await until("agentHub.getOpenWorkspaces().then(rows=>rows.some(s=>s.activity==='idle' && s.path==="+target+"))");
+        const proof = await run('agentHub.latestBrowserCheck({dir:' + target + ',runId:' + id + '})');
+        const detail = await run('agentHub.getRunDetail(' + id + ')');
+        const verify=detail.result.delivery.verification;
+        console.log('BROWSER', proof?.phase, proof?.rounds, verify.repairs, verify.checks.filter(c=>c.state!=='passed'));
+        assert.equal(verify.repairs.length,1);
+        assert.ok(verify.repairs[0].errors.some(name=>name.includes('计数按钮')));
+        assert.ok(proof?.steps.some(s=>s.title==='计数按钮' && s.state==='passed'));
+        assert.equal(proof.rounds,1);
+        assert.equal(proof.steps.filter(s=>s.kind==='page' && s.shot).length,4);
+        assert.equal(proof.steps.filter(s=>s.kind==='repair' && s.shot).length,4);
+        assert.equal(existsSync(join(sample.path,'index.html')),false);
+        await until("button('网页验收报告')");
+        await run("button('网页验收报告').click()");
+        await until("document.querySelector('[aria-label=网页验收报告]').innerText.includes('计数按钮')");
+        await run('agentHub.decideReview(' + id + ',' + JSON.stringify(diff.head) + ',"accept")');
+        assert.match(readFileSync(join(sample.path,'index.html'),'utf8'),/onclick/);
+        const token = randomUUID(), dir = sample.path;
+        const invoke = (name,...args) => run('agentHub.' + name + '(...' + JSON.stringify(args) + ')');
+        await invoke('openPage',{dir,token,interactive:true,name:'index.html',bounds:{x:10,y:62,width:620,height:440}});
+        const before = (await invoke('getUsage',dir)).today;
+        for (const allow of [false,true]) {
+          const request = await invoke('startBrowserCheck',{dir,token,devices:['phone'],schemes:['light'],interact:false,vision:true});
+          await until("agentHub.browserCheckStatus("+JSON.stringify(request.id)+").then(r=>!!r.endedAt)");
+          const evidence = await invoke('browserCheckStatus',request.id);
+          assert.ok(evidence.steps.some(s=>s.kind==='model' && s.state===(allow?'passed':'skipped')));
+          assert.equal((await invoke('getUsage',dir)).today,before + Number(allow));
+        }
+        assert.equal(reviews,2);
+        await invoke('closePage', token);
+        console.log('PASS screenshot approval, isolated fake CLI and one metered review');
+        await run('agentHub.decideReview(' + id + ',' + JSON.stringify(diff.head) + ',"undo")');
+        assert.equal(existsSync(join(sample.path,'index.html')),false);
+        console.log('PASS real desktop failed assertion, isolated repair, visible report, retest, accept and undo');
+        clearTimeout(timeout);
+        app.exit(0);
+        return;
+      }
       assert.deepEqual(
         diff.files.map((item) => item.name),
         ['bridge.txt'],

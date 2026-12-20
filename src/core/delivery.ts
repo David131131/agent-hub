@@ -2,7 +2,9 @@ import { AssistanceDeclined } from './assistance.js';
 import { ApprovalDenied, runWorker } from './permissions.js';
 import { requireAdapter } from './adapters/index.js';
 import { appendFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { createBrowserRepairGuard } from './browserRepair.js';
+import { BudgetExceeded } from './usageStore.js';
 import type { ExecuteOptions, TaskResult } from './executor.js';
 import {
   changes,
@@ -109,6 +111,11 @@ export async function validateCandidate(input: {
   const log = (text: string) => appendFileSync(join(logDir, 'verification.log'), text + '\n');
   const candidates = tasks.filter((t) => t.ok);
   const tried = new Set<AgentId>();
+  const runId = basename(logDir);
+  const browserPrefix = '网页验收 · ';
+  const allowRepair = createBrowserRepairGuard(settings.maxRepairRounds);
+  // Keep the report bound to the actual candidate until a trial has been accepted.
+  const previewResults = new WeakMap<Verification, { checks: Check[]; select?: () => void }>();
   const check = async (dir: string, report: Verification) => {
     const commands = [...input.commands];
     report.files = base ? await G.changedFiles(dir, base) : withPriorFiles(input.recovery?.beforeFiles, changes(dir, before!));
@@ -129,6 +136,17 @@ export async function validateCandidate(input: {
       permissions: opts.permissions,
       baseline: report.baseline,
     });
+    if (opts.browserChecks && settings.enabled && settings.browserChecks && !signal?.aborted && !input.reviewTaskIds?.length) {
+      try {
+        const result = await opts.browserChecks({
+          dir, files: report.files, runId, round: report.repairs.length, signal, progress,
+        });
+        previewResults.set(report, result);
+        checks.push(...result.checks.map(c => ({ ...c, name: browserPrefix + c.name })));
+      } catch {
+        checks.push({ name: browserPrefix + '打开页面', state: 'skipped', detail: '无法验证页面，请在成果中心重新检查。' });
+      }
+    }
     if (input.recovery?.incomplete) {
       checks.push({
         name: '中断前改动',
@@ -166,6 +184,9 @@ export async function validateCandidate(input: {
     log(JSON.stringify(checks));
   };
   await check(dir, report);
+  previewResults.get(report)?.select?.();
+  const originalChecks = previewResults.get(report)?.checks ?? [];
+  let lastBrowserFailures = originalChecks.filter(c => c.state === 'failed');
   // Do not let a repair turn rewrite a candidate while its contents are in dispute.
   if (input.reviewTaskIds?.length) return;
   // An in-place project may contain unrelated edits. We cannot safely roll it back.
@@ -190,6 +211,14 @@ export async function validateCandidate(input: {
       failures.some((f) => f.name === '交付清单' || f.detail === '验收超时')
     )
       break;
+    if (lastBrowserFailures.length) {
+      const reason = allowRepair(lastBrowserFailures, report.repairs.length);
+      if (reason) {
+        progress(reason);
+        log(reason);
+        break;
+      }
+    }
     const owner =
       candidates.find((r) => r.filesChanged.some((f) => failures.some((c) => c.detail?.includes(f)))) ??
       candidates.at(-1)!;
@@ -211,7 +240,7 @@ export async function validateCandidate(input: {
         requireAdapter(adapters, agent),
         { title: '自动修复 · 第 ' + round + ' 轮', detail: attempt.errors.join('、') },
         repairPrompt(candidates, failures, round),
-        { usageTag: { kind: 'repair' }, cwd: trial.path, signal, timeoutMs: config.taskTimeoutMinutes * 60000 },
+        { usageTag: { kind: 'repair', runId }, cwd: trial.path, signal, timeoutMs: config.taskTimeoutMinutes * 60000 },
       );
       log(`${agent} · ${repair.text}\n${repair.error ?? ''}`);
       if (!repair.ok || signal?.aborted) {
@@ -223,6 +252,25 @@ export async function validateCandidate(input: {
       if (!sha) throw new Error('无法读取修复版本。');
       const tested = { ...report };
       await check(trial.path, tested);
+      const retrial = previewResults.get(tested);
+      const fresh = retrial?.checks ?? [];
+      // A discarded trial cannot clear the guard on the unchanged candidate.
+      const failedAgain = fresh.filter(c => c.state === 'failed');
+      if (failedAgain.length) lastBrowserFailures = failedAgain;
+      // A missing or skipped assertion cannot count as a fix. Count each result once,
+      // even if two viewports or scenarios share the same display name.
+      const rerun = fresh.filter(c => c.state === 'passed' || c.state === 'failed').map(c => c.name);
+      const missing = originalChecks.some(c => {
+        if (c.state !== 'passed' && c.state !== 'failed') return false;
+        const index = rerun.indexOf(c.name);
+        if (index < 0) return true;
+        rerun.splice(index, 1);
+        return false;
+      });
+      if (missing) {
+        attempt.error = '网页复验缺少原有检查，未采纳本轮修复。';
+        break;
+      }
       if (signal?.aborted || tested.status === 'failed' || tested.status === 'cancelled') {
         attempt.error = signal?.aborted ? '已取消' : '修复未通过验收，已丢弃本轮改动。';
         if (tested.checks.some((c) => c.name === '交付清单' || c.detail === '验收超时')) {
@@ -233,9 +281,10 @@ export async function validateCandidate(input: {
       }
       await trial.accept(sha);
       Object.assign(report, tested);
+      retrial?.select?.();
     } catch (e) {
       attempt.error = (e as Error).message;
-      if (e instanceof ApprovalDenied || e instanceof AssistanceDeclined) break;
+      if (e instanceof ApprovalDenied || e instanceof AssistanceDeclined || e instanceof BudgetExceeded) break;
     } finally {
       await trial.dispose().catch((e) => progress((e as Error).message));
     }

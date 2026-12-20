@@ -443,6 +443,16 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
 
                   <fieldset className="border-t border-line pt-4 space-y-3 text-[12.5px]">
                     <legend className="font-medium text-ink">验收与修复</legend>
+                    <label className="flex items-start justify-between gap-4 cursor-pointer">
+                      <span>交付前检查本地网页
+                        <span className="block mt-1 text-[11.5px] text-ink-muted leading-relaxed">
+                          检查静态网页的桌面和手机布局、交互与报错。Vite 和 Next.js 项目会先询问是否复制和启动。截图仅在本次会话保留。明确失败时，在隔离副本中最多修复两轮，计入项目用量。
+                        </span>
+                      </span>
+                      <input type="checkbox" className="mt-1 accent-current" disabled={!draft.verification.enabled}
+                        checked={!!draft.verification.browserChecks}
+                        onChange={e => setDraft({ ...draft, verification: { ...draft.verification, browserChecks: e.target.checked } })} />
+                    </label>
                     <label className="flex justify-between items-center">
                       自动修复上限
                       <select className="rounded-lg border border-line px-2 py-1 bg-canvas" disabled={!draft.verification.enabled}

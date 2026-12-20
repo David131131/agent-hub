@@ -201,6 +201,31 @@
 - [x] 增加正式主进程与界面联合回归，验证候选、附件草稿、采纳与撤销、历史导出、关闭窗口和重新启动。使用隔离的临时项目与模拟账号。
 - [ ] 复核 Windows 实机安装包、各框架的更多项目布局和大容量快照清理。PDF、Office 目前提供本机另存，内嵌分页阅读留待后续评估。
 
+## v0.7.4 网页验收与自动复验
+
+- [x] 在静态交互页面、Vite 预览和运行控制台接入本机网页验收，使用 Electron 自带的 Chromium 调试接口，无对外调试端口。
+- [x] 提供三种视口、双主题、整页及可见区域截图、实时步骤、暂停、接管、继续和停止。只对可识别控件运行有限用例。
+- [x] 视觉问题分类与可选单图模型复核。校验实际接收方，在独立临时目录发起只读调用，计入项目预算。
+- [x] 交付前可选浏览器检查、隔离修复、原用例复验和候选画面对比。保留未验证项，修复草稿需用户发送。
+- [ ] Windows 实机回归、真实账号视觉质量评估、自绘与复杂路由页面的交互覆盖。
+
+### v0.7.4 本地回归
+
+在根目录完成构建后运行以下命令。桌面集成测试会创建临时项目，使用模拟 CLI 和授权回答。视觉模型测试不使用真实账号。
+
+```sh
+npm run typecheck
+npm test -- --testTimeout=60000
+npm run build
+npm run desktop:build
+desktop/node_modules/.bin/electron desktop/test/checksIntegration.electron.mjs coverage/browser-checks
+desktop/node_modules/.bin/electron desktop/test/startup.electron.mjs --check-browser
+desktop/node_modules/.bin/electron desktop/test/browserProbe.electron.cjs
+desktop/node_modules/.bin/electron desktop/test/browserChecksUI.electron.cjs coverage/checks-ui
+desktop/node_modules/.bin/electron desktop/test/devPreview.electron.cjs
+node desktop/test/restart.mjs
+```
+
 ## 已知风险
 
 - **额度消耗**：每位执行或评审成员都会消耗额度，同一账号的多位成员共享限额，默认并发 3。均衡模式可手动开关全员评审。

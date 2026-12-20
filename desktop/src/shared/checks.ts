@@ -31,6 +31,7 @@ export interface CheckRequest extends PreviewSource {
   schemes: Scheme[];
   interact: boolean;
   vision: boolean;
+  fullPage?: boolean;
   goal?: string;
 }
 export interface CheckClient {

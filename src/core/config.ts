@@ -130,6 +130,7 @@ export const ConfigSchema = z.object({
   verification: z
     .object({
       enabled: z.boolean().default(true),
+      browserChecks: z.boolean().optional(),
       maxRepairRounds: z.number().int().min(0).max(5).default(2),
       repairAgent: agentId.optional(),
       timeoutSeconds: z.number().int().min(1).max(3600).default(180),

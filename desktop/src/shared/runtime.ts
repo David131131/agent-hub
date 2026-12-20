@@ -1,3 +1,4 @@
+import type { CheckClient } from './checks.js';
 import type { PreviewSource, PreviewBounds } from './previews.js';
 export type RuntimeKind =
   'vite' | 'next' | 'flask' | 'fastapi' | 'django' | 'streamlit' | 'gradio' | 'python' | 'electron' | 'node';
@@ -27,7 +28,7 @@ export interface RuntimeStatus {
   web: boolean;
   docsPath?: string;
 }
-export interface RuntimeClient {
+export interface RuntimeClient extends CheckClient {
   onPageExit?(fn: (token: string, error: string) => void): () => void;
   detectRuntime?(source: PreviewSource): Promise<RuntimeDetection[]>;
   startRuntime?(request: RuntimeRequest): Promise<RuntimeStatus>;
