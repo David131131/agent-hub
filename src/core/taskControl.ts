@@ -12,7 +12,7 @@ export const taskCommandSchema = z.object({
 export type TaskCommand = z.infer<typeof taskCommandSchema>;
 export type TaskAction = TaskCommand['action'];
 export interface TaskIssue {
-  kind: 'login' | 'dependency' | 'network' | 'quota' | 'offline' | 'permission' | 'budget' | 'failure';
+  kind: 'login' | 'dependency' | 'network' | 'quota' | 'offline' | 'permission' | 'budget' | 'conflict' | 'failure';
   title: string;
   detail: string;
 }

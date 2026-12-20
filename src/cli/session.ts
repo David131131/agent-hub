@@ -1,6 +1,6 @@
 import { createInterface, type Interface } from 'node:readline/promises';
 import pc from 'picocolors';
-import { availableAgents, discoverChecks, failedRetry, pickMode, type Hub, type Plan } from '../core/index.js';
+import { availableAgents, discoverChecks, failedRetry, pickMode, planWaves, type Hub, type Plan } from '../core/index.js';
 import * as ui from './ui.js';
 
 export interface SessionOptions {
@@ -44,7 +44,7 @@ export async function executeWithUi(hub: Hub, plan: Plan, opts: SessionOptions, 
 }
 
 function explainAdaptive(hub: Hub, plan: Plan, opts: SessionOptions) {
-  if ((opts.adaptive ?? hub.config.adaptivePlanning.enabled) && plan.tasks.some(t => t.dependsOn.length)) {
+  if ((opts.adaptive ?? hub.config.adaptivePlanning.enabled) && planWaves(plan).length > 1) {
     ui.info(`动态计划调整已开启。Lead 最多额外复核 ${hub.config.adaptivePlanning.maxReviews} 次，可为待执行任务补充说明和前置依赖。`);
   }
 }

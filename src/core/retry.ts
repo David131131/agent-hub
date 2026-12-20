@@ -21,6 +21,8 @@ export function diagnoseTaskFailure(
     return issue('login', '需要重新登录', '请在官方客户端完成登录或检查账号设置，再重试。不要在对话中发送凭证。');
   if (/\b(?:EACCES|EPERM|403)\b|permission denied|operation not permitted|read-only file system|forbidden|权限不足|没有权限|拒绝访问|只读文件系统/i.test(diagnostic))
     return issue('permission', '没有所需的访问权限', '请确认受影响文件的权限和授权范围。修正后再试，重试不会自动提升权限。');
+  if (/\b(?:merge conflict|unmerged (?:paths|files)|would be overwritten by (?:checkout|merge)|CONFLICT \([^)]+\):)|合并冲突|存在未解决的冲突|文件冲突/i.test(diagnostic))
+    return issue('conflict', '文件改动有冲突', '请先对照任务日志和隔离副本中的改动，确认要保留的内容后再继续。');
   if (/command not found|not recognized as an internal|cannot find (?:module|package)|module not found|no module named|ModuleNotFoundError|ERR_MODULE_NOT_FOUND|missing dependency|spawn [^\n]{1,200} ENOENT|未找到命令|无法找到模块|缺少依赖|依赖未安装/i.test(diagnostic))
     return issue('dependency', '缺少命令或依赖', '请查看任务日志，核对运行环境和缺失的依赖。准备好后重试此项。');
   if (result.errorKind === 'service' || /ECONNREFUSED|connection refused|service unavailable|\b50[0234]\b|服务(?:未启动|不可用|离线)|无法连接(?:本地)?服务/i.test(diagnostic))

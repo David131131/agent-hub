@@ -1,3 +1,4 @@
+import { TaskControlDecision } from '../../src/core/taskControl.js';
 import { randomUUID } from 'node:crypto';
 import {
   AssistanceDeclined,
@@ -81,7 +82,12 @@ export class AssistanceQueue {
       accept = yes;
       reject = no;
     });
-    const cancel = () => this.finish(id, '已取消', undefined, 'cancelled');
+    const cancel = () => {
+      if (signal.reason instanceof TaskControlDecision) {
+        const { summary } = signal.reason;
+        this.finish(id, summary, { text: summary }, 'answered');
+      } else this.finish(id, '已取消', undefined, 'cancelled');
+    };
     this.pending.set(id, { card, signal, reply, accept, reject, cancel, checkout });
     signal.addEventListener('abort', cancel, { once: true });
     this.workspace.showRequest(card);
@@ -309,7 +315,13 @@ export class AssistanceQueue {
           selection.some((i) => !query.options?.[i]))
       )
         throw new Error('请选择有效选项。');
-      if (query.kind === 'permission') {
+      const control = query.kind === 'manual' && card.runId === this.workspace.state.runId
+        ? this.workspace.state.liveTasks.find(t => t.task.id === card.participants[0]?.taskId)?.control : undefined;
+      if (control?.phase === 'paused' || control?.phase === 'blocked') {
+        if (text || file || selection.length) throw new Error('此处只能确认继续或重试，未发送补充内容。');
+        summary = control.phase === 'paused' ? '已选择继续此项' : '已选择重试此项';
+        reply = { text: summary };
+      } else if (query.kind === 'permission') {
         if (!this.tools || card.planning) throw new Error('当前环境无法授权。');
         this.update(entry, { phase: 'checking', info: '等待系统确认…' });
         const allowed = await this.tools.elevate(dir, card, signal).catch(() => false);

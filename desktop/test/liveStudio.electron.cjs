@@ -29,7 +29,7 @@ app.whenReady().then(async () => {
     <script type="module" src="fixture.js"></script></body></html>`);
   const win = new BrowserWindow({ show:false, frame:false, width:980, height:640, enableLargerThanScreen:true,
     webPreferences: { sandbox:true, nodeIntegration:false, contextIsolation:true, backgroundThrottling:false } });
-  const run = js => win.webContents.executeJavaScript(js);
+  const run = js => win.webContents.executeJavaScript(js).catch(err => { throw new Error('Studio check failed: ' + js, { cause: err }); });
   await win.loadFile(path.join(tmp, 'index.html'));
   const step = async js => {
     await run(js);
@@ -112,6 +112,21 @@ app.whenReady().then(async () => {
     await step("render({board:true,mode:'off',width:620})");
     await check("!el('[aria-label=像素工位]') && !el('[data-studio-task] img')");
     await layout();
+    await step("events.length=0;render({board:true,width:980,controls:'real'});button('按批次').click()");
+    await layout();
+    await shot('tasks-' + theme);
+    await step("button('换人').click()");
+    await check("el('dialog[open]') && button('确认交接').disabled && !events.length");
+    await step("{const select=el('dialog select');select.value='claude';select.dispatchEvent(new Event('change',{bubbles:true}))}");
+    await check("el('dialog').innerText.includes('Sonnet') && !button('确认交接').disabled && !events.length");
+    await shot('transfer-' + theme);
+    await step("button('确认交接').click()");
+    await check("events.length===1 && events[0].taskId==='api' && events[0].agent==='claude' && events[0].action==='handoff'");
+    await step("[...card('layout').querySelectorAll('button')].find(b => b.innerText.trim()==='停止此项').click()");
+    await step("button('取消').click()");
+    await check("events.length===1 && !el('dialog[open]')");
+    await step("button('继续').click()");
+    await check("events.length===2 && events[1].action==='resume' && events[1].taskId==='layout'");
     console.log('PASS',theme,'task cards, activity, controls, assistance, diagnostics, grouping, narrow layout');
   }
   console.log('Reduced motion:',reduced);

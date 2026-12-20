@@ -7,6 +7,7 @@ import type { HubConfig } from './config.js';
 import type { RunResult } from './executor.js';
 import { handoff, toolActivity } from './journal.js';
 import { extractJson } from './json.js';
+import { singleEdit } from './scheduling.js';
 import { leadReplySchema, normalizePlan } from './plan.js';
 import { constraint, excerpt } from './promptContext.js';
 import { reviewPrompt } from './prompts.js';
@@ -202,6 +203,7 @@ export class LeadSession {
     assist?: Ask,
     restored?: Interaction,
     usageTag?: import('./usage.js').UsageTag,
+    single = false,
   ): Promise<AgentRunResult> {
     if (images?.length && !agentMeta(agentId).supportsImages)
       throw new Error('当前负责人不支持图片，请换一位支持图片的成员。');
@@ -217,7 +219,7 @@ export class LeadSession {
         cwd: this.cwd,
         mode: 'readonly',
         usageTag,
-        schema: leadReplySchema(this.config?.enabledAgents.filter((id) => supportsRole(id, 'worker'))),
+        schema: leadReplySchema(this.config?.enabledAgents.filter((id) => supportsRole(id, 'worker')), single),
         images,
         systemPrompt,
         resumeId,
@@ -333,7 +335,10 @@ export class LeadSession {
         return reply;
       });
     // Rank memories by this turn, independent of earlier messages and retry wrappers.
-    const systemPrompt = typeof this.systemPrompt === 'string' ? this.systemPrompt : this.systemPrompt(message);
+    const single = phase === 'lead' && !restored && !images?.length && !prior && !this.history.length &&
+      !this.sessionId && this.config?.workMode !== 'quality' && singleEdit(message);
+    const systemPrompt = (typeof this.systemPrompt === 'string' ? this.systemPrompt : this.systemPrompt(message)) +
+      (single ? '\n本轮为小范围修改。如需执行，请用单个任务完成修改和必要验证。' : '');
     const compact = !!this.config?.compactContext;
     const economy = this.config?.workMode === 'economy';
     const transcript = (previousAgent: AgentId, reason: string) =>
@@ -354,7 +359,7 @@ export class LeadSession {
       tried.add(currentAgent);
       const resumeId = currentAgent === this.activeAgent ? this.sessionId : undefined;
       const tag = { kind: phase, handoff: !!handoff };
-      let raw = await this.callAgent(currentAgent, promptToSend, systemPrompt, resumeId, signal, images, ask, restored, tag);
+      let raw = await this.callAgent(currentAgent, promptToSend, systemPrompt, resumeId, signal, images, ask, restored, tag, single);
       restored = undefined;
       if (
         !answered &&

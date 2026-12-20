@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { applyUsageSettings } from '../../src/core/usage.js';
 import { checkBudget, meteredAdapters, usageSettings } from '../../src/core/usageStore.js';
+import { TaskControls, type TaskCommand } from '../../src/core/taskControl.js';
 import { AssistanceQueue, type HelpTools } from './assistance.js';
 import { questionSchema, type HelpRecipient, type HelpResponse, type Interaction, type RecipientIdentity } from '../../src/core/assistance.js';
 import { leadRecipient } from '../../src/core/leadRecipient.js';
@@ -67,6 +68,7 @@ function recoveryReason(path: string, saved: PersistedWorkspace, card: HelpCard)
 interface Session {
   identity: string;
   assistance: AssistanceQueue;
+  controls?: TaskControls;
   workspace: ProjectWorkspace;
   hub?: Hub;
   error?: string;
@@ -555,6 +557,18 @@ export class ProjectSessions {
     );
   }
 
+  controlTask(dir: string, cid: string, command: TaskCommand) {
+    const { controls, workspace } = this.get(dir);
+    workspace.assertConversation(cid);
+    this.previewRoot(dir);
+    const state = workspace.state;
+    const shown = state.liveTasks.find(t => t.task.id === command.taskId)?.control;
+    if (!controls || state.activity !== 'running' || state.runId !== command.runId || shown?.token !== command.token)
+      throw new Error('该任务操作已失效，请查看最新状态。');
+    if (['resume', 'retry', 'handoff'].includes(command.action)) checkBudget(dir, 1);
+    controls.dispatch(command);
+  }
+
   execute(dir: string, messageId: string, resumeId: string | undefined, preflight: Preflight, retryId?: string) {
     const { hub, workspace } = this.forJob(dir);
     if (retryId && (resumeId || messageId)) throw new Error('重跑时无法同时执行其他计划。');
@@ -593,19 +607,25 @@ export class ProjectSessions {
       hub.config,
       hub.statuses,
       async ({ signal, emit, signals, overrides }) => {
+        const batches = planWaves(plan);
         const isolation = await preflight(
           hub,
           signal,
           resumeId,
           retry?.plan,
-          plan.tasks.some((t) => t.dependsOn.length) ? reviewsLeft : 0,
-          hub.config.concurrency > 1 && planWaves(plan).some((w) => w.length > 1),
+          // A later review can add prerequisites and split a remaining batch.
+          batches.length > 1 ? reviewsLeft : 0,
+          hub.config.concurrency > 1 && batches.some((w) => w.length > 1),
           recovery?.data.jobs && Object.values(recovery.data.jobs).some((job) => 'waiting' in job)
             ? recovery.data.mode
             : undefined,
         );
         signal.throwIfAborted();
+        const session = this.get(dir);
+        const controls = new TaskControls();
+        session.controls = controls;
         const result = await hub.execute(plan, {
+          controls,
           isolation,
           manualReview: true,
           permissions: policy,
@@ -617,6 +637,8 @@ export class ProjectSessions {
           routingPool: this.routing,
           routingHistory: signals.history,
           overrides: resumeId ? undefined : overrides,
+        }).finally(() => {
+          if (session.controls === controls) session.controls = undefined;
         });
         return { ...result, totalCostUsd: hub.lead.totalCostUsd };
       },

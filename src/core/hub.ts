@@ -257,6 +257,7 @@ export class Hub {
       isolation: opts.isolation,
       manualReview: opts.manualReview,
       permissions: opts.permissions,
+      controls: opts.controls,
       resumeRunId: opts.resumeRunId,
       retryRunId: opts.retryRunId,
       adaptive: opts.adaptive,

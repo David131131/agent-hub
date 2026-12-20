@@ -297,7 +297,10 @@ export interface ActionFeedback {
 
 export type LiveTaskStatus = 'queued' | 'running' | 'merging' | TaskStatus;
 
+export type { TaskCommand, TaskControlState, TaskAction } from '../../../src/core/taskControl.js';
+
 export interface LiveTaskRecord {
+  control?: import('../../../src/core/taskControl.js').TaskControlState;
   mergedRange?: { base: string; head: string };
   steps?: import('../../../src/core/journal.js').WorkStep[];
   workerId?: string;

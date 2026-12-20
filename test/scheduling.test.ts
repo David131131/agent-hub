@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  ConfigSchema, assignAgent, executePlan, hubHome, planWaves, previewAssignments, projectHistory, type PlannedTask,
+  ConfigSchema, LeadSession, assignAgent, executePlan, hubHome, planWaves, previewAssignments, projectHistory, type PlannedTask,
 } from '../src/core/index.js';
 import { schedule, writeTargets } from '../src/core/scheduling.js';
 import { groupPlanWaves } from '../desktop/src/shared/routing.js';
@@ -18,6 +18,25 @@ const plan = { goal: 'test', summary: '', tasks: [a, b, c] };
 const available = new Set(['codex', 'claude'] as const);
 beforeEach(() => vi.stubEnv('AGENT_HUB_HOME', tempDir()));
 afterEach(() => { vi.unstubAllEnvs(); });
+
+it('limits a standalone cosmetic edit to a single task in the lead schema while preserving explicit collaboration', async () => {
+  for (const [message, count] of [
+    ['帮我把按钮改成蓝色', 1],
+    ['Change the main button color to red', 1],
+    ['把按钮改成蓝色，同时调整后台权限', 8],
+    ['请 Claude 和 Codex 把标题改为示例', 8],
+    ['把按钮改成蓝色，开会评审', 8],
+    ['整理目录', 8],
+  ] as const) {
+    const agent = new MockAdapter('codex', () => ({ structured: { reply: 'ok', plan: null } }));
+    const session = new LeadSession(agent, tempDir(), 'plan');
+    await session.send(message);
+    expect(agent.calls).toHaveLength(1);
+    expect(agent.calls[0].opts.schema).toMatchObject({
+      properties: { plan: { anyOf: [{ type: 'null' }, { properties: { tasks: { maxItems: count } } }] } },
+    });
+  }
+});
 
 it('shares batches across clients and never turns an ordering constraint into a dependency', () => {
   const before = JSON.stringify(plan);

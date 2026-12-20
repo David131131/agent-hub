@@ -18,7 +18,7 @@ import { releases } from './release.js';
 import type { UpdateAction } from '../src/shared/updates.js';
 import { PageView } from './pageView.js';
 import { scheme, projectPreviews, projectMedia, resolvePreviewRoot } from './projectPreview.js';
-import type { PageRequest, PreviewBounds, PreviewSource } from '../src/shared/previews.js';
+import type { DevPageRequest, PageRequest, PreviewBounds, PreviewSource } from '../src/shared/previews.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { previewType } from '../src/shared/previews.js';
@@ -361,6 +361,8 @@ function createWindow() {
   win.on('enter-full-screen', syncFullscreen);
   win.on('leave-full-screen', syncFullscreen);
   win.webContents.on('dom-ready', syncFullscreen);
+  win.on('hide', () => pageView.close());
+  win.webContents.once('destroyed', () => pageView.close());
   mainWindow.webContents.on('did-start-loading', () => pageView.close());
   mainWindow.webContents.on('render-process-gone', () => pageView.close());
   mainWindow.on('closed', () => {
@@ -432,7 +434,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(chat|respond|direct|setPermissionMode|executePlan|decideReview|saveConfig|saveTeam|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|savePage)$/.test(
+        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage)$/.test(
           channel,
         )
       ) {
@@ -827,6 +829,11 @@ function registerIpc() {
     assertOpenProject(dir);
     return sessions.respond(dir,cid,input,confirmRun,confirmation);
   });
+  handle('hub:controlTask', (_e, dir: string, cid: string, command: import('../src/shared/types.js').TaskCommand) => {
+    if (quitting) throw new Error('正在退出。');
+    assertOpenProject(dir);
+    return sessions.controlTask(dir, cid, command);
+  });
   handle('hub:executePlan', (_e, dir: string, messageId: string, resumeId?: string, retryId?: string) => {
     if (quitting) throw new Error('正在退出。');
     return sessions.execute(dir, messageId, resumeId, confirmRun, retryId);
@@ -904,6 +911,13 @@ function registerIpc() {
   handle('hub:projectMedia', async (_e, source: PreviewSource, name: string) =>
     projectMedia(await resolveSource(source), name),
   );
+  handle('hub:startDevPage', (_e, request: DevPageRequest) => {
+    if (quitting || !mainWindow?.isVisible()) throw new Error('请在主窗口打开项目预览。');
+    return pageView.startDev(mainWindow, request, () => resolveSource(request),
+      () => sessions.states.find(s => s.path === request.dir)?.permissionMode);
+  });
+  handle('hub:devPageStatus', (_e, token: string) => pageView.status(token));
+  handle('hub:capturePage', (_e, token: string) => pageView.capture(token));
   handle('hub:openPage', (_e, request: PageRequest) =>
     pageView.open(mainWindow!, request, () => resolveSource(request)),
   );
@@ -1039,6 +1053,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', focusWindow);
   app.once('will-quit', () => {
+    pageView.close();
     desktop?.dispose();
     tray?.destroy();
     for (const key of alerts.keys()) removeAlert(key);

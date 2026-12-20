@@ -25,10 +25,10 @@ import type {
   UpdateProjectInput,
 } from './types.js';
 
-import type {PageRequest,PreviewBounds,PreviewIndex,PreviewSource} from './previews.js';
+import type {DevPreviewClient,PageRequest,PreviewBounds,PreviewIndex,PreviewSource} from './previews.js';
 import type { UpdateAction, UpdateState } from './updates.js';
 import type { DesktopCommand, DesktopStatus, ProgressUpdate } from './desktop.js';
-export interface HubClient {
+export interface HubClient extends DevPreviewClient {
   desktop?(command: DesktopCommand): Promise<DesktopStatus>;
   onDesktopStatus?(fn: (status: DesktopStatus) => void): () => void;
   onProgress?(fn: (update: ProgressUpdate) => void): () => void;
@@ -93,6 +93,7 @@ export interface HubClient {
   chat(dir: string, message: string, reviseId?: string, conversationId?: string, media?: MediaRequest): Promise<void>;
   readAsset?(dir: string, conversationId: string, id: string): Promise<Uint8Array>;
   saveAsset?(dir: string, conversationId: string, id: string): Promise<void>;
+  controlTask?(dir: string, conversationId: string, command: import('./types.js').TaskCommand): Promise<void>;
   executePlan(dir: string, messageId: string, resumeRunId?: string, retryRunId?: string): Promise<void>;
   workspaceAction(dir: string, action: WorkspaceAction): Promise<void>;
   getOpenWorkspaces(): Promise<WorkspaceState[]>;

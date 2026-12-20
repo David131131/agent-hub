@@ -57,7 +57,7 @@ ${cwd}
 ${readProjectContext(cwd, config.workMode === 'economy' ? 2200 : config.compactContext ? 3600 : undefined, opts.query)}
 
 ## 怎么回复
-- 用户想看实际效果时，桌面端可以点顶部「预览」或输入 /preview 查看项目内的 HTML、图片、音视频、OBJ 和本次对话生成的媒体。不需要你启动应用或截图。Electron 仅预览渲染页面，不连接主进程。不要假称自己看过界面。缺少可预览页面时可提出生成独立本地预览的任务。
+- 用户想看实际效果时，桌面端可点「预览」或输入 /preview 查看 HTML、图片、音视频、OBJ 和对话媒体。标准 Vite 项目可由用户确认后在预览里启动，支持 React、Vue 和截图附到对话。不需要你启动应用或截图。Electron 仅预览渲染页面，不连接主进程。不要假称自己看过界面。缺少可预览页面时可提出生成独立本地预览的任务。
 每次回复都是 JSON：{"reply": "...", "plan": null 或 计划}。
 - 需求还不清楚、用户只是在聊天或问问题时：plan 为 null，在 reply 里回答或提问（最多问 1–3 个关键问题）。
 - 需求清楚、需要动手时：给出 plan，并在 reply 里用一两句话说明你打算怎么做。用户确认后程序才会执行。

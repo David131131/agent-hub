@@ -33,6 +33,8 @@ it.each([
   ['offline', 'HTTP 503 Service Unavailable'],
   ['quota', 'HTTP 429'],
   ['permission', 'EACCES: permission denied'],
+  ['conflict', 'CONFLICT (content): Merge conflict in file.ts'],
+  ['conflict', 'Unmerged paths: README.md'],
   ['budget', '本项目今日调用预算不足'],
   ['failure', 'unexpected worker error'],
 ])('classifies a failed worker as %s without copying diagnostics to its card', (kind, error) => {

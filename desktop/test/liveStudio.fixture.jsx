@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { LiveActivity } from '../src/components/LiveActivity';
 import { BoardView } from '../src/components/BoardView';
 import { MascotModeContext } from '../src/components/pixel/registry';
+import { TaskActions } from '../src/components/TaskActions';
 import { Pause, Play } from 'lucide-react';
 
 const root = createRoot(document.getElementById('root'));
@@ -48,6 +49,18 @@ window.render = ({ board=false, scenario='mixed', mode='always', controls=true, 
   }
   const renderTaskControls = controls ? id => {
     if (['assets','theme','test'].includes(id)) return null;
+    if (controls === 'real') {
+      if (id === 'copy') return null;
+      const task = tasks.find(t => t.task.id === id);
+      const control = {
+        phase: 'running', ...task.control, taskId: id, agent: task.agent, runId: '20261220-000100-e123',
+        token: '832cb652-15ef-486c-b390-83c2c38092aa',
+        actions: [id === 'layout' ? 'resume' : 'pause', 'handoff', 'stop'],
+        targets: [{ agent: 'claude', model: 'Sonnet', service: 'Anthropic' }],
+      };
+      return <TaskActions key={id} title={task.task.title} control={control} accounts={()=>{}}
+        dispatch={async command=>{events.push(command)}}/>;
+    }
     const paused = tasks.find(t=>t.task.id===id)?.control?.phase==='paused';
     return <button type="button" data-control={id} onClick={()=>events.push('control-'+id)}
       className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-hover text-ink-secondary ml-auto cursor-pointer">

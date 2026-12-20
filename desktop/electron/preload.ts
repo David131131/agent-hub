@@ -32,6 +32,9 @@ const api: HubClient = {
   decideReview: (id, head, action) => ipcRenderer.invoke('hub:decideReview', id, head, action),
   projectPreviews:source=>ipcRenderer.invoke('hub:projectPreviews',source),
   projectMedia:(source,name)=>ipcRenderer.invoke('hub:projectMedia',source,name),
+  startDevPage: request => ipcRenderer.invoke('hub:startDevPage', request),
+  devPageStatus: token => ipcRenderer.invoke('hub:devPageStatus', token),
+  capturePage: token => ipcRenderer.invoke('hub:capturePage', token),
   openPage:req=>ipcRenderer.invoke('hub:openPage',req),
   resizePage:(token,bounds)=>ipcRenderer.invoke('hub:resizePage',token,bounds),
   closePage:token=>ipcRenderer.invoke('hub:closePage',token),
@@ -88,6 +91,7 @@ const api: HubClient = {
     ipcRenderer.invoke('hub:chat', dir, message, reviseId, conversationId, media),
   readAsset: (dir, cid, id) => ipcRenderer.invoke('hub:readAsset', dir, cid, id),
   saveAsset: (dir, cid, id) => ipcRenderer.invoke('hub:saveAsset', dir, cid, id),
+  controlTask: (dir, cid, command) => ipcRenderer.invoke('hub:controlTask', dir, cid, command),
   executePlan: (dir, messageId, resumeId, retryId) =>
     ipcRenderer.invoke('hub:executePlan', dir, messageId, resumeId, retryId),
   workspaceAction: (dir, action) => ipcRenderer.invoke('hub:workspaceAction', dir, action),

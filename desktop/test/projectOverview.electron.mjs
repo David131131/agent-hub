@@ -27,6 +27,7 @@ addRun(2, true);
 // Count actual synchronous reads by the built main process. The real renderer,
 // preload and IPC handlers drive startup, auto-open and the manual refresh.
 const { readdirSync, readFileSync } = fs;
+const opened = [];
 const reads = { directories: 0, plans: 0, results: 0 };
 fs.readdirSync = function (path, ...args) {
   if (path === history) reads.directories++;
@@ -34,7 +35,10 @@ fs.readdirSync = function (path, ...args) {
 };
 fs.readFileSync = function (path, ...args) {
   if (typeof path === 'string' && path.startsWith(history + '/')) {
-    if (path.endsWith('/plan.json')) reads.plans++;
+    if (path.endsWith('/plan.json')) {
+      reads.plans++;
+      opened.push(path.slice(history.length + 1).split('/')[0]);
+    }
     if (path.endsWith('/result.json')) reads.results++;
   }
   return readFileSync(path, ...args);
@@ -66,13 +70,16 @@ app.once('browser-window-created', (_, win) => {
       );
       // The rendered project card must retain both count and last-run time.
       const startup = { ...reads };
+      opened.length = 0;
       addRun(3);
       Object.assign(reads, { directories: 0, plans: 0, results: 0 });
       await run("document.querySelector('button[title=刷新列表]').click()");
       await until("document.querySelector('button[aria-current=true]')?.title.includes('3 次运行')");
       await until("document.body.innerText.includes('entry-3')");
       console.log('Project history reads', { startup, manualRefresh: reads });
-      assert.deepEqual(reads, { directories: 1, plans: 3, results: 3 });
+      // The damaged row must be retried and the new row read, while the unchanged row is cached.
+      assert.deepEqual(opened.sort(), ['20261220-120002-abcd', '20261220-120003-abcd']);
+      assert.deepEqual(reads, { directories: 1, plans: 2, results: 2 });
       assert.deepEqual(startup, { directories: 1, plans: 2, results: 2 });
       console.log('PASS one history scan on auto-open, one on refresh, and correct project metadata');
       clearTimeout(timer);

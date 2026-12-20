@@ -30,6 +30,10 @@ module.exports = async ({ win, step, check, button, click, capture, layout }) =>
  theme(false)`);
   await button('账号', 220);
   await check("document.body.innerText.includes('Kimi Code')");
+  await button('团队状态');
+  await check("!!el('[aria-label=项目团队连接状态]') && !actions.length && !testedCloud.length");
+  await button('团队状态');
+  await check("!document.querySelector('[aria-label=项目团队连接状态]')");
   await button('本地模型');
   await check("el('input[aria-label=\"Ollama 端口\"]').value==='11434' && !actions.length");
   await button('测试连接');

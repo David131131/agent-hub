@@ -26,7 +26,10 @@ describe('live workspace', () => {
   });
 
   it('counts only active work when one agent has both paused and running tasks', () => {
-    const paused = { ...task('paused', { startedAt: 0 }), control: { phase: 'paused' as const, reason: '手动暂停' } };
+    const paused = task('paused', { startedAt: 0, control: {
+      phase: 'paused', reason: '手动暂停', actions: ['resume', 'stop'], targets: [],
+      agent: 'codex', token: 'fixture', taskId: 'paused', runId: 'studio',
+    } });
     const active = task('active', { lastOutputAt: quietAfterMs });
     expect(studioSlotsForTasks([paused], quietAfterMs)[0]).toMatchObject({
       activeCount: 0, seated: false, waitLabel: '已暂停', waitingText: '手动暂停', quietSeconds: undefined,
@@ -34,7 +37,7 @@ describe('live workspace', () => {
     expect(studioSlotsForTasks([paused, active], quietAfterMs)[0]).toMatchObject({
       totalTasks: 2, activeCount: 1, task: active, seated: true, quietSeconds: 0,
     });
-    const disabled = { ...paused, control: { phase: 'disabled' as const } };
+    const disabled = { ...paused, control: { ...paused.control!, phase: 'disabled' as const, actions: [] } };
     expect(silentFor(disabled, quietAfterMs)).toBe(quietAfterMs);
   });
 

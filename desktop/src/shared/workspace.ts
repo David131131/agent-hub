@@ -1,5 +1,5 @@
 import { describeConversation, type ConversationArchive } from './conversations.js';
-import { isAgentId } from './types.js';
+import { isAgentId, agentMeta } from './types.js';
 import { previewAssignments, availableAgentSet, groupPlanWaves, type RoutingSignals } from './routing.js';
 import type {
   AssistanceHistory,
@@ -36,6 +36,12 @@ function message(role: ChatMessage['role'], content: string, extra: Partial<Chat
 
 function decision(messages: ChatMessage[], id: string, planDecision: ChatMessage['planDecision']) {
   return messages.map((m) => (m.id === id ? { ...m, planDecision } : m));
+}
+
+// No live command may survive the job. Preserve the previous board reference
+// when the user cancels preflight before starting a new run.
+function withoutControls(tasks: LiveTaskRecord[]) {
+  return tasks.some(t => t.control) ? tasks.map(({ control: _control, ...task }) => task) : tasks;
 }
 
 // Recovery is described by the host, never by persisted permissions or verification flags.
@@ -115,6 +121,7 @@ export class ProjectWorkspace {
     this.current = {
       ...emptyWorkspace(path),
       ...rest,
+      liveTasks: withoutControls(saved?.liveTasks ?? []),
       requests: saved ? interruptedCards(saved, saved.askBeforeRun ? 'ask' : 'auto', this.checkRecovery) : undefined,
       path,
       permissionMode: saved?.askBeforeRun === true ? 'ask' : 'auto',
@@ -235,7 +242,7 @@ export class ProjectWorkspace {
       runTitle,
       runWarnings,
       planReviews,
-      liveTasks,
+      liveTasks: withoutControls(liveTasks),
       delivery,
       lastReview,
       lastReviewer,
@@ -373,6 +380,7 @@ export class ProjectWorkspace {
     this.update(
       {
         ...patch,
+        liveTasks: withoutControls(patch.liveTasks ?? this.current.liveTasks),
         activity: 'idle',
         phase: '',
         jobId: undefined,
@@ -659,6 +667,10 @@ export class ProjectWorkspace {
           })),
         });
         break;
+      case 'task-control':
+        if (s.runId === e.control.runId && e.taskId === e.control.taskId)
+          this.update({ liveTasks: task(e.taskId, (t) => ({ ...t, control: e.control })) });
+        break;
       case 'task-start':
         this.update({
           liveTasks: task(e.taskId, (t) => ({
@@ -700,7 +712,8 @@ export class ProjectWorkspace {
         break;
       case 'task-handoff': {
         const { fromAgent, toAgent, reason, partialFiles } = e;
-        const note = `任务 ${e.taskId}：${fromAgent} 额度不足，已交接给 ${toAgent} 接力继续`;
+        const transfer = agentMeta(fromAgent).shortName + ' → ' + agentMeta(toAgent).shortName;
+        const note = '任务 ' + e.taskId + ' 已交接 · ' + transfer;
         this.update(
           {
             messages: [...s.messages, message('system', note)],
@@ -708,7 +721,7 @@ export class ProjectWorkspace {
               ...t,
               agent: toAgent,
               workerId: toAgent + ' · ' + e.taskId,
-              reason: `${fromAgent} → ${toAgent}（额度交接）`,
+              reason: transfer + '（任务交接）',
               handoffHistory: [...(t.handoffHistory ?? []), { fromAgent, toAgent, reason, partialFiles }],
               output: (t.output + '\n' + note + '\n').slice(-25000),
             })),
@@ -721,6 +734,7 @@ export class ProjectWorkspace {
         this.update({
           liveTasks: task(e.taskId, (t) => ({
             ...t,
+            control: undefined,
             status: 'merging',
             durationMs: e.durationMs,
             filesChanged: e.filesChanged,
@@ -729,7 +743,7 @@ export class ProjectWorkspace {
         break;
       case 'task-done':
         this.update(
-          { liveTasks: task(e.result.task.id, (t) => ({ ...t, ...e.result, reason: e.result.assignReason })) },
+          { liveTasks: task(e.result.task.id, (t) => ({ ...t, ...e.result, control: undefined, reason: e.result.assignReason })) },
           true,
         );
         break;
@@ -744,7 +758,7 @@ export class ProjectWorkspace {
             activeAgent: undefined,
             delivery: e.result.delivery,
             planReviews: e.result.planReviews,
-            liveTasks: s.liveTasks.map((t) => ({ ...t, ...e.result.results.find((r) => r.task.id === t.task.id) })),
+            liveTasks: s.liveTasks.map((t) => ({ ...t, ...e.result.results.find((r) => r.task.id === t.task.id), control: undefined })),
           },
           true,
         );

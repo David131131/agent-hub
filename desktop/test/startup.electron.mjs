@@ -144,6 +144,21 @@ app.once('browser-window-created', (_, win) => {
         (await open()).workspace.messages.some((m) => m.delivery?.outcome === 'reverted'),
         true,
       );
+      const prior = (await open()).workspace;
+      for (const method of ['startDevPage', 'devPageStatus', 'capturePage', 'controlTask']) {
+        assert.equal(await run('typeof agentHub.' + method), 'function');
+      }
+      writeFileSync(join(sample.path, 'index.html'), '<!doctype html><h1>preview fixture</h1>');
+      await until("document.querySelector('button[title^=预览项目]')");
+      await run("document.querySelector('button[title^=预览项目]').click()");
+      await until("document.querySelector('button[title^=截图附到]')");
+      await run("document.querySelector('button[title^=截图附到]').click()");
+      await until("!document.querySelector('dialog[open]') && document.querySelector('button[title^=移除][title$=png]')");
+      const afterShot = (await open()).workspace;
+      assert.equal(afterShot.conversationId, prior.conversationId);
+      assert.equal(afterShot.messages.length, prior.messages.length);
+      assert.equal(afterShot.activity, 'idle');
+      console.log('PASS real preview capture attached to the active draft without sending');
       session.defaultSession.flushStorageData();
       console.log('PASS real IPC plan, isolated edit, diff, acceptance, undo, reload');
       clearTimeout(timeout);

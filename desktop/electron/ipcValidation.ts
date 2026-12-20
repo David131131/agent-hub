@@ -1,5 +1,6 @@
 import { apiChange, localProvider, localSelection } from '../../src/core/connections.js';
 import { desktopCommands } from '../src/shared/desktop.js';
+import { taskCommandSchema } from '../../src/core/taskControl.js';
 import {responseSchema} from '../../src/core/assistance.js';
 import { PERMISSION_MODES } from '../../src/core/permissions.js';
 import { agentIdSchema } from '../../src/core/agentSchema.js';
@@ -78,6 +79,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   chat: [path, z.string(), id.optional(), id.optional(), media.optional()],
   readAsset: [path, id, id],
   saveAsset: [path, id, id],
+  controlTask: [path, id, taskCommandSchema],
   executePlan: [path, z.string(), id.optional(), id.optional()],
   listRuns: [optionalDir],
   getRunDetail: [id],
@@ -88,6 +90,9 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   decideReview: [runId, z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/), z.enum(['accept', 'discard', 'undo'])],
   projectPreviews: [source],
   projectMedia: [source, path],
+  startDevPage: [source.extend({ token, bounds })],
+  devPageStatus: [token],
+  capturePage: [token],
   openPage: [source.extend({ token, name: path, interactive: z.boolean(), bounds })],
   closePage: [token],
   resizePage: [token, bounds],

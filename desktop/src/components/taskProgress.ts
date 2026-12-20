@@ -14,15 +14,8 @@ for (const action of actions) {
   if (label) tools.add(label);
 }
 
-// Optional until the host supplies per-task controls. No renderer-side state machine.
-interface TaskControl {
-  phase: 'running' | 'pausing' | 'paused' | 'blocked' | 'stopping' | 'disabled';
-  reason?: string;
-  issue?: { kind: string; title: string; detail: string };
-}
-
 export function taskControl(record: LiveTaskRecord) {
-  return (record as LiveTaskRecord & { control?: TaskControl }).control;
+  return record.control;
 }
 
 export function controlWait(record: LiveTaskRecord) {

@@ -109,6 +109,12 @@ export function AccountsView({
   const pendingRefreshRef = useRef<AgentId | undefined>(undefined);
   const localOnly = useUsage()?.settings.mode === 'local-only';
   const [checks, setChecks] = useState<AccountChecks>({});
+  const [showHealth, setShowHealth] = useState(false);
+  const health = dir && config ? teamHealth(config, statuses, localOnly, checks) : undefined;
+  const navigate = (next: ConnectionTab) => {
+    setShowHealth(false);
+    choose(next);
+  };
   useEffect(() => setChecks({}), [dir, config, statuses]);
   const invalidate = (id: AgentId) => {
     setChecks((previous) => ({ ...previous, [providerId(id)]: 'changed' }));
@@ -221,13 +227,23 @@ export function AccountsView({
           </div>
         </div>
 
-        {dir && config && <TeamHealthSummary health={teamHealth(config, statuses, localOnly, checks)} choose={choose} />}
         {detectError && <p role="alert" className="text-warn text-sm">{detectError}</p>}
-        <nav aria-label="连接类型" className="inline-flex gap-1 bg-hover p-1 rounded-xl">
-          {tabs.map(([id,label])=>
-            <button key={id} id={'tab-' + id} aria-pressed={tab===id} onClick={()=>choose(id)}
-              className={'text-[13px] font-medium rounded-lg px-4 py-1.5 cursor-pointer '+(tab===id?'text-ink bg-surface shadow-sm':'text-ink-muted hover:text-ink')}>{label}</button>)}
-        </nav>
+        <div className="flex flex-wrap gap-2 items-center justify-between">
+          <nav aria-label="连接类型" className="inline-flex gap-1 bg-hover p-1 rounded-xl">
+            {tabs.map(([id,label])=>
+              <button key={id} id={'tab-' + id} aria-pressed={tab===id} onClick={()=>navigate(id)}
+                className={'text-[13px] font-medium rounded-lg px-4 py-1.5 cursor-pointer '+(tab===id?'text-ink bg-surface shadow-sm':'text-ink-muted hover:text-ink')}>{label}</button>)}
+          </nav>
+          {health && <Button size="sm" variant="ghost" aria-expanded={showHealth} onClick={() => setShowHealth(open => !open)}>
+            <Activity size={14} />
+            团队状态
+            <span className={health.issues ? 'text-warn' : 'text-ink-muted'}>
+              {health.issues ? health.issues + ' 项待处理' : health.passed + '/' + (health.members.length - health.paused) + ' 已测试通过'}
+            </span>
+            <ChevronRight size={13} className={showHealth ? 'rotate-90' : ''} />
+          </Button>}
+        </div>
+        {health && showHealth && <TeamHealthSummary health={health} choose={navigate} />}
         {tab !== 'cli' ? <ConnectionsPanel key={tab} dir={dir} kind={tab} client={client} onVerified={verify} onInvalidate={invalidate} onRefresh={()=>onDetect(false)} /> : <>
         <DesktopPreferences accountOnly />
         <WindowsGit />

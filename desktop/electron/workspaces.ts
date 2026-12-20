@@ -30,6 +30,7 @@ function sanitizeWorkspace(ws: PersistedWorkspace): PersistedWorkspace {
   const waiting = new Set(ws.requests?.flatMap((card) => card.participants.map((p) => p.taskId)));
   const liveTasks = (ws.liveTasks ?? []).map((t) => ({
     ...t,
+    control: undefined,
     output: t.output.length > 25_000 ? t.output.slice(-25_000) : t.output,
     status: waiting.has(t.task.id)
       ? ('queued' as const)

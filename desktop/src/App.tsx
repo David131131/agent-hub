@@ -1,3 +1,4 @@
+import { TaskActions } from './components/TaskActions';
 import { AssistancePanel } from './components/AssistancePanel';
 import { useAssistance } from './components/assistance/useAssistance';
 import { byTask, preferred, requestSummary, shortSummary, taskGroups, requestStatus, toneClass } from './components/assistance/displayState';
@@ -34,6 +35,7 @@ import { verifiedTarget, needsSetup, QUOTA_PROVIDERS_KEY, readQuotaProviders } f
 import { AccountsView, type ConnectionTab } from './components/AccountsView';
 import { BoardView } from './components/BoardView';
 import type { RoutingSignals } from './shared/routing';
+import { validateSelection } from '../../src/core/mediaTypes';
 import { blankMedia, type MediaDraft } from './components/MediaControls';
 import type { MediaRequest } from './shared/types';
 import { ChatView } from './components/ChatView';
@@ -150,6 +152,20 @@ export function App() {
   useEffect(() => setMemory(undefined), [path]);
   const active = (path && sessions[path]) || emptyWorkspace('');
   const draftKey = `${path}\0${active.conversationId}`;
+  const attachmentTarget = useRef({ key: draftKey, draft: mediaDrafts[draftKey], preview });
+  useEffect(() => {
+    attachmentTarget.current = { key: draftKey, draft: mediaDrafts[draftKey], preview };
+  }, [draftKey, mediaDrafts, preview]);
+  const attachPreview = (file: File) => {
+    const current = attachmentTarget.current;
+    if (!preview || current.preview !== preview || draftKey !== current.key || currentPath.current !== path)
+      throw new Error('预览或当前对话已改变，请重新截图。');
+    const draft = current.draft ?? blankMedia;
+    const files = [...draft.files, file];
+    validateSelection(files, draft.mode);
+    setMediaDrafts(prev => ({ ...prev, [draftKey]: { ...draft, files } }));
+    setActiveTab('chat');
+  };
   const openPreview=client.projectPreviews?(first?:string)=>setPreview({key:draftKey,first,pendingId:delivery?.outcome==='pending'?runId??undefined:undefined}):undefined;
   const assistance = useAssistance(client, sessions, active);
   const firstRequest = preferred(assistance.cards);
@@ -672,6 +688,25 @@ export function App() {
     () => Object.fromEntries(Object.values(sessions).map((s) => [s.path, s.activity])),
     [sessions],
   );
+  const renderTaskControls = (id: string, extrasOnly = false) => {
+    const task = liveTasks.find(t => t.task.id === id);
+    const control = task?.control;
+    if (!path || activity !== 'running' || !client.controlTask || !task || !control?.actions.length ||
+        control.runId !== runId || control.taskId !== id) return null;
+    return <TaskActions key={control.token} control={control} title={task.task.title} extrasOnly={extrasOnly}
+      dispatch={command => client.controlTask!(path, active.conversationId, command)}
+      accounts={() => {
+        const connection = agentMeta(control.agent).connection;
+        setConnectionTab(connection === 'api' && providerId(control.agent) !== 'compatible' ? 'cloud' : connection ?? 'cli');
+        setActiveTab('accounts');
+      }} />;
+  };
+  const cardTaskId = assistance.card?.participants[0]?.taskId;
+  const cardControl = assistance.card?.runId === runId && assistance.card?.phase === 'waiting' &&
+    assistance.card.query.kind === 'manual' ? liveTasks.find(t => t.task.id === cardTaskId)?.control : undefined;
+  const taskDecision = cardTaskId && (cardControl?.phase === 'paused' || cardControl?.phase === 'blocked')
+    ? { label: cardControl.phase === 'paused' ? '继续此项' : '重试此项', extras: renderTaskControls(cardTaskId, true) }
+    : undefined;
   const groups = taskGroups(liveTasks, byTask(active.requests, runId));
   const runningCount = activity === 'running' ? groups.running.length + groups.merging.length : 0;
 
@@ -731,7 +766,7 @@ export function App() {
       <div className="flex-1 min-w-0 flex flex-col h-full">
         {preview?.key===draftKey && path && currentProject &&
           <ProjectPreviewDialog key={draftKey} dir={path} title={currentProject.name} cid={active.conversationId}
-            first={preview.first} pendingId={preview.pendingId}
+            first={preview.first} pendingId={preview.pendingId} onAttach={attachPreview}
             artifacts={messages.flatMap(m=>m.artifact?[m.artifact]:[])} close={()=>setPreview(undefined)}/>}
         {path && memory?.dir === path && currentProject &&
           <MemoryDialog dir={path} client={client} name={currentProject.name} seed={memory.text}
@@ -774,7 +809,7 @@ export function App() {
             Node.js 和 npm 未就绪，点此前往「账号」重试。已安装的独立 CLI 仍可使用。
           </button>}
         {configSnap && activeTab!=='board' && active.jobId && activity !== 'idle' &&
-          <LiveActivity onRequest={openRequest} key={active.jobId} state={active} config={configSnap.effective}
+          <LiveActivity renderTaskControls={renderTaskControls} onRequest={openRequest} key={active.jobId} state={active} config={configSnap.effective}
             openBoard={()=>setActiveTab('board')}/>}
         {activeTab!=='chat' && firstRequest &&
           <button className={'shrink-0 mx-4 my-2 px-4 py-2.5 flex gap-2 items-center rounded-xl text-xs cursor-pointer '+helpTone}
@@ -816,7 +851,7 @@ export function App() {
           {activeTab === 'chat' && configSnap && path ? (
             <ChatView
               onRemember={(text) => setMemory({ dir: path, text })}
-              assistance={assistance.card ? <AssistancePanel ui={assistance}
+              assistance={assistance.card ? <AssistancePanel ui={assistance} taskDecision={taskDecision}
                 full={active.permissionMode==='full'} recoverable={!!active.runMode}/> : undefined}
               onPreview={openPreview}
               key={draftKey}
@@ -885,6 +920,7 @@ export function App() {
 
           {activeTab === 'board' ? (
             <BoardView
+              renderTaskControls={renderTaskControls}
               focusTask={focusTask?.path === path && focusTask?.runId === (runId ?? undefined) ? focusTask : undefined}
               requests={active.requests}
               onRequest={openRequest}
@@ -938,11 +974,20 @@ export function App() {
 
           {activeTab === 'accounts' ? (
             <AccountsView
+              config={configSnap?.effective}
               dir={path}
               client={client}
               tab={connectionTab}
               choose={setConnectionTab}
               onInvalidate={(agent) => {
+                if (currentPath.current !== path) return;
+                ++detection.current;
+                setStatuses(prev => {
+                  const match = (s: AgentSnapshot) => providerId(s.id) === providerId(agent) &&
+                    (s.pingPassed !== undefined || !!s.pingTarget || !!s.pingModel);
+                  return prev.some(match) ? prev.map(s => match(s)
+                    ? { ...s, pingPassed: undefined, pingTarget: undefined, pingModel: undefined } : s) : prev;
+                });
                 setVerifiedAgent(prev => prev && providerId(prev) === providerId(agent) ? undefined : prev);
               }}
               onVerified={(agent) => {

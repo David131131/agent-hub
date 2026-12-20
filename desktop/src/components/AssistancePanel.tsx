@@ -10,7 +10,12 @@ import { labels, recoveryScope, requestStatus, toneClass, type Action, type Card
 import { RequestQueue } from './assistance/RequestQueue';
 import { hasInput, type Assistance } from './assistance/useAssistance';
 
-type Props = { ui: Assistance; full: boolean; recoverable: boolean };
+type Props = {
+  ui: Assistance;
+  full: boolean;
+  recoverable: boolean;
+  taskDecision?: { label: string; extras: React.ReactNode };
+};
 
 function Elapsed({ created }: { created: number }) {
   const [time, tick] = useState(Date.now);
@@ -27,7 +32,7 @@ function Elapsed({ created }: { created: number }) {
   );
 }
 
-function Request({ card, ui, full, recoverable }: Props & { card: Card }) {
+function Request({ card, ui, full, recoverable, taskDecision }: Props & { card: Card }) {
   const { query: q, phase, verification, participants } = card;
   const { draft, edit, send, pending } = ui;
   const [fileError, setFileError] = useState('');
@@ -76,7 +81,7 @@ function Request({ card, ui, full, recoverable }: Props & { card: Card }) {
         : q.kind === 'login'
           ? '已登录，继续'
           : q.kind === 'manual'
-            ? '已处理，继续'
+            ? taskDecision?.label ?? '已处理，继续'
             : '确认并继续';
   const dismissLabel = scope.dismissCount > 1 ? '放弃全部 ' + scope.dismissCount + ' 项恢复' : '放弃本项恢复';
   const stopLabel = participants.length > 1 ? '停止这 ' + participants.length + ' 项任务' : '停止此项';
@@ -130,6 +135,7 @@ function Request({ card, ui, full, recoverable }: Props & { card: Card }) {
     return () => window.removeEventListener('keydown', bodyKeys);
   });
   function keyboard(e: KeyboardEvent | ReactKeyboardEvent<HTMLElement>) {
+    if (e.target instanceof Element && e.target.closest('dialog')) return;
     if (('nativeEvent' in e ? e.nativeEvent.isComposing : e.isComposing) || e.repeat || e.altKey) return;
     if (e.key === 'Escape') {
       if (!confirm && e.target === document.body) return;
@@ -326,7 +332,7 @@ function Request({ card, ui, full, recoverable }: Props & { card: Card }) {
                 )}
               </div>
             )}
-            <AnswerEditor
+            {!taskDecision && <AnswerEditor
               {...{ card, draft, edit, reading, attach }}
               disabled={busy}
               remove={() => {
@@ -335,8 +341,8 @@ function Request({ card, ui, full, recoverable }: Props & { card: Card }) {
                 setFileError('');
                 edit({ file: undefined });
               }}
-            />
-            {q.kind !== 'choice' && (
+            />}
+            {!taskDecision && q.kind !== 'choice' && (
               <p className="text-[11.5px] text-ink-muted leading-relaxed">
                 {github
                   ? '请在官方登录流程中操作。登录仅验证身份，不会增加推送授权。'
@@ -406,6 +412,7 @@ function Request({ card, ui, full, recoverable }: Props & { card: Card }) {
             >
               {interrupted ? dismissLabel : stopLabel}
             </Button>
+            {!busy && taskDecision?.extras}
             {interrupted && scope.allCount > 1 && (
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm('dismissAll')}>
                 放弃全部 {scope.allCount} 项恢复
