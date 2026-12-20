@@ -1,0 +1,50 @@
+import { verifiedTarget } from '../shared/setup.js';
+import {
+  agentMeta, modelSettings, providerId, type AgentId, type AgentSnapshot, type HubConfig, type ProviderId,
+} from '../shared/types.js';
+
+export type ConnectionTab = 'cli' | 'cloud' | 'local' | 'api';
+export type AccountChecks = Partial<Record<ProviderId, 'passed' | 'changed'>>;
+type HealthState = 'passed' | 'unchecked' | 'issue' | 'paused';
+
+export function teamHealth(
+  config: HubConfig, statuses: readonly AgentSnapshot[], localOnly = false, checks: AccountChecks = {},
+) {
+  const members = config.enabledAgents.map((id: AgentId) => {
+    const account = providerId(id);
+    const connection = agentMeta(id).connection;
+    const tab: ConnectionTab = connection === 'local' ? 'local'
+      : account === 'compatible' ? 'api' : connection === 'api' ? 'cloud' : 'cli';
+    const result = (label: string, state: HealthState = 'unchecked') => ({ id, label, state, tab });
+    if (localOnly && tab !== 'local') return result('仅本地模式暂停', 'paused');
+
+    // The account form tests the saved default. It cannot attest to a
+    // project-specific model or a named member, even on the same account.
+    const model = modelSettings(config.agents, id).model || undefined;
+    const check = checks[account];
+    if (check === 'changed') return result('待检测');
+    if (check === 'passed' && id === account && !model) return result('测试通过', 'passed');
+
+    const status = statuses.find((s) => s.id === id);
+    if (!status) return result('待检测');
+    if (!status.installed || status.auth === 'missing') {
+      if (tab === 'local') return result('检查本地服务', 'issue');
+      if (tab !== 'cli' || (status.installed && account === 'dsh')) return result('检查配置', 'issue');
+      return result(status.installed ? '检查登录' : '检查安装', 'issue');
+    }
+    if (check === 'passed') return result(id === account ? '模型待测' : '成员待测');
+    // API probes report a model id. CLI and local probes attest to a
+    // specific member and may omit the model id entirely.
+    if (verifiedTarget(status, id, connection === 'api' || status.pingModel ? model : undefined))
+      return result('测试通过', 'passed');
+    if (status.pingTarget && status.pingTarget !== id) return result('成员待测');
+    if (status.pingTarget === id && status.pingPassed === false) return result('测试失败', 'issue');
+    if (status.pingTarget === id && status.pingPassed && model && status.pingModel !== model)
+      return result('模型待测');
+    if (tab === 'local') return result(status.auth === 'ok' ? '本地就绪' : '待检测');
+    if (tab !== 'cli' || account === 'dsh' || account === 'kimi') return result('已配置');
+    return result(status.auth === 'ok' ? '已登录' : '已安装');
+  });
+  const count = (state: HealthState) => members.filter((m) => m.state === state).length;
+  return { members, passed: count('passed'), issues: count('issue'), paused: count('paused') };
+}
