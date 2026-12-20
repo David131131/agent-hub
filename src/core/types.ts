@@ -45,6 +45,8 @@ export interface LeadReply {
 export type RunMode = 'worker' | 'readonly';
 
 export interface AgentRunOptions {
+  /** Local metering metadata. Never passed to the model. */
+  usageTag?: import('./usage.js').UsageTag;
   /** Only images selected for this turn, copied into a private temporary folder. */
   images?: string[];
   /** A standalone media turn in a new temporary folder, with separate tool permissions. */
@@ -78,6 +80,8 @@ export interface AgentRunResult {
   exitCode: number | null;
   durationMs: number;
   costUsd?: number;
+  /** CLI-reported total for this invocation. Missing is distinct from zero. */
+  tokens?: number;
   stdout: string;
   stderr: string;
 }

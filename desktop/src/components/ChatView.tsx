@@ -462,8 +462,8 @@ export function ChatView({
                       {msg.handoff ? `接手 Lead（原 ${agentMeta(msg.handoff.fromAgent).shortName}）` : 'Lead'}
                     </span>
                     {msg.costUsd !== undefined ? (
-                      <span className="ml-auto font-mono text-[10px] text-ink-muted tabular-nums">
-                        {formatUsd(msg.costUsd)}
+                      <span className="ml-auto text-[10px] text-ink-muted tabular-nums" title="由 CLI 提供，实际费用以服务商账单为准">
+                        费用估算 {formatUsd(msg.costUsd)}
                       </span>
                     ) : null}
                   </div>

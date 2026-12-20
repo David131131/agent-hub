@@ -176,7 +176,7 @@ export async function validateCandidate(input: {
         requireAdapter(adapters, agent),
         { title: '自动修复 · 第 ' + round + ' 轮', detail: attempt.errors.join('、') },
         repairPrompt(candidates, failures, round),
-        { cwd: trial.path, signal, timeoutMs: config.taskTimeoutMinutes * 60000 },
+        { usageTag: { kind: 'repair' }, cwd: trial.path, signal, timeoutMs: config.taskTimeoutMinutes * 60000 },
       );
       log(`${agent} · ${repair.text}\n${repair.error ?? ''}`);
       if (!repair.ok || signal?.aborted) {

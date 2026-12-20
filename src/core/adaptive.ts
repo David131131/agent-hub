@@ -160,6 +160,7 @@ export async function reviewNextWave(opts: {
     dir = await mkdtemp(join(tmpdir(), 'agent-hub-review-'));
     signal?.throwIfAborted();
     const response = await adapter.run(prompt, {
+      usageTag: { kind: 'adaptive' },
       cwd: dir,
       mode: 'readonly',
       schema,

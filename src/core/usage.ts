@@ -1,0 +1,157 @@
+import { providerId, type AgentId } from './registry.js';
+import type { HubConfig } from './config.js';
+import type { PlannedTask, TaskType } from './types.js';
+
+export const WORK_MODES = ['economy', 'balanced', 'quality'] as const;
+export type WorkMode = (typeof WORK_MODES)[number];
+export interface UsageSettings {
+  mode: WorkMode;
+  dailyLimit: number;
+  lightAgent?: AgentId;
+}
+export const DEFAULT_USAGE: UsageSettings = { mode: 'balanced', dailyLimit: 0 };
+export const USAGE_KINDS = [
+  'lead',
+  'meeting',
+  'task',
+  'adaptive',
+  'repair',
+  'conflict',
+  'review',
+  'direct',
+  'media',
+] as const;
+export type UsageKind = (typeof USAGE_KINDS)[number];
+export type UsagePeriod = 'today' | 'week' | 'month';
+export interface UsageTag {
+  kind: UsageKind;
+  taskId?: string;
+  taskType?: TaskType;
+  runId?: string;
+  retry?: boolean;
+  handoff?: boolean;
+}
+export interface UsageRecord extends UsageTag {
+  agent: AgentId;
+  start: number;
+  duration?: number;
+  tokens?: number;
+  result: 'started' | 'ok' | 'failed' | 'cancelled';
+}
+export interface UsageReport {
+  settings: UsageSettings;
+  records: UsageRecord[];
+  projects: { path: string; calls: number; tokens?: number; reported: number }[];
+  today: number;
+  incomplete?: boolean;
+  settingsInvalid?: boolean;
+}
+
+export function periodStart(period: UsagePeriod, now = new Date()) {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  if (period === 'week') d.setDate(d.getDate() - 6);
+  if (period === 'month') d.setDate(1);
+  return d.getTime();
+}
+export function usageTotals(rows: UsageRecord[]) {
+  let reported = 0,
+    tokens = 0;
+  for (const r of rows)
+    if (r.tokens !== undefined) {
+      reported++;
+      tokens += r.tokens;
+    }
+  return { calls: rows.length, reported, tokens: reported ? tokens : undefined };
+}
+
+// Re-entering a task may be intentional (for example, resuming after sign-in).
+// Only group records with the same run and task IDs; never compare or persist prompts.
+export function repeatedTasks(rows: UsageRecord[]) {
+  const keys = new Set<string>();
+  return rows.filter((r) => {
+    if (r.kind !== 'task' || !r.runId || !r.taskId) return false;
+    const key = JSON.stringify([r.runId, r.taskId]);
+    if (keys.has(key)) return true;
+    keys.add(key);
+    return false;
+  });
+}
+
+// Presets are applied to one runtime only. Never overwrite the user's project config.
+export function applyUsageSettings(config: HubConfig, settings: UsageSettings): HubConfig {
+  const { mode, lightAgent } = settings;
+  if (mode === 'balanced') return config;
+  const economy = mode === 'economy';
+  const rounds = config.verification.maxRepairRounds;
+  return {
+    ...config,
+    workMode: mode,
+    lightAgent: economy && lightAgent && config.enabledAgents.includes(lightAgent) ? lightAgent : undefined,
+    compactContext: economy,
+    verification: { ...config.verification, maxRepairRounds: !rounds ? 0 : economy ? Math.min(1, rounds) : 3 },
+  };
+}
+
+type Range = [number, number];
+export interface Forecast {
+  calls: Range;
+  duration?: Range;
+  tokens?: Range;
+}
+function band(values: number[]): Range | undefined {
+  if (values.length < 3) return;
+  const sorted = values.slice(-40).sort((a, b) => a - b);
+  return [sorted[Math.floor((sorted.length - 1) * 0.25)], sorted[Math.ceil((sorted.length - 1) * 0.75)]];
+}
+export function forecastPlan(
+  waves: PlannedTask[][],
+  slots: number,
+  assigned: (id: string) => AgentId | undefined,
+  records: UsageRecord[],
+  config: HubConfig,
+  adaptive: boolean,
+): Forecast {
+  // This is a baseline for the pending work, excluding retries, external checks and human wait time.
+  const calls = waves.flat().length + Number(config.review);
+  const extra = adaptive ? Math.min(config.adaptivePlanning.maxReviews, Math.max(0, waves.length - 1)) : 0;
+  const result: Forecast = { calls: [calls, calls + extra] };
+  const cutoff = new Date();
+  cutoff.setHours(0, 0, 0, 0);
+  cutoff.setDate(cutoff.getDate() - 29);
+  const recent = records.filter((r) => r.start >= cutoff.getTime());
+  const sample = (kind: UsageKind, agent: AgentId | undefined, type?: TaskType) => {
+    const rows = recent.filter(
+      (r) =>
+        r.result === 'ok' &&
+        r.kind === kind &&
+        r.taskType === type &&
+        agent &&
+        providerId(r.agent) === providerId(agent) &&
+        !r.retry &&
+        !r.handoff,
+    );
+    return {
+      tokens: band(rows.flatMap((r) => (r.tokens === undefined ? [] : [r.tokens]))),
+      duration: band(rows.flatMap((r) => (r.duration === undefined ? [] : [r.duration]))),
+    };
+  };
+  const batches = waves.map((w) => w.map((task) => sample('task', assigned(task.id), task.type)));
+  if (config.review) batches.push([sample('review', config.reviewer)]);
+  // Optional re-plans, conflict resolution and repairs are not part of the baseline.
+  const all = batches.flat();
+  if (all.length && all.every((s) => s.tokens)) {
+    result.tokens = [0, 0];
+    for (const s of all) for (const k of [0, 1] as const) result.tokens[k] += s.tokens![k];
+  }
+  if (all.length && all.every((s) => s.duration)) {
+    result.duration = [0, 0];
+    for (const wave of batches)
+      for (const k of [0, 1] as const) {
+        const lanes = Array<number>(Math.max(1, Math.min(wave.length, slots))).fill(0);
+        for (const s of wave) lanes[lanes.indexOf(Math.min(...lanes))] += s.duration![k];
+        result.duration[k] += Math.max(...lanes);
+      }
+  }
+  return result;
+}

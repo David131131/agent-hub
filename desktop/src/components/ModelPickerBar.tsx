@@ -1,3 +1,4 @@
+import { useUsage } from './UsageControls';
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronUp, Users } from 'lucide-react';
 import { DSH_MODELS, EFFORT_LABELS, modelSettings, providerId } from '../shared/types';
@@ -49,6 +50,9 @@ export function ModelPickerBar({
   onToggleMeeting,
   onUpdateAgent,
 }: ModelPickerBarProps) {
+  const usage = useUsage();
+  const preset = usage && usage.settings.mode !== 'balanced';
+  if (preset) meetingEnabled = usage.settings.mode === 'quality';
   const [alignRight, setAlignRight] = useState(false);
   const [openAgent, setOpenAgent] = useState<AgentId | null>(null);
   const [selectedMember, setSelectedMember] = useState<AgentId | null>(null);
@@ -306,11 +310,13 @@ export function ModelPickerBar({
       {/* Kickoff meeting toggle */}
       <button
         aria-pressed={meetingEnabled}
-        onClick={onToggleMeeting}
+        onClick={preset ? usage.show : onToggleMeeting}
         title={
-          meetingEnabled
-            ? '已开启全员评审：需求明确后，Lead 会先召集已启用成员并行讨论分工与实现，再汇总生成计划卡片。'
-            : '已关闭全员评审：Lead 独自出计划（更快、更省额度）。'
+          preset
+            ? '由项目工作模式控制，点击打开用量中心'
+            : meetingEnabled
+              ? '已开启全员评审：需求明确后，Lead 会先召集已启用成员并行讨论分工与实现，再汇总生成计划卡片。'
+              : '已关闭全员评审：Lead 独自出计划（更快、更省额度）。'
         }
         className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
           meetingEnabled

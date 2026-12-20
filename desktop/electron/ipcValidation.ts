@@ -2,6 +2,7 @@ import {responseSchema} from '../../src/core/assistance.js';
 import { PERMISSION_MODES } from '../../src/core/permissions.js';
 import { agentIdSchema } from '../../src/core/agentSchema.js';
 import { z } from 'zod';
+import { settingsSchema } from '../../src/core/usageStore.js';
 import { MODES } from '../../src/core/mediaTypes.js';
 const path = z
   .string()
@@ -83,6 +84,8 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   editResult: [runId,path],
   resultFolder: [runId],
   revealFile: [id, path],
+  getUsage: [path, z.enum(['today', 'week', 'month']).optional()],
+  saveUsage: [path, settingsSchema],
   saveTeam: [path, z.object({}).passthrough().nullable()],
   getConfig: [optionalDir],
   reviewConfig: [path, z.string().regex(/^[0-9a-f]{64}$/)],

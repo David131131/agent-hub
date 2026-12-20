@@ -40,6 +40,8 @@ const api: HubClient = {
     return ()=>ipcRenderer.removeListener('hub:notification',listener);
   },
   revealFile: (id, file) => ipcRenderer.invoke('hub:revealFile', id, file),
+  getUsage: (dir, period) => ipcRenderer.invoke('hub:getUsage', dir, period),
+  saveUsage: (dir, settings) => ipcRenderer.invoke('hub:saveUsage', dir, settings),
   saveTeam: (dir, team) => ipcRenderer.invoke('hub:saveTeam', dir, team),
   windowsGit: (action) => ipcRenderer.invoke('hub:windowsGit', action),
   getMeta: () => ipcRenderer.invoke('hub:getMeta'),

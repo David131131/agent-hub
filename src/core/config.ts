@@ -176,7 +176,11 @@ export function localTeam(dir: string) {
   return existsSync(teamFile(dir)) ? TeamSchema.parse(readJson(teamFile(dir))) : undefined;
 }
 
-export type HubConfig = z.infer<typeof ConfigSchema>;
+export type HubConfig = z.infer<typeof ConfigSchema> & {
+  /** Applied only to the active job from local preferences, never from a project file. */
+  workMode?: import('./usage.js').WorkMode;
+  lightAgent?: import('./registry.js').AgentId;
+};
 
 export function expandHome(p: string): string {
   return p === '~'

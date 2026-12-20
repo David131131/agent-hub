@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
 import { HubLogo } from './components/ui/Icons';
 import { workingCount } from './shared/activity';
+import { UsageButton, UsageProvider } from './components/UsageControls';
 import { getHubClient, isElectronRuntime } from './services';
 import { conversationTitle } from './shared/conversations';
 import { emptyWorkspace, mergeWorkspace } from './shared/workspace';
@@ -606,6 +607,14 @@ export function App() {
         isElectron={isElectron}
       />
 
+      <UsageProvider
+        key={path}
+        dir={path}
+        name={currentProject?.name}
+        busy={isRunning || isThinking}
+        config={configSnap?.effective}
+        client={client}
+      >
       <div className="flex-1 min-w-0 flex flex-col h-full">
         {preview?.key===draftKey && path && currentProject &&
           <ProjectPreviewDialog key={draftKey} dir={path} title={currentProject.name} cid={active.conversationId}
@@ -614,7 +623,7 @@ export function App() {
         <TitleBar
           onPreview={path && openPreview && (activeTab==='chat'||activeTab==='board')?()=>openPreview():undefined}
           team={configSnap && path && (activeTab==='board'||activeTab==='chat') ?
-            <TeamPicker
+            <><UsageButton /><TeamPicker
               key={path}
               snapshot={configSnap}
               statuses={statuses}
@@ -629,7 +638,7 @@ export function App() {
                 await saveTeam(team);
                 dismissTeamHint(path);
               }}
-            /> : undefined}
+            /></> : undefined}
           activeTab={activeTab}
           project={currentProject}
           helpLabel={shortSummary(assistance.cards)}
@@ -833,6 +842,7 @@ export function App() {
         </main>
         </OpenResultPage.Provider>
       </div>
+      </UsageProvider>
       {guide && meta && configSnap && <SetupGuide key={path} client={client} meta={meta} dir={path}
         enabled={path || configSnap.effective.enabledAgents.some(id=>providerId(id)==='dsh')
           ? configSnap.effective.enabledAgents : [...configSnap.effective.enabledAgents, 'dsh']}

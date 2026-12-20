@@ -1,3 +1,5 @@
+import { applyUsageSettings, forecastPlan } from '../../../src/core/usage';
+import { PlanForecast, useUsage } from './UsageControls';
 import { useState } from 'react';
 import {
   AlertTriangle,
@@ -62,10 +64,15 @@ export function PlanCard({
   const [revising, setRevising] = useState(false);
   const [feedback, setFeedback] = useState('');
 
+  const usage = useUsage();
+  const runtime = usage ? applyUsageSettings(config, usage.settings) : config;
   const waves = groupPlanWaves(plan);
   const slots = signals?.slotLimit ?? config.concurrency;
   const available = availableAgentSet(statuses);
-  const preview = previewAssignments(waves, config, available, signals, overrides);
+  const preview = previewAssignments(waves, runtime, available, signals, overrides);
+  const budgetBlocked =
+    usage?.report?.settingsInvalid ||
+    (!!usage?.settings.dailyLimit && usage.settings.dailyLimit - (usage.report?.today ?? 0) < plan.tasks.length);
   const hasUnavailable = [...preview.values()].some((a) => a.noneAvailable);
 
   const submitRevision = () => {
@@ -121,6 +128,13 @@ export function PlanCard({
         ) : null}
       </div>
 
+      {decision === 'pending' && usage && (
+        <PlanForecast
+          config={runtime}
+          taskCount={plan.tasks.length}
+          estimate={forecastPlan(waves, slots, id => preview.get(id)?.agent, usage.report?.records ?? [], runtime, adaptive)}
+        />
+      )}
       {/* Wave-grouped tasks */}
       <div className="space-y-4 px-4 py-3">
         {waves.map((wave, wIdx) => (
@@ -284,7 +298,12 @@ export function PlanCard({
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="primary" size="sm" onClick={onExecute} disabled={busy || hasUnavailable}>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={onExecute}
+                disabled={busy || hasUnavailable || budgetBlocked || usage?.saving}
+              >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 执行计划
               </Button>

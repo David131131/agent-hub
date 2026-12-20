@@ -1,3 +1,4 @@
+import { reportedTokens } from './usage.js';
 import { workerAccess } from '../permissions.js';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -87,6 +88,7 @@ function projection(send: AgentRunOptions['onOutput']) {
     exec_command: '执行命令',
     grep: '搜索内容',
   };
+  let tokens: number | undefined;
   function line(raw: string) {
     if (!raw.trim()) return;
     let event;
@@ -116,6 +118,7 @@ function projection(send: AgentRunOptions['onOutput']) {
         failure = describeFailure(JSON.stringify(event.reason ?? {}));
         return;
       }
+      tokens = reportedTokens(event.usage ?? event.stats?.usage);
       complete = true;
       text = typeof event.text === 'string' ? event.text.trim() : '';
     }
@@ -139,7 +142,7 @@ function projection(send: AgentRunOptions['onOutput']) {
     },
     finish() {
       if (!discard) line(pending);
-      return { sessionId, text, failure, complete };
+      return { sessionId, text, failure, complete, tokens };
     },
   };
 }
@@ -296,6 +299,7 @@ export class DshAdapter extends CliAdapter {
       return {
         ok: true,
         text: result.text,
+        tokens: result.tokens,
         sessionId: result.sessionId,
         structured: opts.schema ? extractJson(result.text) : undefined,
         exitCode: 0,

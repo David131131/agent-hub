@@ -357,7 +357,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const delivery: Delivery = { outcome: 'failed', published: false, verification: emptyReport() };
   const report = delivery.verification;
   const journal = runJournal(logDir, (message) => emit({ type: 'warn', message }));
-  const projectContext = readProjectContext(cwd, config.compactContext ? 2800 : undefined);
+  const economy = config.workMode === 'economy';
+  const projectContext = readProjectContext(cwd, economy ? 1800 : config.compactContext ? 2800 : undefined);
   const timeoutMs = config.taskTimeoutMinutes * 60_000;
   const results = new Map<string, TaskResult>();
   let waves = initialWaves;
@@ -659,7 +660,12 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             return {
               task: r.task,
               agent: r.agent,
-              text: handoff(r, config.compactContext ? Math.min(900, Math.floor(3500 / task.dependsOn.length)) : 2400),
+              text: handoff(
+                r,
+                config.compactContext
+                  ? Math.min(economy ? 500 : 900, Math.floor((economy ? 2000 : 3500) / task.dependsOn.length))
+                  : 2400,
+              ),
             };
           });
           const originalPrompt = taskPrompt({
@@ -669,6 +675,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             deps,
             projectContext,
             compact: config.compactContext,
+            economy,
             peers: wave
               .filter((t) => t !== task)
               .slice(0, 8)
@@ -741,6 +748,14 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                 const action = { title, detail: task.instructions, taskId: task.id, restored };
                 restored = undefined;
                 return runWorker(permissions, requireAdapter(adapters, currentAgent), action, prompt, {
+                  usageTag: {
+                    kind: 'task',
+                    taskId: task.id,
+                    taskType: task.type,
+                    runId,
+                    retry: !!opts.retryRunId || retries.some((r) => r.started && r.agent === currentAgent),
+                    handoff: tried.size > 1,
+                  },
                   cwd: workDir,
                   timeoutMs: remaining,
                   signal,
@@ -1179,7 +1194,7 @@ async function mergeBranch(
       requireAdapter(adapters, resolver),
       { title: '解决冲突 · ' + task.title, detail: m.conflicts.join('、') },
       conflictPrompt(branch, m.conflicts),
-      { cwd, timeoutMs, signal },
+      { usageTag: { kind: 'conflict', taskId: task.id, taskType: task.type }, cwd, timeoutMs, signal },
     ).catch(() => undefined);
     if (resolution?.ok && !signal?.aborted && !(await G.unmergedFiles(cwd)).length && (await G.finishMerge(cwd))) {
       return { ok: true, detail: `有冲突（${m.conflicts.join(', ')}），已由 ${resolver} 解决并合入候选版本` };

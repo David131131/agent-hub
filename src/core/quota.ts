@@ -107,13 +107,22 @@ export function leadHandoffPrompt(opts: {
   history: { role: 'user' | 'assistant'; agent?: AgentId; text: string }[];
   latestMessage: string;
   compact?: boolean;
+  economy?: boolean;
 }): string {
+  const windowSize = opts.economy ? 4 : opts.compact ? 8 : 16;
+  const older = opts.economy
+    ? opts.history
+        .slice(0, -windowSize)
+        .filter((m) => m.role === 'user')
+        .slice(-3)
+        .map((m) => truncate(m.text, 110))
+    : [];
   const transcript = opts.history.length
     ? opts.history
-        .slice(opts.compact ? -8 : -16)
+        .slice(-windowSize)
         .map(
           (m) =>
-            `### ${m.role === 'user' ? '用户' : (m.agent ?? opts.previousAgent)}\n${truncate(m.text, opts.compact ? 750 : 1_800)}`,
+            `### ${m.role === 'user' ? '用户' : (m.agent ?? opts.previousAgent)}\n${truncate(m.text, opts.economy ? 480 : opts.compact ? 750 : 1_800)}`,
         )
         .join('\n\n')
     : '（无更早对话）';
@@ -126,7 +135,7 @@ export function leadHandoffPrompt(opts: {
 - 保持 JSON 回复格式：{"reply": "...", "plan": null 或 计划}。
 
 ## 之前的对话记录
-${transcript}
+${older.length ? '更早需求摘录（仅供参考）\n' + older.join('\n') + '\n' : ''}${transcript}
 
 ## 当前需要你继续处理的消息
 ${opts.latestMessage}`;

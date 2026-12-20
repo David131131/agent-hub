@@ -37,7 +37,13 @@ export function chooseAgent(
   manual?: AgentId,
 ): Assignment {
   const lead = (config.trustLeadAgentChoice || (config.parallelWorkers && signals.sameModel)) && task.agent;
-  const preferred = manual || lead || config.routing[task.type] || task.agent || config.lead;
+  const light =
+    config.workMode === 'economy' &&
+    !task.dependsOn.length &&
+    (task.type === 'writing' || task.type === 'general' || task.type === 'data') &&
+    task.instructions.length <= 500 &&
+    config.lightAgent;
+  const preferred = manual || light || lead || config.routing[task.type] || task.agent || config.lead;
   const { enabled, balanceLoad, useHistory, reservePercent } = config.smartRouting;
   const remaining = enabled ? signals.remaining : undefined;
   const stats = enabled && useHistory ? signals.history?.[task.type] : undefined;
@@ -99,7 +105,16 @@ export function chooseAgent(
   const agent = candidates[0];
   if (config.parallelWorkers && load(agent) > 0) reasons.push('同模型独立子任务');
   if (agent !== preferred) reasons.push(`改派给 ${agentMeta(agent).shortName}`);
-  else reasons.push(manual ? '本次手动指定' : lead || !config.routing[task.type] ? '按 Lead 建议' : '按任务类型分配');
+  else
+    reasons.push(
+      manual
+        ? '本次手动指定'
+        : light
+          ? '节省模式优先成员'
+          : lead || !config.routing[task.type]
+            ? '按 Lead 建议'
+            : '按任务类型分配',
+    );
   if (enabled) reasons.push(percent(agent));
   if ((stats?.[agent]?.total ?? 0) >= 3) reasons.push(history(agent));
   return { agent, reason: reasons.join(' · ') };

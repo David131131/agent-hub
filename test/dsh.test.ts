@@ -49,7 +49,7 @@ if(input==='429'||input==='402'||input==='401'||input.includes('test-forced-limi
   process.exit(1);
 }
 const text=JSON.stringify({reply:'DSH result',plan:null});
-send({type:'final',sessionId:input==='mismatch'?'session-different':sessionId,reason:{kind:input==='blocked'?'blocked':'completed'},text});
+send({type:'final',sessionId:input==='mismatch'?'session-different':sessionId,reason:{kind:input==='blocked'?'blocked':'completed'},usage:{input_tokens:10,output_tokens:7},text});
 if(input==='failed')process.exit(1);
 `;
 beforeEach(() => {
@@ -129,6 +129,7 @@ it('transmits schema and context through stdin, scopes permissions and reports o
   expect(result).toMatchObject({
     ok: true,
     sessionId: 'session-test-123',
+    tokens: 17,
     structured: { reply: 'DSH result', plan: null },
   });
   expect(messages.join('')).toContain('修改文件');

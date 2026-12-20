@@ -1,0 +1,554 @@
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChartNoAxesColumn, Clock3, Coins, Repeat2, X, Settings2, RefreshCw } from 'lucide-react';
+import {
+  applyUsageSettings,
+  DEFAULT_USAGE,
+  WORK_MODES,
+  periodStart,
+  usageTotals,
+  repeatedTasks,
+  type Forecast,
+  type UsageKind,
+  type UsagePeriod,
+  type UsageRecord,
+  type UsageReport,
+  type UsageSettings,
+} from '../../../src/core/usage';
+import type { HubClient } from '../shared/client';
+import { agentMeta, supportsRole, type AgentId, type HubConfig } from '../shared/types';
+import { TASK_TYPE_LABELS } from '../shared/routing';
+import { Button } from './ui/Button';
+
+const modes = { economy: '节省', balanced: '均衡', quality: '高质量' };
+const periods = { today: '今天', week: '近 7 天', month: '本月' };
+const kinds: Record<UsageKind, string> = {
+  lead: '对话与规划',
+  meeting: '全员评审',
+  task: '执行任务',
+  adaptive: '动态复核',
+  repair: '自动修复',
+  conflict: '解决冲突',
+  review: '总结',
+  direct: '直接执行',
+  media: '媒体与附件',
+};
+const number = (n: number | undefined) => (n === undefined ? '—' : n.toLocaleString('zh-CN'));
+type State = {
+  report?: UsageReport;
+  busy: boolean;
+  saving: boolean;
+  settings: UsageSettings;
+  show: () => void;
+  save: (patch: Partial<UsageSettings>) => Promise<void>;
+  error?: string;
+};
+const Usage = createContext<State | null>(null);
+export const useUsage = () => useContext(Usage);
+
+export function UsageProvider({
+  client,
+  dir,
+  name,
+  busy,
+  config,
+  children,
+}: {
+  client: HubClient;
+  dir?: string;
+  name?: string;
+  busy: boolean;
+  config?: HubConfig;
+  children: ReactNode;
+}) {
+  const [report, setReport] = useState<UsageReport>();
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [period, select] = useState<UsagePeriod>();
+  const [tick, refresh] = useState(0);
+  const seq = useRef(0);
+  const lock = useRef(false);
+  useEffect(() => {
+    if (!dir) return;
+    let stop = false;
+    const fetch = async () => {
+      if (lock.current) return;
+      const n = ++seq.current;
+      try {
+        const result = await client.getUsage(dir, period);
+        if (!stop && n === seq.current) {
+          setReport(result);
+          setError('');
+        }
+      } catch (e) {
+        if (!stop && n === seq.current) setError((e as Error).message);
+      }
+    };
+    void fetch();
+    const timer = window.setInterval(
+      () => {
+        if (document.visibilityState === 'visible') void fetch();
+      },
+      busy && period ? 5000 : 60000,
+    );
+    window.addEventListener('focus', fetch);
+    return () => {
+      stop = true;
+      clearInterval(timer);
+      window.removeEventListener('focus', fetch);
+    };
+  }, [client, dir, period, busy, tick]);
+  if (!dir || !config) return <>{children}</>;
+  const settings = report?.settings ?? DEFAULT_USAGE;
+  const save = async (patch: Partial<UsageSettings>) => {
+    if (lock.current || !report) return;
+    const next = { ...settings, ...patch };
+    if (next.lightAgent && !config.enabledAgents.includes(next.lightAgent)) delete next.lightAgent;
+    lock.current = true;
+    ++seq.current;
+    setSaving(true);
+    try {
+      await client.saveUsage(dir, next);
+      setReport({ ...report, settings: next, settingsInvalid: false });
+      setError('');
+      refresh((n) => n + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      lock.current = false;
+      setSaving(false);
+    }
+  };
+  return (
+    <Usage.Provider value={{ report, busy, settings, saving, save, error, show: () => select('today') }}>
+      {children}
+      {period && (
+        <UsageDialog
+          name={name ?? '当前项目'}
+          dir={dir}
+          config={config}
+          period={period}
+          select={select}
+          refresh={() => refresh((n) => n + 1)}
+          close={() => select(undefined)}
+        />
+      )}
+    </Usage.Provider>
+  );
+}
+
+export function UsageButton() {
+  const usage = useUsage();
+  if (!usage) return null;
+  const { report, settings, show } = usage;
+  const reached = settings.dailyLimit > 0 && !!report && report.today >= settings.dailyLimit;
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="whitespace-nowrap"
+      onClick={show}
+      title={report ? '用量中心 · ' + modes[settings.mode] + '模式 · 今日 ' + report.today + ' 次调用' : '用量中心'}
+    >
+      <ChartNoAxesColumn size={15} />
+      用量{reached && <span className="w-1.5 h-1.5 rounded-full bg-warn" />}
+    </Button>
+  );
+}
+
+function ModePicker() {
+  const { settings, save, busy, saving, report } = useUsage()!;
+  return (
+    <div aria-label="项目工作模式" role="group" className="inline-flex gap-0.5 rounded-lg bg-hover p-0.5 text-xs">
+      {WORK_MODES.map((mode) => (
+        <button
+          key={mode}
+          type="button"
+          aria-pressed={settings.mode === mode}
+          disabled={busy || saving || !report || report.settingsInvalid}
+          onClick={() => void save({ mode })}
+          className={
+            'px-2.5 py-1 rounded-md cursor-pointer disabled:cursor-default disabled:opacity-70 ' +
+            (settings.mode === mode ? 'bg-surface text-ink font-medium shadow-sm' : 'text-ink-muted hover:text-ink')
+          }
+        >
+          {modes[mode]}
+        </button>
+      ))}
+    </div>
+  );
+}
+function modeNote(config: HubConfig) {
+  const rounds = config.verification.enabled ? config.verification.maxRepairRounds : 0;
+  const mode = config.workMode ?? 'balanced';
+  const label = {
+    economy: '不召开评审会，精简交接和总结',
+    balanced: '按需全员评审，沿用项目设置',
+    quality: '新计划默认全员评审，保留更多上下文',
+  }[mode];
+  return label + ' · ' + (rounds ? '最多修复 ' + rounds + ' 轮' : '不自动修复');
+}
+
+function range(pair: Forecast['calls'], format: (n: number) => string) {
+  const a = format(pair[0]),
+    b = format(pair[1]);
+  return a === b ? a : a + '–' + b;
+}
+export function PlanForecast({
+  estimate,
+  config,
+  taskCount,
+}: {
+  estimate: Forecast;
+  config: HubConfig;
+  taskCount: number;
+}) {
+  const usage = useUsage();
+  if (!usage) return null;
+  const { report, settings, show, error } = usage;
+  const left = report && settings.dailyLimit ? Math.max(0, settings.dailyLimit - report.today) : undefined;
+  return (
+    <section aria-label="计划用量预估" className="px-4 mt-1 mb-1 text-xs">
+      <div className="flex gap-x-4 gap-y-2 items-center flex-wrap justify-between">
+        <ModePicker />
+        <button className="flex gap-1 items-center text-ink-secondary hover:text-ink cursor-pointer" onClick={show}>
+          {!report
+            ? '读取项目预算'
+            : report.settingsInvalid
+              ? '重新设置预算'
+              : left !== undefined
+                ? '今日还可调用 ' + left + ' 次'
+                : '项目预算不限'}{' '}
+          <Settings2 size={13} />
+        </button>
+      </div>
+      <p className="mt-1.5 text-ink-muted">{modeNote(config)}</p>
+      <div className="mt-2 flex items-center gap-x-4 gap-y-1.5 flex-wrap text-ink-secondary tabular-nums">
+        <span className="inline-flex items-center gap-1">
+          <Repeat2 size={13} />
+          预计 {range(estimate.calls, number)} 次调用
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <Clock3 size={13} />
+          {estimate.duration
+            ? '约 ' + range(estimate.duration, (ms) => String(Math.max(1, Math.ceil(ms / 60000)))) + ' 分钟'
+            : '时长待积累'}
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <Coins size={13} />
+          {estimate.tokens ? '约 ' + range(estimate.tokens, number) + ' Token' : 'Token 待积累'}
+        </span>
+      </div>
+      <p className="mt-1 text-[11px] text-ink-muted">
+        按近 30 天同类调用估算，至少需要 3 个样本。时长与 Token 不含等待、额外复核和修复。
+      </p>
+      {left !== undefined && left < estimate.calls[1] && (
+        <p className="mt-1 text-warn" role="alert">
+          {left < taskCount ? '剩余次数不足以执行全部任务，请先调整预算。' : '部分复核或总结可能因预算不足而跳过。'}
+        </p>
+      )}
+      {error && (
+        <p className="mt-1 text-err" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+type Tab = 'agent' | 'task' | 'project';
+const tabs: Record<Tab, string> = { agent: '成员', task: '任务与阶段', project: '全部项目' };
+function Statistics({
+  records,
+  projects,
+  dir,
+}: {
+  records: UsageRecord[];
+  projects: UsageReport['projects'];
+  dir: string;
+}) {
+  const [tab, setTab] = useState<Tab>('agent');
+  const groups = new Map<string, UsageRecord[]>();
+  for (const r of records) {
+    const key = tab === 'agent' ? r.agent : r.kind === 'task' ? [r.runId, r.taskId].join('/') : r.kind;
+    const rows = groups.get(key) ?? [];
+    rows.push(r);
+    groups.set(key, rows);
+  }
+  const rows =
+    tab === 'project'
+      ? projects.map((p) => ({
+          ...p,
+          id: p.path,
+          name: (p.path.split(/[\\/]/).pop() || p.path) + (p.path === dir ? ' · 当前' : ''),
+          detail: p.path,
+          color: 'var(--status-active)',
+        }))
+      : Array.from(groups, ([id, items]) => {
+          const r = items[0],
+            agent = agentMeta(r.agent);
+          const task = r.taskType ? TASK_TYPE_LABELS[r.taskType].label : '任务';
+          const retries = items.filter((r) => r.retry).length;
+          const detail = tab === 'agent' ? r.agent : r.kind === 'task' ? (r.runId ?? '') : '';
+          return {
+            id,
+            ...usageTotals(items),
+            name: tab === 'agent' ? agent.shortName : r.kind === 'task' ? task + ' · ' + r.taskId : kinds[r.kind],
+            detail: detail + (retries ? ' · 重试 ' + retries + ' 次' : ''),
+            color: tab === 'agent' ? 'var(--agent-' + agent.color + ')' : 'var(--status-active)',
+          };
+        });
+  rows.sort((a, b) => (b.tokens ?? -1) - (a.tokens ?? -1) || b.calls - a.calls);
+  const max = Math.max(1, rows[0]?.tokens ?? 0);
+  return (
+    <div>
+      <div className="flex justify-between gap-2 items-center mb-2">
+        <div className="flex gap-4">
+          {(Object.keys(tabs) as Tab[]).map((k) => (
+            <button
+              key={k}
+              aria-pressed={tab === k}
+              onClick={() => setTab(k)}
+              className={
+                'py-1 cursor-pointer ' + (k === tab ? 'font-semibold text-ink' : 'text-ink-muted hover:text-ink')
+              }
+            >
+              {tabs[k]}
+            </button>
+          ))}
+        </div>
+        <span className="text-[11px] text-ink-muted">按已报告 Token 排序</span>
+      </div>
+      <div className="max-h-44 overflow-auto">
+        {rows.length ? (
+          rows.map((r) => (
+            <div
+              key={r.id}
+              title={r.detail}
+              className="grid grid-cols-[minmax(120px,1fr)_1fr_64px_98px] gap-3 items-center py-2 text-xs"
+            >
+              <div className="min-w-0">
+                <p className="truncate font-medium">{r.name}</p>
+                {r.detail && (tab !== 'agent' || r.detail.includes('重试')) && (
+                  <p className="truncate text-[10px] text-ink-muted">{r.detail}</p>
+                )}
+              </div>
+              <div className="bg-hover rounded-full overflow-hidden h-1.5">
+                {r.tokens !== undefined && (
+                  <div
+                    className="rounded-full h-full"
+                    style={{ width: (100 * r.tokens) / max + '%', background: r.color }}
+                  />
+                )}
+              </div>
+              <span className="text-right tabular-nums text-ink-secondary">{r.calls} 次</span>
+              <span className="text-right tabular-nums font-medium">
+                {number(r.tokens)}
+                {r.reported < r.calls && r.reported > 0 ? ' *' : ''}
+              </span>
+            </div>
+          ))
+        ) : (
+          <div className="bg-canvas rounded-xl px-4 py-5 text-center text-ink-muted text-xs">
+            这段时间还没有调用记录
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Budget({ config }: { config: HubConfig }) {
+  const { settings, report, save, saving, busy } = useUsage()!;
+  const [value, setValue] = useState(settings.dailyLimit ? String(settings.dailyLimit) : '');
+  const valid = !value || (/^[1-9]\d{0,4}$/.test(value) && Number(value) <= 10000);
+  const left = settings.dailyLimit ? Math.max(0, settings.dailyLimit - report!.today) : undefined;
+  return (
+    <section className="border-t border-line pt-4 space-y-3">
+      <div className="flex justify-between gap-4 items-center">
+        <div>
+          <div className="font-medium">项目工作模式</div>
+          <p className="text-[11px] text-ink-muted mt-1">
+            {busy ? '执行结束后可更改模式，预算可随时调整。' : modeNote(config)}
+          </p>
+        </div>
+        <ModePicker />
+      </div>
+      {report?.settingsInvalid && (
+        <p role="alert" className="text-warn text-xs">
+          设置文件损坏，已暂停新调用。请重新输入每日上限并保存，留空保存将取消上限。工作模式会重置为均衡。
+        </p>
+      )}
+      {settings.mode === 'economy' && (
+        <label className="flex justify-between items-center text-xs gap-3">
+          <span>短文案、数据及综合任务的优先成员</span>
+          <select
+            className="p-1.5 bg-hover text-ink rounded-lg max-w-48"
+            disabled={busy || saving}
+            value={settings.lightAgent && config.enabledAgents.includes(settings.lightAgent) ? settings.lightAgent : ''}
+            onChange={(e) => void save({ lightAgent: (e.target.value || undefined) as AgentId | undefined })}
+          >
+            <option value="">沿用任务分配</option>
+            {config.enabledAgents
+              .filter((id) => supportsRole(id, 'worker'))
+              .map((id) => (
+                <option key={id} value={id}>
+                  {agentMeta(id).shortName}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
+      <form
+        className="flex gap-2 items-center"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid) void save({ dailyLimit: Number(value) });
+        }}
+      >
+        <label htmlFor="daily-budget" className="flex-1">
+          <span className="font-medium">每日调用上限</span>
+          <p className="text-[11px] text-ink-muted mt-1">
+            今天已用 {report!.today} 次 · {left === undefined ? '未限制' : '还可用 ' + left + ' 次'} · 本地零点重置
+          </p>
+        </label>
+        <input
+          id="daily-budget"
+          className="bg-canvas rounded-lg w-24 border border-line px-2 py-1.5 text-xs"
+          value={value}
+          inputMode="numeric"
+          placeholder="不限"
+          onChange={(e) => setValue(e.target.value)}
+          aria-invalid={!valid}
+        />
+        <Button
+          size="sm"
+          type="submit"
+          variant="primary"
+          disabled={!valid || saving || (!report?.settingsInvalid && Number(value) === settings.dailyLimit)}
+        >
+          保存预算
+        </Button>
+      </form>
+      {!valid && (
+        <p className="text-err text-xs" role="alert">
+          请输入 1 到 10000 的整数，留空取消限制。
+        </p>
+      )}
+    </section>
+  );
+}
+
+function UsageDialog({
+  name,
+  dir,
+  config,
+  period,
+  select,
+  refresh,
+  close,
+}: {
+  name: string;
+  dir: string;
+  config: HubConfig;
+  period: UsagePeriod;
+  select: (p: UsagePeriod) => void;
+  refresh: () => void;
+  close: () => void;
+}) {
+  const { report, settings, error } = useUsage()!;
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  const rows = report?.records.filter((r) => r.start >= periodStart(period)) ?? [];
+  const totals = usageTotals(rows);
+  const retries = usageTotals(rows.filter((r) => r.retry));
+  const repeated = usageTotals(repeatedTasks(rows));
+  const handoffs = rows.filter((r) => r.handoff).length;
+  return (
+    <dialog
+      aria-labelledby="usage-title"
+      ref={dialog}
+      onCancel={close}
+      className="app-no-drag m-auto w-[640px] max-w-[94vw] max-h-[90vh] overflow-y-auto rounded-2xl px-6 py-5 text-ink text-[13px] bg-surface border border-line backdrop:bg-black/25 shadow-2xl"
+    >
+      <div className="flex gap-3 items-center">
+        <h2 id="usage-title" className="font-semibold text-base shrink-0">
+          用量中心
+        </h2>
+        <span className="truncate text-ink-muted mr-auto">{name}</span>
+        <button
+          className="text-ink-muted hover:text-ink p-1 cursor-pointer"
+          onClick={refresh}
+          title="刷新用量"
+          aria-label="刷新用量"
+        >
+          <RefreshCw size={14} />
+        </button>
+        <button className="text-ink-muted hover:text-ink p-1 cursor-pointer" onClick={close} aria-label="关闭用量中心">
+          <X size={18} />
+        </button>
+      </div>
+      <div className="flex gap-2 items-center my-4">
+        {(Object.keys(periods) as UsagePeriod[]).map((k) => (
+          <button
+            key={k}
+            aria-pressed={k === period}
+            onClick={() => select(k)}
+            className={
+              'cursor-pointer rounded-lg text-xs px-3 py-1.5 ' +
+              (k === period ? 'bg-active text-ink font-medium' : 'text-ink-secondary hover:bg-hover')
+            }
+          >
+            {periods[k]}
+          </button>
+        ))}
+        <span className="text-[11px] text-ink-muted ml-auto">本机记录 · {modes[settings.mode]}模式</span>
+      </div>
+      {error && (
+        <p role="alert" className="text-err py-2">
+          {error}
+        </p>
+      )}
+      {!report && !error && <p>正在读取本地用量…</p>}
+      {report && (
+        <div className="space-y-4">
+          <div className="bg-canvas grid grid-cols-3 gap-2 rounded-xl py-4 px-5 tabular-nums">
+            {[
+              ['项目调用', number(totals.calls), '其中 ' + handoffs + ' 次交接调用'],
+              ['已报告 Token', number(totals.tokens), totals.reported + ' / ' + totals.calls + ' 次有数据'],
+              [
+                '重试调用',
+                number(retries.calls),
+                retries.calls ? '已报告 ' + number(retries.tokens) + ' Token' : '未发生重试',
+              ],
+            ].map(([title, value, sub]) => (
+              <div key={title}>
+                <div className="text-xs text-ink-secondary">{title}</div>
+                <div className="font-semibold text-[24px] tracking-tight my-0.5">{value}</div>
+                <div className="text-[11px] text-ink-muted">{sub}</div>
+              </div>
+            ))}
+          </div>
+          <Statistics dir={dir} projects={report.projects} records={rows} />
+          {repeated.calls > 0 && (
+            <p className="text-[11px] text-ink-muted">
+              同一任务追加调用 {repeated.calls} 次 · 已报告 {number(repeated.tokens)}{' '}
+              Token。包含重试、交接或协助后续做，已计入总量。
+            </p>
+          )}
+          {report.incomplete && (
+            <p role="alert" className="text-warn text-xs">
+              部分记录暂时无法读取，统计可能不完整。
+            </p>
+          )}
+          <Budget config={applyUsageSettings(config, settings)} />
+          <p className="text-[11px] leading-relaxed text-ink-muted">
+            每次派发给 Agent CLI 计 1 次，到达上限时已启动的任务可继续。连接测试、额度查询和独立媒体 API 不计入。Token
+            仅合计 CLI 返回的数据，* 表示部分有数据，— 表示未报告。订阅额度见侧栏。
+          </p>
+        </div>
+      )}
+    </dialog>
+  );
+}

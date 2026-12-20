@@ -24,6 +24,8 @@ import { readFile, writeFile, lstat } from 'node:fs/promises';
 import { MODES, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
 import { notificationIsCurrent, notificationKey, taskNotice, type NotificationTarget } from '../src/shared/notifications.js';
 import { resolveCommand, system32, windows } from '../../src/core/commands.js';
+import { usageReport, saveUsageSettings, usageSettings } from '../../src/core/usageStore.js';
+import type { UsagePeriod, UsageSettings } from '../../src/core/usage.js';
 import { app, Menu, Tray, Notification, BrowserWindow, dialog, ipcMain, shell, protocol } from 'electron';
 import {
   DshAdapter, isAgentId, providerId, agentMeta,
@@ -417,7 +419,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(chat|respond|direct|setPermissionMode|executePlan|decideReview|saveConfig|saveTeam|saveAsset|createProject|updateProject|deleteProject|savePage)$/.test(
+        /^hub:(chat|respond|direct|setPermissionMode|executePlan|decideReview|saveConfig|saveTeam|saveUsage|saveAsset|createProject|updateProject|deleteProject|savePage)$/.test(
           channel,
         )
       ) {
@@ -847,6 +849,25 @@ function registerIpc() {
   handle('hub:revealFile', async (_e, id: string, file: string) =>
     shell.showItemInFolder((await deliveryFile(id, file)).path),
   );
+  handle('hub:getUsage', (_e, dir: string, period?: UsagePeriod) => {
+    assertOpenProject(dir);
+    sessions.previewRoot(dir);
+    return usageReport(dir, period, period ? knownProjectPaths() : []);
+  });
+  handle('hub:saveUsage', async (_e, dir: string, settings: UsageSettings) => {
+    assertOpenProject(dir);
+    sessions.previewRoot(dir);
+    const active = sessions.states.find((s) => s.path === resolve(expandHome(dir)));
+    if (active?.activity !== 'idle') {
+      const prev = usageSettings(dir);
+      if (prev.mode !== settings.mode || prev.lightAgent !== settings.lightAgent)
+        throw new Error('请在当前工作结束后更改工作模式。');
+    }
+    if (settings.lightAgent && !loadConfig(dir).enabledAgents.includes(settings.lightAgent))
+      throw new Error('请重新选择已启用的节省模式成员。');
+    saveUsageSettings(dir, settings);
+    await sessions.open(dir);
+  });
   handle('hub:saveTeam', async (_e, dir: string, team: unknown) => {
     assertOpenProject(dir);
     const resolved = resolve(expandHome(dir));

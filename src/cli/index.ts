@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { meteredAdapters, usageReport } from '../core/usageStore.js';
+import { periodStart, usageTotals, type UsagePeriod } from '../core/usage.js';
 import { prepareDshKeyFile } from '../core/adapters/dsh.js';
 import { printProgress } from './progress.js';
 import { Command } from 'commander';
@@ -32,6 +34,32 @@ program
   .name('agent-hub')
   .description('和所选 Lead 对话，把任务分给项目团队中的 Agent。')
   .version(createRequire(import.meta.url)('../../package.json').version);
+
+program
+  .command('usage')
+  .description('查看当前项目的本地 Agent 调用统计')
+  .option('-d, --dir <path>', '项目目录', process.cwd())
+  .option('--period <range>', 'today、week（近七天）或 month（本月）', 'today')
+  .option('--json', '输出 JSON')
+  .action(async (opts: { dir: string; period: UsagePeriod; json?: boolean }) => {
+    if (!['today', 'week', 'month'].includes(opts.period)) throw new Error('时间范围应为 today、week 或 month');
+    const { records, settings, today, incomplete, settingsInvalid } = await usageReport(resolve(opts.dir), opts.period);
+    if (settingsInvalid) throw new Error('请先在用量中心重新保存项目预算。');
+    const rows = records.filter((r) => r.start >= periodStart(opts.period));
+    const stats = usageTotals(rows);
+    const agents = [...new Set(rows.map((r) => r.agent))].map((agent) => ({
+      agent,
+      ...usageTotals(rows.filter((r) => r.agent === agent)),
+    }));
+    if (opts.json)
+      return console.log(JSON.stringify({ period: opts.period, settings, today, incomplete, ...stats, agents }));
+    console.log(
+      '调用 ' + stats.calls + ' 次 · 已报告 Token ' + (stats.tokens ?? '暂无') + '（' + stats.reported + ' 次有数据）',
+    );
+    console.log('今日调用 ' + today + ' / ' + (settings.dailyLimit || '不限'));
+    for (const a of agents) console.log(a.agent + ' · ' + a.calls + ' 次 · ' + (a.tokens ?? '暂无') + ' Token');
+    if (incomplete) console.log('部分记录无法读取。');
+  });
 
 function asAgent(name: string): AgentId {
   if (!(AGENT_IDS as readonly string[]).includes(name)) {
@@ -156,7 +184,7 @@ attach(program.command('create'))
       if (!isAgentId(f.agent)) throw new Error('未知的项目成员。');
       const agent = mediaAgent(mode, f.agent, config.enabledAgents);
       if (!provider(mode) && !agent) throw new Error('请先在团队中启用相应的创作成员。');
-      const adapters = createAdapters(config);
+      const adapters = meteredAdapters(process.cwd(), createAdapters(config));
       const ac = new AbortController();
       const stop = () => ac.abort();
       process.once('SIGINT', stop);

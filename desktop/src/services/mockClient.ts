@@ -1,3 +1,4 @@
+import { DEFAULT_USAGE, type UsageSettings } from '../../../src/core/usage.js';
 import { ProjectWorkspace } from '../shared/workspace.js';
 import type { HubClient } from '../shared/client.js';
 import { AGENT_IDS, DEFAULT_AGENT_IDS, DSH_MODELS, DSH_PACKAGE, agentMeta, effortOptions, memberStatuses, providerId } from '../shared/types.js';
@@ -484,6 +485,7 @@ export function createMockClient(): HubClient {
     },
   ];
 
+  const usage = new Map<string, UsageSettings>();
   const teams = new Map<string, import('../shared/types.js').TeamSettings>();
   const buildConfig = (dir?: string): ConfigSnapshot => {
     const pRaw = dir && projectRaws.has(dir) ? clone(projectRaws.get(dir)!) : null;
@@ -1089,6 +1091,15 @@ export function createMockClient(): HubClient {
 
     async previewFile(){throw new Error('请使用桌面版查看项目文件。');},
     async revealFile(){},
+    async getUsage(dir) {
+      return {
+        settings: usage.get(dir) ?? DEFAULT_USAGE,
+        records: [],
+        projects: [{ path: dir, calls: 0, reported: 0 }],
+        today: 0,
+      };
+    },
+    async saveUsage(dir, settings) { usage.set(dir, clone(settings)); },
     async saveTeam(dir, team) {
       // Match desktop JSON persistence: absent overrides must not erase inherited settings.
       if (team) teams.set(dir, clone(team));

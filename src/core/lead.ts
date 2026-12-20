@@ -133,7 +133,7 @@ export class LeadSession {
       ),
     ]
       .join('\n')
-      .slice(0, 2400);
+      .slice(0, this.config?.workMode === 'economy' ? 1200 : 2400);
   }
 
   private adapterFor(id: AgentId): AgentAdapter {
@@ -148,6 +148,7 @@ export class LeadSession {
     images?: string[],
     assist?: Ask,
     restored?: Interaction,
+    usageTag?: import('./usage.js').UsageTag,
   ): Promise<AgentRunResult> {
     if (images?.length && !agentMeta(agentId).supportsImages)
       throw new Error('当前负责人不支持图片，请换一位支持图片的成员。');
@@ -158,6 +159,7 @@ export class LeadSession {
       {
         cwd: this.cwd,
         mode: 'readonly',
+        usageTag,
         schema: leadReplySchema(this.config?.enabledAgents.filter((id) => supportsRole(id, 'worker'))),
         images,
         systemPrompt: this.systemPrompt,
@@ -238,6 +240,7 @@ export class LeadSession {
     images?: string[],
     assist?: Ask,
     restored?: Interaction,
+    phase: 'lead' | 'meeting' = 'lead',
   ): Promise<LeadTurn> {
     const tried = new Set<AgentId>();
     let currentAgent: AgentId = this.activeAgent;
@@ -271,12 +274,14 @@ export class LeadSession {
           history: this.history,
           latestMessage: latest,
           compact: this.config?.compactContext,
+          economy: this.config?.workMode === 'economy',
         })
       : latest;
     for (;;) {
       tried.add(currentAgent);
       const resumeId = currentAgent === this.activeAgent ? this.sessionId : undefined;
-      let raw = await this.callAgent(currentAgent, promptToSend, resumeId, signal, images, ask, restored);
+      const tag = { kind: phase, handoff: !!handoff };
+      let raw = await this.callAgent(currentAgent, promptToSend, resumeId, signal, images, ask, restored, tag);
       restored = undefined;
       if (
         !answered &&
@@ -295,8 +300,12 @@ export class LeadSession {
           history: this.history,
           latestMessage: latest,
           compact: this.config?.compactContext,
+          economy: this.config?.workMode === 'economy',
         });
-        raw = await this.callAgent(currentAgent, promptToSend, undefined, signal, images, ask);
+        raw = await this.callAgent(currentAgent, promptToSend, undefined, signal, images, ask, undefined, {
+          ...tag,
+          retry: true,
+        });
       }
       signal?.throwIfAborted();
 
@@ -362,6 +371,7 @@ export class LeadSession {
         history: this.history,
         latestMessage: latest,
         compact: this.config?.compactContext,
+        economy: this.config?.workMode === 'economy',
       });
       this.sessionId = undefined;
       currentAgent = next;

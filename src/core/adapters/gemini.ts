@@ -1,3 +1,4 @@
+import { reportedTokens } from './usage.js';
 import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
 import { dirname } from 'node:path';
@@ -10,6 +11,8 @@ import { CliAdapter } from './base.js';
 type GeminiConfig = HubConfig['agents']['gemini'];
 
 interface AgyJson {
+  usage?: unknown;
+  usageMetadata?: unknown;
   response?: string;
   conversation_id?: string;
   status?: string;
@@ -115,6 +118,7 @@ export class GeminiAdapter extends CliAdapter {
       text,
       structured: json.structured_output ?? (opts.schema && text ? extractJson(text) : undefined),
       sessionId: json.conversation_id,
+      tokens: reportedTokens(json.usage ?? json.usageMetadata),
       error: ok
         ? undefined
         : exec.timedOut || exec.aborted

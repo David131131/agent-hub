@@ -1,3 +1,4 @@
+import { codexEvents } from './usage.js';
 import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -93,14 +94,7 @@ export class CodexAdapter extends CliAdapter {
   }
 
   buildArgs(prompt: string, opts: AgentRunOptions, files: { lastMessage: string; schema?: string }): string[] {
-    const args = [
-      'exec',
-      '--skip-git-repo-check',
-      '--sandbox',
-      this.sandbox(opts),
-      '-o',
-      files.lastMessage,
-    ];
+    const args = ['exec', '--skip-git-repo-check', '--json', '--sandbox', this.sandbox(opts), '-o', files.lastMessage];
     if (this.cfg.model) args.push('--model', this.cfg.model);
     if (this.cfg.effort) args.push('-c', `model_reasoning_effort=${JSON.stringify(this.cfg.effort)}`);
     if (files.schema) args.push('--output-schema', files.schema);
@@ -127,13 +121,15 @@ export class CodexAdapter extends CliAdapter {
       const args = this.buildArgs(prompt, opts, files);
       // Windows limits the entire command line to 32K UTF-16 characters.
       const input = process.platform === 'win32' ? args.splice(-1, 1, '-')[0] : undefined;
+      const stream = codexEvents(opts.onOutput);
       const exec = await runCommand(this.bin, args, {
         input,
         env,
         cwd: opts.cwd,
         timeoutMs: opts.timeoutMs,
         signal: opts.signal,
-        onOutput: opts.onOutput,
+        maxOutputChars: 2_000_000,
+        onOutput: stream.push,
       });
       let text = '';
       try {
@@ -141,13 +137,16 @@ export class CodexAdapter extends CliAdapter {
       } catch {
         /* some CLI versions only print the answer */
       }
-      if (!text) text = exec.stdout.trim();
+      const result = stream.finish();
+      if (!text) text = result.events ? result.answer.trim() : exec.stdout.trim();
+      if (result.events) exec.stdout = result.error || result.answer;
       const structured = opts.schema && text ? extractJson(text) : undefined;
       const succeeded = exec.exitCode === 0 && !exec.timedOut && !exec.aborted;
       const ok = succeeded && !!text && (!opts.schema || !!structured);
       const error = succeeded ? 'Codex 返回格式异常或内容为空' : this.failure(exec, 'Codex 运行失败');
       return {
         ok,
+        tokens: result.tokens,
         guiDeferred: env && existsSync(env.AGENT_HUB_GUI_NOTICE),
         text,
         structured,

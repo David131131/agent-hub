@@ -1,3 +1,4 @@
+import type { UsageReport, UsageSettings, UsagePeriod } from '../../../src/core/usage.js';
 import type {
   ActionFeedback,
   AgentId,
@@ -46,6 +47,8 @@ export interface HubClient {
   takeNotification?():Promise<import('./notifications.js').NotificationTarget | undefined>;
   onNotification?(fn:()=>void):()=>void;
   revealFile(runId: string, file: string): Promise<void>;
+  getUsage(dir: string, period?: UsagePeriod): Promise<UsageReport>;
+  saveUsage(dir: string, settings: UsageSettings): Promise<void>;
   saveTeam(dir: string, settings: import('./types.js').TeamSettings | null): Promise<ConfigSnapshot>;
   windowsGit?(action: 'status' | 'install'): Promise<{ available: boolean; message?: string }>;
   getMeta(): Promise<DesktopMeta>;

@@ -42,7 +42,7 @@ ${cwd}
 所有 agent 都在这个目录（或它的副本）里工作。你在这里是只读的，可以读文件了解项目，不要自己改文件或尝试执行命令。需要测试或构建时交给执行任务。
 
 ## 项目说明
-${readProjectContext(cwd, config.compactContext ? 3600 : undefined)}
+${readProjectContext(cwd, config.workMode === 'economy' ? 2200 : config.compactContext ? 3600 : undefined)}
 
 ## 怎么回复
 - 用户想看实际效果时，桌面端可以点顶部「预览」或输入 /preview 查看项目内的 HTML、图片、音视频、OBJ 和本次对话生成的媒体。不需要你启动应用或截图。Electron 仅预览渲染页面，不连接主进程。不要假称自己看过界面。缺少可预览页面时可提出生成独立本地预览的任务。
@@ -52,7 +52,7 @@ ${readProjectContext(cwd, config.compactContext ? 3600 : undefined)}
 - reply 使用用户使用的语言。
 
 ## 写计划的要求
-- 任务数量 1–8 个，宁少勿多；简单的事一个任务就够。
+${config.workMode === 'economy' ? '- 节省模式：简单变更只安排一个执行任务，合并可一次完成的小步骤，不另设复述或重复验证任务。' : '- 任务数量 1–8 个，宁少勿多；简单的事一个任务就够。'}
 - 每个任务的 instructions 必须能独立看懂：干活的 agent 看不到这段对话，只看得到项目文件、总目标、这个任务、以及它所依赖任务的结果。写清楚要创建/修改哪些文件、用什么技术、遵守什么约定。
 - 能并行的任务尽量改不同的文件，避免合并冲突；必须先后进行的用 dependsOn 串起来。
 - 前后端要对接时，先用一个任务定好接口约定（比如写一个 API 文档文件），其他任务依赖它。
@@ -69,6 +69,7 @@ export function taskPrompt(opts: {
   guiScripts?: string[];
   peers?: string[];
   compact?: boolean;
+  economy?: boolean;
 }): string {
   const { plan, task, deps, projectContext } = opts;
   const depText = deps.length
@@ -98,7 +99,7 @@ ${projectContext ? `# 项目说明\n${projectContext}\n` : ''}
 - 只在当前目录里工作，把成果写成文件。不要改与你的任务无关的文件。
 - 不要执行 git commit / git push，程序会替你提交。
 ${opts.guiScripts?.length ? `- 当前为 macOS 后台任务。不要直接启动 Electron 图形程序或运行这些启动脚本（${opts.guiScripts.join('、')}），也不要通过 headless、重复启动或提权重试。请执行不启动界面的单元测试、语法检查或模拟测试，在最终汇报中列出未验证的界面检查和原因。\n` : ''}- 如果项目的图形进程出现 SIGABRT，请停止重复启动它，保留失败信息并继续可独立完成的检查。
-- 先查依赖结果与文件，复用已完成工作。只做职责内的定向验证，全量验收由交付阶段统一进行。界面改动优先交付可本地打开的页面或真实截图，页面资源使用本目录或子目录内的相对路径。预览不得伪造后端结果，不要提交敏感数据。
+${opts.economy ? '- 节省模式：依据交接中的文件和接口定向读取，已有检查在输入未变时直接引用结果，避免重复扫描。汇报控制在 200 字内。\n' : ''}- 先查依赖结果与文件，复用已完成工作。只做职责内的定向验证，全量验收由交付阶段统一进行。界面改动优先交付可本地打开的页面或真实截图，页面资源使用本目录或子目录内的相对路径。预览不得伪造后端结果，不要提交敏感数据。
 - 做完后，最后一条消息用下面的格式简短汇报（使用总目标所用的语言）：
   做了什么：…
   改动的文件：…
@@ -118,6 +119,7 @@ export function reviewPrompt(
     handoffHistory?: { fromAgent: AgentId; toAgent: AgentId; reason: string }[];
   }[],
   compact = false,
+  economy = false,
 ): string {
   const body = results
     .map(
@@ -129,10 +131,10 @@ export function reviewPrompt(
         (r.task.acceptance ? `完成标准：${r.task.acceptance}\n` : '') +
         (r.filesChanged.length ? `改动文件：${r.filesChanged.slice(0, compact ? 8 : 30).join(', ')}\n` : '') +
         (r.error ? `错误：${truncate(r.error, 800)}\n` : '') +
-        truncate(r.text || '（无汇报）', compact ? 650 : 2_000),
+        truncate(r.text || '（无汇报）', economy ? 360 : compact ? 650 : 2_000),
     )
     .join('\n\n');
-  return `一轮任务计划刚刚执行完毕。下面是每个 agent 的执行汇报；${compact ? '只在有矛盾时只读核对关键文件，避免重复扫库或再跑测试。总结控制在 600 字以内。' : '请以只读方式核对相关文件。'}以系统实际交付和自动验收记录为准，逐项核对完成标准，标明未验证的内容。
+  return `一轮任务计划刚刚执行完毕。下面是每个 agent 的执行汇报；${economy ? '请用 200 字以内列出交付、未验证事项和下一步，避免重复检查。' : compact ? '只在有矛盾时只读核对关键文件，避免重复扫库或再跑测试。总结控制在 600 字以内。' : '请以只读方式核对相关文件。'}以系统实际交付和自动验收记录为准，逐项核对完成标准，标明未验证的内容。
 
 # 原目标
 ${plan.goal || plan.summary}

@@ -1,3 +1,4 @@
+import { reportedTokens } from './usage.js';
 import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
 import { dirname } from 'node:path';
@@ -10,6 +11,7 @@ import { CliAdapter } from './base.js';
 type ClaudeConfig = HubConfig['agents']['claude'];
 
 interface ClaudeJson {
+  usage?: unknown;
   result?: string;
   is_error?: boolean;
   session_id?: string;
@@ -209,6 +211,7 @@ export class ClaudeAdapter extends CliAdapter {
       structured: json.structured_output ?? (opts.schema && text ? extractJson(text) : undefined),
       sessionId: json.session_id,
       costUsd: json.total_cost_usd,
+      tokens: reportedTokens(json.usage, true),
       error: ok
         ? undefined
         : exec.timedOut || exec.aborted

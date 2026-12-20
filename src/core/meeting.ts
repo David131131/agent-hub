@@ -1,5 +1,6 @@
 import { requireAdapter } from './adapters/index.js';
 import type { AdapterMap } from './adapters/index.js';
+import { BudgetExceeded } from './usageStore.js';
 import type { LeadSession, LeadTurn } from './lead.js';
 import { meetingPrompt, meetingSynthesisPrompt, readProjectContext } from './prompts.js';
 import { isQuotaOrRateLimitError } from './quota.js';
@@ -92,12 +93,28 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
         draftPlan,
         projectContext,
       });
-      const r = await requireAdapter(adapters,agent).run(prompt, {
-        cwd,
-        mode: 'readonly',
-        timeoutMs,
-        signal,
-      });
+      let r;
+      try {
+        r = await requireAdapter(adapters, agent).run(prompt, {
+          usageTag: { kind: 'meeting' },
+          cwd,
+          mode: 'readonly',
+          timeoutMs,
+          signal,
+        });
+      } catch (error) {
+        if (!(error instanceof BudgetExceeded)) throw error;
+        const entry: MeetingEntry = {
+          agent,
+          role,
+          status: 'skipped',
+          message: '',
+          durationMs: 0,
+          error: error.message,
+        };
+        emit({ type: 'meeting-speaker-done', entry });
+        return entry;
+      }
       const entry: MeetingEntry = r.ok
         ? {
             agent,
@@ -152,7 +169,14 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
   emit({ type: 'meeting-synthesizing' });
   let finalTurn: LeadTurn;
   try {
-    const synthesized = await lead.send(meetingSynthesisPrompt({ goal, draftPlan, entries: peerEntries }), signal);
+    const synthesized = await lead.send(
+      meetingSynthesisPrompt({ goal, draftPlan, entries: peerEntries }),
+      signal,
+      undefined,
+      undefined,
+      undefined,
+      'meeting',
+    );
     // Keep the original valid plan if the synthesis somehow produced an invalid or empty plan.
     if (synthesized.plan && !synthesized.planErrors.length) {
       finalTurn = synthesized;

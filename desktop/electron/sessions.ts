@@ -1,3 +1,4 @@
+import { checkBudget, meteredAdapters } from '../../src/core/usageStore.js';
 import { AssistanceQueue, type HelpTools } from './assistance.js';
 import { questionSchema, type HelpResponse, type Interaction } from '../../src/core/assistance.js';
 import {
@@ -200,10 +201,8 @@ export class ProjectSessions {
   }
 
   private refresh(hub: Hub) {
-    const config = loadConfig(hub.cwd);
-    const changed = JSON.stringify(config) !== JSON.stringify(hub.config);
     // Re-read the project's rules after other jobs may have changed them.
-    hub.updateRuntime(config, changed ? createAdapters(config) : hub.adapters);
+    hub.updateRuntime(loadConfig(hub.cwd));
   }
 
   private get(dir: string) {
@@ -260,6 +259,7 @@ export class ProjectSessions {
     this.previewRoot(dir);
     const card = workspace.state.requests?.find((r) => r.id === response.id);
     if (!card) throw new Error('这个请求已失效。');
+    if (response.action === 'answer' || response.action === 'resume') checkBudget(dir, card.participants.length);
     if (card.phase !== 'interrupted') return assistance.respond(response);
     this.assertFree(dir);
     if (response.action === 'dismiss' || response.action === 'dismissAll') {
@@ -307,6 +307,7 @@ export class ProjectSessions {
     workspace.assertConversation(conversationId);
     if (!conversationId || !message.trim() || workspace.state.permissionMode !== 'full')
       throw new Error('请确认当前项目具有完全访问权限，并输入要执行的操作。');
+    checkBudget(dir);
     return workspace.chat(
       message,
       undefined,
@@ -370,6 +371,7 @@ export class ProjectSessions {
     const creator = creation ? mediaAgent(media.mode, media.agent, loadConfig(dir).enabledAgents) : undefined;
     if (creation && !provider(media.mode) && !creator) throw new Error('请先在团队中启用相应的创作成员。');
     const hub = creation ? session.hub : this.forJob(dir).hub;
+    if (!creation || creator) checkBudget(dir);
     const files = media?.files.map((f) => storeAsset(workspace.state, f.bytes, f.name, inputKind(f.name)));
     return workspace.chat(
       text,
@@ -395,7 +397,7 @@ export class ProjectSessions {
           const output = await generateMedia(
             text,
             { ...media, agent: creator },
-            hub?.adapters ?? createAdapters(loadConfig(dir)),
+            hub?.adapters ?? meteredAdapters(dir, createAdapters(loadConfig(dir))),
             signal,
           );
           signal.throwIfAborted();
@@ -415,7 +417,7 @@ export class ProjectSessions {
           restored,
           files: media?.files,
           signal,
-          meeting,
+          meeting: !reviseId && !restored && (hub.config.workMode === 'quality' || meeting),
           onMeetingEvent: emit,
         });
         return {
@@ -458,6 +460,7 @@ export class ProjectSessions {
         previous.delete(request.taskId);
         return ask(stableId ? { ...request, stableId } : request, signal);
       };
+    if (!resumeId && !retryId) checkBudget(dir, plan.tasks.length);
     const adaptive =
       workspace.state.messages.find((m) => m.id === messageId)?.adaptive ?? hub.config.adaptivePlanning.enabled;
     const cap = hub.config.adaptivePlanning.maxReviews;

@@ -151,7 +151,11 @@ app
     await check("!btn('保存团队').disabled");
     await step("el('dialog[open]').close()");
     console.log('PASS team hint, failed save, retry, project switch and reopened team picker');
+    await require('./usage.electron.cjs')({ win, step, check, button, click, capture });
     await button('我的网站', 300);
+    await button('用量');
+    await check("inDialog('均衡').getAttribute('aria-pressed')==='true' && el('#daily-budget').value===''");
+    await click('[aria-label="关闭用量中心"]');
     await check("el('article').innerText.includes('案例.csv')");
     await click('[aria-label="上一项请求"]');
     await check("el('[data-choice=\"1\"]').checked && el('article textarea').value.includes('自我介绍')");

@@ -1,3 +1,5 @@
+import { applyUsageSettings } from './usage.js';
+import { BudgetExceeded, checkBudget, meteredAdapters, usageSettings } from './usageStore.js';
 import type { Ask, Interaction } from './assistance.js';
 import { invalidWindowsName } from './windowsPaths.js';
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
@@ -41,13 +43,15 @@ export interface HubOptions {
  */
 export class Hub {
   readonly lead: LeadSession;
+  readonly config: HubConfig;
 
   private constructor(
     readonly cwd: string,
-    readonly config: HubConfig,
+    private inputConfig: HubConfig,
     readonly adapters: AdapterMap,
     public statuses: AgentStatus[],
   ) {
+    this.config = applyUsageSettings(inputConfig, usageSettings(cwd));
     this.lead = this.createLeadSession();
   }
 
@@ -83,7 +87,7 @@ export class Hub {
     if (!statuses.some((s) => s.installed && s.auth !== 'missing' && config.enabledAgents.includes(s.id))) {
       throw new Error('没有已就绪的团队成员，请在「项目团队」切换成员，或在账号页完成安装和登录。');
     }
-    return new Hub(cwd, config, adapters, statuses);
+    return new Hub(cwd, config, meteredAdapters(cwd, adapters), statuses);
   }
 
   static detect(
@@ -136,14 +140,25 @@ export class Hub {
     } = {},
   ): Promise<{ turn: LeadTurn; meeting: MeetingResult | null }> {
     const initial = await this.chat(message, opts.signal, opts.files, opts.assist, opts.restored);
-    if (!opts.meeting || !initial.plan || initial.planErrors.length) {
+    const meeting = this.config.workMode !== 'economy' && (opts.meeting ?? this.config.workMode === 'quality');
+    if (!meeting || !initial.plan || initial.planErrors.length) {
       return { turn: initial, meeting: null };
     }
     const available = this.available();
-    const hasPeers = this.config.enabledAgents.some(
+    const peers = this.config.enabledAgents.filter(
       (id) => id !== initial.agent && supportsRole(id, 'review') && available.has(id),
     );
-    if (!hasPeers) return { turn: initial, meeting: null };
+    if (!peers.length) return { turn: initial, meeting: null };
+    // Keep the draft if the optional meeting and synthesis would exceed the daily budget.
+    try {
+      checkBudget(this.cwd, peers.length + 1);
+    } catch (e) {
+      if (!(e instanceof BudgetExceeded)) throw e;
+      return {
+        turn: { ...initial, reply: initial.reply + '\n\n已保留初步计划，跳过全员评审。' + e.message },
+        meeting: null,
+      };
+    }
     return runKickoffMeeting({
       goal: message,
       initialTurn: initial,
@@ -160,10 +175,14 @@ export class Hub {
   }
 
   /** Swap updated config/adapters without losing the ongoing lead conversation sessionId, history or cost. */
-  updateRuntime(config: HubConfig, adapters: AdapterMap): void {
+  updateRuntime(config: HubConfig, adapters?: AdapterMap): void {
     const prev = this.lead.serialize();
-    (this as { config: HubConfig }).config = config;
-    (this as { adapters: AdapterMap }).adapters = adapters;
+    const changed = JSON.stringify(config) !== JSON.stringify(this.inputConfig);
+    (this as { config: HubConfig }).config = applyUsageSettings(config, usageSettings(this.cwd));
+    this.inputConfig = config;
+    if (adapters || changed) {
+      (this as { adapters: AdapterMap }).adapters = meteredAdapters(this.cwd, adapters ?? createAdapters(config));
+    }
     this.statuses = memberStatuses(this.statuses, config.enabledAgents);
     const nextLead = this.createLeadSession();
     nextLead.restoreSession(prev);
@@ -177,6 +196,7 @@ export class Hub {
     } = {},
   ): Promise<{ run: RunResult; review?: string; reviewer?: AgentId }> {
     const available = this.available();
+    if (!opts.resumeRunId && !opts.retryRunId) checkBudget(this.cwd, plan.tasks.length);
     const run = await executePlan(plan, {
       cwd: this.cwd,
       config: this.config,
@@ -207,7 +227,12 @@ export class Hub {
       ? preferred
       : pickNextAgent(tried, this.config, available);
     const basePrompt =
-      reviewPrompt(run.effectivePlan ?? plan, run.results, this.config.compactContext) +
+      reviewPrompt(
+        run.effectivePlan ?? plan,
+        run.results,
+        this.config.compactContext,
+        this.config.workMode === 'economy',
+      ) +
       (run.delivery
         ? `\n\n系统交付结果：${deliverySummary(run.delivery)}。${run.delivery.error ?? ''}\n${run.delivery.verification.checks.map((c) => c.name + ' · ' + c.state).join('\n')}`
         : '');
@@ -221,6 +246,7 @@ export class Hub {
         // A standalone read-only call avoids re-sending the entire lead conversation
         // and prevents a reviewer from accidentally producing a second plan.
         const res = await requireAdapter(this.adapters, candidate).run(handoffNote + basePrompt, {
+          usageTag: { kind: 'review', runId: run.runId, handoff: tried.size > 1 },
           cwd: run.delivery?.outcome === 'pending' ? run.delivery.candidateDir! : this.cwd,
           mode: 'readonly',
           timeoutMs: 3 * 60_000,
@@ -234,6 +260,9 @@ export class Hub {
         writeFileSync(join(run.logDir, 'review-meta.json'), JSON.stringify({ reviewer: candidate }, null, 2));
         return { run, review, reviewer: candidate };
       } catch (e) {
+        if (e instanceof BudgetExceeded) {
+          return { run, review: '已保留交付结果，跳过总结。' + e.message, reviewer: candidate };
+        }
         lastError = (e as Error).message;
         if (opts.signal?.aborted) break;
         candidate = pickNextAgent(tried, this.config, available);
