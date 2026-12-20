@@ -40,6 +40,12 @@ export function shellQuote(s: string): string {
   return `'${s.replace(/'/g, "'\\''")}'`;
 }
 
+export function loginCommandText(login:{cmd:string;args:string[]}){
+  const words=[login.cmd,...login.args];
+  if(!login.cmd || words.some(w=>/[\x00-\x1f\x7f]/.test(w)))throw new Error('登录命令包含无效字符。');
+  return words.map(shellQuote).join(' ');
+}
+
 export function openInTerminal(command: string): Promise<{ ok: boolean; message: string }> {
   if (process.platform === 'darwin') {
     const wrapped = `export PATH=${shellQuote(process.env.PATH ?? '')}; ${command}`;

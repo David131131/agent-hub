@@ -93,7 +93,11 @@ describe('Kickoff meeting (chatWithMeeting)', () => {
       sessionId: 'PERSIST-1',
       structured: { reply: 'ok', plan: null },
     }));
-    const adapters = { claude, codex: new MockAdapter('codex', () => ({ text: '' })), gemini: new MockAdapter('gemini', () => ({ text: '' })) };
+    const adapters = {
+      claude,
+      codex: new MockAdapter('codex', () => ({ text: '' })),
+      gemini: new MockAdapter('gemini', () => ({ text: '' })),
+    };
     const hub = await Hub.open(repo, { adapters, config: ConfigSchema.parse({}) });
     await hub.chat('hi');
     expect(hub.lead.sessionId).toBe('PERSIST-1');
@@ -102,4 +106,37 @@ describe('Kickoff meeting (chatWithMeeting)', () => {
     expect(hub.config.agents.claude.model).toBe('opus');
     expect(hub.config.agents.claude.effort).toBe('high');
   });
+});
+
+it('passes the draft tasks to a Codex lead without a resumable session', async () => {
+  const cwd = makeRepo();
+  const plan = {
+    goal: 'demo',
+    summary: 'draft',
+    tasks: [
+      { id: 'api', title: 'API', type: 'backend', instructions: 'Deliver contract v4', dependsOn: [] },
+      {
+        id: 'ui',
+        title: 'UI',
+        type: 'frontend',
+        instructions: 'consume contract',
+        acceptance: 'same field names',
+        dependsOn: ['api'],
+      },
+    ],
+  };
+  const codex = new MockAdapter('codex', () => ({ structured: { reply: 'draft ready', plan } }));
+  const claude = new MockAdapter('claude', () => ({ text: 'agree' }));
+  const gemini = new MockAdapter('gemini', () => ({ text: 'agree' }));
+  const hub = await Hub.open(cwd, {
+    adapters: { codex, claude, gemini },
+    config: ConfigSchema.parse({ lead: 'codex' }),
+  });
+  await hub.chatWithMeeting('make UI', { meeting: true });
+  expect(codex.calls).toHaveLength(2);
+  const synthesis = codex.calls[1];
+  expect(synthesis.opts.resumeId).toBeUndefined();
+  expect(synthesis.prompt).toContain('Deliver contract v4');
+  expect(synthesis.prompt).toContain('same field names');
+  expect(synthesis.prompt).toContain('"dependsOn":["api"]');
 });

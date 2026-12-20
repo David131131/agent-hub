@@ -1,5 +1,6 @@
 import { readNote, saveNote } from '../../src/core/context.js';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, realpathSync } from 'node:fs';
+import { atomicJson, backupInvalidJson } from '../../src/core/configFiles.js';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { expandHome, hubHome, loadConfig } from '../../src/core/index.js';
@@ -22,19 +23,36 @@ function readState(): DesktopState {
   if (!existsSync(p)) return { recent: [], hidden: [], labels: {} };
   try {
     const data = JSON.parse(readFileSync(p, 'utf8')) as DesktopState;
+    if (!data || !Array.isArray(data.recent)) throw new Error('invalid desktop state');
     return {
       recent: Array.isArray(data.recent) ? data.recent : [],
       hidden: Array.isArray(data.hidden) ? data.hidden : [],
       labels: data.labels && typeof data.labels === 'object' ? data.labels : {},
     };
   } catch {
+    backupInvalidJson(p, readFileSync(p, 'utf8'));
     return { recent: [], hidden: [], labels: {} };
   }
 }
 
 function writeState(state: DesktopState): void {
   mkdirSync(hubHome(), { recursive: true });
-  writeFileSync(statePath(), JSON.stringify(state, null, 2) + '\n', 'utf8');
+  atomicJson(statePath(), state);
+}
+
+export function knownProjectPaths() {
+  const data = readState();
+  const hidden = new Set(data.hidden);
+  const paths = new Set(data.recent.map((p) => p.path));
+  const root = resolve(expandHome(loadConfig().projectsDir));
+  try {
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (entry.isDirectory() && !entry.name.startsWith('.')) paths.add(join(root, entry.name));
+    }
+  } catch {
+    /* inaccessible project collection */
+  }
+  return [...paths].filter((p) => !hidden.has(p));
 }
 
 export function recordRecentProject(dir: string): void {
@@ -83,10 +101,17 @@ export function removeProjectEntry(
         resolve(homedir()),
         resolve(join(homedir(), 'Desktop')),
         resolve(join(homedir(), 'Documents')),
+        resolve(join(homedir(), 'Downloads')),
+        resolve(join(homedir(), 'AgentHub')),
+        resolve(hubHome()),
         '/Applications',
         projectsRoot,
       ]);
-      if (forbidden.has(normalized) || normalized.split('/').filter(Boolean).length < 2) {
+      const real = existsSync(normalized) ? realpathSync(normalized) : normalized;
+      if (
+        [...forbidden].some((p) => p === normalized || real === (existsSync(p) ? realpathSync(p) : p)) ||
+        normalized.split('/').filter(Boolean).length < 2
+      ) {
         throw new Error(`出于安全考虑，不允许将此目录移至废纸篓：${normalized}`);
       }
       if (existsSync(normalized)) {
@@ -136,8 +161,6 @@ export async function inspectProject(
 }
 
 export async function listProjects(): Promise<ProjectEntry[]> {
-  const config = loadConfig();
-  const projectsRoot = expandHome(config.projectsDir);
   const runs = listHistoricalRuns();
   const runsByCwd = new Map<string, { count: number; lastRunAt?: string }>();
   for (const r of runs) {
@@ -168,29 +191,12 @@ export async function listProjects(): Promise<ProjectEntry[]> {
     }
   }
 
-  if (existsSync(projectsRoot)) {
-    try {
-      for (const name of readdirSync(projectsRoot)) {
-        if (name.startsWith('.')) continue;
-        const full = resolve(join(projectsRoot, name));
-        if (seen.has(full) || hiddenSet.has(full)) continue;
-        try {
-          if (statSync(full).isDirectory()) {
-            seen.add(full);
-            candidates.push({ path: full, source: 'projectsDir', lastOpenedAt: recentMap.get(full) });
-          }
-        } catch {
-          // skip
-        }
-      }
-    } catch {
-      // skip
-    }
+  for (const path of knownProjectPaths()) {
+    if (!seen.has(path) && existsSync(path))
+      candidates.push({ path, source: 'projectsDir', lastOpenedAt: recentMap.get(path) });
   }
 
-  const entries = await Promise.all(
-    candidates.map((c) => inspectProject(c.path, c.source, c.lastOpenedAt, runsByCwd)),
-  );
+  const entries = await Promise.all(candidates.map((c) => inspectProject(c.path, c.source, c.lastOpenedAt, runsByCwd)));
   entries.sort((a, b) => {
     const ta = a.lastOpenedAt ?? a.lastRunAt ?? '';
     const tb = b.lastOpenedAt ?? b.lastRunAt ?? '';

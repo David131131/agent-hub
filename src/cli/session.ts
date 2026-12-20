@@ -57,7 +57,7 @@ async function confirmPlan(rl: Interface, hub: Hub, plan: Plan, opts: SessionOpt
   if (mode === 'worktree' && hub.config.maxTaskRetries) ui.info(`网络或服务故障时每项任务最多自动重试 ${hub.config.maxTaskRetries} 次，可能额外消耗额度。`);
   const settings = hub.config.verification;
   if (settings.enabled) {
-    ui.info(`将在本机运行项目验收命令（包含新生成的脚本），仅适用于可信项目。自动修复上限 ${settings.maxRepairRounds} 轮。`);
+    ui.info(`将在本机运行项目验收命令（包含新生成的脚本），仅适用于可信项目。自动修复上限 ${mode==='in-place'?0:settings.maxRepairRounds} 轮。`);
     for (const command of discoverChecks(hub.cwd, settings)) ui.info('  · ' + command.name);
   }
   const answer = (await rl.question(pc.bold('执行这个计划吗？[y 执行 / n 取消 / 或直接输入修改意见] '))).trim();

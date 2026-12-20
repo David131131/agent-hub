@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { workingCount } from './shared/activity';
 import { getHubClient, isElectronRuntime } from './services';
 import { conversationTitle } from './shared/conversations';
 import { emptyWorkspace, mergeWorkspace } from './shared/workspace';
@@ -42,6 +43,7 @@ export function App() {
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
 
+  const [configScope,setConfigScope]=useState<'project'|'global'>('global');
   const [activeTab, setActiveTab] = useState<NavTab>('chat');
   const [meta, setMeta] = useState<DesktopMeta | null>(null);
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
@@ -132,6 +134,7 @@ export function App() {
         const target = tabs[Number(e.key) - 1];
         if (target) {
           e.preventDefault();
+          if(target==='config')setConfigScope('global');
           setActiveTab(target);
         }
       }
@@ -307,8 +310,8 @@ export function App() {
     if (currentPath.current !== path) return;
     setConfigSnap(next);
     const lead = statuses.find(s=>s.id===next.effective.lead);
-    setLeadReady(!!lead?.installed && lead.auth!=='missing');
-    setLeadError(undefined);
+    setLeadReady(statuses.some(s=>next.effective.enabledAgents.includes(s.id) && s.installed && s.auth!=='missing'));
+    setLeadError(!lead?.installed?'负责人未安装。':lead.auth==='missing'?'负责人未登录。':undefined);
   };
 
   const handleUpdateAgentModel = async (agent: AgentId, patch:{model?:string;effort?:string}) => {
@@ -325,8 +328,8 @@ export function App() {
       if (currentPath.current !== dir) return;
       setStatuses(next);
       const lead = next.find(s => s.id === configSnap?.effective.lead);
-      setLeadReady(!!lead?.installed && lead.auth!=='missing');
-      setLeadError(lead?.installed ? undefined : '请先安装所选负责人，或切换项目团队。');
+      setLeadReady(next.some(s=>configSnap?.effective.enabledAgents.includes(s.id) && s.installed && s.auth!=='missing'));
+      setLeadError(!lead?.installed?'请先安装所选负责人，或切换项目团队。':lead.auth==='missing'?'负责人尚未登录，请前往账号页登录或切换项目团队。':undefined);
       void refreshQuotas();
     },
     [client, refreshQuotas, configSnap],
@@ -337,13 +340,13 @@ export function App() {
       const next = await client.saveConfig(scope, data, currentProject?.path);
       if (currentPath.current === currentProject?.path) {
         setConfigSnap(next);
-        if (currentProject && next.effective.lead !== configSnap?.effective.lead) {
+        if (currentProject && (next.effective.lead !== configSnap?.effective.lead || JSON.stringify(next.effective.agents)!==JSON.stringify(configSnap?.effective.agents) || JSON.stringify(next.effective.enabledAgents)!==JSON.stringify(configSnap?.effective.enabledAgents))) {
           await openProjectDir(currentProject.path, 'config');
         }
       }
       await refreshProjectsAndRuns();
     },
-    [client, currentProject?.path, refreshProjectsAndRuns, configSnap?.effective.lead, openProjectDir],
+    [client, currentProject?.path, refreshProjectsAndRuns, configSnap?.effective, openProjectDir],
   );
 
   const handleEditProjectSave = useCallback(
@@ -380,6 +383,7 @@ export function App() {
   );
 
   const handleOpenProjectConfig = (project: ProjectEntry) => {
+    setConfigScope('project');
     if (path !== project.path) void openProjectDir(project.path, 'config');
     else setActiveTab('config');
   };
@@ -388,13 +392,13 @@ export function App() {
     () => Object.fromEntries(Object.values(sessions).map((s) => [s.path, s.activity])),
     [sessions],
   );
-  const runningCount = liveTasks.filter((t) => t.status === 'running').length;
+  const runningCount = activity==='running'?liveTasks.filter((t)=>t.status==='running'||t.status==='merging').length:0;
 
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
       <Sidebar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab)=>{if(tab==='config')setConfigScope('global');setActiveTab(tab);}}
         projects={projects}
         currentProject={currentProject}
         sessions={sessions}
@@ -404,9 +408,9 @@ export function App() {
         onNewProject={() => setNewProjectOpen(true)}
         onEditProject={setEditingProject}
         onOpenProjectConfig={(p) => void handleOpenProjectConfig(p)}
-        onOpenProjectFinder={(p) => void client.openPath(p.path)}
+        onOpenProjectFinder={(p) => void client.openPath(p.path).catch(reportError)}
         onRemoveProjectRequest={(project, mode) => setDeleteTarget({ project, mode })}
-        statuses={statuses.filter(s=>!path||!configSnap||configSnap.effective.enabledAgents.includes(s.id))}
+        statuses={statuses.filter(s=>!path||!configSnap||configSnap.effective.enabledAgents.includes(s.id)||workingCount(sessions,s.id)>0)}
         quotas={quotas}
         quotasLoading={quotasLoading}
         onRefreshQuotas={() => void refreshQuotas(true)}
@@ -553,7 +557,7 @@ export function App() {
                 if (detail.meta.cwd === path) handleExecutePlan('', detail.meta.runId);
               }}
               onLoadRunDetail={(id) => client.getRunDetail(id)}
-              onOpenPath={(target) => void client.openPath(target)}
+              onOpenPath={(target) => void client.openPath(target).catch(reportError)}
               isElectron={isElectron}
             />
           ) : null}
@@ -570,7 +574,13 @@ export function App() {
           ) : null}
 
           {activeTab === 'config' && configSnap ? (
-            <ConfigView key={path} snapshot={configSnap} currentProject={currentProject} onSave={handleSaveConfig} />
+            <ConfigView key={path+'-'+configScope} initialScope={configScope}
+              reviewTrust={path && client.reviewConfig ? async(fingerprint)=>{
+                const next=await client.reviewConfig!(path,fingerprint);
+                if(currentPath.current!==path)return;
+                setConfigSnap(next);
+                await openProjectDir(path,'config');
+              }:undefined} snapshot={configSnap} currentProject={currentProject} onSave={handleSaveConfig} />
           ) : null}
         </main>
       </div>

@@ -15,8 +15,8 @@ async function safeFile(root: string, name: string) {
         (p) =>
           !p ||
           p.startsWith('.') ||
-          /^(?:node_modules|credentials|secrets?)(?:\.|$)/i.test(p) ||
-          /\.(?:key|pem|p12)$/i.test(p),
+          /^(?:node_modules|credentials|secrets?|auth|id_rsa|id_ed25519|id_ecdsa|id_dsa)(?:\.|$)/i.test(p) ||
+          /\.(?:key|pem|p12|pfx|jks|sqlite3?|db|tfstate(?:\.backup)?)$/i.test(p),
       )
   )
     throw new Error('仅可预览项目中的普通成果文件。');
@@ -50,11 +50,11 @@ export async function deliveryFile(runId: string, name: string) {
   if (run.runId !== runId || !run.delivery?.published || !Array.isArray(files) || !files.includes(name))
     throw new Error('只能查看本次已交付的成果。');
   const root = await realpath(cwd);
-  return { root, ...(await safeFile(root, name)) };
+  return { root, files: new Set<string>(files), ...(await safeFile(root, name)) };
 }
 
 export async function previewFile(runId: string, name: string): Promise<ProjectPreview> {
-  const { root, path } = await deliveryFile(runId, name);
+  const { root, path, files } = await deliveryFile(runId, name);
   const type = previewType(name);
   if (!type) throw new Error('此类型请在文件夹中查看。');
   const binary = /^(?:image|audio|video)\//.test(type);
@@ -80,6 +80,7 @@ export async function previewFile(runId: string, name: string): Promise<ProjectP
     try {
       const location = ref.startsWith('/') ? resolve(root, ref.slice(1)) : resolve(dirname(path), ref);
       const local = relative(root, location).split(sep).join('/');
+      if(!files.has(local))continue;
       const css = /\.css$/i.test(local);
       if (!css && !/\.(?:png|jpe?g|webp|gif)$/i.test(local)) continue;
       const { bytes } = await bounded(root, local, Math.min(budget, css ? 200000 : 1500000));

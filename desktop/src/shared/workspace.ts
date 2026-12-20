@@ -2,6 +2,7 @@ import { describeConversation, type ConversationArchive } from './conversations.
 import { AGENT_IDS } from './types.js';
 import { previewAssignments, availableAgentSet, groupPlanWaves, type RoutingSignals } from './routing.js';
 import type {
+  AgentId,
   AgentStatus,
   ChatMessage,
   ExecuteResponse,
@@ -270,11 +271,12 @@ export class ProjectWorkspace {
     reviseId: string | undefined,
     call: (ctx: JobContext<MeetingEvent> & { meeting: boolean }) => Promise<LeadTurnResponse>,
     extra?: Pick<ChatMessage, 'mediaMode' | 'files'>,
+    agent?:AgentId,
   ) {
     if (reviseId) this.pendingPlan(reviseId);
     const meeting = !reviseId && this.current.meetingEnabled;
     const prev = reviseId ? decision(this.current.messages, reviseId, 'revised') : this.current.messages;
-    const controller = this.begin('thinking', { activeAgent: this.readLead?.()?.activeAgent, messages: [...prev, message('user', text, extra)] });
+    const controller = this.begin('thinking', { activeAgent: agent ?? this.readLead?.()?.activeAgent, messages: [...prev, message('user', text, extra)] });
     try {
       const turn = await call({
         signal: controller.signal,
@@ -289,7 +291,7 @@ export class ProjectWorkspace {
         messages.push(
           message(
             'system',
-            `负责人 ${turn.handoff.fromAgent} 额度不足，已交接给 ${turn.handoff.toAgent}（已同步先前对话上下文）`,
+            `负责人 ${turn.handoff.fromAgent} 暂不可用，已交接给 ${turn.handoff.toAgent}（已同步先前对话上下文）`,
           ),
         );
       messages.push(
@@ -486,7 +488,7 @@ export class ProjectWorkspace {
       s.liveTasks.map((t) => (t.task.id === id ? fn(t) : t));
     switch (e.type) {
       case 'progress':
-        this.update({ phase: e.message });
+        this.update({ phase: e.message,activeAgent:e.agent });
         break;
       case 'warn':
         this.update({ runWarnings: [...s.runWarnings, e.message] });
@@ -583,7 +585,7 @@ export class ProjectWorkspace {
         this.update(
           {
             activity: 'reviewing',
-            phase: '正在整理总结',
+            phase: '正在整理总结',activeAgent:undefined,
             delivery: e.result.delivery,
             planReviews: e.result.planReviews,
             liveTasks: s.liveTasks.map((t) => ({ ...t, ...e.result.results.find((r) => r.task.id === t.task.id) })),

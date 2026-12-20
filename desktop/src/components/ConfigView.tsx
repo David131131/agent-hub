@@ -14,7 +14,10 @@ import { AGENT_IDS, TASK_TYPES } from '../shared/types';
 import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
 
+import { projectOverrides } from '../shared/projectOverrides';
 interface ConfigViewProps {
+  initialScope?:'project'|'global';
+  reviewTrust?:(fingerprint:string)=>Promise<void>;
   snapshot: ConfigSnapshot;
   currentProject: ProjectEntry | null;
   onSave: (scope: 'global' | 'project', data: Record<string, unknown>) => Promise<void>;
@@ -24,8 +27,8 @@ function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v));
 }
 
-export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps) {
-  const [scope, setScope] = useState<'global' | 'project'>('global');
+export function ConfigView({ snapshot, currentProject, onSave,initialScope,reviewTrust }: ConfigViewProps) {
+  const [scope, setScope] = useState<'global' | 'project'>(currentProject && initialScope==='project'?'project':'global');
   const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
   const scopedConfig = scope === 'global' ? snapshot.globalEffective : (snapshot.projectEffective ?? snapshot.effective);
   const [draft, setDraft] = useState<HubConfig>(() => clone(scopedConfig));
@@ -36,7 +39,7 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
   useEffect(() => {
     setDraft(clone(scopedConfig));
     const raw = scope === 'global' ? snapshot.globalRaw : snapshot.projectRaw ?? {};
-    setJsonText(JSON.stringify(Object.keys(raw).length ? raw : scopedConfig, null, 2));
+    setJsonText(JSON.stringify(scope==='project'||Object.keys(raw).length ? raw : scopedConfig, null, 2));
   }, [snapshot, scope, scopedConfig]);
 
   const updateRouting = (type: keyof HubConfig['routing'], agent: AgentId) => {
@@ -60,6 +63,8 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
     setStatus(null);
   };
 
+  const visualPayload=()=>scope==='project'?projectOverrides(snapshot.projectRaw,scopedConfig,draft):draft as unknown as Record<string,unknown>;
+  const trust=scope==='project'?snapshot.projectTrust:undefined;
   const handleSave = async () => {
     setSaving(true);
     setStatus(null);
@@ -72,7 +77,7 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
         }
         payload = parsed as Record<string, unknown>;
       } else {
-        payload = draft as unknown as Record<string, unknown>;
+        payload = visualPayload();
       }
       await onSave(scope, payload);
       setStatus({ kind: 'ok', text: `已保存到 ${scope === 'global' ? snapshot.globalPath : snapshot.projectPath}` });
@@ -86,7 +91,7 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
   const handleReset = () => {
     setDraft(clone(scopedConfig));
     const raw = scope === 'global' ? snapshot.globalRaw : snapshot.projectRaw ?? {};
-    setJsonText(JSON.stringify(Object.keys(raw).length ? raw : scopedConfig, null, 2));
+    setJsonText(JSON.stringify(scope==='project'||Object.keys(raw).length ? raw : scopedConfig, null, 2));
     setStatus(null);
   };
 
@@ -137,7 +142,7 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
                 </button>
                 <button
                   onClick={() => {
-                    setJsonText(JSON.stringify(draft, null, 2));
+                    setJsonText(JSON.stringify(visualPayload(), null, 2));
                     setViewMode('json');
                   }}
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[12px] font-medium cursor-pointer transition-colors ${
@@ -151,6 +156,16 @@ export function ConfigView({ snapshot, currentProject, onSave }: ConfigViewProps
             </div>
           </div>
 
+          {trust && <div className="rounded-xl p-3 border border-line bg-surface text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <b>{trust.status==='trusted'?'已信任当前项目配置':'限制模式 · 已忽略项目执行设置'}</b>
+              {reviewTrust && <button type="button" className="cursor-pointer underline" onClick={()=>void reviewTrust(trust.fingerprint).catch(e=>setStatus({kind:'err',text:(e as Error).message}))}>
+                {trust.status==='trusted'?'撤销信任':'检查并授权'}
+              </button>}
+            </div>
+            <p className="text-ink-muted my-1 break-all">可在 JSON 中检查原始设置。变更后需重新确认。</p>
+            <div className="font-mono break-all max-h-20 overflow-auto">{trust.fields.join(' · ')}</div>
+          </div>}
           {viewMode === 'json' ? (
             <div className="space-y-2">
               <textarea

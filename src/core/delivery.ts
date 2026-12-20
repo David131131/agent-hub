@@ -69,7 +69,7 @@ export async function validateCandidate(input: {
   commands: CheckCommand[];
   tasks: TaskResult[];
   logDir: string;
-  progress: (s: string) => void;
+  progress: (s: string, agent?: AgentId) => void;
 }) {
   const { opts, dir, base, before, report, tasks, logDir, progress } = input;
   const { signal, config, available, adapters, cwd } = opts;
@@ -77,8 +77,8 @@ export async function validateCandidate(input: {
   const log = (text: string) => appendFileSync(join(logDir, 'verification.log'), text + '\n');
   const candidates = tasks.filter((t) => t.ok);
   const tried = new Set<AgentId>();
-  const commands = [...input.commands];
-  const check = async () => {
+  const check = async (dir: string, report: Verification) => {
+    const commands = [...input.commands];
     report.files = base ? await G.changedFiles(dir, base) : changes(dir, before!);
     if (base) Object.assign(report, await G.diffStats(dir, base));
     // Keep baseline commands even when a worker removed a script, and include newly created projects.
@@ -117,7 +117,13 @@ export async function validateCandidate(input: {
     report.status = checkStatus(checks);
     log(JSON.stringify(checks));
   };
-  await check();
+  await check(dir, report);
+  // An in-place project may contain unrelated edits. We cannot safely roll it back.
+  if (!base) {
+    if (report.status === 'failed' && settings.maxRepairRounds)
+      progress('原目录验收失败，保留现有改动并跳过自动修复。');
+    return;
+  }
   while (report.status === 'failed' && !signal?.aborted && report.repairs.length < settings.maxRepairRounds) {
     const failures = report.checks.filter((c) => c.state === 'failed');
     if (
@@ -139,10 +145,11 @@ export async function validateCandidate(input: {
     const round = report.repairs.length + 1;
     const attempt: Verification['repairs'][number] = { agent, errors: failures.map((c) => c.name) };
     report.repairs.push(attempt);
-    progress(`${agent} 自动修复 · 第 ${round}/${settings.maxRepairRounds} 轮`);
+    progress(`${agent} 自动修复 · 第 ${round}/${settings.maxRepairRounds} 轮`, agent);
+    const trial = await G.repairTree(dir);
     try {
       const repair = await adapters[agent].run(repairPrompt(candidates, failures, round), {
-        cwd: dir,
+        cwd: trial.path,
         mode: 'worker',
         signal,
         timeoutMs: config.taskTimeoutMinutes * 60000,
@@ -152,11 +159,25 @@ export async function validateCandidate(input: {
         attempt.error = signal?.aborted ? '已取消' : repair.error || '修复失败';
         continue;
       }
+      await G.commitAll(trial.path, `agent-hub: repair ${round} [${agent}]`);
+      const sha = await G.headSha(trial.path);
+      if (!sha) throw new Error('无法读取修复版本。');
+      const tested = { ...report };
+      await check(trial.path, tested);
+      if (signal?.aborted || tested.status === 'failed' || tested.status === 'cancelled') {
+        attempt.error = signal?.aborted ? '已取消' : '修复未通过验收，已丢弃本轮改动。';
+        if (tested.checks.some((c) => c.name === '交付清单' || c.detail === '验收超时')) {
+          report.checks = tested.checks;
+          break;
+        }
+        continue;
+      }
+      await trial.accept(sha);
+      Object.assign(report, tested);
     } catch (e) {
       attempt.error = (e as Error).message;
-      continue;
+    } finally {
+      await trial.dispose().catch((e) => progress((e as Error).message));
     }
-    if (base) await G.commitAll(dir, `agent-hub: repair ${round} [${agent}]`);
-    await check();
   }
 }

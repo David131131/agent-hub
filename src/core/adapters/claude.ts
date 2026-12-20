@@ -83,7 +83,7 @@ function workerStream(send: NonNullable<AgentRunOptions['onOutput']>) {
         if (!overflow) line(text);
         overflow = false;
       }
-      if (pending.length > 2_000_000) {
+      if (pending.length > 16_000_000) {
         pending = '';
         overflow = true;
       }
@@ -157,7 +157,7 @@ export class ClaudeAdapter extends CliAdapter {
     if (opts.resumeId) args.push('--resume', opts.resumeId);
     for (const dir of new Set(opts.images?.map((image) => dirname(image))))
       if (dir !== opts.cwd) args.push('--add-dir', dir);
-    if (!opts.isolatedMedia) args.push(...this.cfg.extraArgs);
+    if (opts.mode === 'worker' && !opts.isolatedMedia) args.push(...this.cfg.extraArgs);
     return args;
   }
 
@@ -196,7 +196,7 @@ export class ClaudeAdapter extends CliAdapter {
       ...base,
       ok,
       text,
-      structured: json.structured_output,
+      structured: json.structured_output ?? (opts.schema && text ? extractJson(text) : undefined),
       sessionId: json.session_id,
       costUsd: json.total_cost_usd,
       error: ok

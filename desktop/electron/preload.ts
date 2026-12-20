@@ -30,6 +30,7 @@ const api: HubClient = {
   getOpenWorkspaces: () => ipcRenderer.invoke('hub:getOpenWorkspaces'),
   listRuns: (filterCwd) => ipcRenderer.invoke('hub:listRuns', filterCwd),
   getRunDetail: (runId) => ipcRenderer.invoke('hub:getRunDetail', runId),
+  reviewConfig: (dir,fingerprint)=>ipcRenderer.invoke('hub:reviewConfig',dir,fingerprint),
   getConfig: (projectDir) => ipcRenderer.invoke('hub:getConfig', projectDir),
   saveConfig: (scope, data, projectDir) => ipcRenderer.invoke('hub:saveConfig', scope, data, projectDir),
   openPath: (target) => ipcRenderer.invoke('hub:openPath', target),

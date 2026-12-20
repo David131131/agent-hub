@@ -54,7 +54,7 @@ ${readProjectContext(cwd, config.compactContext ? 3600 : undefined)}
 - 每个任务的 instructions 必须能独立看懂：干活的 agent 看不到这段对话，只看得到项目文件、总目标、这个任务、以及它所依赖任务的结果。写清楚要创建/修改哪些文件、用什么技术、遵守什么约定。
 - 能并行的任务尽量改不同的文件，避免合并冲突；必须先后进行的用 dependsOn 串起来。
 - 前后端要对接时，先用一个任务定好接口约定（比如写一个 API 文档文件），其他任务依赖它。
-- 每个任务都要给出建议负责人 agent 和可核对的完成标准 acceptance。
+- 每个任务都要有可核对的完成标准 acceptance。默认 agent 填 null，由系统均衡分配。只有明确指定分工或确有必要时才建议已启用的成员。
 - 非代码项目（文章、调研、资料）也一样：让 agent 把成果写成工作目录里的文件（如 Markdown）。`;
 }
 
@@ -211,6 +211,9 @@ export function meetingSynthesisPrompt(opts: {
 
 # 原需求
 ${opts.goal}
+
+# 评审前的完整计划（以此为基础，保留未受意见影响的任务、依赖和验收条件）
+${JSON.stringify(opts.draftPlan)}
 
 # 团队讨论纪要
 ${notes}

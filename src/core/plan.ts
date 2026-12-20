@@ -2,54 +2,62 @@ import { z } from 'zod';
 import { AGENT_IDS, TASK_TYPES, type Plan, type PlannedTask, type TaskType } from './types.js';
 
 /** Shared lead output schema. Codex strict mode requires every object to list every property in required. */
-export const LEAD_REPLY_SCHEMA: Record<string, unknown> = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    reply: { type: 'string', description: 'What you say to the user, in their language.' },
-    plan: {
-      description: 'A plan to execute now, or null when you are only talking.',
-      anyOf: [
-        { type: 'null' },
-        {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            goal: { type: 'string' },
-            summary: { type: 'string' },
-            tasks: {
-              type: 'array',
-              minItems: 1,
-              items: {
-                type: 'object',
-                additionalProperties: false,
-                properties: {
-                  id: { type: 'string' },
-                  title: { type: 'string' },
-                  type: { type: 'string', enum: [...TASK_TYPES] },
-                  agent: { type: 'string', enum: [...AGENT_IDS] },
-                  instructions: { type: 'string' },
-                  dependsOn: { type: 'array', items: { type: 'string' } },
-                  acceptance: { type: 'string' },
+export function leadReplySchema(enabled: readonly string[] = AGENT_IDS): Record<string, unknown> {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      reply: { type: 'string', description: 'What you say to the user, in their language.' },
+      plan: {
+        description: 'A plan to execute now, or null when you are only talking.',
+        anyOf: [
+          { type: 'null' },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              goal: { type: 'string' },
+              summary: { type: 'string' },
+              tasks: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 8,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    id: { type: 'string' },
+                    title: { type: 'string' },
+                    type: { type: 'string', enum: [...TASK_TYPES] },
+                    agent: { anyOf: [{ type: 'null' }, { type: 'string', enum: [...enabled] }] },
+                    instructions: { type: 'string' },
+                    dependsOn: { type: 'array', items: { type: 'string' } },
+                    acceptance: { type: 'string' },
+                  },
+                  required: ['id', 'title', 'type', 'agent', 'instructions', 'dependsOn', 'acceptance'],
                 },
-                required: ['id', 'title', 'type', 'agent', 'instructions', 'dependsOn', 'acceptance'],
               },
             },
+            required: ['goal', 'summary', 'tasks'],
           },
-          required: ['goal', 'summary', 'tasks'],
-        },
-      ],
+        ],
+      },
     },
-  },
-  required: ['reply', 'plan'],
-};
+    required: ['reply', 'plan'],
+  };
+}
+export const LEAD_REPLY_SCHEMA = leadReplySchema();
 
 const TaskInput = z.object({
   id: z.coerce
     .string()
     .regex(/^[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,79}$/u, '任务 ID 只能包含字母、数字、点、下划线和短横线')
     .refine(
-      (id) => !['_delivery','_source.git-copy','delivery.patch'].includes(id.toLowerCase()) && !id.includes('..') && !id.endsWith('.') && !id.endsWith('.lock'),
+      (id) =>
+        !['_delivery', '_source.git-copy', 'delivery.patch'].includes(id.toLowerCase()) &&
+        !id.includes('..') &&
+        !id.endsWith('.') &&
+        !id.endsWith('.lock'),
       '任务 ID 无效',
     ),
   title: z.string().min(1),
@@ -63,7 +71,7 @@ const TaskInput = z.object({
 const PlanInput = z.object({
   goal: z.string().default(''),
   summary: z.string().default(''),
-  tasks: z.array(TaskInput).min(1),
+  tasks: z.array(TaskInput).min(1).max(8),
 });
 
 export interface NormalizeResult {
@@ -79,12 +87,15 @@ export function normalizePlan(raw: unknown): NormalizeResult {
   }
   const errors: string[] = [];
   const seen = new Set<string>();
+  const filenames = new Set<string>();
   const tasks: PlannedTask[] = [];
   for (const t of parsed.data.tasks) {
-    if (seen.has(t.id)) {
+    const key = t.id.normalize('NFC').toLowerCase();
+    if (filenames.has(key)) {
       errors.push(`任务 id 重复：${t.id}`);
       continue;
     }
+    filenames.add(key);
     seen.add(t.id);
     const type = (TASK_TYPES as readonly string[]).includes(t.type) ? (t.type as TaskType) : 'general';
     tasks.push({ ...t, type });

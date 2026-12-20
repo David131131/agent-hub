@@ -48,6 +48,7 @@ export interface HubClient {
   onWorkspace(cb: (update: WorkspaceUpdate) => void): () => void;
   listRuns(filterCwd?: string): Promise<HistoricalRun[]>;
   getRunDetail(runId: string): Promise<HistoricalRunDetail | null>;
+  reviewConfig?(dir:string, fingerprint:string):Promise<ConfigSnapshot>;
   getConfig(projectDir?: string): Promise<ConfigSnapshot>;
   saveConfig(scope: 'global' | 'project', data: Record<string, unknown>, projectDir?: string): Promise<ConfigSnapshot>;
   openPath(target: string): Promise<void>;

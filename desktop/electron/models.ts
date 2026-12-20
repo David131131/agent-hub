@@ -20,7 +20,15 @@ function readCodexDefaultModel(): string | undefined {
   }
 }
 
-async function fetchGeminiModels(bin: string): Promise<ModelOption[]> {
+const pendingGemini = new Map<string, Promise<ModelOption[]>>();
+export function fetchGeminiModels(bin: string): Promise<ModelOption[]> {
+  const existing = pendingGemini.get(bin);
+  if (existing) return existing;
+  const query = readGemini(bin).finally(() => pendingGemini.delete(bin));
+  pendingGemini.set(bin, query);
+  return query;
+}
+async function readGemini(bin: string): Promise<ModelOption[]> {
   if (geminiModelsCache && geminiModelsCache.bin === bin && Date.now() - geminiModelsCache.at < CACHE_MS) {
     return geminiModelsCache.models;
   }

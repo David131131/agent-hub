@@ -114,7 +114,7 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
             status: 'failed',
             message: '',
             durationMs: r.durationMs,
-            error: isQuotaOrRateLimitError(r.error, r.text) ? `额度不足或受限：${r.error ?? ''}` : r.error ?? '发言失败',
+            error: isQuotaOrRateLimitError(r.error, r.text, r.stderr) ? `额度不足或受限：${r.error ?? ''}` : r.error ?? '发言失败',
           };
       emit({ type: 'meeting-speaker-done', entry });
       return entry;

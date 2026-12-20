@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { unlinkSync, renameSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { unlinkSync, existsSync } from 'node:fs';
+import { atomicJson, deepMerge, hubHome, projectConfig, readJson } from './configFiles.js';
+export { hubHome, projectConfig, decideProjectConfig } from './configFiles.js';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
@@ -141,20 +143,13 @@ export function saveTeam(dir: string, input: unknown) {
     return;
   }
   const data = TeamSchema.parse(input);
-  mkdirSync(join(hubHome(), 'teams'), { recursive: true, mode: 0o700 });
-  const tmp = path + '.' + process.pid + '.tmp';
-  writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600, flag: 'wx' });
-  renameSync(tmp, path);
+  atomicJson(path, data);
 }
 export function localTeam(dir: string) {
   return existsSync(teamFile(dir)) ? TeamSchema.parse(readJson(teamFile(dir))) : undefined;
 }
 
 export type HubConfig = z.infer<typeof ConfigSchema>;
-
-export function hubHome(): string {
-  return process.env.AGENT_HUB_HOME ?? join(homedir(), '.agent-hub');
-}
 
 export function expandHome(p: string): string {
   return p === '~' ? homedir() : p.startsWith('~/') ? join(homedir(), p.slice(2)) : p;
@@ -164,31 +159,10 @@ export function userConfigPath(): string {
   return join(hubHome(), 'config.json');
 }
 
-function readJson(path: string): Record<string, unknown> {
-  if (!existsSync(path)) return {};
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'));
-  } catch (e) {
-    throw new Error(`配置文件不是有效的 JSON：${path}（${(e as Error).message}）`);
-  }
-}
-
-function deepMerge(a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...a };
-  for (const [k, v] of Object.entries(b)) {
-    const prev = out[k];
-    out[k] =
-      v && typeof v === 'object' && !Array.isArray(v) && prev && typeof prev === 'object' && !Array.isArray(prev)
-        ? deepMerge(prev as Record<string, unknown>, v as Record<string, unknown>)
-        : v;
-  }
-  return out;
-}
-
 /** Defaults ← ~/.agent-hub/config.json ← <project>/.agent-hub.json */
 export function loadConfig(projectDir?: string, includeTeam = true): HubConfig {
   let raw = readJson(userConfigPath());
-  if (projectDir) raw = deepMerge(raw, readJson(join(projectDir, '.agent-hub.json')));
+  if (projectDir) raw = deepMerge(raw, projectConfig(projectDir).effective);
   const team = includeTeam && projectDir && localTeam(projectDir);
   if (team) raw = deepMerge(raw, team);
   const parsed = ConfigSchema.safeParse(raw);
@@ -206,7 +180,6 @@ export function loadConfig(projectDir?: string, includeTeam = true): HubConfig {
 export function writeDefaultConfig(force = false): string {
   const path = userConfigPath();
   if (existsSync(path) && !force) return path;
-  mkdirSync(hubHome(), { recursive: true });
-  writeFileSync(path, JSON.stringify(ConfigSchema.parse({}), null, 2) + '\n');
+  atomicJson(path, ConfigSchema.parse({}));
   return path;
 }

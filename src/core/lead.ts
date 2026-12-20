@@ -3,7 +3,7 @@ import type { HubConfig } from './config.js';
 import type { RunResult } from './executor.js';
 import { handoff } from './journal.js';
 import { extractJson } from './json.js';
-import { LEAD_REPLY_SCHEMA, normalizePlan } from './plan.js';
+import { leadReplySchema, normalizePlan } from './plan.js';
 import { reviewPrompt } from './prompts.js';
 import { isQuotaOrRateLimitError, leadHandoffPrompt, pickNextAgent } from './quota.js';
 import type { AgentId, AgentRunResult, LeadReply, Plan } from './types.js';
@@ -142,7 +142,7 @@ export class LeadSession {
     const r = await this.adapterFor(agentId).run(prompt, {
       cwd: this.cwd,
       mode: 'readonly',
-      schema: LEAD_REPLY_SCHEMA,
+      schema: leadReplySchema(this.config?.enabledAgents),
       images,
       systemPrompt: this.systemPrompt,
       resumeId,
@@ -154,6 +154,12 @@ export class LeadSession {
     return r;
   }
 
+  readyAgent(): AgentId | undefined {
+    const ready = this.getAvailable?.();
+    if (!ready || !this.config || ready.has(this.activeAgent)) return this.activeAgent;
+    return pickNextAgent(new Set(), this.config, ready);
+  }
+
   async send(message: string, signal?: AbortSignal, images?: string[]): Promise<LeadTurn> {
     const tried = new Set<AgentId>();
     let currentAgent: AgentId = this.activeAgent;
@@ -161,22 +167,48 @@ export class LeadSession {
     const latest = prior
       ? '以下为上次执行记录，仅供参考，继续时先核对已有成果。\n' + prior + '\n用户本轮要求\n' + message
       : message;
-    const needsTranscript = (!this.sessionId || this.activeAgent === 'codex') && this.history.length > 0;
+    let handoff: LeadHandoffInfo | undefined;
+    const ready = this.getAvailable?.();
+    if (this.config && ready && !ready.has(currentAgent)) {
+      const alternate = this.readyAgent();
+      if (!alternate) throw new Error('团队中没有可用的负责人，请检查登录状态和剩余额度。');
+      handoff = { fromAgent: currentAgent, toAgent: alternate, reason: '负责人未就绪或额度已用完' };
+      this.onHandoff?.(handoff);
+      currentAgent = alternate;
+    }
+    const needsTranscript = (handoff || !this.sessionId || this.activeAgent === 'codex') && this.history.length > 0;
     let promptToSend = needsTranscript
       ? leadHandoffPrompt({
           previousAgent: this.activeAgent,
-          reason: this.sessionId ? '保持上下文' : '继续之前的会话',
+          reason: handoff?.reason ?? (this.sessionId ? '保持上下文' : '继续之前的会话'),
           history: this.history,
           latestMessage: latest,
           compact: this.config?.compactContext,
         })
       : latest;
-    let handoff: LeadHandoffInfo | undefined;
-
     for (;;) {
       tried.add(currentAgent);
       const resumeId = currentAgent === this.activeAgent ? this.sessionId : undefined;
-      const raw = await this.callAgent(currentAgent, promptToSend, resumeId, signal, images);
+      let raw = await this.callAgent(currentAgent, promptToSend, resumeId, signal, images);
+      if (
+        currentAgent === 'claude' &&
+        resumeId &&
+        !raw.ok &&
+        !signal?.aborted &&
+        /no conversation found|session (?:not found|has expired)|invalid session id/i.test(
+          [raw.error, raw.stderr].join('\n'),
+        )
+      ) {
+        this.sessionId = undefined;
+        promptToSend = leadHandoffPrompt({
+          previousAgent: currentAgent,
+          reason: '旧会话无法恢复，改用已保存的对话记录',
+          history: this.history,
+          latestMessage: latest,
+          compact: this.config?.compactContext,
+        });
+        raw = await this.callAgent(currentAgent, promptToSend, undefined, signal, images);
+      }
       signal?.throwIfAborted();
 
       if (raw.ok) {
@@ -197,6 +229,10 @@ export class LeadSession {
           if (data.plan != null) {
             const norm = normalizePlan(data.plan);
             plan = norm.plan;
+            if (this.config)
+              for (const task of plan?.tasks ?? []) {
+                if (task.agent && !this.config.enabledAgents.includes(task.agent)) delete task.agent;
+              }
             planErrors = norm.errors;
           }
         }
@@ -217,7 +253,7 @@ export class LeadSession {
         this.adapters &&
         this.config &&
         this.getAvailable &&
-        isQuotaOrRateLimitError(raw.error, raw.text);
+        isQuotaOrRateLimitError(raw.error, raw.text, raw.stderr);
 
       if (!canHandoff) {
         throw new Error(`Lead（${currentAgent}）出错：${raw.error ?? '未知错误'}`);

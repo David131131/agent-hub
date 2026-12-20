@@ -89,7 +89,12 @@ describe('ClaudeAdapter', () => {
 
   it('detects installation and login status', async () => {
     const s = await claude.detect();
-    expect(s).toMatchObject({ installed: true, version: '9.9.9 (Claude Code)', auth: 'ok', detail: '已登录（claude.ai · pro）' });
+    expect(s).toMatchObject({
+      installed: true,
+      version: '9.9.9 (Claude Code)',
+      auth: 'ok',
+      detail: '已登录（claude.ai · pro）',
+    });
     expect((await claude.detect({ ping: true })).auth).toBe('ok');
   });
 
@@ -132,9 +137,13 @@ describe('CodexAdapter', () => {
     expect(w).toMatchObject({ ok: true, text: 'codex-done:build api|sandbox=workspace-write' });
     const ro = codex.buildArgs('look', { cwd: bins, mode: 'readonly' }, { lastMessage: '/tmp/o' });
     expect(ro).toEqual(expect.arrayContaining(['--sandbox', 'read-only']));
+    expect(codex.buildArgs('--help', { cwd: bins, mode: 'readonly' }, { lastMessage: '/tmp/o' }).slice(-2)).toEqual([
+      '--',
+      '--help',
+    ]);
     const tuned = new CodexAdapter({ ...config.agents.codex, bin: codexBin, model: 'gpt-6.3-astra', effort: 'xhigh' });
     expect(tuned.buildArgs('look', { cwd: bins, mode: 'readonly' }, { lastMessage: '/tmp/o' })).toEqual(
-      expect.arrayContaining(['--model', 'gpt-6.3-astra', '-c', 'model_reasoning_effort=xhigh']),
+      expect.arrayContaining(['--model', 'gpt-6.3-astra', '-c', 'model_reasoning_effort="xhigh"']),
     );
   });
 
@@ -146,6 +155,23 @@ describe('CodexAdapter', () => {
 describe('GeminiAdapter', () => {
   const gemini = new GeminiAdapter({ ...config.agents.gemini, bin: agyBin });
 
+  it('enforces sandboxed planning in every readonly Gemini call without worker overrides', () => {
+    const adapter = new GeminiAdapter({
+      ...config.agents.gemini,
+      workerArgs: ['--mode', 'auto'],
+      extraArgs: ['--dangerously-skip-permissions'],
+      model: 'gemini-helium-medium',
+      effort: 'max',
+    });
+    for (const isolatedMedia of [true, false]) {
+      const args = adapter.buildArgs('review', { cwd: bins, mode: 'readonly', isolatedMedia });
+      expect(args).toEqual(
+        expect.arrayContaining(['--sandbox', '--disable-slash-commands', '--mode', 'plan', 'gemini-helium-max']),
+      );
+      expect(args).not.toContain('--dangerously-skip-permissions');
+      expect(args).not.toContain('auto');
+    }
+  });
   it('parses agy json output', async () => {
     const r = await gemini.run('write', { cwd: bins, mode: 'worker' });
     expect(r).toMatchObject({ ok: true, text: 'agy:write', sessionId: 'conv-1' });
@@ -159,14 +185,17 @@ describe('GeminiAdapter', () => {
 
   it('checks login status via agy usage --json and handles model effort', async () => {
     expect(await gemini.detect()).toMatchObject({ installed: true, auth: 'ok' });
-    const tuned = new GeminiAdapter({ ...config.agents.gemini, bin: agyBin, model: 'gemini-helium-medium', effort: 'xhigh' });
+    const tuned = new GeminiAdapter({
+      ...config.agents.gemini,
+      bin: agyBin,
+      model: 'gemini-helium-medium',
+      effort: 'xhigh',
+    });
     expect(tuned.buildArgs('hi', { cwd: bins, mode: 'readonly' })).toEqual(
       expect.arrayContaining(['--model', 'gemini-helium-xhigh']),
     );
     const base = new GeminiAdapter({ ...config.agents.gemini, bin: agyBin, effort: 'high' });
-    expect(base.buildArgs('hi', { cwd: bins, mode: 'readonly' })).toEqual(
-      expect.arrayContaining(['--effort', 'high']),
-    );
+    expect(base.buildArgs('hi', { cwd: bins, mode: 'readonly' })).toEqual(expect.arrayContaining(['--effort', 'high']));
   });
 });
 

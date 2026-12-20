@@ -37,7 +37,13 @@ describe('executePlan in a git repo (worktrees)', () => {
     const repo = makeRepo();
     const adapters = writerAdapters();
     const events: HubEvent[] = [];
-    const run = await executePlan(plan, { cwd: repo, config, adapters, available: all, onEvent: (e) => events.push(e) });
+    const run = await executePlan(plan, {
+      cwd: repo,
+      config,
+      adapters,
+      available: all,
+      onEvent: (e) => events.push(e),
+    });
 
     expect(run.mode).toBe('worktree');
     expect(run.ok).toBe(true);
@@ -63,9 +69,9 @@ describe('executePlan in a git repo (worktrees)', () => {
     expect(git(repo, 'status', '--porcelain')).toBe('');
     expect(run.startSha).toMatch(/^[0-9a-f]{40}$/);
     expect(events.filter((e) => e.type === 'wave-start')).toHaveLength(2);
-    const prepared=events.findIndex(e=>e.type==='task-prepared'&&e.taskId==='api');
-    const merged=events.findIndex(e=>e.type==='merge'&&e.taskId==='api');
-    const done=events.findIndex(e=>e.type==='task-done'&&e.result.task.id==='api');
+    const prepared = events.findIndex((e) => e.type === 'task-prepared' && e.taskId === 'api');
+    const merged = events.findIndex((e) => e.type === 'merge' && e.taskId === 'api');
+    const done = events.findIndex((e) => e.type === 'task-done' && e.result.task.id === 'api');
     expect(prepared).toBeGreaterThan(-1);
     expect(merged).toBeGreaterThan(prepared);
     expect(done).toBeGreaterThan(merged);
@@ -129,7 +135,11 @@ describe('executePlan in a git repo (worktrees)', () => {
     const run = await executePlan(clash, {
       cwd: repo,
       config,
-      adapters: { claude: new MockAdapter('claude', () => ({ text: 'gave up' })), codex: sameFile('codex'), gemini: sameFile('gemini') },
+      adapters: {
+        claude: new MockAdapter('claude', () => ({ text: 'gave up' })),
+        codex: sameFile('codex'),
+        gemini: sameFile('gemini'),
+      },
       available: all,
     });
     const b = run.results.find((r) => r.task.id === 'b')!;
@@ -144,7 +154,13 @@ describe('executePlan outside git', () => {
   it('runs tasks in place, one at a time', async () => {
     const dir = tempDir();
     const events: HubEvent[] = [];
-    const run = await executePlan(plan, { cwd: dir, config, adapters: writerAdapters(), available: all, onEvent: (e) => events.push(e) });
+    const run = await executePlan(plan, {
+      cwd: dir,
+      config,
+      adapters: writerAdapters(),
+      available: all,
+      onEvent: (e) => events.push(e),
+    });
     expect(run.mode).toBe('in-place');
     expect(run.ok).toBe(true);
     expect(existsSync(join(dir, 'ui.txt'))).toBe(true);
@@ -169,7 +185,11 @@ describe('Hub', () => {
           sessionId: 'S',
           structured: {
             reply: '好的，计划如下',
-            plan: { goal: 'site', summary: 'site', tasks: [{ id: 't1', title: 'UI', type: 'frontend', instructions: 'x', dependsOn: [] }] },
+            plan: {
+              goal: 'site',
+              summary: 'site',
+              tasks: [{ id: 't1', title: 'UI', type: 'frontend', instructions: 'x', dependsOn: [] }],
+            },
           },
         };
       }
@@ -199,7 +219,14 @@ describe('Hub', () => {
   it('flags invalid plans from the lead', async () => {
     const repo = makeRepo();
     const lead = new MockAdapter('claude', () => ({
-      structured: { reply: 'x', plan: { goal: 'g', summary: 's', tasks: [{ id: 't1', title: 'a', type: 'backend', instructions: 'x', dependsOn: ['zz'] }] } },
+      structured: {
+        reply: 'x',
+        plan: {
+          goal: 'g',
+          summary: 's',
+          tasks: [{ id: 't1', title: 'a', type: 'backend', instructions: 'x', dependsOn: ['zz'] }],
+        },
+      },
     }));
     const hub = await Hub.open(repo, { adapters: writerAdapters({ claude: lead }), config });
     const t = await hub.chat('go');
@@ -207,3 +234,25 @@ describe('Hub', () => {
     expect(t.planErrors[0]).toMatch(/不存在/);
   });
 });
+
+it('keeps later results when a resolver leaves untracked files and abort cannot restore a clean candidate', async () => {
+  const cwd = makeRepo();
+  const clash = normalizePlan({
+    tasks: ['one', 'two', 'three'].map((id) => ({ id, title: id, type: 'backend', agent: 'codex', instructions: 'x' })),
+  }).plan!;
+  const codex = new MockAdapter('codex', (prompt, o) => {
+    const id = /你的任务：(\w+)/.exec(prompt)![1];
+    writeFileSync(join(o.cwd, id === 'three' ? 'extra.txt' : 'README.md'), id);
+    return { text: 'finished ' + id };
+  });
+  const claude = new MockAdapter('claude', (_, o) => {
+    writeFileSync(join(o.cwd, 'abandoned.txt'), 'partial');
+    return { ok: false, error: 'failed' };
+  });
+  const result = await executePlan(clash, { cwd, config, adapters: writerAdapters({ claude, codex }), available: all });
+  expect(result.delivery?.published).toBe(false);
+  expect(result.results.map((r) => r.status)).toEqual(['held', 'merge-failed', 'merge-failed']);
+  expect(result.results[2]).toMatchObject({ text: 'finished three', filesChanged: ['extra.txt'] });
+  expect(existsSync(join(result.results[2].keptWorktree!, 'extra.txt'))).toBe(true);
+  expect(git(cwd, 'status', '--porcelain')).toBe('');
+}, 15000);

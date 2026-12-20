@@ -11,6 +11,7 @@ import type { Upload } from './mediaTypes.js';
 import { LeadSession, type LeadTurn, type SerializedLeadState } from './lead.js';
 import { runKickoffMeeting, type MeetingEvent, type MeetingResult } from './meeting.js';
 import { leadSystemPrompt, reviewPrompt } from './prompts.js';
+import { remainingQuota } from './quotaCache.js';
 import { pickNextAgent } from './quota.js';
 import { availableAgents } from './router.js';
 import { AGENT_IDS, type AgentId, type AgentStatus, type Plan } from './types.js';
@@ -48,7 +49,10 @@ export class Hub {
   }
 
   private available() {
-    return availableAgents(this.statuses.filter((s) => this.config.enabledAgents.includes(s.id)));
+    const remaining = remainingQuota(this.config);
+    return availableAgents(
+      this.statuses.filter((s) => this.config.enabledAgents.includes(s.id) && remaining[s.id] !== 0),
+    );
   }
 
   restoreLead(state: SerializedLeadState): void {
@@ -65,9 +69,8 @@ export class Hub {
     const config = opts.config ?? loadConfig(cwd);
     const adapters = opts.adapters ?? createAdapters(config);
     const statuses = await Hub.detect(adapters, opts.ping, config.enabledAgents);
-    const lead = statuses.find((s) => s.id === config.lead);
-    if (!lead?.installed || lead.auth === 'missing' || !config.enabledAgents.includes(config.lead)) {
-      throw new Error('负责人 ' + config.lead + ' 尚未就绪，请在「项目团队」切换成员，或在账号页完成安装和登录。');
+    if (!statuses.some((s) => s.installed && s.auth !== 'missing' && config.enabledAgents.includes(s.id))) {
+      throw new Error('没有已就绪的团队成员，请在「项目团队」切换成员，或在账号页完成安装和登录。');
     }
     return new Hub(cwd, config, adapters, statuses);
   }
@@ -164,6 +167,8 @@ export class Hub {
     const wantReview = opts.review ?? this.config.review;
     if (!wantReview || opts.signal?.aborted) return { run };
 
+    const latest = remainingQuota(this.config);
+    for (const id of available) if (latest[id] === 0) available.delete(id);
     const preferred = this.config.reviewer ?? 'gemini';
     const tried = new Set<AgentId>();
     let candidate: AgentId | undefined = available.has(preferred)

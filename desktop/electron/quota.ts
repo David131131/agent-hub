@@ -36,7 +36,15 @@ function normalizeWindow(w?: string, id?: string): QuotaBucket['window'] {
 const GEMINI_CACHE_MS = 45_000;
 let geminiCache: { key: string; at: number; value: AgentQuota } | undefined;
 
-async function fetchGeminiQuota(bin: string, force = false): Promise<AgentQuota> {
+const pendingGemini = new Map<string, Promise<AgentQuota>>();
+export function fetchGeminiQuota(bin: string, force = false): Promise<AgentQuota> {
+  const existing = pendingGemini.get(bin);
+  if (existing) return existing;
+  const query = readGemini(bin, force).finally(() => pendingGemini.delete(bin));
+  pendingGemini.set(bin, query);
+  return query;
+}
+async function readGemini(bin: string, force = false): Promise<AgentQuota> {
   if (!force && geminiCache && geminiCache.key === bin && Date.now() - geminiCache.at < GEMINI_CACHE_MS) {
     return geminiCache.value;
   }
@@ -64,12 +72,13 @@ async function fetchGeminiQuota(bin: string, force = false): Promise<AgentQuota>
 
   const buckets: QuotaBucket[] = [];
   for (const group of groups) {
-    for (const b of group.buckets ?? []) {
-      if (typeof b.remaining_fraction !== 'number') continue;
+    if (!Array.isArray(group?.buckets)) continue;
+    for (const b of group.buckets) {
+      if (typeof b?.remaining_fraction !== 'number' || !Number.isFinite(b.remaining_fraction)) continue;
       const win = normalizeWindow(b.window, b.id);
       buckets.push({
         id: b.id ?? `${group.name ?? 'gemini'}-${win}`,
-        label: win === '5h' ? '5h' : win === 'weekly' ? '周' : b.name ?? '额度',
+        label: win === '5h' ? '5h' : win === 'weekly' ? '周' : (b.name ?? '额度'),
         window: win,
         remainingFraction: Math.max(0, Math.min(1, b.remaining_fraction)),
         resetTime: b.reset_time,

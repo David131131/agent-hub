@@ -1,3 +1,4 @@
+import { checkEnvironment } from './checkEnvironment.js';
 import { createServer } from 'node:net';
 import { get } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -55,7 +56,7 @@ export async function smoke(
     signal: controller.signal,
     timeoutMs,
     maxOutputChars: 2000,
-    env: { ...process.env, CI: 'true', HOST: host, PORT: String(port) },
+    env: { ...checkEnvironment(), HOST: host, PORT: String(port) },
   }).finally(() => {
     exited = true;
   });

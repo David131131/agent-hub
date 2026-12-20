@@ -1,3 +1,4 @@
+import { checkEnvironment } from './checkEnvironment.js';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { cp, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -207,7 +208,7 @@ async function runCheck(dir: string, command: CheckCommand, settings: Settings, 
     signal,
     timeoutMs: settings.timeoutSeconds * 1000,
     maxOutputChars: 12000,
-    env: { ...process.env, CI: 'true', NO_COLOR: '1' },
+    env: checkEnvironment(),
   });
   const output = [r.stdout, r.stderr].join('\n').replaceAll(dir, '.').trim().slice(-3000);
   const missing =

@@ -234,6 +234,7 @@ export class ProjectSessions {
         };
       },
       media ? { files, mediaMode: media.mode } : undefined,
+      creation ? media.mode==='codex-image'?'codex':media.mode==='gemini-image'?'gemini':media.agent : hub?.lead.readyAgent(),
     );
   }
 
@@ -290,7 +291,7 @@ export class ProjectSessions {
     const config = loadConfig(dir);
     const statuses = await Hub.detect(createAdapters(config), ping, config.enabledAgents);
     if (session && !session.workspace.busy && this.sessions.get(pathFor(dir!)) === session) {
-      if (!session.hub && statuses.some((s) => s.id === config.lead && s.installed)) await this.open(dir!);
+      if (!session.hub && statuses.some((s) => config.enabledAgents.includes(s.id) && s.installed && s.auth!=='missing')) await this.open(dir!);
       if (session.hub) session.hub.statuses = statuses;
     }
     return statuses;
@@ -298,6 +299,6 @@ export class ProjectSessions {
 
   updateContext(dir: string) {
     const hub = this.sessions.get(pathFor(dir))?.hub;
-    if (hub) hub.updateRuntime(hub.config, hub.adapters);
+    if (hub) this.refresh(hub);
   }
 }

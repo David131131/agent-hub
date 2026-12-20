@@ -92,11 +92,11 @@ export class CodexAdapter extends CliAdapter {
       files.lastMessage,
     ];
     if (this.cfg.model) args.push('--model', this.cfg.model);
-    if (this.cfg.effort) args.push('-c', `model_reasoning_effort=${this.cfg.effort}`);
+    if (this.cfg.effort) args.push('-c', `model_reasoning_effort=${JSON.stringify(this.cfg.effort)}`);
     if (files.schema) args.push('--output-schema', files.schema);
-    if (!opts.isolatedMedia) args.push(...this.cfg.extraArgs);
+    if (opts.mode === 'worker' && !opts.isolatedMedia) args.push(...this.cfg.extraArgs);
     for (const image of opts.images ?? []) args.push('--image', image);
-    if (opts.images?.length) args.push('--');
+    args.push('--');
     // codex exec has no system-prompt flag; put extra instructions in front of the task.
     args.push(opts.systemPrompt ? `${opts.systemPrompt}\n\n---\n\n${prompt}` : prompt);
     return args;
@@ -105,11 +105,11 @@ export class CodexAdapter extends CliAdapter {
   async run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
     const dir = mkdtempSync(join(tmpdir(), 'agent-hub-codex-'));
     const files = { lastMessage: join(dir, 'last-message.txt'), schema: undefined as string | undefined };
-    if (opts.schema) {
-      files.schema = join(dir, 'schema.json');
-      writeFileSync(files.schema, JSON.stringify(opts.schema));
-    }
     try {
+      if (opts.schema) {
+        files.schema = join(dir, 'schema.json');
+        writeFileSync(files.schema, JSON.stringify(opts.schema));
+      }
       const env =
         opts.mode === 'worker' && !opts.isolatedMedia && this.cfg.workerSandbox !== 'danger-full-access'
           ? guiGuard(opts.cwd, dir)
@@ -125,8 +125,9 @@ export class CodexAdapter extends CliAdapter {
       try {
         text = readFileSync(files.lastMessage, 'utf8').trim();
       } catch {
-        text = exec.stdout.trim();
+        /* some CLI versions only print the answer */
       }
+      if (!text) text = exec.stdout.trim();
       const structured = opts.schema && text ? extractJson(text) : undefined;
       const succeeded = exec.exitCode === 0 && !exec.timedOut && !exec.aborted;
       const ok = succeeded && !!text && (!opts.schema || !!structured);

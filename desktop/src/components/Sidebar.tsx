@@ -22,6 +22,7 @@ const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
   reviewing: '总结中',
 };
 
+import {workingCount,quotaPercent} from '../shared/activity';
 import { Signal } from './LiveActivity';
 interface SidebarProps {
   activeTab: NavTab;
@@ -103,7 +104,8 @@ function QuotaBlock({
       {quota?.available ? (
         <div className="space-y-1.5 pl-3">
           {quota.buckets.map((b) => {
-            const pct = Math.round(b.remainingFraction * 100);
+            const pct = quotaPercent(b.remainingFraction);
+            if(pct===undefined)return null;
             const resetLabel = formatResetShort(b.resetTime);
             const color = quotaBarColor(agentColor, b.remainingFraction);
             return (
@@ -119,7 +121,7 @@ function QuotaBlock({
                 <div className="h-1 w-full rounded-full bg-hover overflow-hidden">
                   <div
                     className="h-full rounded-full transition-all duration-300"
-                    style={{ width: `${Math.max(pct, 2)}%`, backgroundColor: color }}
+                    style={{ width: `${pct}%`, backgroundColor: color }}
                   />
                 </div>
               </div>
@@ -166,7 +168,7 @@ export function Sidebar({
       <div className={`app-drag flex items-center gap-2 px-4 ${isElectron ? 'pt-11 pb-4' : 'pt-5 pb-4'}`}>
         <HubLogo className="w-5 h-5 text-ink" />
         <span className="text-[14px] font-semibold tracking-[-0.015em] text-ink">Agent Hub</span>
-        <span className="ml-auto text-[10px] font-mono text-ink-muted bg-hover px-1.5 py-0.5 rounded">v0.3.0</span>
+        <span className="ml-auto text-[10px] font-mono text-ink-muted bg-hover px-1.5 py-0.5 rounded">v0.3.1</span>
       </div>
 
       {/* Primary navigation */}
@@ -298,11 +300,12 @@ export function Sidebar({
         {/* Compact agent readiness readout */}
         <div className="pt-5 px-2.5">
           <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-ink-muted mb-2.5">
-            团队状态
+            团队状态 · 所有项目
           </div>
           <div className="space-y-1.5">
+            {Object.values(sessions).some(s=>s.activity==='running' && !s.activeAgent && !s.liveTasks.some(t=>t.status==='running'||t.status==='merging')) && <div className="text-xs text-ink-secondary py-1">本机正在处理任务</div>}
             {statuses.map((s) => {
-              const count = Object.values(sessions).reduce((n, ws) => n + (ws.activity === 'running' ? ws.liveTasks.filter(t => t.status === 'running' && t.agent === s.id).length : ws.activeAgent === s.id ? 1 : 0), 0);
+              const count=workingCount(sessions,s.id);
               const ready = s.installed && s.auth === 'ok';
               const maybe = s.installed && s.auth === 'unknown';
               return (
@@ -318,7 +321,7 @@ export function Sidebar({
                   <span
                     className="text-[10px] font-medium"
                     style={{
-                      color: ready ? 'var(--status-ok)' : maybe ? 'var(--status-warn)' : 'var(--status-err)',
+                      color: count?'var(--agent-'+s.id+')':ready ? 'var(--status-ok)' : maybe ? 'var(--status-warn)' : 'var(--status-err)',
                     }}
                   >
                     {count ? '工作中 × ' + count : !s.installed ? '未装' : s.auth === 'ok' ? '就绪' : s.auth === 'missing' ? '未登' : '待验'}

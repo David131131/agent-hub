@@ -31,7 +31,7 @@ const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const CACHE_MS = 45_000;
 
 let pending: Promise<AgentQuota> | undefined;
-let cooldown: {until: number; quota: AgentQuota} | undefined;
+let cooldown: { until: number; quota: AgentQuota } | undefined;
 let tokenCache: OAuthCreds | undefined;
 let resultCache: { at: number; value: AgentQuota } | undefined;
 
@@ -64,6 +64,9 @@ async function readKeychain(): Promise<OAuthCreds | undefined> {
     if (r.exitCode === 0) {
       const c = parseCreds(r.stdout.trim());
       if (c) return c;
+    } else if (r.exitCode !== 44) {
+      // A denied or timed out prompt should not immediately trigger another service.
+      return undefined;
     }
   }
   return undefined;
@@ -85,7 +88,7 @@ async function getCreds(forceReload: boolean): Promise<OAuthCreds | undefined> {
   if (!forceReload && tokenCache && !isExpired(tokenCache)) return tokenCache;
   // Prefer the file when it is fresher; fall back to Keychain (the macOS default).
   const fromFile = readCredFile();
-  const c = fromFile && !isExpired(fromFile) ? fromFile : (await readKeychain()) ?? fromFile;
+  const c = fromFile && !isExpired(fromFile) ? fromFile : ((await readKeychain()) ?? fromFile);
   tokenCache = c;
   return c;
 }
@@ -93,14 +96,15 @@ async function getCreds(forceReload: boolean): Promise<OAuthCreds | undefined> {
 function toIso(v: unknown): string | undefined {
   if (typeof v === 'string' && v) return v;
   if (typeof v === 'number' && Number.isFinite(v)) {
-    return new Date(v < 10_000_000_000 ? v * 1000 : v).toISOString();
+    const date = new Date(v < 10_000_000_000 ? v * 1000 : v);
+    if (Number.isFinite(date.getTime())) return date.toISOString();
   }
   return undefined;
 }
 
 function bucket(id: string, label: string, window: QuotaBucket['window'], l: unknown): QuotaBucket | undefined {
   const lim = l as UsageLimit | null | undefined;
-  if (!lim || typeof lim.utilization !== 'number') return undefined;
+  if (!lim || typeof lim.utilization !== 'number' || !Number.isFinite(lim.utilization)) return undefined;
   const used = Math.max(0, Math.min(100, lim.utilization));
   return { id, label, window, remainingFraction: 1 - used / 100, resetTime: toIso(lim.resets_at) };
 }
@@ -130,22 +134,30 @@ export function fetchClaudeQuota(force = false): Promise<AgentQuota> {
   if (pending) return pending;
   if (cooldown && Date.now() < cooldown.until) return Promise.resolve(cooldown.quota);
   if (!force && resultCache && Date.now() - resultCache.at < CACHE_MS) return Promise.resolve(resultCache.value);
-  pending = readUsage().finally(() => { pending = undefined; });
+  pending = readUsage().finally(() => {
+    pending = undefined;
+  });
   return pending;
 }
 
+function unavailable(note: string) {
+  resultCache = undefined;
+  tokenCache = undefined;
+  const quota = fail(note);
+  cooldown = { quota, until: Date.now() + 60_000 };
+  return quota;
+}
 async function readUsage(): Promise<AgentQuota> {
-  let creds = await getCreds(false);
-  if (!creds) return fail('未登录 Claude Code');
-  if (isExpired(creds)) {
-    creds = await getCreds(true);
-    if (!creds || isExpired(creds)) return fail('登录已过期，运行一次 claude 即可');
-  }
+  const creds = await getCreds(false);
+  if (!creds) return unavailable('未登录 Claude Code');
+  if (isExpired(creds)) return unavailable('登录已过期，运行一次 claude 即可');
 
   let res: Response;
   try {
     res = await request(creds.accessToken);
     if (res.status === 401) {
+      resultCache = undefined;
+      tokenCache = undefined;
       // Claude Code may have rotated the token since we cached it.
       const fresh = await getCreds(true);
       if (fresh && fresh.accessToken !== creds.accessToken) res = await request(fresh.accessToken);
@@ -154,11 +166,11 @@ async function readUsage(): Promise<AgentQuota> {
     return stale('网络错误');
   }
 
-  if (res.status === 401) return fail('登录已过期，运行一次 claude 即可');
+  if (res.status === 401) return unavailable('登录已过期，运行一次 claude 即可');
   if (res.status === 429) {
     const retry = res.headers.get('retry-after') ?? '';
     const delay = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
-    const until = Date.now() + Math.max(60_000, Number.isFinite(delay) ? delay : 0);
+    const until = Date.now() + Math.min(3_600_000, Math.max(60_000, Number.isFinite(delay) ? delay : 0));
     const quota = resultCache?.value.available
       ? { ...resultCache.value, note: '限流中 · 上次结果' }
       : fail('查询受限，稍后自动重试');
@@ -174,6 +186,7 @@ async function readUsage(): Promise<AgentQuota> {
     return fail('返回格式无法识别');
   }
 
+  if (!data || typeof data !== 'object') return fail('返回格式无法识别');
   const buckets = [
     bucket('claude-5h', '5h', '5h', data.five_hour),
     bucket('claude-weekly', '周', 'weekly', data.seven_day ?? data.seven_day_oauth_apps),

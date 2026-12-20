@@ -274,6 +274,7 @@ export interface HistoricalRunDetail {
 }
 
 export interface ConfigSnapshot {
+  projectTrust?: import('../../../src/core/configFiles.js').ProjectTrust;
   team?: TeamSettings;
   projectEffective?: HubConfig;
   globalEffective: HubConfig;

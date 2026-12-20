@@ -220,7 +220,7 @@ export function AccountsView({
             <span>运行环境与隐私说明</span>
           </div>
           <p className="m-0 leading-relaxed">
-            注意：Claude Code 的脚本化调用（<code className="font-mono">claude -p</code>）使用 Claude 订阅里单独的 Agent SDK 额度，不占日常聊天额度。桌面端启动时会自动补充 macOS 常见 CLI 目录（如 <code className="font-mono">~/.local/bin</code>、<code className="font-mono">/opt/homebrew/bin</code>）。
+            注意：Claude Code 的脚本化调用（<code className="font-mono">claude -p</code>）可能消耗账号额度，实际计量和费用请以账号页面为准。桌面端启动时会自动补充 macOS 常见 CLI 目录（如 <code className="font-mono">~/.local/bin</code>、<code className="font-mono">/opt/homebrew/bin</code>）。
           </p>
           {meta ? (
             <div className="font-mono text-[11px] pt-1 space-y-0.5 opacity-80 break-all">

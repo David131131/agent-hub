@@ -20,16 +20,18 @@ function setup(files: string[]) {
   return { cwd, id };
 }
 it('previews actual delivered pages with local CSS and images but no remote or escaped resources', async () => {
-  const { cwd, id } = setup(['index.html']);
+  const { cwd, id } = setup(['index.html', 'style.css', 'photo.png']);
   writeFileSync(
     join(cwd, 'index.html'),
-    '<link href="style.css"><img src="photo.png"><img src="https://example.org/photo.png"><img src="../photo.png">',
+    '<link href="style.css"><link href="other.css"><img src="other.jpg"><img src="photo.png"><img src="https://example.org/photo.png"><img src="../photo.png">',
   );
   writeFileSync(join(cwd, 'style.css'), 'body{color:blue}');
   writeFileSync(join(cwd, 'photo.png'), 'stub');
+  writeFileSync(join(cwd, 'other.css'), 'body{color:red}');
+  writeFileSync(join(cwd, 'other.jpg'), 'private');
   const result = await previewFile(id, 'index.html');
   expect(result.resources).toEqual({ 'style.css': 'body{color:blue}', 'photo.png': 'data:image/png;base64,c3R1Yg==' });
-  await expect(previewFile(id, 'style.css')).rejects.toThrow('已交付');
+  await expect(previewFile(id, 'other.css')).rejects.toThrow('已交付');
 });
 it('rejects symlinks, dotfiles, traversal and invalid run IDs', async () => {
   const { cwd, id } = setup(['page.md', '.env', '../other.md', 'binary.md']);

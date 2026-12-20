@@ -72,7 +72,7 @@ writeFileSync(
   ) + '\n',
 );
 cpSync(distRenderer, join(appDir, 'dist'), { recursive: true });
-cpSync(distElectron, join(appDir, 'dist-electron'), { recursive: true });
+cpSync(distElectron, join(appDir, 'dist-electron'), { recursive: true, filter: (source)=>!source.endsWith('.map') });
 mkdirSync(join(appDir, 'build'), { recursive: true });
 cpSync(iconPng, join(appDir, 'build/icon.png'));
 
@@ -83,6 +83,7 @@ plistSet('CFBundleIdentifier', 'string', 'com.agenthub.desktop');
 plistSet('CFBundleVersion', 'string', pkg.version);
 plistSet('CFBundleShortVersionString', 'string', pkg.version);
 plistSet('CFBundleIconFile', 'string', 'icon.icns');
+plistSet('NSAppleEventsUsageDescription','string','仅在你点击安装或登录时打开终端执行所选命令。');
 plistSet('LSApplicationCategoryType', 'string', 'public.app-category.developer-tools');
 
 // Ad-hoc sign so Apple Silicon macOS runs the modified bundle cleanly

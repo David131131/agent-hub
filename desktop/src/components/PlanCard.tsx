@@ -258,12 +258,13 @@ export function PlanCard({
           )}
           {revising ? (
             <div className="flex items-center gap-2">
-              <input
-                type="text"
+              <textarea
+                rows={2}
                 autoFocus
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
                 onKeyDown={(e) => {
+                  if(e.nativeEvent.isComposing || e.nativeEvent.keyCode===229)return;
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     submitRevision();
@@ -271,7 +272,7 @@ export function PlanCard({
                   if (e.key === 'Escape') setRevising(false);
                 }}
                 placeholder="说说你想怎么调整，比如「去掉测试任务」或「文案改用英文」..."
-                className="flex-1 h-8.5 px-3 rounded-lg bg-surface border border-line text-[13px] text-ink placeholder:text-ink-muted focus:outline-none focus:border-line-strong"
+                className="flex-1 min-h-14 max-h-40 resize-y py-2 px-3 rounded-lg bg-surface border border-line text-[13px] text-ink placeholder:text-ink-muted focus:outline-none focus:border-line-strong"
               />
               <Button variant="primary" size="sm" onClick={submitRevision} disabled={busy || !feedback.trim()}>
                 发送修改

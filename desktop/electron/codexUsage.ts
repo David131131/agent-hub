@@ -53,6 +53,8 @@ export function parseCodexQuota(data: RateLimitsResponse): AgentQuota {
 function readQuota(bin: string): Promise<AgentQuota> {
   return new Promise<AgentQuota>((resolve) => {
     const child = spawn(bin, ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'] });
+    liveServers.add(child);
+    child.once('close',()=>liveServers.delete(child));
     const lines = createInterface({ input: child.stdout });
     const timer = setTimeout(() => finish(fail('查询超时')), 12_000);
     let done = false;
@@ -102,12 +104,16 @@ function readQuota(bin: string): Promise<AgentQuota> {
         finish(parseCodexQuota(msg.result));
       }
     });
-    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'agent_hub', title: 'Agent Hub', version: '0.3.0' } } });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'agent_hub', title: 'Agent Hub', version: '0.3.1' } } });
   }).catch(() => fail('启动失败'));
 }
 
 // Focus events can coincide with the periodic refresh.
 const CACHE_MS = 45_000;
+const liveServers=new Set<ReturnType<typeof spawn>>();
+export function stopQuotaServers(){
+  for(const child of liveServers)if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
+}
 const pending = new Map<string, Promise<AgentQuota>>();
 const resultCache = new Map<string, { at: number; value: AgentQuota }>();
 

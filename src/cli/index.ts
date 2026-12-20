@@ -15,6 +15,8 @@ import {
   createProject,
   Hub,
   loadConfig,
+  projectConfig,
+  decideProjectConfig,
   userConfigPath,
   writeDefaultConfig,
   type AgentId,
@@ -26,7 +28,7 @@ const program = new Command();
 program
   .name('agent-hub')
   .description('和所选 Lead 对话，由它把任务分给 Claude Code、Codex 和 Gemini（Antigravity）。')
-  .version('0.3.0');
+  .version('0.3.1');
 
 function asAgent(name: string): AgentId {
   if (!(AGENT_IDS as readonly string[]).includes(name)) {
@@ -224,6 +226,33 @@ program
     ui.ok(`已创建 ${dir}`);
     ui.info(`开始：cd "${dir}" && agent-hub`);
   });
+
+program.command('trust')
+  .description('检查当前版本的项目执行设置，确认信任或撤销信任')
+  .option('-d, --dir <path>','项目目录',process.cwd())
+  .option('--revoke','撤销对这份配置的信任')
+  .action(async (flags:{dir:string;revoke?:boolean})=>{
+    const dir=resolve(flags.dir);
+    const {trust}=projectConfig(dir);
+    if(!trust){ui.info('此项目没有需要授权的执行配置。');return;}
+    if(flags.revoke) {decideProjectConfig(dir,trust.fingerprint,false);ui.ok('已切换到限制模式。');return;}
+    ui.info(JSON.stringify(join(dir,'.agent-hub.json'))+'\n'+trust.fields.map(f=>JSON.stringify(f)).join('\n'));
+    if(trust.status==='trusted'){ui.info('已信任当前配置。');return;}
+    if(!process.stdin.isTTY)throw new Error('请从交互式终端确认信任。');
+    const rl=createInterface({input:process.stdin,output:process.stdout});
+    try {
+      const ok=await rl.question('这些选项可以指定本机执行的程序、参数和权限。已检查并信任这份配置？[y/N] ');
+      const accept=/^y(es)?$/i.test(ok.trim());
+      decideProjectConfig(dir,trust.fingerprint,accept);
+      ui.info(accept?'已信任当前版本的配置。':'已保留限制模式。');
+    } finally {rl.close();}
+  });
+
+program.hook('preAction',(_program,cmd)=>{
+  if(!['chat','plan','run','retry','create','doctor','config'].includes(cmd.name()))return;
+  const {trust}=projectConfig(resolve(cmd.opts().dir??process.cwd()));
+  if(trust && trust.status!=='trusted')ui.warn('项目执行设置尚未授权，已忽略受限字段。请检查 .agent-hub.json 后在该目录运行 agent-hub trust。');
+});
 
 program
   .command('config')

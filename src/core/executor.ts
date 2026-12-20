@@ -78,7 +78,7 @@ export type HubEvent =
       startSha?: string;
       planReviews?: PlanReview[];
     }
-  | { type: 'progress'; message: string }
+  | { type: 'progress'; message: string; agent?: AgentId }
   | { type: 'warn'; message: string }
   | { type: 'plan-review'; plan: Plan; review: PlanReview }
   | { type: 'wave-start'; index: number; total: number; tasks: { id: string; title: string; agent: AgentId }[] }
@@ -277,9 +277,9 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     checkpoint(phase);
     emit({ type: 'task-done', result });
   };
-  const progress = (message: string) => {
+  const progress = (message: string, agent?: AgentId) => {
     checkpoint(message);
-    emit({ type: 'progress', message });
+    emit({ type: 'progress', message, agent });
   };
   const cleanup = async (path: string, branch: string) => {
     try {
@@ -515,7 +515,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               `\n\n## Final message (${currentAgent})\n${run.text}\n${run.error ? `\n## Error\n${run.error}\n` : ''}`,
             );
 
-            if (run.ok || signal?.aborted || !isQuotaOrRateLimitError(run.error, run.text)) break;
+            if (run.ok || signal?.aborted || !isQuotaOrRateLimitError(run.error, run.text, run.stderr)) break;
             let next: AgentId | undefined;
             if (config.smartRouting.enabled) {
               exhausted.add(currentAgent);
@@ -634,20 +634,26 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         }
       });
       if (mode !== 'in-place') {
+        let mergeBlocked: string | undefined;
         for (const r of waveResults) {
           if (signal?.aborted && r.ok) Object.assign(r, { ok: false, status: 'cancelled', error: '已取消' });
           if (r.branch && r.worktree) {
             if (r.ok) {
-              const merged = await mergeBranch(
-                target,
-                r.branch,
-                r.task,
-                adapters,
-                eligible(),
-                timeoutMs,
-                signal,
-                config.lead,
-              );
+              const merged = mergeBlocked
+                ? { ok: false, detail: '前序合并无法安全中止，已保留此任务的工作目录。' }
+                : await mergeBranch(
+                    target,
+                    r.branch,
+                    r.task,
+                    adapters,
+                    eligible(),
+                    timeoutMs,
+                    signal,
+                    config.lead,
+                  ).catch((error: unknown) => {
+                    mergeBlocked = (error as Error).message || '合并异常，已暂停交付。';
+                    return { ok: false, detail: mergeBlocked };
+                  });
               emit({ type: 'merge', taskId: r.task.id, ok: merged.ok, detail: merged.detail });
               if (!merged.ok) {
                 r.ok = false;
@@ -666,6 +672,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           const { branch: _b, worktree: _w, ...clean } = r;
           recordTask(clean, wavePhase);
         }
+        if (mergeBlocked) throw new Error(mergeBlocked);
       }
 
       if (
@@ -686,7 +693,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       };
       // Charge the slot before awaiting the model. Recovery must not repeat an in-flight review.
       reviews.push(entry);
-      progress(`Lead 正在复核第 ${index + 1} 批结果（${reviews.length}/${reviewLimit}）`);
+      progress(`Lead 正在复核第 ${index + 1} 批结果（${reviews.length}/${reviewLimit}）`, planner);
       let review = entry;
       if (!eligible().has(planner) || routing.signals(config, history).remaining?.[planner] === 0) {
         review = { ...entry, status: 'unavailable', reason: 'Lead 暂不可用或额度已用完，沿用原计划' };
@@ -717,7 +724,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     if (!signal?.aborted && tasks.some((t) => t.ok)) {
       progress('核对候选版本');
       await validateCandidate({
-        opts,
+        opts: { ...opts, available: eligible() },
         dir: target,
         before: beforeRun,
         base: startSha,
@@ -842,13 +849,15 @@ async function mergeBranch(
   }
   const resolver = available.has(lead) ? lead : available.values().next().value;
   if (resolver && !signal?.aborted) {
-    const resolution = await adapters[resolver].run(conflictPrompt(branch, m.conflicts), {
-      cwd,
-      mode: 'worker',
-      timeoutMs,
-      signal,
-    });
-    if (resolution.ok && !signal?.aborted && !(await G.unmergedFiles(cwd)).length && (await G.finishMerge(cwd))) {
+    const resolution = await adapters[resolver]
+      .run(conflictPrompt(branch, m.conflicts), {
+        cwd,
+        mode: 'worker',
+        timeoutMs,
+        signal,
+      })
+      .catch(() => undefined);
+    if (resolution?.ok && !signal?.aborted && !(await G.unmergedFiles(cwd)).length && (await G.finishMerge(cwd))) {
       return { ok: true, detail: `有冲突（${m.conflicts.join(', ')}），已由 ${resolver} 解决并合入候选版本` };
     }
   }

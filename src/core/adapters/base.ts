@@ -1,3 +1,4 @@
+import { isQuotaOrRateLimitError } from '../quota.js';
 import { runCommand, type ExecResult } from '../exec.js';
 import type { AgentId, AgentRunOptions, AgentRunResult, AgentStatus, AuthState, CommandSpec } from '../types.js';
 
@@ -49,7 +50,7 @@ export abstract class CliAdapter implements AgentAdapter {
         timeoutMs: 120_000,
       });
       auth = r.ok ? 'ok' : 'missing';
-      detail = r.ok ? '测试调用成功' : r.error ?? '测试调用失败';
+      detail = r.ok ? '测试调用成功' : (r.error ?? '测试调用失败');
     }
     return { id: this.id, name: this.name, installed: true, version, auth, detail };
   }
@@ -58,9 +59,18 @@ export abstract class CliAdapter implements AgentAdapter {
     if (exec.spawnError) return exec.spawnError;
     if (exec.timedOut) return '超时，已停止';
     if (exec.aborted) return '已取消';
-    const tail = (exec.stderr.trim() || exec.stdout.trim()).split('\n').slice(-8).join('\n');
-    if (/not logged in|login required|unauthorized|invalid.*token|authentication failed|\b401\b/i.test(tail)) return '登录已失效，请重新登录。' + tail;
-    if (/ENOTFOUND|ECONNRESET|connection refused|network error|fetch failed/i.test(tail)) return '网络连接失败。' + tail;
+    const output = [exec.stderr, exec.stdout].filter(Boolean).map((s) => s.trim().split('\n'));
+    const quota = output.flat().find((line) => isQuotaOrRateLimitError(line));
+    if (quota) return quota.slice(0, 800);
+    const tail = output
+      .map((lines) => lines.slice(-8).join('\n'))
+      .join('\n')
+      .trim()
+      .slice(-2400);
+    if (/not logged in|login required|unauthorized|invalid.*token|authentication failed|\b401\b/i.test(tail))
+      return '登录已失效，请重新登录。' + tail;
+    if (/ENOTFOUND|ECONNRESET|connection refused|network error|fetch failed/i.test(tail))
+      return '网络连接失败。' + tail;
     return tail || (exec.exitCode === null ? '进程意外退出' : fallback + ' (exit ' + exec.exitCode + ')');
   }
 }

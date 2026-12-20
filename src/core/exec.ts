@@ -1,5 +1,10 @@
 import { spawn } from 'node:child_process';
 
+const liveChildren = new Set<() => void>();
+export function stopHubCommands() {
+  for (const stop of liveChildren) stop();
+}
+
 export interface ExecOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
@@ -44,6 +49,7 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
     const finish = (r: Omit<ExecResult, 'stdout' | 'stderr' | 'durationMs' | 'timedOut' | 'aborted'>) => {
       if (settled) return;
       settled = true;
+      liveChildren.delete(terminate);
       clearTimeout(timer);
       opts.signal?.removeEventListener('abort', onAbort);
       resolve({ ...r, stdout, stderr, timedOut, aborted, durationMs: Date.now() - started });
@@ -54,8 +60,12 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
       try {
         if (group) process.kill(-child.pid, signal);
         else child.kill(signal);
-      } catch { /* process already stopped */ }
+      } catch {
+        /* process already stopped */
+      }
     };
+    const terminate = () => interrupt('SIGKILL');
+    liveChildren.add(terminate);
     const stop = () => {
       interrupt('SIGINT');
       setTimeout(() => interrupt('SIGTERM'), 2_000).unref();

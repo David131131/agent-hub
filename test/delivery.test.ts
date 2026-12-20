@@ -62,7 +62,10 @@ describe('reliable delivery', () => {
   it('keeps project-specific checks out of the global configuration form', async () => {
     const { getConfigSnapshot, saveConfigLayer } = await import('../desktop/electron/settings.js');
     const dir = makeRepo();
-    saveConfigLayer('project', { verification: { commands } }, dir);
+    const restricted = saveConfigLayer('project', { verification: { commands } }, dir);
+    expect(restricted.effective.verification.commands).toEqual([]);
+    const { decideProjectConfig } = await import('../src/core/config.js');
+    decideProjectConfig(dir, restricted.projectTrust!.fingerprint, true);
     const cfg = getConfigSnapshot(dir);
     expect(cfg.effective.verification.commands).toEqual(commands);
     expect(cfg.globalEffective.verification.commands).toEqual([]);
@@ -325,3 +328,24 @@ it('checks a real local Node server and stops it after the HTTP response', async
   );
   expect(await smoke(dir, 'server.cjs', 'startup', 3000)).toMatchObject({ state: 'passed', detail: 'HTTP 200' });
 });
+
+it('isolates failed repair attempts from later repairs and never publishes partial files', async () => {
+  const dir = makeRepo();
+  const opts = options(dir, writer(), { commands, repairAgent: 'gemini' });
+  opts.adapters.gemini = new MockAdapter('gemini', (_, request) => {
+    writeFileSync(join(request.cwd, 'scratch.txt'), 'should disappear');
+    writeFileSync(join(request.cwd, 'file.txt'), 'half fixed');
+    return { ok: false, error: 'repair stopped' };
+  });
+  opts.adapters.claude = new MockAdapter('claude', (_, request) => {
+    expect(read(request.cwd)).toBe('bad');
+    expect(existsSync(join(request.cwd, 'scratch.txt'))).toBe(false);
+    writeFileSync(join(request.cwd, 'file.txt'), 'ok');
+    return { text: 'fixed' };
+  });
+  const run = await executePlan(plan, opts);
+  expect(run.delivery?.published).toBe(true);
+  expect(read(dir)).toBe('ok');
+  expect(existsSync(join(dir, 'scratch.txt'))).toBe(false);
+  expect(git(dir, 'worktree', 'list', '--porcelain')).not.toContain('agent-hub-repair-');
+}, 15000);

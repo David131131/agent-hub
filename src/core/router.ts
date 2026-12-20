@@ -82,7 +82,7 @@ export function chooseAgent(
     }
     // Explicit model assignments and matching lead suggestions can share a provider.
     // Keep ordinary cross-project load balancing when the plan has no such preference.
-    if (balanceLoad && !(config.parallelWorkers && task.agent === candidates[0])) {
+    if (balanceLoad && !(config.parallelWorkers && signals.sameModel && task.agent === candidates[0])) {
       const min = Math.min(...candidates.map(load));
       if (load(candidates[0]) > min) reasons.push(`${names[candidates[0]]} 正在执行 ${load(candidates[0])} 项任务`);
       candidates = candidates.filter((id) => load(id) === min);

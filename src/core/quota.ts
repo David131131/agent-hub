@@ -1,8 +1,11 @@
+import { remainingQuota } from './quotaCache.js';
 import type { HubConfig } from './config.js';
 import { truncate } from './json.js';
 import type { AgentId } from './types.js';
 
 const QUOTA_PATTERNS = [
+  /\breached (?:your|the) (?:[a-z0-9-]+ ){0,4}(?:usage |rate |session |weekly |daily )?limit\b/i,
+  /\b(?:api\s+error|http|status|error)[\s:=]+(?:429|529)\b|\b529\s+overloaded\b/i,
   /^(?:quota|rate[ _-]?limit|usage[ _-]?limit)$/i,
   /\b(?:quota|rate[ _-]?limit|usage[ _-]?limit)(?: has been| is)?[ _-]?(?:reached|exceeded|exhausted|depleted)\b/i,
   /\brate[ _-]?limited\b/i,
@@ -21,11 +24,18 @@ const QUOTA_PATTERNS = [
 ];
 
 /** Detect whether an agent run failed due to exhausted quota, credits, or rate limits. */
-export function isQuotaOrRateLimitError(error?: string, text?: string): boolean {
-  const sample = error?.trim() || text?.trim() || '';
-  if (/\b(?:disk|storage|filesystem) quota\b/i.test(sample)) return false;
-  if (!sample.trim()) return false;
-  return QUOTA_PATTERNS.some((re) => re.test(sample));
+export function isQuotaOrRateLimitError(error?: string, text?: string, stderr?: string): boolean {
+  // Prefer a real diagnostic over arbitrary worker text. Warnings on stderr must
+  // not mask a structured quota error, or cause a successful response to retry.
+  return [error, stderr, ...(!error?.trim() ? [text] : [])].some((source) => {
+    if (!source?.trim()) return false;
+    return source
+      .split(/\r?\n/)
+      .some(
+        (line) =>
+          !/\b(?:disk|storage|filesystem) quota\b/i.test(line) && QUOTA_PATTERNS.some((re) => re.test(line.trim())),
+      );
+  });
 }
 
 /** Pick the next fallback agent that is available and has not already been tried. */
@@ -33,12 +43,13 @@ export function pickNextAgent(
   tried: Set<AgentId>,
   config: HubConfig,
   available: Set<AgentId>,
+  remaining = remainingQuota(config),
 ): AgentId | undefined {
   for (const id of config.fallbackOrder) {
-    if (!tried.has(id) && config.enabledAgents.includes(id) && available.has(id)) return id;
+    if (remaining[id] !== 0 && !tried.has(id) && config.enabledAgents.includes(id) && available.has(id)) return id;
   }
   for (const id of available) {
-    if (!tried.has(id) && config.enabledAgents.includes(id)) return id;
+    if (remaining[id] !== 0 && !tried.has(id) && config.enabledAgents.includes(id)) return id;
   }
   return undefined;
 }
@@ -55,7 +66,10 @@ export function workerHandoffPrompt(opts: {
   partialFiles: string[];
 }): string {
   const files = opts.partialFiles.length
-    ? opts.partialFiles.slice(0, 24).map((f) => `- ${f}`).join('\n')
+    ? opts.partialFiles
+        .slice(0, 24)
+        .map((f) => `- ${f}`)
+        .join('\n')
     : '（暂未检测到新改动文件，请先检查目录现状）';
   const snippet = opts.partialOutput.trim()
     ? truncate(opts.partialOutput.trim().slice(-3_500), 3_500)
@@ -95,7 +109,10 @@ export function leadHandoffPrompt(opts: {
   const transcript = opts.history.length
     ? opts.history
         .slice(opts.compact ? -8 : -16)
-        .map((m) => `### ${m.role === 'user' ? '用户' : m.agent ?? opts.previousAgent}\n${truncate(m.text, opts.compact ? 750 : 1_800)}`)
+        .map(
+          (m) =>
+            `### ${m.role === 'user' ? '用户' : (m.agent ?? opts.previousAgent)}\n${truncate(m.text, opts.compact ? 750 : 1_800)}`,
+        )
         .join('\n\n')
     : '（无更早对话）';
 

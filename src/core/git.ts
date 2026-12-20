@@ -1,3 +1,6 @@
+import { mkdtemp, rmdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { runCommand } from './exec.js';
 
 async function git(cwd: string, args: string[]) {
@@ -32,7 +35,7 @@ export async function headSha(cwd: string): Promise<string | undefined> {
 }
 
 export async function isClean(cwd: string): Promise<boolean> {
-  const r = await git(cwd, ['status', '--porcelain']);
+  const r = await git(cwd, ['-c', 'core.fsmonitor=false', 'status', '--porcelain']);
   return r.ok && r.out === '';
 }
 
@@ -104,9 +107,44 @@ export async function merge(cwd: string, branch: string, message: string) {
 }
 
 export async function finishMerge(cwd: string): Promise<boolean> {
-  if (!(await git(cwd, ['add', '-A'])).ok) return false;
+  // Only accept an explicitly staged resolution. Never sweep unrelated files into a merge.
+  const unstaged = await git(cwd, ['diff', '--quiet']);
+  const extra = await git(cwd, ['ls-files', '--others', '--exclude-standard', '-z']);
+  if (!unstaged.ok || !extra.ok || extra.out || (await unmergedFiles(cwd)).length) return false;
+  const markers = await git(cwd, ['diff', '--cached', '--check']);
+  if (!markers.ok) return false;
   const r = await git(cwd, [...(await identity(cwd)), 'commit', '--no-edit']);
   return r.ok;
+}
+
+/** Repair in a disposable, detached tree. Never reset or clean the user's project. */
+export async function repairTree(cwd: string) {
+  const base = await headSha(cwd);
+  if (!base || !(await isClean(cwd))) throw new Error('候选目录已改变，无法开始修复。');
+  const path = await mkdtemp(join(tmpdir(), 'agent-hub-repair-'));
+  const created = await git(cwd, ['worktree', 'add', '--detach', path, base]);
+  if (!created.ok) {
+    await rmdir(path).catch(() => {});
+    throw new Error('无法隔离本轮修复 ' + created.err);
+  }
+  return {
+    path,
+    async accept(sha: string) {
+      if (
+        (await headSha(cwd)) !== base ||
+        !(await isClean(cwd)) ||
+        !(await isClean(path)) ||
+        (await headSha(path)) !== sha
+      )
+        throw new Error('修复目录或候选版本已改变，停止交付。');
+      const updated = await git(cwd, ['merge', '--ff-only', '--no-overwrite-ignore', sha]);
+      if (!updated.ok || (await headSha(cwd)) !== sha) throw new Error('无法合入修复 ' + updated.err);
+    },
+    async dispose() {
+      const result = await git(cwd, ['worktree', 'remove', '--force', path]);
+      if (!result.ok) throw new Error('临时修复目录已保留 ' + path);
+    },
+  };
 }
 
 export async function abortMerge(cwd: string): Promise<void> {

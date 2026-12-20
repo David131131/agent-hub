@@ -1,0 +1,76 @@
+import { z } from 'zod';
+import { AGENT_IDS } from '../../src/core/types.js';
+import { MODES } from '../../src/core/mediaTypes.js';
+const path = z
+  .string()
+  .min(1)
+  .max(8192)
+  .refine((p) => !p.includes('\0'));
+const id = z.string().min(1).max(256);
+const agent = z.enum(AGENT_IDS);
+const context = z.string().optional();
+const messageId = id;
+const action = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('adaptive'), messageId, enabled: z.boolean() }),
+  z.object({ type: z.literal('toggle-meeting') }),
+  z.object({ type: z.literal('assign'), messageId, taskId: id, agent: agent.optional() }),
+  z.object({ type: z.literal('cancel-plan'), messageId }),
+  z.object({ type: z.literal('read'), revision: z.number().int().nonnegative() }),
+  z.object({ type: z.literal('reset'), from: id.optional() }),
+  z.object({ type: z.literal('switch-conversation'), from: id, id, hasDraft: z.boolean().optional() }),
+  z.object({ type: z.literal('rename-conversation'), from: id, title: z.string() }),
+  z.object({ type: z.literal('stop'), jobId: id }),
+]);
+const media = z.object({
+  mode: z.string().refine((value) => Object.hasOwn(MODES, value)),
+  files: z.array(z.object({ name: id, bytes: z.instanceof(Uint8Array) })).max(5),
+  agent: agent.optional(),
+  apiKey: z.string().optional(),
+  confirmApi: z.boolean().optional(),
+});
+const optionalDir = path.optional(),
+  agentDir = [agent, optionalDir];
+const schemas: Record<string, z.ZodTypeAny[]> = {
+  getMeta: [],
+  listProjects: [],
+  pickFolder: [],
+  getOpenWorkspaces: [],
+  createProject: [
+    z.union([id, z.object({ name: id, existingDir: optionalDir, context, initGit: z.boolean().optional() }).strict()]),
+  ],
+  updateProject: [z.object({ dir: path, name: id.optional(), context }).strict()],
+  deleteProject: [path, z.boolean().optional()],
+  openProject: [path],
+  detectAgents: [z.boolean().optional(), optionalDir],
+  getRouting: [path],
+  getQuotas: [z.boolean().optional(), optionalDir],
+  listModels: [optionalDir],
+  launchInstall: agentDir,
+  launchLogin: agentDir,
+  workspaceAction: [path, action],
+  listConversations: [path, z.string()],
+  chat: [path, z.string(), id.optional(), id.optional(), media.optional()],
+  readAsset: [path, id, id],
+  saveAsset: [path, id, id],
+  executePlan: [path, z.string(), id.optional(), id.optional()],
+  listRuns: [optionalDir],
+  getRunDetail: [id],
+  previewFile: [id, path],
+  revealFile: [id, path],
+  saveTeam: [path, z.object({}).passthrough().nullable()],
+  getConfig: [optionalDir],
+  reviewConfig: [path, z.string().regex(/^[0-9a-f]{64}$/)],
+  saveConfig: [z.enum(['global', 'project']), z.object({}).passthrough(), optionalDir],
+  openPath: [path],
+};
+
+export function validateIpc(channel: string, args: unknown[]) {
+  const name = channel.slice(4);
+  if (
+    !channel.startsWith('hub:') ||
+    !Object.hasOwn(schemas, name) ||
+    args.length > schemas[name].length ||
+    schemas[name].some((schema, i) => !schema.safeParse(args[i]).success)
+  )
+    throw new Error('请求参数无效，请刷新后重试。');
+}

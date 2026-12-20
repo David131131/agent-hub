@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { AlertCircle, CheckCircle2, ChevronDown, FolderOpen } from 'lucide-react';
 import { ResultsGallery } from './ResultsGallery';
 import type { Check, Delivery } from '../shared/types';
@@ -33,6 +34,7 @@ function Checks({ checks }: { checks: Check[] }) {
 }
 
 export function DeliveryReport({ delivery: d, runId, expanded }: { delivery: Delivery; runId?: string; expanded?: boolean }) {
+  const [openError,setOpenError]=useState('');
   const v = d.verification;
   const ok = d.outcome === 'completed' && v.status === 'passed';
   const tone = ok ? 'text-ok' : d.outcome === 'failed' ? 'text-err' : 'text-warn';
@@ -63,12 +65,13 @@ export function DeliveryReport({ delivery: d, runId, expanded }: { delivery: Del
         <button
           className="flex items-center gap-2 text-ink-secondary hover:text-ink cursor-pointer"
           title={d.candidateDir}
-          onClick={() => void window.agentHub?.openPath(d.candidateDir!)}
+          onClick={() => {setOpenError('');void window.agentHub?.openPath(d.candidateDir!).catch(e=>setOpenError(e.message));}}
         >
           <FolderOpen className="w-3.5 h-3.5" />
           打开候选目录 · {d.candidate}
         </button>
       )}
+      {openError && <div role="alert" className="text-err">{openError}</div>}
       {!!v.checks.length && (
         <div>
           <Checks checks={v.checks} />
