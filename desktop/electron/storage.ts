@@ -1,3 +1,4 @@
+import { matchesRunProject, projectIdentity } from '../../src/core/projectIdentity.js';
 import { notePath } from '../../src/core/context.js';
 import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
@@ -176,14 +177,16 @@ async function scan(dir: string, days: Retention) {
       if (entry && !entry.directory && mediaId.test(name) && !used.has(name)) offer('media', name, path, entry);
     }
   }
+  const identity = projectIdentity(dir);
   const runs = join(home, 'runs');
   for (const id of await list(runs)) {
     if (!runId.test(id)) continue;
     const path = join(runs, id);
     let run: RunResult | undefined;
     try {
-      const plan = await document(join(path, 'plan.json'));
-      if (plan.cwd !== dir || !Array.isArray(plan.plan?.tasks)) continue;
+      const planFile = join(path, 'plan.json');
+      const plan = await document(planFile);
+      if (plan.cwd !== dir || !Array.isArray(plan.plan?.tasks) || !matchesRunProject(identity, planFile, plan.projectKey)) continue;
     } catch (err) {
       if (!absent(err)) report.incomplete = true;
       continue;

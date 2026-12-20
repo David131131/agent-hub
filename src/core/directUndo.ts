@@ -1,3 +1,4 @@
+import { assertProject } from './projectIdentity.js';
 import { invalidWindowsName } from './windowsPaths.js';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -133,7 +134,7 @@ export async function captureDirect(root: string, initial: Map<string, string>) 
   };
 }
 
-export async function restoreDirect(root: string, dir: string, names: string[], key: string) {
+export async function restoreDirect(root: string, dir: string, names: string[], key: string, identity: string) {
   const file = join(dir, 'undo.json');
   const st = await lstat(file);
   if (
@@ -153,6 +154,7 @@ export async function restoreDirect(root: string, dir: string, names: string[], 
     new Set(names).size !== names.length
   )
     throw stop();
+  assertProject(root, identity);
   await replaceFiles(root, point.rows.map(({ name, before, after }) => ({
     name,
     expected: after,

@@ -1,3 +1,4 @@
+import { assertRunProject } from '../../src/core/projectIdentity.js';
 import { invalidWindowsName } from '../../src/core/windowsPaths.js';
 import { checkCandidate, reviewRecord } from '../../src/core/review.js';
 import { lstat, open, readFile, realpath } from 'node:fs/promises';
@@ -51,7 +52,9 @@ export async function bounded(root: string, name: string, limit: number, allowPa
 export async function deliveryFile(runId: string, name: string) {
   if (!/^\d{8}-\d{6}-[a-f0-9]+$/.test(runId)) throw new Error('无效运行编号');
   const dir = join(hubHome(), 'runs', runId);
-  const { cwd } = JSON.parse(await readFile(join(dir, 'plan.json'), 'utf8'));
+  const planFile = join(dir, 'plan.json');
+  const { cwd, projectKey } = JSON.parse(await readFile(planFile, 'utf8'));
+  assertRunProject(cwd, planFile, projectKey);
   const run = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'));
   const files = run.delivery?.verification?.files;
   const pending = run.delivery?.outcome === 'pending';

@@ -1,3 +1,4 @@
+import { matchesRunProject, projectIdentity } from './projectIdentity.js';
 import { remainingQuota } from './quotaCache.js';
 export { remainingQuota, saveQuotaSnapshot } from './quotaCache.js';
 import { readFile, readdir } from 'node:fs/promises';
@@ -14,11 +15,14 @@ export async function projectHistory(cwd: string): Promise<RoutingSignals['histo
   const history: NonNullable<RoutingSignals['history']> = {};
   const root = join(hubHome(), 'runs');
   const dirs = await readdir(root).catch(() => []);
+  const identity = projectIdentity(cwd);
   let completed = 0;
   for (const dir of dirs.sort().reverse().slice(0, 150)) {
     try {
-      const data = JSON.parse(await readFile(join(root, dir, 'plan.json'), 'utf8'));
+      const planFile = join(root, dir, 'plan.json');
+      const data = JSON.parse(await readFile(planFile, 'utf8'));
       if (typeof data?.cwd !== 'string' || resolve(data.cwd) !== resolve(cwd)) continue;
+      if (!matchesRunProject(identity, planFile, data.projectKey)) continue;
       const run: RunResult = JSON.parse(await readFile(join(root, dir, 'result.json'), 'utf8'));
       if (
         !Array.isArray(run.results) ||

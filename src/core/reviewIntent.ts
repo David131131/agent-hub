@@ -1,3 +1,4 @@
+import { assertProject } from './projectIdentity.js';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
@@ -121,8 +122,10 @@ export async function applyDecision(
         throw new Error('原项目已改变（文件、分支或暂存区），已停止回写。');
       const state = await snapshotState(record, intent.snapshot);
       if (undo ? !state.after : !state.before) throw uncertain();
+      assertProject(cwd, record.identity);
       await state.write(undo ? 'before' : 'after');
     } else {
+      assertProject(cwd, record.identity);
       await G.publish(cwd, undo ? range.head : range.base, run.ref!, undo ? intent.revert! : range.head);
     }
     if (await diskState(record, intent) !== (undo ? 'reverted' : 'applied')) throw uncertain();

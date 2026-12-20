@@ -6,7 +6,7 @@ import * as G from '../src/core/git.js';
 import { diffLines } from '../desktop/src/shared/diffLines.js';
 import { validateIpc } from '../desktop/electron/ipcValidation.js';
 import { beforeEach, it, expect } from 'vitest';
-import { chmodSync, statSync, realpathSync, existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { cpSync, renameSync, chmodSync, statSync, realpathSync, existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigSchema, executePlan, normalizePlan, type AgentId } from '../src/core/index.js';
 import { decideReview, reviewRecord, reviewRecovery } from '../src/core/review.js';
@@ -41,6 +41,19 @@ async function prepare(cwd: string, mode: 'worktree' | 'snapshot' = 'worktree', 
   const act = (a: 'accept' | 'discard' | 'undo') => decideReview(cwd, id, record.range.head, a);
   return { id, act, record };
 }
+
+it.each(['snapshot', 'worktree'] as const)('protects a replacement directory from an old %s decision', async (mode) => {
+  const cwd = realpathSync(makeRepo());
+  const { id, act } = await prepare(cwd, mode);
+  await act('accept');
+  const saved = cwd + '.saved';
+  renameSync(cwd, saved);
+  cpSync(saved, cwd, { recursive: true });
+  await expect(act('undo')).rejects.toThrow(/项目目录已改变/);
+  await expect(previewFile(id, 'README.md')).rejects.toThrow(/项目目录已改变/);
+  expect(read(cwd)).toBe('changed\n');
+  expect(read(saved)).toBe('changed\n');
+}, 30000);
 
 it('pins a per-task diff, accepts after reload, and restores the tree with a forward commit', async () => {
   const cwd = makeRepo(),

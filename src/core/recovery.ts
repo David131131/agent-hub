@@ -1,3 +1,4 @@
+import { assertRunProject } from './projectIdentity.js';
 import { relative } from 'node:path';
 import { canonicalPath } from './windowsPaths.js';
 import { objectId, workRoot } from './review.js';
@@ -172,8 +173,10 @@ export function interrupted(
   const dir = join(hubHome(), 'runs', runId);
   if (existsSync(join(dir, 'result.json')) || existsSync(join(dir, 'resumed.json'))) return;
   try {
-    const { cwd: original, plan } = JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8'));
+    const planFile = join(dir, 'plan.json');
+    const { cwd: original, plan, projectKey } = JSON.parse(readFileSync(planFile, 'utf8'));
     if (!original || resolve(cwd) !== resolve(original)) return;
+    assertRunProject(cwd, planFile, projectKey);
     const data: Checkpoint = JSON.parse(readFileSync(join(dir, 'checkpoint.json'), 'utf8'));
     if (data.runId !== runId || !data.delivery || !Number.isInteger(data.pid) || data.pid <= 0) return;
     try {
@@ -300,8 +303,10 @@ export function failedRetry(runId: string, cwd: string): FailedRetry | undefined
   if (!/^\d{8}-\d{6}-[a-f0-9]+$/.test(runId)) return;
   const dir = join(hubHome(), 'runs', runId);
   try {
-    const source = JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8'));
+    const planFile = join(dir, 'plan.json');
+    const source = JSON.parse(readFileSync(planFile, 'utf8'));
     if (!source.cwd || resolve(source.cwd) !== resolve(cwd)) return;
+    assertRunProject(cwd, planFile, source.projectKey);
     const run: RunResult = JSON.parse(readFileSync(join(dir, 'result.json'), 'utf8'));
     const plan = verifiedPlan(source.plan, run);
     const delivery = run.delivery;

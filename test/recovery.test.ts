@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { cpSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { Hub, type Plan } from '../src/core/index.js';
 import { interrupted, reconcileInterrupted } from '../src/core/recovery.js';
 import { ProjectSessions } from '../desktop/electron/sessions.js';
@@ -57,6 +57,14 @@ async function declineAndInterrupt() {
   saveWorkspace(cwd, chat);
   return { open, cwd, agent, file, id, conversation, stale, chat, checkpoint };
 }
+
+it('does not offer a paused task to another directory copied back to the original path', async () => {
+  const { cwd, id } = await declineAndInterrupt();
+  expect(interrupted(id, cwd)).toBeDefined();
+  renameSync(cwd, cwd + '.moved');
+  cpSync(cwd + '.moved', cwd, { recursive: true });
+  expect(interrupted(id, cwd)).toBeUndefined();
+}, 30000);
 
 it('persists a declined task before the wave finishes and resumes only the other question once', async () => {
   const { open, cwd, agent, id, conversation, checkpoint } = await declineAndInterrupt();

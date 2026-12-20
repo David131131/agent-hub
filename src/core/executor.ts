@@ -1,3 +1,4 @@
+import { assertProject, projectKey } from './projectIdentity.js';
 import { runWorker, type WorkerPolicy } from './permissions.js';
 import { requireAdapter } from './adapters/index.js';
 import { providerId, supportsRole } from './registry.js';
@@ -258,6 +259,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   plan = validation.plan;
   opts = { ...opts, available: new Set([...opts.available].filter((id) => opts.config.enabledAgents.includes(id))) };
   const { cwd, config, adapters, available, signal } = opts;
+  const identity = projectKey(cwd);
   const emit = (e: HubEvent) => opts.onEvent?.(e);
   const retry = opts.retryRunId ? failedRetry(opts.retryRunId, cwd) : undefined;
   if (opts.retryRunId && (opts.resumeRunId || !retry || JSON.stringify(retry.plan) !== JSON.stringify(plan))) {
@@ -323,11 +325,12 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     priorDirect = directProgress(job.direct, pausedRun.results, current);
   }
   let publishedSha: string | undefined;
+  assertProject(cwd, identity);
   mkdirSync(logDir, { recursive: true });
   if (!snapshotRun)
     writeFileSync(
       join(logDir, 'plan.json'),
-      JSON.stringify({ cwd, plan: recovering?.originalPlan ?? plan, retryOf: opts.retryRunId }, null, 2),
+      JSON.stringify({ cwd, projectKey: identity, plan: recovering?.originalPlan ?? plan, retryOf: opts.retryRunId }, null, 2),
     );
   const worktreeRoot = workRoot(cwd, runId);
   const reviewRoot = opts.manualReview ? canonicalPath(cwd) : undefined;
@@ -1138,6 +1141,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           } else {
             if (delivery.reviewTaskIds?.length) throw new Error('存在待复核的任务改动，已保留分支并停止自动交付。');
             progress('更新原项目');
+            assertProject(cwd, identity);
             if (publishSnapshot) await publishSnapshot.publish(verified);
             else {
               await G.publish(cwd, startSha, ref, verified);

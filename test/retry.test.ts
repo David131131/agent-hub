@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, renameSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   ConfigSchema,
@@ -216,6 +216,16 @@ describe('manual recovery of failed work', () => {
     await expect(executePlan(retry.plan, { ...opts, retryRunId: first.runId })).rejects.toThrow('项目版本');
     expect(codex.calls).toHaveLength(4);
   }, 20000);
+
+  it('refuses to retry a failed run after a different directory replaces its project', async () => {
+    const cwd = makeRepo();
+    const codex = new MockAdapter('codex', () => ({ ok: false, error: 'permanent failure' }));
+    const run = await executePlan(one, setup(cwd, codex));
+    expect(failedRetry(run.runId, cwd)).toBeDefined();
+    renameSync(cwd, cwd + '.moved');
+    cpSync(cwd + '.moved', cwd, { recursive: true });
+    expect(failedRetry(run.runId, cwd)).toBeUndefined();
+  }, 30000);
 
   it('can use a matching v0.2.2 checkpoint but refuses missing or inconsistent records', async () => {
     const cwd = makeRepo();

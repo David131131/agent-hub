@@ -1,3 +1,4 @@
+import { matchesRunProject, projectIdentity, type ProjectIdentity } from '../../src/core/projectIdentity.js';
 import { closeSync, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { failedRetry, interrupted } from '../../src/core/recovery.js';
@@ -81,36 +82,27 @@ function parseRunDate(runId: string, fallbackDir: string): string {
   }
 }
 
-// Legacy plans record a path only. A plan predating the directory cannot
-// belong to it. Cache directory stats for this scan only, never across refreshes.
-function predatesProject(planFile: string, cwd: string, births: Map<string, bigint>) {
-  if (!cwd) return false;
-  let birth = births.get(cwd);
-  if (birth === undefined) {
-    try {
-      birth = statSync(cwd, { bigint: true }).birthtimeNs;
-    } catch {
-      birth = 0n;
-    }
-    births.set(cwd, birth);
-  }
-  if (birth <= 0n) return false;
-  try {
-    const file = statSync(planFile, { bigint: true });
-    return (file.birthtimeNs > 0n && file.birthtimeNs < birth) || file.mtimeNs < birth;
-  } catch {
-    return false;
-  }
-}
-
-function readRecord(runId: string, births: Map<string, bigint>, filterCwd?: string) {
+// Cache one directory lookup per project per scan. Preserve the global
+// historical row when a project disappears, but disable its actions.
+type Projects = Map<string, ProjectIdentity | null>;
+function readRecord(runId: string, projects: Projects, filterCwd?: string) {
   const dir = join(runsRoot(), runId);
   const planFile = join(dir, 'plan.json');
-  const source = readJsonSafe<{ cwd?: string; plan?: Plan }>(planFile);
+  const source = readJsonSafe<{ cwd?: string; plan?: Plan; projectKey?: string }>(planFile);
   if (source === undefined && !existsSync(join(dir, 'result.json'))) return;
   const cwd = typeof source?.cwd === 'string' ? source.cwd : '';
   if (filterCwd && cwd !== filterCwd) return;
-  const previousProject = predatesProject(planFile, cwd, births);
+  let previousProject = false;
+  if (cwd) {
+    try {
+      if (!projects.has(cwd)) projects.set(cwd, projectIdentity(cwd));
+      const current = projects.get(cwd);
+      previousProject = !current || !matchesRunProject(current, planFile, source?.projectKey);
+    } catch {
+      if (!projects.has(cwd)) projects.set(cwd, null);
+      previousProject = true;
+    }
+  }
   if (filterCwd && previousProject) return;
 
   let unreadable: HistoryRow['unreadable'];
@@ -167,10 +159,10 @@ export function listHistoricalRuns(filterCwd?: string): HistoryRow[] {
     return [];
   }
   const runs: HistoryRow[] = [];
-  const births = new Map<string, bigint>();
+  const projects: Projects = new Map();
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const record = readRecord(entry.name, births, filterCwd);
+    const record = readRecord(entry.name, projects, filterCwd);
     if (record) runs.push(record.meta);
   }
   return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));

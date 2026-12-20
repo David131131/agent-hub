@@ -1,3 +1,4 @@
+import { projectKey } from '../src/core/projectIdentity.js';
 import { randomUUID } from 'node:crypto';
 import {
   existsSync,
@@ -43,7 +44,7 @@ function testRun(
 ) {
   const runId = '20260101-100000-' + suffix;
   const logDir = join(home, 'runs', runId);
-  file(join(logDir, 'plan.json'), JSON.stringify({ cwd, plan: { tasks: [{ id: 'docs' }] } }));
+  file(join(logDir, 'plan.json'), JSON.stringify({ cwd, projectKey: projectKey(cwd), plan: { tasks: [{ id: 'docs' }] } }));
   if (outcome !== 'active')
     file(
       join(logDir, 'result.json'),

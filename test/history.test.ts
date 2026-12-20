@@ -139,6 +139,16 @@ describe('desktop history and project lists', () => {
     expect(knownProjectPaths()).not.toContain(dirs[20]);
   });
 
+  it('keeps mismatched run identities locatable without attaching them to the current project', () => {
+    const { id, dir } = sample(1);
+    const file = join(dir, 'plan.json');
+    const plan = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...plan, projectKey: '0'.repeat(64) }));
+    expect(listHistoricalRuns()).toMatchObject([{ runId: id, logDir: dir, previousProject: true }]);
+    expect(listHistoricalRuns(project)).toEqual([]);
+    expect(getHistoricalRunDetail(id)).toBeNull();
+  });
+
   it('keeps a previous folder’s alias and history out of a replacement at the same path', async () => {
     recordRecentProject(project);
     updateProjectMeta({ dir: project, name: 'private alias' });

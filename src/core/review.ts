@@ -1,3 +1,4 @@
+import { assertProject, assertRunProject } from './projectIdentity.js';
 import { canonicalPath } from './windowsPaths.js';
 import { unlink } from 'node:fs/promises';
 import { restoreDirect } from './directUndo.js';
@@ -20,7 +21,8 @@ export function workRoot(cwd: string, id: string) {
 export function deliveryRecord(id: string) {
   if (!/^\d{8}-\d{6}-[a-f0-9]{4}$/.test(id)) throw new Error('无效运行编号。');
   const dir = join(hubHome(), 'runs', id);
-  const { cwd } = JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8')) as { cwd: string };
+  const planFile = join(dir, 'plan.json');
+  const { cwd, projectKey } = JSON.parse(readFileSync(planFile, 'utf8')) as { cwd: string; projectKey?: string };
   const file = join(dir, 'result.json');
   const run = JSON.parse(readFileSync(file, 'utf8')) as RunResult & { snapshotBackupKey?: string };
   const d = run.delivery;
@@ -33,11 +35,12 @@ export function deliveryRecord(id: string) {
     (run.reviewRoot && canonicalPath(cwd) !== run.reviewRoot)
   )
     throw new Error('项目路径或交付记录已改变。');
-  return { file, cwd, run, d };
+  const identity = assertRunProject(cwd, planFile, projectKey);
+  return { file, cwd, run, d, identity };
 }
 
 export function reviewRecord(id: string) {
-  const { file, cwd, run, d } = deliveryRecord(id);
+  const { file, cwd, run, d, identity } = deliveryRecord(id);
   const range = d.comparison;
   if (
     !range ||
@@ -56,7 +59,7 @@ export function reviewRecord(id: string) {
   const repo = run.mode === 'snapshot' ? join(root, '_source.git-copy') : cwd;
   const target = join(root, '_delivery');
   const branch = 'agent-hub/' + id + '/_delivery';
-  return { file, cwd, run, d, range, repo, target, branch };
+  return { file, cwd, run, d, identity, range, repo, target, branch };
 }
 
 export type ReviewRecord = ReturnType<typeof reviewRecord>;
@@ -98,7 +101,7 @@ const active = new Set<string>();
 /** Re-read after confirmation. No path, ref or Git argument comes from the renderer. */
 export async function decideReview(cwd: string, id: string, head: string, action: ReviewAction) {
   if (action === 'undo') {
-    const { file, cwd: original, run, d } = deliveryRecord(id);
+    const { file, cwd: original, run, d, identity } = deliveryRecord(id);
     if (run.mode === 'in-place') {
       const root = run.reviewRoot;
       if (
@@ -114,7 +117,7 @@ export async function decideReview(cwd: string, id: string, head: string, action
       try {
         if (canonicalPath(run.logDir) !== join(canonicalPath(hubHome()), 'runs', id))
           throw new Error('恢复点位置已变化。');
-        await restoreDirect(root, run.logDir, d.recovery?.undoFiles ?? d.verification.files, head);
+        await restoreDirect(root, run.logDir, d.recovery?.undoFiles ?? d.verification.files, head, identity);
         d.published = false;
         d.outcome = 'reverted';
         run.ok = false;
@@ -159,6 +162,7 @@ export async function decideReview(cwd: string, id: string, head: string, action
         throw new Error('无法核对项目版本。');
       intent = await applyDecision(record, action, inspection);
     }
+    assertProject(cwd, record.identity);
     d.published = action === 'accept';
     d.outcome = undo
       ? 'reverted'
@@ -185,6 +189,7 @@ export async function decideReview(cwd: string, id: string, head: string, action
         // Recheck the checkout after persistence, including files Git would silently delete.
         await checkCandidate(cleanup);
         await G.checkCandidateCleanup(target, run.logDir, head);
+        assertProject(cwd, record.identity);
         if (run.mode === 'snapshot' && action !== 'discard') await G.removeWorktree(repo, target);
         else {
           await G.removeCandidate(repo, target, branch, head);
