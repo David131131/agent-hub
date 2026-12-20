@@ -1,6 +1,7 @@
 import { shortcut } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
-import { AGENT_IDS } from '../shared/types';
+import { AGENT_IDS, providerId } from '../shared/types';
+import { preferred, requestSummary, requestStatus, shortSummary, statusColor, toneClass } from './assistance/displayState';
 import { agentMeta } from '../shared/routing';
 import {
   ChevronUp,
@@ -222,6 +223,7 @@ function TeamSummary({
       quota,
       pct: lowestQuota(quota),
       count: workingCount(sessions, id),
+      help: shortSummary(Object.values(sessions).flatMap(ws=>ws.requests?.filter(c=>c.participants.some(p=>providerId(p.agent)===id)) ?? [])),
       state: statuses.find((s) => s.id === id),
     };
   });
@@ -256,7 +258,7 @@ function TeamSummary({
             .map(
               (m) =>
                 agentMeta(m.id).shortName +
-                (m.count ? '工作中' : '') +
+                (m.count ? '工作中' : '') + m.help +
                 (m.pct === undefined ? '暂无数据' : m.pct + '%'),
             )
             .join('，')
@@ -270,11 +272,11 @@ function TeamSummary({
         title={mode === 'pinned' ? '收起团队与额度' : '点击固定团队与额度'}
         onClick={() => show(mode === 'pinned' ? undefined : 'pinned')}
       >
-        {members.map(({ id, pct, count }) => (
+        {members.map(({ id, pct, count, help }) => (
           <span key={id} className="flex gap-1 items-center">
             <span className="relative font-semibold" style={{ color: 'var(--agent-' + id + ')' }}>
               {agentMeta(id).initial}
-              {!!count && (
+              {help ? <span title={help} className="absolute -top-0.5 -right-1 size-1.5 rounded-full bg-warn"/> : !!count && (
                 <span
                   aria-hidden
                   className="absolute -top-0.5 -right-1 size-1.5 rounded-full bg-activity animate-pulse-dot"
@@ -330,8 +332,9 @@ function TeamSummary({
             <p className="text-[11px] text-ink-muted">摘要显示各家最低剩余额度 · 所有项目</p>
             {local && <p className="text-xs text-activity my-1">本机正在处理任务</p>}
             <div className="divide-y divide-line/70">
-              {members.map(({ id, quota, state, count }) => (
+              {members.map(({ id, quota, state, count, help }) => (
                 <div key={id} className="py-3 last:pb-0">
+                  {help && <p className="text-warn text-[11px] mb-1">{agentMeta(id).shortName} · {help}</p>}
                   <QuotaBlock
                     agent={id}
                     name={agentMeta(id).shortName}
@@ -494,6 +497,7 @@ export function Sidebar({
                 const activity = projectActivities[proj.path] ?? 'idle';
                 const isWorking = activity !== 'idle';
                 const ws = sessions[proj.path];
+                const request = preferred(ws?.requests ?? []);
                 const notice = ws?.saveError ? '需检查' : ws?.notice;
                 const count = ws?.liveTasks.filter((t) => t.status === 'done').length ?? 0;
                 const progress =
@@ -523,7 +527,7 @@ export function Sidebar({
                       title={isWorking ? [proj.path, ws.phase, ws.runTitle].filter(Boolean).join('\n') : proj.path}
                       className="app-no-drag flex items-center gap-2 flex-1 min-w-0 py-0.5 text-left cursor-pointer"
                     >
-                      {isWorking ? (
+                      {request ? <span style={{backgroundColor:statusColor(request)}} className="w-2 h-2 rounded-full shrink-0"/> : isWorking ? (
                         <span
                           className="w-2 h-2 rounded-full shrink-0 animate-pulse-dot"
                           style={{ backgroundColor: 'var(--status-active)' }}
@@ -533,9 +537,9 @@ export function Sidebar({
                         <Folder className={`w-3.5 h-3.5 shrink-0 ${isCurrent ? 'text-ink' : 'text-ink-muted'}`} />
                       )}
                       <span className="truncate flex-1">{proj.name}</span>
-                      {ws?.requests?.length ? (
-                        <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium text-warn bg-warn-soft">
-                          待协助 {ws.requests.length}
+                      {request && ws.requests ? (
+                        <span title={requestSummary(ws.requests)} className={'shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium '+toneClass[requestStatus(request).tone]}>
+                          {shortSummary(ws.requests)}
                         </span>
                       ) : isWorking ? (
                         <span

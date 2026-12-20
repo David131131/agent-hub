@@ -1,3 +1,5 @@
+import { shortSummary } from './assistance/displayState';
+import type { WorkspaceState } from '../shared/types';
 import { PlanReviews } from './PlanReviews';
 import { DeliveryReport } from './DeliveryReport';
 import { useEffect, useState } from 'react';
@@ -29,6 +31,7 @@ interface ProjectsViewProps {
   projects: ProjectEntry[];
   currentProject: ProjectEntry | null;
   projectActivities: Record<string, ProjectActivity>;
+  sessions: Record<string,WorkspaceState>;
   runs: HistoricalRun[];
   onRefresh: () => void;
   onRetry: (runId: string) => void;
@@ -48,6 +51,7 @@ export function ProjectsView({
   projects,
   currentProject,
   projectActivities,
+  sessions,
   runs,
   onRefresh,
   onRecover,
@@ -122,7 +126,8 @@ export function ProjectsView({
               const active = currentProject?.path === proj.path;
               const activity = projectActivities[proj.path] ?? 'idle';
               const isWorking = activity !== 'idle';
-              const status = isWorking ? ACTIVITY_LABEL[activity] : active ? '当前项目' : '空闲';
+              const requests = shortSummary(sessions[proj.path]?.requests ?? []);
+              const status = requests || (isWorking ? ACTIVITY_LABEL[activity] : active ? '当前项目' : '空闲');
               const folder = proj.path.split(/[\\/]/).filter(Boolean).slice(-2).join('/') || proj.path;
               const details = [
                 proj.path,
@@ -148,9 +153,10 @@ export function ProjectsView({
                     <span className="flex items-center gap-2 pr-6">
                       <span
                         aria-hidden="true"
-                        className={`size-2 shrink-0 rounded-full ${isWorking ? 'bg-activity animate-pulse-dot' : active ? 'bg-ok' : 'bg-ink-muted/40'}`}
+                        className={`size-2 shrink-0 rounded-full ${requests ? 'bg-warn' : isWorking ? 'bg-activity animate-pulse-dot' : active ? 'bg-ok' : 'bg-ink-muted/40'}`}
                       />
                       <span className="truncate text-[14px] font-semibold text-ink">{proj.name}</span>
+                      {requests && <span className="text-warn text-[11px] shrink-0">{requests}</span>}
                     </span>
                     <span dir="ltr" className="block mt-1.5 text-[12px] text-ink-muted truncate">{folder}</span>
                     <span className="block mt-4 text-[11.5px] text-ink-muted tabular-nums">
@@ -339,12 +345,16 @@ export function ProjectsView({
                     </section>
                   ) : null}
                   {detail.recoveryPath && <section className="space-y-2 text-xs text-ink-secondary">
-                    <p>{detail.meta.mode === 'worktree'
+                    <p>{sessions[detail.meta.cwd]?.requests?.some(c=>c.runId===detail.meta.runId && c.phase==='interrupted')
+                      ? '此任务在等待协助时中断。请回到对话查看恢复范围并确认。'
+                      : detail.meta.mode === 'worktree'
                       ? '中断时的现场已保留。打开原项目后可恢复已记录的提交，并在新副本里重新执行未完成的任务。'
                       : detail.meta.mode === 'snapshot' ? '快照执行中断，请检查保留的副本与原项目状态。' : '本次任务直接在原目录运行。请先检查已有改动，再决定是否重新执行。'}</p>
                     <div className="flex gap-2">
                       <Button variant="secondary" size="sm" onClick={() => onOpenPath(detail.recoveryPath!)}>查看现场</Button>
-                      {detail.meta.mode === 'worktree' && currentProject?.path === detail.meta.cwd &&
+                      {currentProject?.path === detail.meta.cwd && sessions[detail.meta.cwd]?.requests?.some(c=>c.runId===detail.meta.runId && c.phase==='interrupted') ?
+                        <Button variant="primary" size="sm" onClick={()=>onRecover(detail)}>查看恢复请求</Button> :
+                        detail.meta.mode === 'worktree' && currentProject?.path === detail.meta.cwd &&
                         <Button variant="primary" size="sm" disabled={(projectActivities[detail.meta.cwd] ?? 'idle') !== 'idle'} onClick={() => onRecover(detail)}>从检查点恢复</Button>}
                     </div>
                   </section>}
