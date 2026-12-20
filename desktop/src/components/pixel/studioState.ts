@@ -1,5 +1,6 @@
 import type { AgentId, LiveTaskRecord, LiveTaskStatus } from '../../shared/types.js';
 import { preferred, requestStatus, type Card } from '../assistance/displayState.js';
+import { controlWait, isWaiting, pendingRetry, silentFor, taskControl } from '../taskProgress.js';
 import type { MascotVisualState } from './registry.js';
 
 export interface StudioSlot {
@@ -19,6 +20,7 @@ export interface StudioSlot {
   status: LiveTaskStatus;
   /** Wait reason if queued behind dependencies/concurrency. */
   waitingText?: string;
+  waitLabel?: string;
   request?: Card;
   requestCount?: number;
   /** Seconds since last output while running (used for quiet indicator). */
@@ -56,9 +58,12 @@ export function studioSlotsForTasks(
   for (const [agent, records] of byAgent.entries()) {
     const pending = [...new Set(records.flatMap((t) => requests?.get(t.task.id) ?? []))];
     const request = preferred(pending);
-    const available = records.filter((t) => !requests?.has(t.task.id));
+    const available = records.filter(t => !requests?.has(t.task.id) && !isWaiting(t));
     const sorted = available.sort((a, b) => STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status]);
-    const primary = request ? records.find((t) => requests?.get(t.task.id) === request)! : sorted[0]!;
+    const waiting = records.find(isWaiting);
+    const primary = request ? records.find(t => requests?.get(t.task.id) === request)!
+      : waiting && !['running', 'merging'].includes(sorted[0]?.status) ? waiting : sorted[0]!;
+    const waitLabel = !request && isWaiting(primary) ? controlWait(primary) ?? '等待重试' : undefined;
     const activeCount = available.filter((r) => r.status === 'running' || r.status === 'merging').length;
     const doneCount = records.filter((r) => r.status === 'done').length;
     const hasError = records.some((r) => r.status === 'failed' || r.status === 'held' || r.status === 'merge-failed');
@@ -74,6 +79,9 @@ export function studioSlotsForTasks(
       // A mixed desk surfaces its blocking task and reports independent workers separately.
       status = 'queued';
       visualState = requestStatus(request).tone === 'err' ? 'error' : 'thinking';
+    } else if (waitLabel) {
+      status = 'queued';
+      visualState = 'thinking';
     } else if (hasRunning) {
       status = 'running';
       visualState = 'working';
@@ -96,9 +104,8 @@ export function studioSlotsForTasks(
       seated = false;
     }
 
-    const lastOut = primary.lastOutputAt ?? primary.startedAt;
-    const quietSeconds =
-      !request && hasRunning && lastOut !== undefined ? Math.max(0, Math.floor((now - lastOut) / 1000)) : undefined;
+    const quiet = silentFor(primary, now, !!request);
+    const quietSeconds = quiet === undefined ? undefined : Math.floor(quiet / 1000);
     const lastHandoffEntry = primary.handoffHistory?.at(-1);
 
     slots.push({
@@ -112,10 +119,12 @@ export function studioSlotsForTasks(
       status,
       request,
       requestCount: pending.length,
+      waitLabel,
       waitingText: request
         ? activeCount
           ? '另有 ' + activeCount + ' 项执行中'
-          : primary.task.id
+          : request.query.question || primary.task.id
+        : waitLabel ? taskControl(primary)?.reason || pendingRetry(primary)?.reason || primary.task.id
         : status === 'queued' && waitReason
           ? waitReason(primary)
           : undefined,

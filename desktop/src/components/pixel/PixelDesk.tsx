@@ -1,3 +1,4 @@
+import { quietAfterMs } from '../taskProgress';
 import { requestStatus, statusColor, toneClass } from '../assistance/displayState';
 import { formatDuration, agentMeta } from '../../shared/routing';
 import { AgentSprite } from './AgentSprite';
@@ -37,10 +38,10 @@ export function PixelDesk({
   const isDone = status === 'done';
   const isError = status === 'failed' || status === 'held' || status === 'merge-failed';
   const isMerging = status === 'merging';
-  const isQuiet = isRunning && quietSeconds !== undefined && quietSeconds >= 90;
+  const isQuiet = isRunning && quietSeconds !== undefined && quietSeconds * 1000 >= quietAfterMs;
 
   let displayState: MascotVisualState = slot.visualState;
-  if (help) { displayState = slot.visualState; } else if (pokeKind === 'spam') {
+  if (help || slot.waitLabel) { displayState = slot.visualState; } else if (pokeKind === 'spam') {
     displayState = 'error';
   } else if (pokeKind === 'hop') {
     displayState = isRunning ? 'working' : 'done';
@@ -73,7 +74,7 @@ export function PixelDesk({
         ? formatDuration(task.durationMs)
         : undefined;
 
-  const statusTag = help ? (slot.requestCount!>1 ? slot.requestCount+' 项请求' : help.label) : isRunning
+  const statusTag = slot.waitLabel || (isQuiet ? '长时静默' : help ? (slot.requestCount!>1 ? slot.requestCount+' 项请求' : help.label) : isRunning
     ? elapsed
       ? `${elapsed}`
       : '工作中'
@@ -83,7 +84,7 @@ export function PixelDesk({
         ? '已完成'
         : isError
           ? '异常'
-          : '待轮到';
+          : '待轮到');
 
   const bubblePositionClass =
     bubbleAlign === 'left'
@@ -112,7 +113,7 @@ export function PixelDesk({
     `${name} · ${persona}`,
     `${task.task.id} · ${task.task.title}`,
     waitingText || (isQuiet ? `${Math.floor((quietSeconds ?? 0) / 60)} 分钟无输出` : statusTag),
-    help ? '点击查看协助请求' : '点击角色互动，点击下方标签看日志',
+    help ? '点击查看协助请求' : slot.waitLabel ? '点击查看日志' : '点击角色互动，点击下方标签看日志',
   ]
     .filter(Boolean)
     .join('\n');
@@ -124,7 +125,7 @@ export function PixelDesk({
         {/* Speech bubble */}
         {help ? <button type="button" onClick={onOpenTask} className={'absolute -top-2 z-50 rounded-full text-[11px] font-medium py-1 px-2.5 cursor-pointer '+toneClass[help.tone]}>
             {help.label} →
-          </button> : bubble ? (
+          </button> : !slot.waitLabel && bubble ? (
           <div
             role="status"
             aria-live="polite"
@@ -137,7 +138,7 @@ export function PixelDesk({
         ) : null}
 
         {/* Celebration sparkles */}
-        {!help && (celebrating || (pokeKind === 'hop' && !isRunning)) && (
+        {!help && !slot.waitLabel && (celebrating || (pokeKind === 'hop' && !isRunning)) && (
           <div className="absolute top-6 right-1 z-35 pointer-events-none flex flex-col gap-1.5" aria-hidden="true">
             <span className="studio-sparkle text-[11px] leading-none" style={{ color: `var(--agent-${agentMeta(agent).color})` }}>
               ✦
@@ -162,7 +163,7 @@ export function PixelDesk({
           type="button"
           onClick={onPoke}
           title={tooltip}
-          aria-label={help ? '处理 '+name+' 的协助请求' : `与 ${name}（${persona}）互动`}
+          aria-label={help ? '处理 '+name+' 的协助请求' : slot.waitLabel ? '查看 ' + name + ' 的任务日志' : `与 ${name}（${persona}）互动`}
           className={`studio-character absolute bottom-[6px] left-1/2 -ml-[32px] cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-line-strong ${
             seated ? 'z-10' : 'z-30'
           }`}
@@ -178,8 +179,7 @@ export function PixelDesk({
               agent={agent}
               state={displayState}
               size={64}
-              seatedTyping={seated}
-              slowTyping={isQuiet}
+              seatedTyping={seated && !isQuiet}
               shadow={!seated}
             />
           </span>
@@ -266,7 +266,7 @@ export function PixelDesk({
         <span
           className="w-1.5 h-1.5 rounded-full shrink-0"
           style={{
-            backgroundColor: slot.request ? statusColor(slot.request) : isRunning
+            backgroundColor: slot.request ? statusColor(slot.request) : slot.waitLabel || isQuiet ? 'var(--status-warn)' : isRunning
               ? 'var(--status-active)'
               : isDone
                 ? 'var(--status-ok)'
@@ -278,11 +278,11 @@ export function PixelDesk({
         <span className="font-medium text-ink truncate">{name}</span>
         <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0">{help && slot.requestCount===1 ? '查看请求' : statusTag}</span>
       </button>
-      <div className="text-[10px] text-ink-muted truncate max-w-[126px] leading-tight">
+      <div title={waitingText ?? task.steps?.at(-1)?.label} className="text-[10px] text-ink-muted truncate max-w-[126px] leading-tight">
         {waitingText
           ? waitingText
           : isRunning
-            ? task.task.id
+            ? isQuiet ? Math.floor(quietSeconds! / 60) + ' 分钟无输出' : task.steps?.at(-1)?.label || task.task.id
             : totalTasks > 1
               ? `${doneCount}/${totalTasks} 完成`
               : task.task.id}

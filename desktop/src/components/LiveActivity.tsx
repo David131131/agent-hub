@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, ChevronDown, GitMerge } from 'lucide-react';
+import { ArrowUpRight, ChevronDown } from 'lucide-react';
 import type { AgentId, HubConfig, WorkspaceState } from '../shared/types';
 import { agentMeta, formatDuration } from '../shared/routing';
 import {
   byTask,
-  dependency,
   preferred,
   requestStatus,
   requestSummary,
@@ -13,7 +12,8 @@ import {
 } from './assistance/displayState';
 import { LogDrawer } from './LogDrawer';
 import { AgentSprite } from './pixel/AgentSprite';
-import { PixelHandoffCue } from './pixel/PixelStage';
+import { StudioTaskCard, type RenderTaskControls } from './StudioTaskCard';
+import { controlWait, diagnostic, isWaiting, quietAfterMs, silentFor, waitingFor } from './taskProgress';
 import { useMascotMode } from './pixel/registry';
 
 export function Signal({ agent }: { agent: AgentId }) {
@@ -32,7 +32,9 @@ export function LiveActivity({
   config,
   openBoard,
   onRequest,
+  renderTaskControls,
 }: {
+  renderTaskControls?: RenderTaskControls;
   state: WorkspaceState;
   config: HubConfig;
   openBoard?: () => void;
@@ -50,10 +52,17 @@ export function LiveActivity({
   const execution = (activity === 'running' && phase !== '检查工作区') || activity === 'reviewing';
   const tasks = execution ? liveTasks : [];
   const done = tasks.filter((t) => t.status === 'done').length;
-  const pending = state.requests ?? [];
+  const pending = (state.requests ?? []).filter(card => !execution || !state.runId || !card.runId || card.runId === state.runId);
   const requests = byTask(pending, state.runId);
   const groups = taskGroups(tasks, requests);
-  const active = [...groups.running, ...groups.merging];
+  const active = [...groups.running, ...groups.merging].filter(t => !isWaiting(t));
+  const waiting = tasks.filter(t => !requests.has(t.task.id) && isWaiting(t));
+  const quiet = active.filter(t => (silentFor(t, now) ?? 0) >= quietAfterMs);
+  const issues = tasks.filter(t => diagnostic(t));
+  const ordered = [...groups.help, ...groups.running, ...groups.merging, ...groups.queued, ...groups.finished];
+  const unmapped = pending.filter(card => !tasks.some(t => requests.get(t.task.id)?.id === card.id));
+  const selectedRecord = tasks.find(t => t.task.id === selected);
+  const waitReason = (task: (typeof tasks)[number]) => waitingFor(task, tasks, requests, state.runMode, execution);
   const first = preferred(pending);
   const meeting = messages.at(-1)?.meetingLive;
   const media = messages.at(-1)?.mediaMode;
@@ -70,23 +79,21 @@ export function LiveActivity({
         ? meeting.synthesizing
           ? '汇总讨论'
           : '评审分工'
-        : phase || '准备执行';
+        : waiting.length
+          ? [controlWait(waiting[0]) || '等待重试', active.length ? active.length + ' 项执行中' : phase].filter(Boolean).join(' · ')
+          : phase || '准备执行';
   const total = tasks.length;
-  const elapsed = (start?: number) => (start && now - start >= 1000 ? formatDuration(now - start) : '0s');
+  const elapsed = (start?: number) => start === undefined ? undefined : formatDuration(Math.max(0, now - start));
   return (
-    <section aria-label="实时进度" className="shrink-0 px-3 py-1.5 mx-4 mb-1 rounded-lg bg-activity-soft text-xs">
-      <div className="flex gap-3 items-center whitespace-nowrap overflow-hidden">
+    <section aria-label="实时进度" className="shrink-0 min-w-0 px-3 py-1.5 mx-4 mb-1 rounded-lg bg-activity-soft text-xs">
+      <div className="flex gap-2 items-center whitespace-nowrap overflow-hidden">
         <button
           className="inline-flex shrink-0 gap-1.5 items-center font-medium cursor-pointer text-activity disabled:cursor-default"
-          disabled={!active.length}
-          aria-expanded={expanded && !!active.length}
+          type="button"
+          aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
         >
-          {active.length ? (
-            <ChevronDown size={14} className={expanded ? '' : '-rotate-90'} />
-          ) : (
-            <span className="size-1.5 rounded-full bg-activity animate-pulse-dot" />
-          )}
+          <ChevronDown size={14} className={expanded ? '' : '-rotate-90'} />
           实时进度
         </button>
         {first ? (
@@ -102,52 +109,56 @@ export function LiveActivity({
             {label}
           </span>
         )}
-        {mascotMode !== 'off' &&
-          pending.slice(0, 3).map(
-            (c) =>
-              c.participants[0] && (
-                <button
-                  key={c.id}
-                  className="cursor-pointer shrink-0"
-                  title={c.query.question}
-                  aria-label={'查看 ' + agentMeta(c.participants[0].agent).shortName + ' 的请求'}
-                  onClick={() => onRequest(c.id)}
-                >
-                  <AgentSprite
-                    agent={c.participants[0].agent}
-                    size={24}
-                    state={requestStatus(c).tone === 'err' ? 'error' : 'thinking'}
-                  />
-                </button>
-              ),
-          )}
-        {!active.length &&
-          !pending.length &&
-          (activity !== 'running' || phase.includes('Lead')) &&
-          !creating &&
-          speakers.map((id) => (
-            <span key={id} className="flex items-center gap-1.5">
-              {mascotMode !== 'off' ? (
-                <AgentSprite agent={id} state={activity === 'reviewing' ? 'done' : 'thinking'} size={24} />
-              ) : (
-                <Signal agent={id} />
-              )}
-              {agentMeta(id).shortName}
-            </span>
-          ))}
-        {!!active.length && mascotMode !== 'off' && (
-          <span className="flex items-end gap-1 shrink-0" aria-hidden="true">
-            {active.slice(0, 4).map((t) => (
-              <AgentSprite
-                key={t.task.id}
-                agent={t.agent}
-                state={t.status === 'merging' ? 'merging' : 'working'}
-                size={24}
-              />
+        {!!issues.length && <span className="text-err text-[11px]">{issues.length} 异常</span>}
+        {!!quiet.length && <span className="text-warn text-[11px]">{quiet.length} 静默</span>}
+        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+          {mascotMode !== 'off' &&
+            pending.slice(0, 3).map(
+              (c) =>
+                c.participants[0] && (
+                  <button
+                    key={c.id}
+                    className="cursor-pointer shrink-0"
+                    title={c.query.question}
+                    aria-label={'查看 ' + agentMeta(c.participants[0].agent).shortName + ' 的请求'}
+                    onClick={() => onRequest(c.id)}
+                  >
+                    <AgentSprite
+                      agent={c.participants[0].agent}
+                      size={24}
+                      state={requestStatus(c).tone === 'err' ? 'error' : 'thinking'}
+                    />
+                  </button>
+                ),
+            )}
+          {!active.length &&
+            !pending.length &&
+            (activity !== 'running' || phase.includes('Lead')) &&
+            !creating &&
+            speakers.slice(0, 3).map((id) => (
+              <span key={id} className="flex items-center gap-1.5">
+                {mascotMode !== 'off' ? (
+                  <AgentSprite agent={id} state={activity === 'reviewing' ? 'done' : 'thinking'} size={24} />
+                ) : (
+                  <Signal agent={id} />
+                )}
+                {agentMeta(id).shortName}
+              </span>
             ))}
-            {active.length > 4 && <span className="text-[10px] text-ink-muted font-mono">+{active.length - 4}</span>}
-          </span>
-        )}
+          {!!active.length && mascotMode !== 'off' && (
+            <span className="flex items-end gap-1 shrink-0" aria-hidden="true">
+              {active.slice(0, 4).map((t) => (
+                <AgentSprite
+                  key={t.task.id}
+                  agent={t.agent}
+                  state={t.status === 'merging' ? 'merging' : quiet.includes(t) ? 'thinking' : 'working'}
+                  size={24}
+                />
+              ))}
+              {active.length > 4 && <span className="text-[10px] text-ink-muted font-mono">+{active.length - 4}</span>}
+            </span>
+          )}
+        </div>
         <div className="flex-1 min-w-0 flex gap-1 overflow-hidden">
           {tasks.map((t) => {
             const help = requests.get(t.task.id);
@@ -156,10 +167,11 @@ export function LiveActivity({
               <span
                 key={t.task.id}
                 className="h-1.5 rounded-full flex-1 bg-active"
-                title={[t.task.id, t.task.title, state?.label ?? dependency(t, tasks)].filter(Boolean).join(' · ')}
+                title={[t.task.id, t.task.title, state?.label ?? waitReason(t) ?? t.steps?.at(-1)?.label].filter(Boolean).join(' · ')}
                 style={{
                   backgroundColor: help
                     ? statusColor(help)
+                    : isWaiting(t) ? 'var(--status-warn)'
                     : t.status === 'done'
                       ? 'var(--status-ok)'
                       : t.status === 'queued'
@@ -174,75 +186,52 @@ export function LiveActivity({
           })}
         </div>
         {!!total && (
-          <span className="font-medium tabular-nums">
+          <span className="font-medium tabular-nums shrink-0">
             {done}/{total} 完成
           </span>
         )}
         <span className="tabular-nums text-ink-muted">{elapsed(jobStartedAt)}</span>
         {execution && openBoard && (
-          <button className="flex items-center text-activity cursor-pointer" onClick={openBoard}>
+          <button className="flex shrink-0 items-center text-activity cursor-pointer" onClick={openBoard}>
             看板
             <ArrowUpRight size={13} />
           </button>
         )}
       </div>
-      {expanded && !!active.length && (
-        <div className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-2 max-h-[22vh] overflow-auto">
-          {active.map((t) => {
-            const last = t.steps?.at(-1);
-            const quiet = Math.max(0, Math.floor((now - (t.lastOutputAt ?? t.startedAt ?? now)) / 1000));
-            const merging = t.status === 'merging';
-            const retrying = t.retries?.at(-1)?.started === false;
-            const lastHandoff = t.handoffHistory?.at(-1);
+      {expanded && (
+        <div aria-label="成员工作区" role="region"
+          className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(min(100%,270px),1fr))] items-start gap-2 max-h-[min(40vh,380px)] overflow-y-auto overscroll-contain pb-0.5">
+          {unmapped.map(card => (
+            <button key={card.id} type="button" onClick={() => onRequest(card.id)}
+              className="surface-card rounded-xl p-3 flex items-center text-left gap-2 cursor-pointer hover:bg-hover">
+              {mascotMode !== 'off' && card.participants[0] && <AgentSprite agent={card.participants[0].agent} state="thinking" size={36} />}
+              <span className="min-w-0">
+                <span className="block font-medium">{card.participants.map(p => agentMeta(p.agent).shortName).join('、')} · {requestStatus(card).label}</span>
+                <span className="block mt-1 text-ink-secondary [overflow-wrap:anywhere] line-clamp-2">{card.query.question}</span>
+              </span>
+            </button>
+          ))}
+          {!tasks.length && !pending.length && speakers.map(agent => (
+            <div key={agent} className="surface-card flex items-center gap-2 p-3 rounded-xl">
+              {mascotMode !== 'off' ? <AgentSprite agent={agent} state="thinking" size={36} /> : <Signal agent={agent} />}
+              <span className="min-w-0"><b>{agentMeta(agent).shortName}</b><span className="block mt-1 text-ink-secondary truncate">{label}</span></span>
+            </div>
+          ))}
+          {ordered.map(task => {
+            const id = task.task.id;
+            const help = requests.get(id);
             return (
-              <button
-                key={t.task.id}
-                onClick={() => setSelected(t.task.id)}
-                className="text-left overflow-hidden border border-line hover:border-line-strong rounded-xl py-2 px-3 cursor-pointer flex items-center gap-2.5"
-                style={{ backgroundColor: 'var(--agent-' + agentMeta(t.agent).color + '-soft)' }}
-              >
-                {mascotMode !== 'off' ? (
-                  lastHandoff && !merging ? (
-                    <PixelHandoffCue fromAgent={lastHandoff.fromAgent} toAgent={lastHandoff.toAgent} size={30} />
-                  ) : (
-                    <AgentSprite agent={t.agent} state={merging ? 'merging' : 'working'} size={42} shadow />
-                  )
-                ) : null}
-                <div className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2 font-medium">
-                    {mascotMode === 'off' ? merging ? <GitMerge size={14} /> : <Signal agent={t.agent} /> : null}
-                    {agentMeta(t.agent).shortName}{' '}
-                    <span className="font-mono text-ink-secondary truncate">{t.task.id}</span>
-                    <span className="ml-auto font-normal tabular-nums text-ink-secondary">
-                      {merging ? '待合并' : elapsed(t.startedAt)}
-                    </span>
-                  </span>
-                  <span className="block truncate mt-0.5">{t.task.title}</span>
-                  <span className="flex gap-2 mt-0.5 text-[11px] text-ink-secondary">
-                    <span className="truncate flex-1">
-                      {merging
-                        ? t.filesChanged.length + ' 个文件'
-                        : last?.files?.at(-1) || last?.label || '等待工具输出'}
-                    </span>
-                    {retrying && !merging ? '等待重试' : !merging && (
-                      <span className={quiet >= 90 ? 'text-warn' : ''}>
-                        {quiet < 5
-                          ? '刚有活动'
-                          : quiet >= 60
-                            ? Math.floor(quiet / 60) + ' 分钟无输出'
-                            : quiet + ' 秒前'}
-                      </span>
-                    )}
-                  </span>
-                </div>
-              </button>
+              <StudioTaskCard compact key={id} record={task} now={now} waiting={waitReason(task)} help={help}
+                onOpen={() => help ? onRequest(help.id) : setSelected(id)}
+                onLog={() => setSelected(id)}
+                renderTaskControls={renderTaskControls} />
             );
           })}
         </div>
       )}
-      {selected && (
-        <LogDrawer waiting={requests.has(selected) ? requestStatus(requests.get(selected)!).label : undefined}
-          record={tasks.find((t) => t.task.id === selected) ?? null} onClose={() => setSelected('')} />
+      {selectedRecord && (
+        <LogDrawer waiting={waitReason(selectedRecord)} record={selectedRecord} runId={state.runId ?? undefined}
+          delivery={state.delivery} onClose={() => setSelected('')} />
       )}
     </section>
   );
