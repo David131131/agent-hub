@@ -8,14 +8,16 @@
 
 直接下载安装包即可，无需克隆仓库、编译源码或手动安装 Node.js。首次打开后，按向导连接自己的账号。
 
-| 你的电脑 | v0.7.1 直接下载 | 安装方法 |
+| 你的电脑 | v0.7.2 直接下载 | 安装方法 |
 | --- | --- | --- |
-| Mac（Apple 芯片） | [下载 DMG](https://github.com/David131131/agent-hub/releases/download/v0.7.1/Agent-Hub-0.7.1-mac-arm64.dmg) | 打开 DMG，将 Agent Hub 拖到「应用程序」。 |
-| Windows 11 x64（测试版） | [下载安装程序](https://github.com/David131131/agent-hub/releases/download/v0.7.1/Agent-Hub-0.7.1-win-x64-Setup.exe) · [免安装 ZIP](https://github.com/David131131/agent-hub/releases/download/v0.7.1/Agent-Hub-0.7.1-win-x64.zip) | 运行安装程序，或完整解压 ZIP 后打开 `Agent Hub.exe`。 |
+| Mac（Apple 芯片） | [下载 DMG](https://github.com/David131131/agent-hub/releases/download/v0.7.2/Agent-Hub-0.7.2-mac-arm64.dmg) | 打开 DMG，将 Agent Hub 拖到「应用程序」。 |
+| Windows 11 x64（测试版） | [下载安装程序](https://github.com/David131131/agent-hub/releases/download/v0.7.2/Agent-Hub-0.7.2-win-x64-Setup.exe) · [免安装 ZIP](https://github.com/David131131/agent-hub/releases/download/v0.7.2/Agent-Hub-0.7.2-win-x64.zip) | 运行安装程序，或完整解压 ZIP 后打开 `Agent Hub.exe`。 |
 
 在[发布页](https://github.com/David131131/agent-hub/releases/latest)下载时，请在 **Assets** 中选择对应的安装包。`Source code` 是源码。Mac 版尚未通过 Apple 公证，Windows 版尚未签名，请核对下载来源和同一版本的 `SHA256SUMS`。
 
-**v0.7.1** 支持[千问、MiniMax、GLM、Grok 和豆包](docs/MODELS.md#云端-api)，改进首次连接、任务恢复、历史记录和[撤销改动](docs/GUIDE.md#审阅改动与回滚)。旧项目首次打开时，请核对资料导入提示，并在发消息前确认项目团队、预算和「仅本地」设置。
+**v0.7.2** 可以在看板跟踪每位成员的进度，在新建的隔离任务中[单独暂停、重试或换人](docs/GUIDE.md#只控制一项任务)。使用标准 Vite 的 React 和 Vue 项目支持[开发预览、画面对比和截图反馈](docs/GUIDE.md#在应用内预览项目和生成的图片)。
+
+旧项目首次打开时，请核对资料导入提示，并在发消息前确认项目团队、预算和「仅本地」设置。
 
 ## 接入自己的 Agent
 
