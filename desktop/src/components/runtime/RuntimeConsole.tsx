@@ -4,6 +4,8 @@ import type { RuntimeDetection, RuntimeStatus } from '../../shared/runtime';
 import type { HubClient } from '../../shared/client';
 import type { PreviewSource } from '../../shared/previews';
 import type { DeliverablesProps } from '../../shared/artifacts';
+import { CheckButton, ChecksPanel, supportsChecks } from '../checks';
+import type { CheckClient } from '../../shared/checks';
 import { Button } from '../ui/Button';
 import { failureMessage } from '../deliverables/model';
 import { Panel, selectStyle } from '../deliverables/Panel';
@@ -28,6 +30,8 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
   const [docs, showDocs] = useState(false);
   const [width, setWidth] = useState(0);
   const [page, setPage] = useState('');
+  const [checks, setChecks] = useState(false);
+  const checksClient = client as typeof client & CheckClient;
   const mount = useRef<HTMLDivElement>(null);
   const id = useRef('');
   const alive = useRef(true);
@@ -35,6 +39,8 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
   const { dir, runId } = source;
   const active = !!state && !['failed', 'exited', 'stopped'].includes(state.phase);
   const visible = state?.web && state.phase === 'running' && !logs && (!busy || busy === '添加到草稿');
+  const canCheck = !!page && visible && supportsChecks(checksClient);
+  const checking = canCheck && checks;
   useEffect(() => {
     alive.current = true;
     let live = true;
@@ -95,6 +101,8 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
       if (!live) return hide();
       setPage(token);
       observer.observe(el);
+      // A centered phone viewport can move without changing its own width.
+      if (el.parentElement) observer.observe(el.parentElement);
       window.addEventListener('resize', resize);
     }, e => exit(token, failureMessage(e)));
     return () => {
@@ -103,6 +111,7 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
       observer.disconnect();
       window.removeEventListener('resize', resize);
       setPage('');
+      setChecks(false);
       hide();
     };
   }, [visible, client, docs, state?.id]);
@@ -173,14 +182,21 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
       {!active && <Button size="sm" disabled={!!busy} onClick={() => void act('重新检测', async () => {
         setOptions(await client.detectRuntime!(source)); select(0); set(undefined);
       })}><RotateCw size={13}/>重新检测</Button>}
-      {current && <Button disabled={!!busy || !!current.unavailable || (active && state?.phase !== 'running')} size="sm" variant="primary" onClick={launch}>
+      {current && <Button disabled={checking || !!busy || !!current.unavailable || (active && state?.phase !== 'running')} size="sm" variant="primary" onClick={launch}>
         <Play size={13}/>{active ? '重新启动' : current.kind === 'electron' ? '试运行应用' : '启动运行'}
       </Button>}
       {active && <Button size="sm" variant="danger" disabled={!!busy || state?.phase === 'stopping'} onClick={() => void act('停止中', stop)}><Square size={12}/>{state?.phase === 'confirming' || state?.phase === 'starting' ? '取消启动' : '停止运行'}</Button>}
     </div>
     {diagnostic && <div role="alert" className="rounded-lg p-3 text-warn bg-warn-soft text-xs break-all">{diagnostic}</div>}
-    {visible ? <div className="flex-1 min-h-0 rounded-xl bg-hover overflow-hidden">
-      <div ref={mount} className="mx-auto h-full max-w-full" style={{ width: width || '100%' }} />
+    {visible ? <div className="flex flex-1 min-h-0 min-w-0 rounded-xl bg-hover overflow-hidden">
+      <div className="flex-1 min-w-0 h-full">
+        <div ref={mount} data-preview-viewport="" className="mx-auto h-full max-w-full" style={{ width: width || '100%' }} />
+      </div>
+      {checking && <ChecksPanel key={page} token={page} client={checksClient} source={source}
+        close={() => setChecks(false)} onFeedback={async draft => {
+          await onFeedback(draft);
+          if (alive.current) quit.current();
+        }}/>}
     </div> : state && showLog ?
       <pre className="terminal-surface p-4 rounded-xl overflow-auto flex-1 text-xs whitespace-pre-wrap break-all select-text">
         {[state.command || '命令未记录', ...(state.logs.length ? state.logs.slice(-150) : ['暂无日志'])].join('\n')}
@@ -193,7 +209,8 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
           : !busy && <p>请检查项目入口和本地依赖，或改用静态成果预览。</p>}
       </div>}
     <div className="flex flex-wrap gap-2 items-center text-xs text-ink-muted">
-      {state?.web && active && <>
+      {state?.web && active && !checking && <>
+        {canCheck && <CheckButton disabled={!!busy} onClick={() => setChecks(true)}/>}
         <select className={selectStyle} aria-label="预览尺寸" value={width} onChange={e => setWidth(+e.target.value)}>
           <option value={0}>桌面</option><option value={768}>平板</option><option value={390}>手机</option>
         </select>
@@ -205,7 +222,7 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
       {showLog && !!state?.logs.length && <label className="flex gap-1 items-center cursor-pointer">
         <input type="checkbox" checked={attachLog} onChange={e => setAttachLog(e.target.checked)}/>附带末尾 20 行日志
       </label>}
-      {(diagnostic || (showLog && state?.logs.length)) ? <Button size="sm" disabled={!!busy} onClick={() => feedback(false)}>反馈到草稿</Button> : null}
+      {!checking && (diagnostic || (showLog && state?.logs.length)) ? <Button size="sm" disabled={!!busy} onClick={() => feedback(false)}>反馈到草稿</Button> : null}
     </div>
   </Panel>;
 }

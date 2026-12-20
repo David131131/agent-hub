@@ -14,6 +14,9 @@ import {
   Tablet,
   Terminal,
 } from 'lucide-react';
+import type { DeliverablesProps } from '../shared/artifacts';
+import type { CheckClient } from '../shared/checks';
+import { CheckButton, ChecksPanel, supportsChecks } from './checks';
 import { Button } from './ui/Button';
 import type { DevPageStatus, DevPreview, DevPreviewClient, PreviewSource } from '../shared/previews';
 
@@ -23,6 +26,8 @@ type Props = {
   electron: boolean;
   dev?: DevPreview;
   close: () => void;
+  onFeedback?: DeliverablesProps['onFeedback'];
+  allowChecks?: boolean;
   onAttach?: (file: File) => void | Promise<void>;
   onPin: (file: Blob, name: string) => void;
 };
@@ -36,8 +41,8 @@ const sizes = [
 const message = (e: unknown) =>
   String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
-export function WebPreview({ source, name, dev, electron, close, onAttach, onPin }: Props) {
-  const api = window.agentHub! as NonNullable<typeof window.agentHub> & DevPreviewClient;
+export function WebPreview({ source, name, dev, electron, close, onAttach, onPin, onFeedback, allowChecks = true }: Props) {
+  const api = window.agentHub! as NonNullable<typeof window.agentHub> & DevPreviewClient & CheckClient;
   const { dir, runId } = source;
   const area = useRef<HTMLDivElement>(null);
   const quit = useRef(close);
@@ -58,11 +63,15 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
   const [capturing, setCapturing] = useState(false);
   const [compact, setCompact] = useState(false);
   const [width, setWidth] = useState(0);
+  const [checks, setChecks] = useState(false);
+  const canCheck = !!ready && allowChecks && supportsChecks(api);
+  const checking = canCheck && checks && (!!dev || interactive);
   const waiting = dev && !attempt;
   const busy = !waiting && !ready && !error;
 
   useEffect(() => {
     setReady('');
+    setChecks(false);
     setSaved(false);
     setError('');
     setSaveError('');
@@ -172,6 +181,7 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
                 'inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer ' +
                 (device === i ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted')
               }
+              disabled={checking}
               onClick={() => setDevice(i)}
             >
               <Icon size={14} />
@@ -181,7 +191,7 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
         </div>
         {ready && !compact && <span className="text-ink-muted text-[11px] tabular-nums">{width} px</span>}
         <div className="flex-1" />
-        {dev ? (
+        {checking ? <span className="text-ink-secondary">验收当前页面</span> : dev ? (
           attempt > 0 && (
             <>
               <Button size="sm" variant="ghost" onClick={() => setAttempt((a) => a + 1)} disabled={!!busy}>
@@ -212,8 +222,11 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
             {interactive ? '关闭交互' : '开启交互'}
           </Button>
         )}
-        {ready && (
+        {ready && !checking && (
           <>
+            {canCheck && <CheckButton disabled={capturing || (!dev && !interactive)}
+              title={!dev && !interactive ? '请先开启交互，再验收当前网页。' : undefined}
+              onClick={() => { setLogs(false); setChecks(true); }}/>}
             <Button
               size="sm"
               variant="ghost"
@@ -252,7 +265,8 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
           </>
         )}
       </div>
-      <div className="flex flex-1 min-h-0 px-3 pt-3 bg-hover">
+      <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
+      <div className="flex flex-1 min-h-0 min-w-0 px-3 pt-3 bg-hover">
         <div
           ref={area}
           data-preview-viewport=""
@@ -301,6 +315,12 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
           ) : null}
         </div>
       </div>
+      {checking && <ChecksPanel key={ready} source={{ dir, runId }} token={ready} client={api}
+        close={() => setChecks(false)} onFeedback={onFeedback && (async draft => {
+          await onFeedback(draft);
+          quit.current();
+        })}/>}
+      </div>
       <div className="bg-hover py-2 px-4 text-[11.5px] text-ink-secondary flex items-center gap-2">
         <Shield size={14} className="shrink-0" />
         <span className="min-w-0 flex-1 truncate" title={saveError || status?.command}>
@@ -309,17 +329,17 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
               ? ready
                 ? '本机服务运行中 · 保存代码后自动更新'
                 : '不自动安装依赖 · 启动前需要确认'
-              : (interactive ? '已运行本地页面脚本，外部请求已限制。' : '静态预览 · 仅对信任的页面开启交互。') +
+              : (interactive ? '已运行本地页面脚本，外部请求已限制。' : '静态预览 · 信任页面后，开启交互即可验收。') +
                 (electron ? ' 仅显示 Electron 界面，未接入主进程和数据库。' : ' 需要服务端的功能可能不可用。'))}
         </span>
-        {dev && !waiting && (
+        {dev && !waiting && !checking && (
           <Button size="sm" variant="ghost" aria-expanded={logs} onClick={() => setLogs(!logs)}>
             <Terminal size={13} />
             服务日志
           </Button>
         )}
       </div>
-      {dev && !waiting && logs && (
+      {dev && !waiting && !checking && logs && (
         <pre
           role="log"
           aria-label="开发服务日志"
