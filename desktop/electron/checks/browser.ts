@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Device, Scheme } from '../../src/shared/checks.js';
 import type { BrowserAction, BrowserProbe, Observation } from './contract.js';
 import { script, type Request, type Point } from './browser/dom.js';
-import { watchIssues, networkIssue, readIssues, record } from './browser/issues.js';
+import { watchIssues, networkIssue, readIssues, record, muteIssues } from './browser/issues.js';
 import { keyCodes, localOrigin, screenshotBounds, validateAction, viewportSize } from './browser/policy.js';
 
 export { watchIssues };
@@ -109,6 +109,8 @@ class Probe implements BrowserProbe {
 
   // Commands and isolated scripts never cross IPC. Only the closed probe API does.
   private command(method: string, params?: Record<string, unknown>) {
+    // Chromium reports coordinates in the emulated page, but dispatches in the
+    // scaled child view. Electron also forwards these events to before-mouse-event.
     if (method === 'Input.dispatchMouseEvent' && params) {
       params = { ...params, x: Number(params.x) * this.scale, y: Number(params.y) * this.scale };
     }
@@ -215,7 +217,7 @@ class Probe implements BrowserProbe {
     return this.run(async (epoch) => {
       try {
         if (action.type === 'scroll') {
-          const { width, height } = await this.evaluate<Point & { width: number; height: number }>({ op: 'viewport' });
+          const { width, height } = await this.evaluate<{ width: number; height: number }>({ op: 'viewport' });
           this.check(epoch);
           await this.command('Input.dispatchMouseEvent', {
             type: 'mouseWheel',
@@ -312,18 +314,21 @@ class Probe implements BrowserProbe {
     if (this.signal.aborted) throw stopped();
     this.epoch++;
     this.manual = manual;
+    muteIssues(this.wc, manual);
     await this.release();
     await this.evaluate({ op: 'end' });
   }
 
   dispose(): Promise<void> {
     if (this.closing) return this.closing;
-    this.closing = this.restore();
+    // Abort observers can synchronously call dispose again.
+    this.closing = Promise.resolve().then(() => this.restore());
+    this.life.abort();
     return this.closing;
   }
   private async restore() {
-    this.life.abort();
     const wc = this.wc;
+    muteIssues(wc, false);
     try {
       wc.off('destroyed', this.stop);
       wc.off('render-process-gone', this.stop);
