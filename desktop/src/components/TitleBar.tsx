@@ -12,6 +12,7 @@ const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
 const TAB_TITLES: Record<NavTab, string> = {
   chat: '对话与计划',
   board: '任务看板',
+  deliverables: '成果中心',
   projects: '项目与历史',
   accounts: '账号与工具',
   config: '路由与配置',

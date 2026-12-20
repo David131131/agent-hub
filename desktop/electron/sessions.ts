@@ -104,6 +104,15 @@ export class ProjectSessions {
   private readonly routing = new RoutingPool();
   private readonly sessions = new Map<string, Session>();
   private readonly revisions = new Map<string, number>();
+  private readonly archiving = new Map<string, Promise<void>>();
+
+  // A run can appear on the board before its final summary has completed.
+  // Wait only for its own snapshot so a reference cannot change between
+  // the first listing and the user's first click.
+  async waitForArchive(runId: string) {
+    await this.archiving.get(runId);
+  }
+
   private readonly deciding = new Set<string>();
   private readonly removing = new Set<string>();
 
@@ -112,6 +121,7 @@ export class ProjectSessions {
     private readonly openHub: (path: string) => Promise<Hub> = (dir) => Hub.open(dir),
     private readonly confirm: PermissionDialog = async () => false,
     private readonly helpTools?: HelpTools,
+    private readonly saveArtifacts?: (dir:string, runId:string, conversationId?:string)=>Promise<void>,
   ) {}
 
   get states() {
@@ -161,6 +171,7 @@ export class ProjectSessions {
 
   async decide(dir: string, runId: string, head: string, action: ReviewAction) {
     return this.withIdleProject(dir, async () => {
+      if (action === 'accept') await this.saveArtifacts?.(dir, runId);
       const run = await decideReview(dir, runId, head, action);
       const session = this.sessions.get(dir);
       if (session?.workspace.state.runId === runId) session.hub?.lead.rememberDelivery(run);
@@ -624,15 +635,29 @@ export class ProjectSessions {
         const session = this.get(dir);
         const controls = new TaskControls();
         session.controls = controls;
+        const conversationId = workspace.state.conversationId;
+        let archive: Promise<void> | undefined;
         const result = await hub.execute(plan, {
           controls,
+          conversationId,
           isolation,
           manualReview: true,
           permissions: policy,
           resumeRunId: resumeId,
           retryRunId: retryId,
           adaptive,
-          onEvent: emit,
+          onEvent: event => {
+            if (event.type === 'run-done' && this.saveArtifacts) {
+              const { runId, delivery } = event.result;
+              if (delivery?.published || delivery?.outcome === 'pending') {
+                archive = this.saveArtifacts(hub.cwd, runId, conversationId)
+                  .catch(() => console.warn('交付快照未能保存。'))
+                  .finally(() => this.archiving.delete(runId));
+                this.archiving.set(runId, archive);
+              }
+            }
+            emit(event);
+          },
           signal,
           routingPool: this.routing,
           routingHistory: signals.history,
@@ -640,6 +665,7 @@ export class ProjectSessions {
         }).finally(() => {
           if (session.controls === controls) session.controls = undefined;
         });
+        await archive;
         return { ...result, totalCostUsd: hub.lead.totalCostUsd };
       },
       () => this.routing.snapshot(hub.cwd, hub.config),

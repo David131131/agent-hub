@@ -20,6 +20,31 @@ const context = z.string().optional();
 const messageId = id;
 const runId = z.string().regex(/^\d{8}-\d{6}-[a-f0-9]{4}$/);
 const source = z.object({ dir: path, runId: runId.optional() }).strict();
+const query = source.extend({ conversationId: id.optional() });
+const artifact = query
+  .extend({
+    name: path.refine(
+      (name) =>
+        !name.startsWith('/') &&
+        !/[\\:\x00-\x1f]/.test(name) &&
+        name.split('/').every((part) => !!part && part !== '.' && part !== '..'),
+    ),
+    source: z.enum(['before', 'candidate', 'current', 'snapshot', 'generated']),
+    assetId: id.optional(),
+    revision: z.string().min(1).max(1024).optional(),
+  })
+  .strict()
+  .refine((a) =>
+    a.source === 'generated'
+      ? !!a.conversationId && !!a.assetId && !a.runId
+      : !a.assetId && !!a.revision && (a.source === 'current' || !!a.runId),
+  );
+const runtimeRequest = source
+  .extend({
+    kind: z.enum(['vite', 'next', 'flask', 'fastapi', 'django', 'streamlit', 'gradio', 'python', 'electron', 'node']),
+    fingerprint: z.string().min(1).max(1024),
+  })
+  .strict();
 const token = z.string().uuid();
 const coord = z.number().finite().min(0).max(32768);
 const bounds = z.object({ x: coord, y: coord, width: coord.positive(), height: coord.positive() }).strict();
@@ -88,6 +113,17 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   changeList: [runId, id.optional()],
   filePatch: [runId, path, id.optional()],
   decideReview: [runId, z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/), z.enum(['accept', 'discard', 'undo'])],
+  listArtifacts: [query],
+  getArtifact: [artifact],
+  artifactAttachment: [artifact],
+  exportArtifacts: [query.extend({ items:z.array(artifact).max(500), format:z.enum(['file','zip','report','reveal']) }).strict()],
+  artifactSnapshots: [path],
+  manageSnapshot: [path,runId,z.enum(['pin','unpin','clear'])],
+  detectRuntime: [source],
+  startRuntime: [runtimeRequest],
+  getRuntimeStatus: [id],
+  stopRuntime: [id],
+  showRuntime: [id,token,bounds,z.boolean().optional()],
   projectPreviews: [source],
   projectMedia: [source, path],
   startDevPage: [source.extend({ token, bounds })],

@@ -264,8 +264,28 @@ export function conversationArchive(projectDir: string): ConversationArchive {
   };
 }
 
-// Resolve the book while the project folder still exists. Check it again after the
-// folder moves. Removing a shortcut or a recent-list entry keeps the actual book.
+// Bind auxiliary data to the original directory before moving the project.
+// Removing a shortcut or recent-list entry always keeps this data.
+export function prepareArtifactTrash(dir: string) {
+  const root = resolve(expandHome(dir));
+  if (!existsSync(root) || !lstatSync(root).isDirectory()) return;
+  const home = canonicalPath(hubHome());
+  const path = join(home, 'artifacts', projectKey(root));
+  if (!existsSync(path)) return;
+  const original = lstatSync(path, { bigint: true });
+  const verify = () => {
+    const current = lstatSync(path, { bigint: true });
+    if (!current.isDirectory() || current.ino !== original.ino || current.dev !== original.dev ||
+        current.ctimeNs !== original.ctimeNs || canonicalPath(path) !== path)
+      throw new Error('交付快照目录已变化，已保留。');
+  };
+  verify();
+  return async (trash: (target: string) => Promise<void>) => {
+    verify();
+    await trash(path);
+  };
+}
+
 export function prepareMemoryTrash(dir: string) {
   const root = resolve(expandHome(dir));
   if (!existsSync(root) || !lstatSync(root).isDirectory()) return;

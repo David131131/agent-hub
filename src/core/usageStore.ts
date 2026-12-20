@@ -226,6 +226,17 @@ async function recent(dir: string, from: Date, now: Date) {
   return { records, incomplete };
 }
 
+// Attribute only reported calls tagged for this run. Do not prorate project-wide usage.
+export async function runUsage(dir: string, runId: string, startedAt: string) {
+  const start = new Date(startedAt);
+  if (!Number.isFinite(start.getTime())) return;
+  const now = new Date();
+  if (start > now) return;
+  const { records, incomplete } = await recent(dir, start, now);
+  const totals = usageTotals(records.filter((row) => row.runId === runId));
+  return { tokens: totals.tokens, partial: incomplete || totals.reported < totals.calls };
+}
+
 export async function usageReport(
   dir: string,
   period: UsagePeriod = 'today',

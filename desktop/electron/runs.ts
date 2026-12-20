@@ -54,7 +54,7 @@ function readJsonSafe<T>(filePath: string): T | null | undefined {
   }
 }
 
-function parseRunDate(runId: string, fallbackDir: string): string {
+export function parseRunDate(runId: string, fallbackDir: string): string {
   const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/.exec(runId);
   if (m) {
     const [, y, mo, d, h, mi, s] = m;
@@ -85,7 +85,7 @@ function currentProject(cwd: string, projects: Projects) {
 function readRecord(runId: string, projects: Projects, filterCwd?: string) {
   const dir = join(runsRoot(), runId);
   const planFile = join(dir, 'plan.json');
-  const source = readJsonSafe<{ cwd?: string; plan?: Plan; projectKey?: string }>(planFile);
+  const source = readJsonSafe<{ cwd?: string; plan?: Plan; projectKey?: string; conversationId?: string }>(planFile);
   if (source === undefined && !existsSync(join(dir, 'result.json'))) return;
   const cwd = typeof source?.cwd === 'string' ? source.cwd : '';
   if (filterCwd && cwd !== filterCwd) return;
@@ -125,6 +125,8 @@ function readRecord(runId: string, projects: Projects, filterCwd?: string) {
   const doneTasks = result?.results.filter(r => r.ok).length ?? 0;
   const meta: HistoryRow = {
     runId, cwd,
+    conversationId: typeof source?.conversationId === 'string' && /^[\da-f-]{36}$/i.test(source.conversationId)
+      ? source.conversationId : undefined,
     projectName: cwd ? basename(cwd) : '未知项目',
     goal: plan?.goal ?? '',
     summary: plan?.summary ?? '',

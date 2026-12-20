@@ -1,3 +1,4 @@
+import { ArtifactStorage } from './ArtifactStorage';
 import { trash } from '../shared/platform';
 import { useEffect, useState } from 'react';
 import { RefreshCw, Trash2, HardDrive } from 'lucide-react';
@@ -122,6 +123,7 @@ export function StoragePanel({ client, dir, disabled, setSaving }: Props) {
               </div>
             ))}
           </div>
+          <ArtifactStorage key={dir + ':' + tick} client={client} dir={dir} disabled={disabled} setSaving={setSaving} />
           {report.incomplete && (
             <div className="text-xs text-warn mt-3">部分记录无法核对，统计可能不完整。无法确认用途的文件已保留。</div>
           )}

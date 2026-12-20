@@ -8,7 +8,30 @@ ipcRenderer.on('hub:fullscreen', (_event, enabled: boolean) => {
   document.documentElement.toggleAttribute('data-fullscreen', enabled);
 });
 
+// A result row also contains presentation metadata. Send only its versioned reference.
+function artifactRef({
+  dir,
+  runId,
+  conversationId,
+  name,
+  source,
+  assetId,
+  revision,
+}: import('../src/shared/artifacts.js').ArtifactRef) {
+  return { dir, runId, conversationId, name, source, assetId, revision };
+}
 const api: HubClient = {
+  listArtifacts: query=>ipcRenderer.invoke('hub:listArtifacts',query),
+  artifactAttachment: item=>ipcRenderer.invoke('hub:artifactAttachment',artifactRef(item)),
+  getArtifact: item=>ipcRenderer.invoke('hub:getArtifact',artifactRef(item)),
+  exportArtifacts: options=>ipcRenderer.invoke('hub:exportArtifacts',{...options, items:options.items.map(artifactRef)}),
+  artifactSnapshots: dir=>ipcRenderer.invoke('hub:artifactSnapshots',dir),
+  manageSnapshot: (dir,id,action)=>ipcRenderer.invoke('hub:manageSnapshot',dir,id,action),
+  detectRuntime: source=>ipcRenderer.invoke('hub:detectRuntime',source),
+  startRuntime: request=>ipcRenderer.invoke('hub:startRuntime',request),
+  getRuntimeStatus: id=>ipcRenderer.invoke('hub:getRuntimeStatus',id),
+  stopRuntime: id=>ipcRenderer.invoke('hub:stopRuntime',id),
+  showRuntime: (id,token,bounds,docs)=>ipcRenderer.invoke('hub:showRuntime',id,token,bounds,docs),
   desktop: command => ipcRenderer.invoke('hub:desktop',command),
   onDesktopStatus: fn => {
     const listener = (_event: Electron.IpcRendererEvent, value: import('../src/shared/desktop.js').DesktopStatus) => fn(value);

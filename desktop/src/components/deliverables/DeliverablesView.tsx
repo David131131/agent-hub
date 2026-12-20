@@ -38,6 +38,8 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
   const [key, choose] = useState(() => lastFile.get(scopeKey) ?? '');
   const [version, view] = useState('');
   const [compare, versus] = useState('');
+  const [currentFile, setCurrentFile] = useState<Artifact>();
+  const compareSequence = useRef(0);
   const [panel, show] = useState<'edit' | 'export' | 'runtime'>();
   const [busy, wait] = useState(false);
   const [notice, notify] = useState('');
@@ -66,17 +68,41 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
     if (!full) selectedButton.current?.scrollIntoView({ block: 'nearest' });
   }, [group?.key, grid, full, sort]);
   const item = group?.versions.find(f => f.id === version) ?? group?.file;
-  const other = group?.versions.find(f => f.id === compare && f.id !== item.id);
   const alternatives = group?.versions.filter(f => f.id !== item.id && f.availability === 'available') ?? [];
+  const canCompareCurrent = runId && item && item.source !== 'current' &&
+    !group?.versions.some(f => f.source === 'current') && !!client.listArtifacts;
+  if (canCompareCurrent && currentFile?.name === item.name) alternatives.push(currentFile);
+  const other = alternatives.find(f => f.id === compare);
+  const contrast = async (id: string) => {
+    const seq = ++compareSequence.current;
+    if (id !== 'current' || !canCompareCurrent) {
+      versus(id);
+      return;
+    }
+    warn('');
+    try {
+      const result = await client.listArtifacts!({dir});
+      if (seq !== compareSequence.current) return;
+      const file = result.items.find(f => f.name === item.name && f.source === 'current');
+      if (file?.availability !== 'available') throw Error(file?.reason || '当前项目找不到可对照的同名文件。');
+      // A comparison never changes the item used for export or feedback.
+      setCurrentFile(file);
+      versus(file.id);
+    } catch (err) {
+      if (seq === compareSequence.current) warn(failureMessage(err));
+    }
+  };
   const select = (value: string) => {
     if (value) {
       lastFile.set(scopeKey, value);
       if (lastFile.size > 40) lastFile.delete(lastFile.keys().next().value!);
     }
+    ++compareSequence.current;
+    setCurrentFile(undefined);
     choose(value); view(''); versus(''); notify(''); warn(''); };
   const open = (which: typeof panel) => { show(which); warn(''); notify(''); };
   const available = item?.availability === 'available';
-  const runnable = !runId || pending;
+  const runnable = !runId || pending || delivery?.published;
   const runtime = !!(client.detectRuntime && client.startRuntime && client.stopRuntime && client.getRuntimeStatus);
   const prev = () => select(visible[(index + visible.length - 1) % visible.length].key);
   const next = () => select(visible[(index + 1) % visible.length].key);
@@ -117,7 +143,7 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
       }
     }}>
     <header className="flex flex-wrap gap-2 items-center">
-      <h1 className="mr-auto font-semibold text-base">成果中心</h1>
+      <h2 className="mr-auto font-semibold text-base">{runId ? '交付记录' : '项目文件'}</h2>
       {query.conversationId && <label className="flex items-center gap-1 text-xs text-ink-secondary cursor-pointer" title="只列出能确认属于本对话的历史运行">
         <input type="checkbox" checked={only} onChange={e => toggle(e.target.checked)}/>仅本对话
       </label>}
@@ -128,9 +154,9 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
         {only && !runs.length && <option disabled>无关联运行</option>}
         {runs.map(r => <option key={r.runId} value={r.runId}>{dateLabel(Date.parse(r.startedAt))} · {r.goal || r.runId}</option>)}
       </select>
-      <Button size="sm" aria-label="刷新成果" title="刷新成果" onClick={() => { refresh(nonce + 1); warn(''); }}><RefreshCw size={13}/></Button>
+      <Button size="sm" aria-label="刷新成果" title="刷新成果" onClick={() => { ++compareSequence.current; setCurrentFile(undefined); versus(''); refresh(nonce + 1); warn(''); }}><RefreshCw size={13}/></Button>
       {runnable && runtime && <Button size="sm" variant="primary" onClick={() => open('runtime')}>
-        <Play size={13}/>{runId ? '试运行候选版本' : '运行项目'}
+        <Play size={13}/>{pending ? '试运行候选版本' : runId ? '运行当前项目' : '运行项目'}
       </Button>}
     </header>
     {!full && runId && <div className="flex gap-2 items-center min-w-0 text-xs text-ink-muted">
@@ -194,11 +220,12 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
               <span className="tabular-nums text-ink-muted">{index+1}/{visible.length}</span>
               <Button size="sm" aria-label="下一个成果" variant="ghost" disabled={visible.length < 2} onClick={next}><ChevronRight size={14}/></Button>
               <span className="truncate font-medium mr-auto" title={item.name}>{item.name}</span>
-              <select aria-label="文件版本" className={selectStyle} value={item.id} onChange={e => { view(e.target.value); versus(''); warn(''); }}>
+              <select aria-label="文件版本" className={selectStyle} value={item.id} onChange={e => { view(e.target.value); void contrast(''); warn(''); }}>
                 {group.versions.map(v => <option key={v.id} value={v.id}>{sources[v.source]}</option>)}
               </select>
-              {!!alternatives.length && available && <Button size="sm" aria-pressed={!!other} onClick={() => versus(other ? '' : alternatives[0].id)}>
-                <Columns2 size={14}/>{other ? '退出对比' : '对比'}
+              {(!!alternatives.length || canCompareCurrent) && available && <Button size="sm" aria-pressed={!!other}
+                onClick={() => void contrast(other ? '' : alternatives.find(f=>f.source!=='current')?.id ?? 'current')}>
+                <Columns2 size={14}/>{other ? '退出对比' : alternatives.some(f=>f.source!=='current') ? '对比' : '对比当前'}
               </Button>}
               <Button size="sm" variant="ghost" aria-label={full ? '退出全屏' : '全屏预览'} onClick={() => expand(!full)}>
                 {full ? <Minimize2 size={14}/> : <Maximize2 size={14}/>}
@@ -206,8 +233,10 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
             </div>
             {runId && item.source === 'current' && <p className="text-warn bg-warn-soft px-3 py-2">正在查看当前文件，内容可能与本次交付时不同。</p>}
             {other && <div className="flex gap-2 items-center px-3 py-1.5 border-b border-line">
-              <select aria-label="对照版本" value={other.id} className={selectStyle} onChange={e => versus(e.target.value)}>
-                {alternatives.map(v => <option key={v.id} value={v.id}>{sources[v.source]}</option>)}
+              <select aria-label="对照版本" value={canCompareCurrent && other.source==='current'?'current':other.id}
+                className={selectStyle} onChange={e => void contrast(e.target.value)}>
+                {alternatives.filter(v=>!canCompareCurrent || v.source!=='current').map(v => <option key={v.id} value={v.id}>{sources[v.source]}</option>)}
+                {canCompareCurrent && <option value="current">当前项目</option>}
               </select> → {sources[item.source]}
             </div>}
             {(!!item.agents?.length || !!item.taskIds?.length) && <div className="flex gap-2 py-1.5 px-3 text-[11px] border-b border-line bg-sidebar/40 text-ink-muted">
@@ -235,7 +264,7 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
           </div>}
         </div>
       </div>}
-    {panel === 'runtime' && <RuntimeConsole client={client} onFeedback={props.onFeedback} source={{ dir, ...(runId ? {runId} : {}) }} close={() => show(undefined)}/>}
+    {panel === 'runtime' && <RuntimeConsole client={client} onFeedback={props.onFeedback} source={{ dir, ...(pending && runId ? {runId} : {}) }} close={() => show(undefined)}/>}
     {panel === 'edit' && item && <FeedbackPanel item={item} agents={props.agents} busy={busy} error={actionError}
       close={() => show(undefined)} submit={draft => actions(async () => { await props.onFeedback(draft); show(undefined); })}/>}
     {panel === 'export' && <ExportPanel item={available ? item : undefined}

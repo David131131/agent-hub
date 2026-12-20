@@ -318,9 +318,10 @@ async function checkRuntimes({ RuntimeManager, webProvider, nodeExecutable }) {
       fs.writeFileSync(
         path.join(root, 'pages/index.js'),
         `
-    import {useState} from "react";
+    import {useEffect,useState} from "react";
     export default function Home(){
       const [count,set]=useState(0);
+      useEffect(()=>{document.getElementById('count').dataset.hydrated='true'},[]);
       return <main style={{background:'#f6f0e5',color:'#243e35',minHeight:'100vh',padding:'9vw',boxSizing:'border-box',fontFamily:'system-ui'}}>
         <style>{'body{margin:0}'}</style>
         <small style={{letterSpacing:3}}>NEXT.JS  /  03</small>
@@ -333,14 +334,25 @@ async function checkRuntimes({ RuntimeManager, webProvider, nodeExecutable }) {
     const id = await run(root, 'next');
     const site = manager.webEndpoint(id);
     token = 'runtime-next';
+    // A hidden surface may connect HMR but never run Next's first animation frame.
+    win.hide();
+    await assert.rejects(page.showRuntime(win, token, bounds, site), /主窗口/);
+    assert.equal(child(), undefined);
+    win.show();
+    await wait(() => win.isVisible() && host('document.visibilityState === "visible"'), 'visible host');
     try {
+      const report = (_event, contents) => {
+        contents.on('console-message', event => {
+          if (event.level === 'error') console.warn('Next test renderer', event.message.slice(0, 320));
+        });
+      };
+      app.once('web-contents-created', report);
       await page.showRuntime(win, token, bounds, site);
+      await wait(() => embedded('document.visibilityState === "visible"'), 'Next child visible');
       await wait(() => embedded('!!document.getElementById("count")'), 'Next first paint');
-      await wait(async () => {
-        if (await embedded('document.body.innerText.includes("收藏路线 1")')) return true;
-        await embedded('document.getElementById("count").click()');
-        return false;
-      }, 'Next hydration and state');
+      await wait(() => embedded('document.getElementById("count")?.dataset.hydrated==="true"'), 'Next hydration');
+      await embedded('document.getElementById("count").click()');
+      await wait(() => embedded('document.getElementById("count")?.textContent==="收藏路线 1"'), 'Next state');
       // Turbopack subscribes to route changes asynchronously after hydration.
       await delay(1500);
       update('从河边到旧街');
@@ -354,6 +366,7 @@ async function checkRuntimes({ RuntimeManager, webProvider, nodeExecutable }) {
       await capture('09-runtime-next');
     } catch (e) {
       console.error(manager.status(id));
+      console.error(await embedded('({ visibility: document.visibilityState, display: getComputedStyle(document.body).display })').catch(()=>null));
       throw e;
     }
     await manager.dispose();

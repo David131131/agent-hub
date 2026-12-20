@@ -82,6 +82,8 @@ export type IsolationMode = 'worktree' | 'snapshot' | 'in-place';
 
 export interface RunResult {
   runId: string;
+  /** Wall-clock execution including waits, excluding planning and the final summary. */
+  durationMs?: number;
   mode: IsolationMode;
   /** Commit before the run, for comparison and recovery. */
   startSha?: string;
@@ -133,6 +135,7 @@ export type HubEvent =
   | { type: 'run-done'; result: RunResult };
 
 export interface ExecuteOptions {
+  conversationId?: string;
   cwd: string;
   config: HubConfig;
   adapters: AdapterMap;
@@ -261,6 +264,7 @@ function fileStamp(files: Map<string, string>) {
 }
 
 export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<RunResult> {
+  const executionStarted = Date.now();
   const validation = normalizePlan(plan);
   if (!validation.plan) throw new Error(validation.errors.join('；'));
   plan = validation.plan;
@@ -344,7 +348,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   if (!snapshotRun)
     writeFileSync(
       join(logDir, 'plan.json'),
-      JSON.stringify({ cwd, projectKey: identity, plan: recovering?.originalPlan ?? plan, retryOf: opts.retryRunId }, null, 2),
+      JSON.stringify({ cwd, projectKey: identity, conversationId: opts.conversationId, plan: recovering?.originalPlan ?? plan, retryOf: opts.retryRunId }, null, 2),
     );
   const worktreeRoot = workRoot(cwd, runId);
   const reviewRoot = opts.manualReview ? canonicalPath(cwd) : undefined;
@@ -1333,6 +1337,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     reviewRoot,
     snapshotFingerprint: reviewRoot ? (publishSnapshot?.fingerprint ?? snapshotRun?.snapshotFingerprint) : undefined,
     retryOf: opts.retryRunId,
+    durationMs: Math.max(0,Date.now()-executionStarted),
     ...planState(),
     results: ordered,
     logDir,

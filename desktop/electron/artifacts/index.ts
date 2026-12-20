@@ -2,8 +2,8 @@ import { realpath } from 'node:fs/promises';
 import { assertProject } from '../../../src/core/projectIdentity.js';
 import type { Delivery } from '../../../src/core/delivery.js';
 import { checkCandidate, reviewRecord } from '../../../src/core/review.js';
-import { usageTotals } from '../../../src/core/usage.js';
-import { usageReport } from '../../../src/core/usageStore.js';
+import { parseRunDate } from '../runs.js';
+import { runUsage } from '../../../src/core/usageStore.js';
 import type { ArtifactCollection, ArtifactQuery, ArtifactRef } from '../../src/shared/artifacts.js';
 import { safeFile, staticPreview } from '../preview.js';
 import type { ArtifactService, SnapshotRequest } from './contract.js';
@@ -23,6 +23,7 @@ function summary(d: Delivery, files: string[]): Delivery {
     outcome: d.outcome,
     published: d.published,
     comparison: d.comparison,
+    reviewTaskIds: d.reviewTaskIds,
     verification: {
       status, files, added, removed,
       checks: describe(checks),
@@ -106,8 +107,9 @@ async function historical(query: SnapshotRequest, details: boolean): Promise<Cat
     item.agents = [...new Set(tasks.map((t) => t.agent))];
     item.taskIds = tasks.map((t) => t.task.id);
   }
-  const usage = details ? await usageReport(dir).catch(() => undefined) : undefined;
-  const tokens = usage && usageTotals(usage.records.filter((r) => r.runId === runId)).tokens;
+  const usage = details ? await runUsage(dir, runId, parseRunDate(runId, info.folder)).catch(() => undefined) : undefined;
+  const tokens = usage?.tokens;
+  if (usage?.partial) warnings.push('部分调用未上报用量，仅统计已记录的 Token。');
   const agents = [...new Set(run.results.map((r) => r.agent))];
   // Parallel task durations cannot establish elapsed run time.
   const durationMs = 'durationMs' in run && typeof run.durationMs === 'number' &&

@@ -1,5 +1,6 @@
 // macOS CI smoke test. Use the production renderer, preload, IPC validation and main process.
 import { app, session, dialog } from 'electron';
+import { checkDelivery, checkSnapshot } from './centerChecks.mjs';
 import { isolatedDesktop } from './isolatedDesktop.mjs';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -43,7 +44,7 @@ app.once('browser-window-created', (_, win) => {
   const run = (expression) => win.webContents.executeJavaScript(expression);
   const until = async (expression) => {
     for (let i = 0; i < 180; i++) {
-      if (await run('Boolean(' + expression + ')')) return;
+      if (await run('(async()=>Boolean(await (' + expression + ')))()')) return;
       await wait(100);
     }
     throw Error('Timed out: ' + expression);
@@ -131,10 +132,13 @@ app.once('browser-window-created', (_, win) => {
       assert.match((await run('agentHub.filePatch(' + id + ',"bridge.txt")')).text, /bridge fixture/);
       const decide = (action) =>
         run('agentHub.decideReview(' + id + ',' + JSON.stringify(diff.head) + ',' + JSON.stringify(action) + ')');
+      await checkDelivery({run,until,open,record,dir:sample.path});
+      assert.equal(existsSync(file),false);
       await decide('accept');
       assert.equal(readFileSync(file, 'utf8'), 'bridge fixture\n');
       await decide('undo');
       assert.equal(existsSync(file), false);
+      await checkSnapshot({run,record,dir:sample.path});
       assert.equal(confirmed.length, 3);
       const finished = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
       win.webContents.reload();

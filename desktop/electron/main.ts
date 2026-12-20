@@ -13,9 +13,13 @@ import { DesktopShell, type DesktopTarget } from './desktopShell.js';
 import { onScreen } from './windowPlacement.js';
 import { prepareDshKeyFile } from '../../src/core/adapters/dsh.js';
 import { cachedNodeArchive, codexInstall, dshInstall, kimiInstall, supportsDshNode, runtimeSetup, runtimeCommandPrefix } from './nodeRuntime.js';
+import desktopPackage from '../package.json' with {type:'json'};
 import { AppUpdates } from './updates.js';
 import { releases } from './release.js';
 import type { UpdateAction } from '../src/shared/updates.js';
+import { ArtifactActions, readConversationAsset } from './artifactActions.js';
+import { artifacts } from './artifacts/index.js';
+import { TrialSessions } from './trialSessions.js';
 import { PageView } from './pageView.js';
 import { scheme, projectPreviews, projectMedia, resolvePreviewRoot } from './projectPreview.js';
 import type { DevPageRequest, PageRequest, PreviewBounds, PreviewSource } from '../src/shared/previews.js';
@@ -33,7 +37,7 @@ import { deliveryFile, previewFile } from './preview.js';
 import { canSnapshot } from '../../src/core/snapshotRun.js';
 import { existsSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { readFile, writeFile, lstat } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { MODES, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
 import { notificationIsCurrent, notificationKey, taskNotice, type NotificationTarget } from '../src/shared/notifications.js';
 import { resolveCommand, system32, windows } from '../../src/core/commands.js';
@@ -77,7 +81,7 @@ import { fetchAllQuotas } from './quota.js';
 import { getHistoricalRunDetail, listHistoricalRuns, readRunLog } from './runs.js';
 import { getConfigSnapshot, saveConfigLayer } from './settings.js';
 import { offerMigration, openWithRecovery } from './projectDialogs.js';
-import { prepareMemoryTrash, prepareWorkspaceTrash } from './workspaces.js';
+import { prepareArtifactTrash, prepareMemoryTrash, prepareWorkspaceTrash } from './workspaces.js';
 import type { PermissionMode } from '../../src/core/permissions.js';
 import { ProjectSessions, type PermissionDialog, type Preflight } from './sessions.js';
 
@@ -255,11 +259,23 @@ const sessions = new ProjectSessions((update) => {
     });
     return !quitting&&!signal.aborted&&result.response===1;
   }
+},async (dir,runId,conversationId)=>{
+  try {
+    await artifacts.capture({dir,runId,conversationId});
+  } catch {
+    // An optional archive must never change the review decision or lose a delivery.
+    console.warn('成果快照未保存，原有交付与撤销记录已保留。');
+  }
+});
+const trials = new TrialSessions(sessions, pageView, () => (quitting ? null : mainWindow));
+const results = new ArtifactActions(sessions, () => {
+  if (quitting || !mainWindow || mainWindow.isDestroyed()) throw Error('请重新打开应用。');
+  return mainWindow;
 });
 
 let pendingWrites = 0;
 const updates = new AppUpdates({
-  version: app.getVersion(),
+  version: app.isPackaged ? app.getVersion() : desktopPackage.version,
   packaged: app.isPackaged,
   rollback: process.argv.includes('--hub-update-failed'),
   publish: (state) => {
@@ -361,12 +377,12 @@ function createWindow() {
   win.on('enter-full-screen', syncFullscreen);
   win.on('leave-full-screen', syncFullscreen);
   win.webContents.on('dom-ready', syncFullscreen);
-  win.on('hide', () => pageView.close());
-  win.webContents.once('destroyed', () => pageView.close());
-  mainWindow.webContents.on('did-start-loading', () => pageView.close());
-  mainWindow.webContents.on('render-process-gone', () => pageView.close());
+  win.on('hide', () => trials.closeAll());
+  win.webContents.once('destroyed', () => trials.closeAll());
+  mainWindow.webContents.on('did-start-loading', () => trials.closeAll());
+  mainWindow.webContents.on('render-process-gone', () => trials.closeAll());
   mainWindow.on('closed', () => {
-    pageView.close();
+    trials.closeAll();
     mainWindow = null;
   });
 }
@@ -434,7 +450,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage)$/.test(
+        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -574,13 +590,16 @@ function registerIpc() {
     if (!knownProjectPaths().includes(resolve(expandHome(dir))) && !sessions.states.some((s) => s.path === dir))
       throw new Error('请先导入此项目。');
     const removed = await sessions.remove(dir, async () => {
+      await trials.stopProject(dir);
       const trash = (target: string) => shell.trashItem(target);
       const trashChats = moveToTrash ? prepareWorkspaceTrash(dir) : undefined;
       const trashMemory = moveToTrash ? prepareMemoryTrash(dir) : undefined;
+      const trashArtifacts = moveToTrash ? prepareArtifactTrash(dir) : undefined;
       const res = await removeProjectEntry(dir, !!moveToTrash, trash);
       if (moveToTrash) {
         await trashChats?.(trash);
         await trashMemory?.(trash);
+        await trashArtifacts?.(trash);
       }
       return res;
     });
@@ -722,13 +741,7 @@ function registerIpc() {
       return sessions.chat(dir, message, reviseId, conversationId, media);
     },
   );
-  const assetData = async (dir: string, cid: string, id: string) => {
-    const { path, asset } = sessions.asset(dir, cid, id);
-    const info = await lstat(path);
-    if (!info.isFile() || info.size !== asset.size || info.size > 72 * 1024 * 1024)
-      throw new Error('文件已改变或无法读取。');
-    return { asset, bytes: await readFile(path) };
-  };
+  const assetData = (dir:string,cid:string,id:string)=>readConversationAsset(sessions,dir,cid,id);
   handle('hub:readAsset', async (_e, dir: string, cid: string, id: string) => (await assetData(dir, cid, id)).bytes);
   handle('hub:saveAsset', async (_e, dir: string, cid: string, id: string) => {
     const { asset, bytes } = await assetData(dir, cid, id);
@@ -901,11 +914,51 @@ function registerIpc() {
     });
     if (answer.response !== 0 || quitting) return null;
     if (decisionFor(id, action).cwd !== cwd) throw new Error('项目发生变化。');
+    await trials.stopProject(cwd);
     return sessions.decide(cwd, id, head, action);
   });
   handle('hub:getRunDetail', (_e, runId: string) => getHistoricalRunDetail(runId, true));
   handle('hub:readRunLog', (_e, runId: string, name: string) => readRunLog(runId, name));
 
+  handle('hub:listArtifacts', (_e, query) => results.list(query));
+  handle('hub:artifactAttachment', (_e, item) => results.attachment(item));
+  handle('hub:getArtifact', (_e, item) => results.read(item));
+  handle('hub:exportArtifacts', (_e, options) => results.export(options));
+  handle('hub:artifactSnapshots', (_e, dir: string) => {
+    sessions.previewRoot(dir);
+    return artifacts.snapshots(dir);
+  });
+  handle('hub:manageSnapshot', (_e, dir: string, id: string, action: 'pin' | 'unpin' | 'clear') => {
+    sessions.previewRoot(dir);
+    return sessions.withIdleProject(dir, async () => {
+      const item = (await artifacts.snapshots(dir)).find((row) => row.runId === id);
+      if (!item) throw Error('成果快照已失效，请刷新。');
+      if (action !== 'clear') return artifacts.pinSnapshot(dir, id, action === 'pin');
+      if (item.pinned) throw Error('请先取消固定。');
+      const answer = await dialog.showMessageBox(mainWindow!, {
+        type: 'warning',
+        message: '移除这次交付的历史快照？',
+        detail: [
+          id,
+          item.count + ' 份文件 · ' + fileSize(item.size),
+          '历史预览可能不再可用。当前项目、对话及撤销备份会保留。',
+        ].join('\n'),
+        buttons: ['取消', '移除快照'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (answer.response !== 1 || quitting) return;
+      sessions.previewRoot(dir);
+      await artifacts.clearSnapshots(dir, [id]);
+    });
+  });
+  handle('hub:detectRuntime', (_e, source) => trials.detect(source));
+  handle('hub:startRuntime', (_e, request) => trials.start(request));
+  handle('hub:getRuntimeStatus', (_e, id: string) => trials.status(id));
+  handle('hub:stopRuntime', (_e, id: string) => trials.stop(id));
+  handle('hub:showRuntime', (_e, id: string, token: string, bounds: PreviewBounds, docs?: boolean) =>
+    trials.show(id, token, bounds, docs),
+  );
   const resolveSource = ({ dir, runId }: PreviewSource) => resolvePreviewRoot(sessions.previewRoot(dir), runId);
   handle('hub:projectPreviews', async (_e, source: PreviewSource) => projectPreviews(await resolveSource(source)));
   handle('hub:projectMedia', async (_e, source: PreviewSource, name: string) =>
@@ -913,8 +966,7 @@ function registerIpc() {
   );
   handle('hub:startDevPage', (_e, request: DevPageRequest) => {
     if (quitting || !mainWindow?.isVisible()) throw new Error('请在主窗口打开项目预览。');
-    return pageView.startDev(mainWindow, request, () => resolveSource(request),
-      () => sessions.states.find(s => s.path === request.dir)?.permissionMode);
+    return trials.startVite(request);
   });
   handle('hub:devPageStatus', (_e, token: string) => pageView.status(token));
   handle('hub:capturePage', (_e, token: string) => pageView.capture(token));
@@ -922,7 +974,7 @@ function registerIpc() {
     pageView.open(mainWindow!, request, () => resolveSource(request)),
   );
   handle('hub:resizePage', (_e, token: string, bounds: PreviewBounds) => pageView.resize(token, bounds));
-  handle('hub:closePage', (_e, token: string) => pageView.close(token));
+  handle('hub:closePage', (_e, token: string) => trials.closePage(token));
   handle('hub:savePage', (_e, token: string) => pageView.save(token));
   handle('hub:previewFile', (_e, id: string, file: string) => previewFile(id, file));
   handle('hub:editResult', async (_e, id: string, file: string) => {
@@ -1053,7 +1105,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', focusWindow);
   app.once('will-quit', () => {
-    pageView.close();
+    trials.closeAll();
     desktop?.dispose();
     tray?.destroy();
     for (const key of alerts.keys()) removeAlert(key);
@@ -1074,7 +1126,12 @@ else {
     if (process.platform !== 'darwin') app.quit();
   });
 
+  let cleaningTrials = false;
   app.on('before-quit', (event) => {
+    if (cleaningTrials) {
+      event.preventDefault();
+      return;
+    }
     if (updates.installing && !quitting) {
       event.preventDefault();
       return;
@@ -1084,7 +1141,18 @@ else {
       dialog.showMessageBoxSync({ type: 'info', message: '正在写入审阅结果，请完成后再退出。' });
       return;
     }
-    if (!sessions.busy) { quitting = true; return; }
+    if (!sessions.busy) {
+      quitting = true;
+      if (trials.busy) {
+        event.preventDefault();
+        cleaningTrials = true;
+        void trials.closeAll().finally(() => {
+          cleaningTrials = false;
+          setImmediate(() => app.quit());
+        });
+      }
+      return;
+    }
     event.preventDefault();
     if (quitting) {
       if (

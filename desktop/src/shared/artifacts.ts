@@ -3,7 +3,8 @@ import type { ProjectPreview } from './previews.js';
 import type { RuntimeClient } from './runtime.js';
 
 export type ArtifactSource = 'before' | 'candidate' | 'current' | 'snapshot' | 'generated';
-export type ArtifactType = 'web' | 'app' | 'image' | 'video' | 'audio' | 'document' | 'table' | 'model' | 'code' | 'archive' | 'other';
+export type ArtifactType =
+  'web' | 'app' | 'image' | 'video' | 'audio' | 'document' | 'table' | 'model' | 'code' | 'archive' | 'other';
 export interface ArtifactQuery {
   dir: string;
   runId?: string; // omitted: browse current project
@@ -46,9 +47,11 @@ export interface ArtifactFeedbackDraft {
   text: string;
   agent?: AgentId;
   attachment?: File;
+  attachItem?: boolean;
 }
 export interface ArtifactClient extends RuntimeClient {
   listArtifacts?(query: ArtifactQuery): Promise<ArtifactCollection>;
+  artifactAttachment?(item: ArtifactRef): Promise<Uint8Array>;
   getArtifact?(item: ArtifactRef): Promise<ProjectPreview>;
   exportArtifacts?(options: ArtifactExportOptions): Promise<boolean>;
 }

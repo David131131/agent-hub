@@ -1,10 +1,15 @@
+import type { HistoryRow } from './shared/history';
+import { DeliverablesView, OpenDeliverables } from './components/deliverables';
+import { ResultReview } from './components/ResultReview';
+import { feedbackText } from './shared/feedback';
+import type { ArtifactFeedbackDraft } from './shared/artifacts';
 import { TaskActions } from './components/TaskActions';
 import { AssistancePanel } from './components/AssistancePanel';
 import { useAssistance } from './components/assistance/useAssistance';
 import { byTask, preferred, requestSummary, shortSummary, taskGroups, requestStatus, toneClass } from './components/assistance/displayState';
 import { applyProgress } from './shared/desktop';
 import { DesktopBanner, DesktopProvider, NewTaskDialog } from './components/DesktopPreferences';
-import { DEFAULT_REVIEWER, isProvider, providerId, agentMeta } from './shared/types';
+import { DEFAULT_REVIEWER, isProvider, providerId, agentMeta, supportsRole } from './shared/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
 import { HubLogo } from './components/ui/Icons';
@@ -21,7 +26,6 @@ import type {
   AgentSnapshot,
   ConfigSnapshot,
   DesktopMeta,
-  HistoricalRun,
   NavTab,
   ProjectActivity,
   ProjectEntry,
@@ -97,6 +101,9 @@ export function App() {
   const [teamHighlighted, setTeamHighlighted] = useState(false);
   const [teamFreshProjectPath, setTeamFreshProjectPath] = useState<string | null>(null);
 
+  const [resultSelection, selectResult] = useState<Record<string, string | undefined>>({});
+  const [report, showReport] = useState<{key:string;id:string}>();
+  const [resultVersion, reloadResults] = useState(0);
   const [preview,setPreview]=useState<{key:string;first?:string;pendingId?:string}>();
   const [configScope,setConfigScope]=useState<'project'|'global'>('global');
   const [activeTab, setActiveTab] = useState<NavTab>('chat');
@@ -112,7 +119,7 @@ export function App() {
   const [quotas, setQuotas] = useState<AgentQuota[]>([]);
   const [quotasLoading, setQuotasLoading] = useState(false);
   const [configSnap, setConfigSnap] = useState<ConfigSnapshot | null>(null);
-  const [runs, setRuns] = useState<HistoricalRun[]>([]);
+  const [runs, setRuns] = useState<HistoryRow[]>([]);
   const [leadReady, setLeadReady] = useState(true);
   const [leadError, setLeadError] = useState<string | undefined>();
   const [newTaskOpen, setNewTaskOpen] = useState(false);
@@ -271,12 +278,12 @@ export function App() {
     setTeamFreshProjectPath(projectPath);
   }, []);
 
-  // Keyboard shortcuts Cmd+1..5
+  // Keep existing shortcuts stable when adding a destination.
   useEffect(() => {
-    const tabs: NavTab[] = ['chat', 'board', 'projects', 'accounts', 'config'];
+    const tabs: NavTab[] = ['chat', 'board', 'projects', 'accounts', 'config', 'deliverables'];
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector('dialog[open]')) return;
-      if ((e.metaKey || e.ctrlKey) && e.key >= '1' && e.key <= '5') {
+      if ((e.metaKey || e.ctrlKey) && e.key >= '1' && e.key <= '6') {
         const target = tabs[Number(e.key) - 1];
         if (target) {
           e.preventDefault();
@@ -707,6 +714,70 @@ export function App() {
   const taskDecision = cardTaskId && (cardControl?.phase === 'paused' || cardControl?.phase === 'blocked')
     ? { label: cardControl.phase === 'paused' ? '继续此项' : '重试此项', extras: renderTaskControls(cardTaskId, true) }
     : undefined;
+  const projectRuns = useMemo(
+    () => runs.filter((r) => r.cwd === path && !r.previousProject && !r.unreadable && r.outcome),
+    [runs, path],
+  );
+  const selectedResult = Object.hasOwn(resultSelection, draftKey) ? resultSelection[draftKey] : projectRuns[0]?.runId;
+  const selectRun = (id?: string) => selectResult((prev) => ({ ...prev, [draftKey]: id }));
+  const openResults = (id: string) => {
+    showReport(undefined);
+    // The history drawer can show a run belonging to another project.
+    const row = runs.find((r) => r.runId === id);
+    if (activeTab === 'projects' && row?.cwd !== path) {
+      if (!row || row.previousProject || row.unreadable || !projects.some((p) => p.path === row.cwd)) {
+        reportError(Error('请先打开这次交付所属的项目。'));
+        return;
+      }
+      void openProjectDir(row.cwd, 'deliverables').then((workspace) => {
+        if (!workspace || currentPath.current !== workspace.path) return;
+        const key = workspace.path + '\0' + workspace.conversationId;
+        selectResult((prev) => ({ ...prev, [key]: id }));
+      });
+      return;
+    }
+    selectRun(id);
+    setActiveTab('deliverables');
+  };
+  const availableAgents = (configSnap?.effective.enabledAgents ?? []).filter(
+    (a) => supportsRole(a, 'worker') && statuses.some((s) => s.id === a && s.installed && s.auth !== 'missing'),
+  );
+  const resultTarget = useRef({ draftKey, activeTab, selectedResult });
+  resultTarget.current = { draftKey, activeTab, selectedResult };
+  const feedback = async (draft: ArtifactFeedbackDraft) => {
+    const { item, attachment } = draft;
+    const check = () => {
+      const dest = resultTarget.current;
+      if (
+        !path ||
+        currentPath.current !== path ||
+        dest.draftKey !== draftKey ||
+        dest.activeTab !== 'deliverables' ||
+        dest.selectedResult !== selectedResult ||
+        (item &&
+          (item.dir !== path ||
+            (item.runId && item.runId !== selectedResult) ||
+            (item.source === 'generated' && item.conversationId !== active.conversationId)))
+      )
+        throw Error('项目、版本或对话已切换，请重新选择成果。');
+    };
+    check();
+    const files = attachment ? [attachment] : [];
+    if (draft.attachItem && item) {
+      if (!client.artifactAttachment) throw Error('当前环境无法附带文件。');
+      const bytes = await client.artifactAttachment(item);
+      files.push(new File([new Uint8Array(bytes)], item.name.split('/').at(-1)!));
+    }
+    check();
+    const media = latest.current.mediaDrafts[draftKey] ?? blankMedia;
+    if (media.mode !== 'chat') throw Error('当前草稿处于媒体创作模式，请先保存内容或切回对话。');
+    const combined = [...media.files, ...files];
+    if (files.length) validateSelection(combined, media.mode);
+    const addition = feedbackText(draft, availableAgents, !!draft.attachItem && !!item);
+    if (files.length) setMediaDrafts((prev) => ({ ...prev, [draftKey]: { ...media, files: combined } }));
+    setDrafts((prev) => ({ ...prev, [draftKey]: [prev[draftKey], addition].filter(Boolean).join('\n\n') }));
+    setActiveTab('chat');
+  };
   const groups = taskGroups(liveTasks, byTask(active.requests, runId));
   const runningCount = activity === 'running' ? groups.running.length + groups.merging.length : 0;
 
@@ -834,6 +905,10 @@ export function App() {
             )}
           </div>
         )}
+        {path && activeTab==='deliverables' && report?.key===draftKey &&
+          <ResultReview client={client} id={report.id} dir={path} close={()=>showReport(undefined)}
+            changed={()=>{showReport(undefined);reloadResults(n=>n+1);void refreshProjectsAndRuns().catch(reportError);}}/>}
+        <OpenDeliverables.Provider value={client.listArtifacts ? openResults : undefined}>
         <OpenResultPage.Provider value={path && openPreview && (activeTab==='chat'||activeTab==='board')
           ?(name,pendingId)=>setPreview({key:draftKey,first:'project/'+name,pendingId}):undefined}>
         <main className="flex-1 min-h-0 overflow-hidden bg-canvas">
@@ -941,6 +1016,22 @@ export function App() {
             />
           ) : null}
 
+          {activeTab==='deliverables' && (path && client.listArtifacts ? (
+            <DeliverablesView key={draftKey+'-'+resultVersion} dir={path} conversationId={active.conversationId}
+              runs={projectRuns} initialRunId={selectedResult} onSelectRun={selectRun}
+              assets={messages.flatMap(m=>m.artifact?[m.artifact]:[])}
+              client={client} agents={availableAgents} onFeedback={feedback}
+              onPreview={item=>{
+                if(item && !['current','candidate','generated'].includes(item.source))return;
+                setPreview({key:draftKey,first:item?.source==='generated'?item.assetId:item?'project/'+item.name:undefined,
+                  pendingId:item?.source==='candidate'?item.runId:undefined});
+              }}
+              onReview={id=>showReport({key:draftKey,id})}/>
+          ) : <div className="grid place-content-center h-full gap-3 text-sm text-ink-muted text-center">
+            {client.listArtifacts?'选择项目，查看交付成果。':'请在桌面版查看本地交付成果。'}
+            <button className="text-ink hover:underline cursor-pointer" onClick={()=>setActiveTab('projects')}>打开项目</button>
+          </div>)}
+
           {activeTab === 'projects' ? (
             <ProjectsView
               projects={projects}
@@ -1024,6 +1115,7 @@ export function App() {
           ) : null}
         </main>
         </OpenResultPage.Provider>
+        </OpenDeliverables.Provider>
       </div>
       </UsageProvider>
       {guide && meta && configSnap && <SetupGuide key={path} client={client} meta={meta} dir={path}

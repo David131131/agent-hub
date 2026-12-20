@@ -253,6 +253,7 @@ export class Hub {
       adapters: this.adapters,
       available,
       onEvent: opts.onEvent,
+      conversationId: opts.conversationId,
       signal: opts.signal,
       isolation: opts.isolation,
       manualReview: opts.manualReview,

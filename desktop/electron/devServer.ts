@@ -16,6 +16,7 @@ export class DevServer {
   private manager?: RuntimeManager;
   private id?: string;
   private closed = false;
+  private cleanup?: Promise<void>;
   private error?: string;
   private readonly messages: string[] = [];
 
@@ -37,9 +38,9 @@ export class DevServer {
   }
 
   stop() {
-    if (this.closed) return;
+    if (this.closed) return this.cleanup;
     this.closed = true;
-    void this.manager?.dispose();
+    return (this.cleanup = this.manager?.dispose());
   }
 
   async start(access: DevAccess) {

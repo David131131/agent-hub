@@ -10,6 +10,7 @@ import {
   Folder,
   FolderKanban,
   KanbanSquare,
+  PackageOpen,
   MessageSquare,
   Moon,
   Plus,
@@ -67,6 +68,7 @@ interface SidebarProps {
 const NAV_ITEMS: { id: NavTab; label: string; shortcut: string; icon: typeof MessageSquare }[] = [
   { id: 'chat', label: '对话', shortcut: shortcut + '1', icon: MessageSquare },
   { id: 'board', label: '看板', shortcut: shortcut + '2', icon: KanbanSquare },
+  { id: 'deliverables', label: '成果', shortcut: shortcut + '6', icon: PackageOpen },
   { id: 'projects', label: '项目', shortcut: shortcut + '3', icon: FolderKanban },
   { id: 'accounts', label: '账号', shortcut: shortcut + '4', icon: ShieldCheck },
   { id: 'config', label: '配置', shortcut: shortcut + '5', icon: SlidersHorizontal },

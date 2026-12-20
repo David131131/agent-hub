@@ -28,7 +28,11 @@ import type {
 import type {DevPreviewClient,PageRequest,PreviewBounds,PreviewIndex,PreviewSource} from './previews.js';
 import type { UpdateAction, UpdateState } from './updates.js';
 import type { DesktopCommand, DesktopStatus, ProgressUpdate } from './desktop.js';
-export interface HubClient extends DevPreviewClient {
+import type { ArtifactClient } from './artifacts.js';
+export interface SnapshotSummary { runId:string; created:number; size:number; count:number; pinned?:boolean }
+export interface HubClient extends DevPreviewClient, ArtifactClient {
+  artifactSnapshots?(dir:string):Promise<SnapshotSummary[]>;
+  manageSnapshot?(dir:string,runId:string,action:'pin'|'unpin'|'clear'):Promise<void>;
   desktop?(command: DesktopCommand): Promise<DesktopStatus>;
   onDesktopStatus?(fn: (status: DesktopStatus) => void): () => void;
   onProgress?(fn: (update: ProgressUpdate) => void): () => void;
@@ -40,7 +44,6 @@ export interface HubClient extends DevPreviewClient {
   resizePage?(token:string,bounds:PreviewBounds):Promise<void>;
   closePage?(token:string):Promise<void>;
   savePage?(token:string):Promise<boolean>;
-  onPageExit?(fn:(token:string,error:string)=>void):()=>void;
   changeList?(id: string, task?: string): Promise<import('../../electron/diff.js').ChangeList>;
   filePatch?(id: string, name: string, task?: string): Promise<import('../../electron/diff.js').FilePatch>;
   reviewRecovery?(id: string): Promise<import('../../../src/core/review.js').ReviewRecovery | undefined>;

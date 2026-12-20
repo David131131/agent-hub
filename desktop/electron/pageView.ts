@@ -30,12 +30,13 @@ export class PageView {
     const current = this.active;
     if (!current || (token && current.token !== token)) return;
     this.active = undefined;
-    current.server?.stop();
+    const cleanup = current.server?.stop();
     this.detach(current);
     // App-driven closes (e.g. hide to tray) leave the React dialog mounted.
     if (!token && !current.parent.isDestroyed() && !current.parent.webContents.isDestroyed()) {
       current.parent.webContents.send('hub:pageExit', current.token, '预览已停止，请重启服务或刷新预览。');
     }
+    return cleanup;
   }
 
   private detach(current: OpenPage) {
@@ -141,6 +142,10 @@ export class PageView {
   }
 
   async showRuntime(parent: BrowserWindow, token: string, bounds: PreviewBounds, endpoint: LocalPage) {
+    // A hidden window cannot produce the frame Next needs for hydration.
+    // Reopen from the visible console instead of reporting a blank preview as ready.
+    if (parent.isDestroyed() || !parent.isVisible() || parent.isMinimized())
+      throw Error('请回到 Agent Hub 主窗口，重新打开运行页面。');
     if (
       !Number.isInteger(endpoint.port) ||
       endpoint.port < 1 ||
@@ -204,6 +209,10 @@ export class PageView {
     const view = (current.view = new WebContentsView({
       webPreferences: {
         session: ses,
+        // Next dev keeps the body hidden until the first animation frame. An
+        // occluded macOS child view can otherwise stall before hydration.
+        // The owner tears down this view when the host window is hidden.
+        backgroundThrottling: !(dynamic && page.kind === 'next'),
         nodeIntegration: false,
         contextIsolation: true,
         sandbox: true,
@@ -242,12 +251,31 @@ export class PageView {
     wc.once('render-process-gone', () => this.failed(current, '页面进程已退出，请重新打开预览。'));
     view.setBackgroundColor('#ffffff');
     this.resize(token, current.bounds);
+    // Attach before navigation so Chromium associates the first paint with an
+    // actual window. A Next page waits for that frame to reveal its content.
+    if (dynamic && page.kind === 'next') {
+      parent.contentView.addChildView(view);
+      current.ready = true;
+    }
     await wc.loadURL(page.url);
     if (this.active !== current || parent.isDestroyed() || current.view !== view) return;
+    if (dynamic && page.kind === 'next') {
+      wc.invalidate();
+      // A responding HTTP port or an HMR connection alone does not mean a
+      // Next page is visible. Check for a frame without touching project JS.
+      const frame = wc.executeJavaScriptInIsolatedWorld(1001, [
+        { code: 'new Promise(done => requestAnimationFrame(() => done(true)))' },
+      ]).catch(() => false);
+      const drawn = await Promise.race([frame, delay(4000, false, { ref: false })]);
+      if (this.active !== current || parent.isDestroyed() || current.view !== view) return;
+      if (!drawn) throw Error('页面尚未显示。请将 Agent Hub 窗口移到前台，点击「返回页面」重试。');
+    }
     if (dynamic && page.kind === 'fastapi' && page.docs)
       void wc.executeJavaScriptInIsolatedWorld(1001, [{ code: docsFallback }]).catch(() => {});
-    parent.contentView.addChildView(view);
-    current.ready = true;
+    if (!current.ready) {
+      parent.contentView.addChildView(view);
+      current.ready = true;
+    }
   }
 
   async capture(token: string): Promise<Uint8Array> {

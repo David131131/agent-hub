@@ -191,6 +191,7 @@ export interface UpdateProjectInput {
 }
 
 export interface HistoricalRun {
+  conversationId?: string;
   runId: string;
   cwd: string;
   projectName: string;
@@ -361,6 +362,6 @@ export interface ChatMessage {
   };
 }
 
-export type NavTab = 'chat' | 'board' | 'projects' | 'accounts' | 'config';
+export type NavTab = 'chat' | 'board' | 'deliverables' | 'projects' | 'accounts' | 'config';
 
 export type ProjectActivity = 'idle' | 'thinking' | 'meeting' | 'running' | 'reviewing';

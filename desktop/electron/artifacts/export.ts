@@ -21,6 +21,9 @@ function report(query: ArtifactQuery, data: ArtifactCollection, files: Output[])
     pending: '待审阅', discarded: '已丢弃', reverted: '已回滚' };
   const status = { passed: '通过', failed: '失败', unverified: '未完整验证', cancelled: '已取消' };
   const d = data.delivery;
+  // A report describes the recorded delivery even when no file is selected,
+  // including entries that are no longer available for download.
+  const rows = files.length ? files : data.items;
   return Buffer.from([
     '# ' + escape(basename(query.dir)) + ' · 成果报告',
     '',
@@ -29,8 +32,8 @@ function report(query: ArtifactQuery, data: ArtifactCollection, files: Output[])
     ...(data.agents?.length ? ['- 成员 ' + data.agents.map(escape).join('、')] : []),
     ...(query.runId ? ['- 运行用时 ' + (data.durationMs === undefined ? '未记录' : (data.durationMs / 1000).toFixed(1) + ' 秒')] : []),
     ...(query.runId ? ['- 已报告 Token ' + (data.tokens ?? '未报告')] : []),
-    '', '## 已选成果', '', '| 文件 | 版本 | 字节 |', '| --- | --- | ---: |',
-    ...files.map((f) => '| ' + escape(f.name) + ' | ' + labels[f.source] + ' | ' + f.size + ' |'),
+    '', files.length ? '## 已选成果' : '## 交付文件', '', '| 文件 | 版本 | 字节 |', '| --- | --- | ---: |',
+    ...rows.map((f) => '| ' + escape(f.name) + ' | ' + labels[f.source] + ' | ' + (f.size ?? '未记录') + ' |'),
     '', ...data.warnings.map((s) => '> ' + escape(s)), '',
   ].join('\n'));
 }
@@ -90,7 +93,7 @@ export async function writeSelection(
   files: Output[], format: 'file' | 'zip' | 'report', destination: string,
   query: ArtifactQuery, data: ArtifactCollection, verify: () => void,
 ) {
-  if (!files.length || files.length > maxItems || (format === 'file' && files.length !== 1))
+  if ((!files.length && !(format === 'report' && data.delivery && query.runId)) || files.length > maxItems || (format === 'file' && files.length !== 1))
     throw new Error('请选择要导出的成果，单文件另存为只能选一项。');
   if (files.some((f) => !allowed(f.name) || f.size > fileLimit) ||
       files.reduce((sum, f) => sum + f.size, 0) > projectLimit) throw new Error('文件受限或导出大小超出限制。');
