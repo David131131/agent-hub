@@ -20,7 +20,10 @@ export async function windowsStage() {
 
 export async function verifyWindows(dir: string, version: string, digest: string, signal: AbortSignal) {
   await promisify(execFile)(helper, ['verify', dir, version, digest], {
-    signal, windowsHide: true, timeout: 120000, cwd: root,
+    signal,
+    windowsHide: true,
+    timeout: 120000,
+    cwd: root,
   });
 }
 
@@ -29,7 +32,10 @@ export async function startWindowsInstaller(dir: string, version: string, digest
   const staged = join(dir, 'AgentHubUpdate.exe');
   await copyFile(helper, staged, constants.COPYFILE_EXCL);
   const child = spawn(staged, [String(process.pid), dir, version, digest], {
-    cwd: dir, windowsHide: true, detached: true, stdio: ['ignore', 'pipe', 'ignore'],
+    cwd: dir,
+    windowsHide: true,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'ignore'],
   });
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {

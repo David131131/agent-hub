@@ -5,7 +5,9 @@ import { resolveCommand, windows, system32 } from './commands.js';
 export function stopWindowsTree(child: ChildProcess) {
   if (!windows || !child.pid || child.exitCode !== null || child.signalCode !== null) return;
   const result = spawnSync(join(system32, 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], {
-    windowsHide: true, timeout: 5000, stdio: 'ignore',
+    windowsHide: true,
+    timeout: 5000,
+    stdio: 'ignore',
   });
   if (result.status !== 0) child.kill();
 }
@@ -64,11 +66,20 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
     try {
       child = launch();
     } catch (err) {
-      resolve({ exitCode: null, spawnError: (err as Error).message, stdout, stderr, timedOut, aborted,
-        durationMs: Date.now() - started });
+      resolve({
+        exitCode: null,
+        spawnError: (err as Error).message,
+        stdout,
+        stderr,
+        timedOut,
+        aborted,
+        durationMs: Date.now() - started,
+      });
       return;
     }
-    child.stdin.on('error', () => { /* CLI may close stdin without reading it. */ });
+    child.stdin.on('error', () => {
+      /* CLI may close stdin without reading it. */
+    });
     child.stdin.end(opts.input);
 
     const finish = (r: Omit<ExecResult, 'stdout' | 'stderr' | 'durationMs' | 'timedOut' | 'aborted'>) => {
@@ -141,7 +152,11 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
 export function runInteractive(cmd: string, args: string[], cwd?: string): Promise<number | null> {
   return new Promise((resolve) => {
     let command;
-    try { command = resolveCommand(cmd, args); } catch { return resolve(null); }
+    try {
+      command = resolveCommand(cmd, args);
+    } catch {
+      return resolve(null);
+    }
     const child = spawn(command.cmd, command.args, { cwd, stdio: 'inherit' });
     child.on('error', () => resolve(null));
     child.on('close', (code) => resolve(code));

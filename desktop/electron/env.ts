@@ -16,13 +16,20 @@ export function enrichProcessPath(): string {
     const local = env.LOCALAPPDATA || join(home, 'AppData', 'Local');
     const programs = env.ProgramFiles || 'C:\\Program Files';
     const dirs = [
-      system32, join(system32, 'WindowsPowerShell', 'v1.0'),
+      system32,
+      join(system32, 'WindowsPowerShell', 'v1.0'),
       ...(env.PATH || '').split(delimiter),
-      join(home, '.local', 'bin'), join(local, 'agy', 'bin'),
+      join(home, '.local', 'bin'),
+      join(local, 'agy', 'bin'),
       join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'npm'),
-      join(local, 'Microsoft', 'WindowsApps'), join(local, 'Programs', 'Git', 'cmd'),
-      join(programs, 'Git', 'cmd'), join(programs, 'nodejs'), join(local, 'Volta', 'bin'),
-    ].map(p => p.replace(/^"|"$/g, '')).filter(p => /^[a-z]:[\\/]/i.test(p));
+      join(local, 'Microsoft', 'WindowsApps'),
+      join(local, 'Programs', 'Git', 'cmd'),
+      join(programs, 'Git', 'cmd'),
+      join(programs, 'nodejs'),
+      join(local, 'Volta', 'bin'),
+    ]
+      .map((p) => p.replace(/^"|"$/g, ''))
+      .filter((p) => /^[a-z]:[\\/]/i.test(p));
     process.env.PATH = [...new Set(dirs)].join(delimiter);
     return process.env.PATH;
   }
@@ -86,18 +93,28 @@ export function loginCommandText(login: { cmd: string; args: string[] }) {
 export function openInTerminal(command: string): Promise<{ ok: boolean; message: string }> {
   if (windows) {
     const shell = join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    if (/["\x00-\x1f\x7f]/.test(command)) return Promise.resolve({ ok: false, message: 'PowerShell 命令包含无效字符。' });
+    if (/["\x00-\x1f\x7f]/.test(command))
+      return Promise.resolve({ ok: false, message: 'PowerShell 命令包含无效字符。' });
     // Start a separate interactive console. Never pass a project directory as its working directory.
-    const script = 'Start-Process -ErrorAction Stop -FilePath ' + powerShellQuote(shell) +
-      ' -ArgumentList ' + powerShellQuote('-NoProfile -NoExit -Command "' + command + '"');
+    const script =
+      'Start-Process -ErrorAction Stop -FilePath ' +
+      powerShellQuote(shell) +
+      ' -ArgumentList ' +
+      powerShellQuote('-NoProfile -NoExit -Command "' + command + '"');
     return new Promise((resolve) => {
       const child = spawn(shell, ['-NoProfile', '-NonInteractive', '-Command', script], {
-        cwd: homedir(), windowsHide: true, stdio: 'ignore',
+        cwd: homedir(),
+        windowsHide: true,
+        stdio: 'ignore',
       });
-      child.on('error', () => resolve({ok: false, message: '无法启动 Windows PowerShell。'}));
-      child.on('close', code => resolve(code === 0
-        ? {ok: true, message: '请在 PowerShell 中完成操作，再返回刷新状态。'}
-        : {ok: false, message: '无法打开 PowerShell，请检查系统设置。'}));
+      child.on('error', () => resolve({ ok: false, message: '无法启动 Windows PowerShell。' }));
+      child.on('close', (code) =>
+        resolve(
+          code === 0
+            ? { ok: true, message: '请在 PowerShell 中完成操作，再返回刷新状态。' }
+            : { ok: false, message: '无法打开 PowerShell，请检查系统设置。' },
+        ),
+      );
     });
   }
   if (process.platform === 'darwin') {

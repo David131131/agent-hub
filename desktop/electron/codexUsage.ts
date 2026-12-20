@@ -1,3 +1,4 @@
+import pkg from '../package.json' with { type: 'json' };
 import { resolveCommand, windows } from '../../src/core/commands.js';
 import { stopWindowsTree } from '../../src/core/exec.js';
 import { spawn } from 'node:child_process';
@@ -33,8 +34,16 @@ export function parseCodexQuota(data: RateLimitsResponse): AgentQuota {
     if (!limit || !Number.isFinite(limit.usedPercent)) continue;
     const mins = limit.windowDurationMins;
     const window = mins === 300 ? '5h' : mins === 10080 ? 'weekly' : 'other';
-    const label = window === '5h' ? '5h' : window === 'weekly' ? '周'
-      : mins && mins > 0 ? (mins % 60 === 0 ? `${mins / 60}h` : `${mins}m`) : '额度';
+    const label =
+      window === '5h'
+        ? '5h'
+        : window === 'weekly'
+          ? '周'
+          : mins && mins > 0
+            ? mins % 60 === 0
+              ? `${mins / 60}h`
+              : `${mins}m`
+            : '额度';
     const reset = typeof limit.resetsAt === 'number' ? new Date(limit.resetsAt * 1000) : undefined;
     buckets.push({
       id: `codex-${key}`,
@@ -55,10 +64,14 @@ export function parseCodexQuota(data: RateLimitsResponse): AgentQuota {
 function readQuota(bin: string): Promise<AgentQuota> {
   return new Promise<AgentQuota>((resolve) => {
     let command;
-    try { command = resolveCommand(bin, ['app-server']); } catch { return resolve(fail('未检测到 Codex CLI')); }
+    try {
+      command = resolveCommand(bin, ['app-server']);
+    } catch {
+      return resolve(fail('未检测到 Codex CLI'));
+    }
     const child = spawn(command.cmd, command.args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
     liveServers.add(child);
-    child.once('close',()=>liveServers.delete(child));
+    child.once('close', () => liveServers.delete(child));
     const lines = createInterface({ input: child.stdout });
     const timer = setTimeout(() => finish(fail('查询超时')), 12_000);
     let done = false;
@@ -109,18 +122,23 @@ function readQuota(bin: string): Promise<AgentQuota> {
         finish(parseCodexQuota(msg.result));
       }
     });
-    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'agent_hub', title: 'Agent Hub', version: '0.4.0' } } });
+    send({
+      id: 1,
+      method: 'initialize',
+      params: { clientInfo: { name: 'agent_hub', title: 'Agent Hub', version: pkg.version } },
+    });
   }).catch(() => fail('启动失败'));
 }
 
 // Focus events can coincide with the periodic refresh.
 const CACHE_MS = 45_000;
-const liveServers=new Set<ReturnType<typeof spawn>>();
-export function stopQuotaServers(){
-  for(const child of liveServers)if(child.exitCode===null&&child.signalCode===null) {
-    if (windows) stopWindowsTree(child);
-    else child.kill('SIGKILL');
-  }
+const liveServers = new Set<ReturnType<typeof spawn>>();
+export function stopQuotaServers() {
+  for (const child of liveServers)
+    if (child.exitCode === null && child.signalCode === null) {
+      if (windows) stopWindowsTree(child);
+      else child.kill('SIGKILL');
+    }
 }
 const pending = new Map<string, Promise<AgentQuota>>();
 const resultCache = new Map<string, { at: number; value: AgentQuota }>();

@@ -1,12 +1,44 @@
+import { invalidWindowsName } from '../src/core/windowsPaths.js';
 import { describe, expect, it } from 'vitest';
 import { join, win32 } from 'node:path';
-import { existsSync, readFileSync } from 'node:fs';
+import { changes, snapshot, verify } from '../src/core/verification.js';
+import { ConfigSchema } from '../src/core/config.js';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { powerShellQuote, windowsCommand } from '../src/core/commands.js';
 import { runCommand } from '../src/core/exec.js';
 import { prepareNode } from '../desktop/electron/nodeRuntime.js';
 import { parseRelease, releases } from '../desktop/electron/release.js';
-import { assertPreviewName } from '../desktop/electron/preview.js';
+import { assertPreviewName, bounded } from '../desktop/electron/preview.js';
 import { tempDir } from './helpers.js';
+
+it('rejects Windows devices, trailing dots and streams in relative project paths', () => {
+  for (const path of ['C:/notes', 'README:private', 'dir/AUX.txt', 'COM1', 'name.', 'folder /text']) {
+    expect(invalidWindowsName(path)).toBe(true);
+  }
+  expect(invalidWindowsName('中文 目录/NUL-report.txt')).toBe(false);
+});
+
+it('verifies and previews a nested project with installed dependencies and non-ASCII paths', async () => {
+  const dir = realpathSync(tempDir('项目 空格 '));
+  mkdirSync(join(dir, 'node_modules'));
+  const dep = join(dir, 'node_modules', 'dependency.js');
+  writeFileSync(dep, 'module.exports = 42;');
+  writeFileSync(join(dir, 'package.json'), '{}');
+  const before = snapshot(dir);
+  mkdirSync(join(dir, '子目录'));
+  writeFileSync(join(dir, '子目录', 'hello.txt'), '你好');
+  expect(changes(dir, before)).toEqual(['子目录/hello.txt']);
+  expect((await bounded(dir, '子目录/hello.txt', 100)).bytes.toString()).toBe('你好');
+  const checks = await verify({
+    dir,
+    original: dir,
+    commands: [{ name: 'dependencies', argv: ['node', '-e', "process.exit(require('dependency') === 42 ? 0 : 1)"] }],
+    settings: { ...ConfigSchema.parse({}).verification, enabled: true },
+    progress: () => {},
+  });
+  expect(checks[0]).toMatchObject({ state: 'passed' });
+  expect(existsSync(dep)).toBe(true);
+});
 
 const bin = 'C:\\Users\\小明\\Agent Hub\\tools';
 const cmd = (file: string) => win32.join(bin, file);

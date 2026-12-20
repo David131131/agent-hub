@@ -1,3 +1,4 @@
+import { invalidWindowsName } from './windowsPaths.js';
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createAdapters, type AdapterMap } from './adapters/index.js';
@@ -249,6 +250,8 @@ export async function createProject(nameOrOpts: string | CreateProjectOptions, c
     return dir;
   }
 
+  if (process.platform === 'win32' && invalidWindowsName(name))
+    throw new Error('Windows 不支持此文件夹名称，请避开设备保留名和末尾的点。');
   const dir = join(expandHome(config.projectsDir), name);
   if (existsSync(dir)) throw new Error(`已存在：${dir}`);
   mkdirSync(dir, { recursive: true });

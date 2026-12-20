@@ -1,3 +1,4 @@
+import { invalidWindowsName } from './windowsPaths.js';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import {
@@ -33,7 +34,7 @@ const stop = () => new Error('文件或项目版本已变化，无法安全撤�
 function eligible(name: string) {
   return (
     name.length > 0 &&
-    (process.platform !== 'win32' || !name.includes(':')) &&
+    (process.platform !== 'win32' || !invalidWindowsName(name)) &&
     !/[\\\x00-\x1f\ufffd]/.test(name) &&
     name
       .split('/')

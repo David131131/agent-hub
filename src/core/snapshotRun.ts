@@ -1,3 +1,4 @@
+import { invalidWindowsName } from './windowsPaths.js';
 import { copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -20,7 +21,7 @@ function safeName(file: string) {
   return (
     file &&
     !file.includes('\\') &&
-    (process.platform !== 'win32' || !file.includes(':')) &&
+    (process.platform !== 'win32' || !invalidWindowsName(file)) &&
     !file.includes('\ufffd') &&
     !file.split('/').some((p) => !p || p === '.' || p === '..')
   );

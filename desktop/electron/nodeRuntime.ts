@@ -57,8 +57,8 @@ async function versions(path: string) {
     const npm = await version('npm');
     if (!/^\d+\.\d+\.\d+$/.test(npm)) return;
     return { node: node.slice(1), npm };
-  } catch (e) {
-    if (process.env.VITEST && path) console.warn('Node discovery:', e);
+  } catch {
+    /* missing or unusable */
   }
 }
 
@@ -86,8 +86,8 @@ async function privateVersions(dir: string) {
     }
     const found = await versions(bin + delimiter + (windows ? system32 : '/usr/bin:/bin'));
     if (found?.node === distribution.version) return found;
-  } catch (e) {
-    if (process.env.VITEST && (e as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('Runtime check:', e);
+  } catch {
+    /* incomplete installation */
   }
 }
 
@@ -177,7 +177,6 @@ export async function prepareNode(opts: RuntimeOptions): Promise<Runtime> {
     const bin = windows ? dir : join(dir, 'bin');
     return { info: { source: 'managed', ...managed }, path: bin + delimiter + path, tools, bin };
   } catch (e) {
-    if (process.env.VITEST) console.warn('Node installation:', e);
     const message =
       (e as NodeJS.ErrnoException).code === 'ENOSPC'
         ? '磁盘空间不足，请腾出空间后重试。'

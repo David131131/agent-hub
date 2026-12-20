@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
+import electronBin from 'electron';
 
 const root = resolve(import.meta.dirname, '..');
 
@@ -25,7 +26,6 @@ async function main() {
     b.on('exit', (code) => (code === 0 ? res() : rej(new Error(`electron build failed (${code})`))));
   });
 
-  const electronBin = resolve(root, 'node_modules/.bin/electron');
   const app = spawn(electronBin, ['.'], {
     cwd: root,
     stdio: 'inherit',

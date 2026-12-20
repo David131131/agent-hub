@@ -1,3 +1,4 @@
+import { invalidWindowsName } from '../../src/core/windowsPaths.js';
 import { checkCandidate, reviewRecord } from '../../src/core/review.js';
 import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
@@ -9,7 +10,7 @@ export function assertPreviewName(name: string) {
   if (
     !name ||
     name.includes('\\') ||
-    (process.platform === 'win32' && name.split('/').some(p => /:|[ .]$|^(con|prn|nul|aux|com\d|lpt\d)(?:\.|$)/i.test(p))) ||
+    (process.platform === 'win32' && invalidWindowsName(name)) ||
     name.includes('\0') ||
     name
       .split('/')

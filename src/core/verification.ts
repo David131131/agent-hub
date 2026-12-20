@@ -196,7 +196,7 @@ async function checkCopy(dir: string, original: string, target: string) {
       return true;
     },
   });
-  for (const [src, dest] of links) await symlink(src, dest, 'dir');
+  for (const [src, dest] of links) await symlink(src, dest, process.platform === 'win32' ? 'junction' : 'dir');
 }
 
 async function runCheck(dir: string, command: CheckCommand, settings: Settings, signal?: AbortSignal): Promise<Check> {

@@ -23,7 +23,7 @@ export function NewProjectModal({
   const [name, setName] = useState('');
   const [existingDir, setExistingDir] = useState('');
   const [context, setContext] = useState('');
-  const [gitAvailable, setGitAvailable] = useState(true);
+  const [gitAvailable, setGitAvailable] = useState(!isWindows || !window.agentHub?.windowsGit);
   const [initGit, setInitGit] = useState(true);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -45,7 +45,7 @@ export function NewProjectModal({
     setExistingDir(dir);
     setInitGit(false);
     if (!name.trim()) {
-      const folderName = dir.split('/').filter(Boolean).pop() ?? '';
+      const folderName = dir.split(/[\\/]/).filter(Boolean).pop() ?? '';
       setName(folderName);
     }
   };
