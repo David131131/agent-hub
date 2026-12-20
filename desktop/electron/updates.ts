@@ -1,0 +1,160 @@
+import { rm } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { downloadRelease, latestRelease, newer, type Release } from './release.js';
+import { createStage, installedPath, manualReason, startInstaller, unpackUpdate, verifyBundle } from './macUpdate.js';
+import type { UpdateAction, UpdateState } from '../src/shared/updates.js';
+
+interface Options {
+  version: string;
+  packaged: boolean;
+  rollback: boolean;
+  publish: (s: UpdateState) => void;
+  confirm: (version: string) => boolean;
+  assertIdle: () => void;
+  quit: () => void;
+}
+
+function friendly(err: unknown) {
+  const e = err as Error & { code?: string };
+  if (e.code === 'EACCES' || e.code === 'EPERM' || e.code === 'EROFS')
+    return '没有写入安装目录的权限，请将 App 移到可写的「应用程序」目录，或从发布页手动更新。';
+  if (e.code === 'ENOSPC') return '磁盘空间不足，请清理空间再试。';
+  if (e.name === 'TimeoutError') return '连接超时，请检查网络后重试。';
+  if (e instanceof TypeError || e instanceof SyntaxError)
+    return '未能读取 GitHub 发布信息或下载数据，请检查网络后重试。';
+  if (e.message && /^[\u4e00-\u9fff]|^GitHub /.test(e.message)) return e.message;
+  return '安装包读取或签名验证失败。请重试，或前往 GitHub 发布页。';
+}
+
+export class AppUpdates {
+  private state: UpdateState;
+  private release?: Release;
+  private operation?: AbortController;
+  private dir?: string;
+  private lastProgress = 0;
+  private readonly manual?: string;
+  constructor(private options: Options) {
+    this.manual = manualReason(options.packaged, process.arch);
+    this.state = {
+      current: options.version,
+      phase: options.rollback ? 'failed' : 'idle',
+      rollback: options.rollback,
+      manual: this.manual,
+      error: options.rollback ? '新版启动失败，已重新打开原版本。请稍后再试。' : undefined,
+    };
+  }
+  private update(patch: Partial<UpdateState>) {
+    this.state = { ...this.state, error: undefined, rollback: false, ...patch };
+    this.options.publish(this.state);
+  }
+  get installing() {
+    return this.state.phase === 'installing';
+  }
+  async run(action: Exclude<UpdateAction, 'releases'>) {
+    if (action === 'status') return this.state;
+    if (action === 'cancel') {
+      if (this.state.phase === 'downloading') this.operation?.abort();
+      else if (this.state.phase === 'ready' && this.dir && !this.operation) {
+        const staged = this.dir;
+        this.dir = undefined;
+        this.update({ phase: 'available', received: undefined });
+        await rm(staged, { recursive: true, force: true }).catch(() => {});
+      }
+      return this.state;
+    }
+    if (this.operation || this.installing) return this.state;
+    const controller = new AbortController();
+    this.operation = controller;
+    try {
+      if (action === 'check') {
+        if (this.state.phase === 'ready') return this.state;
+        this.release = undefined;
+        this.update({
+          phase: 'checking',
+          latest: undefined,
+          received: undefined,
+          size: undefined,
+          notes: undefined,
+          manual: this.manual,
+        });
+        const release = await latestRelease(
+          process.arch,
+          AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
+        );
+        const checkedAt = Date.now();
+        if (!newer(release.version, this.options.version)) {
+          this.update({ phase: 'current', latest: release.version, checkedAt });
+        } else {
+          this.release = release;
+          this.update({
+            phase: 'available',
+            latest: release.version,
+            notes: release.notes,
+            size: release.asset?.size,
+            checkedAt,
+            manual:
+              this.manual ??
+              (!release.asset ? '该版本未提供匹配当前 Mac 且带校验摘要的 ZIP。请查看发布页。' : undefined),
+          });
+        }
+      } else if (
+        action === 'download' &&
+        this.state.phase === 'available' &&
+        this.release?.asset &&
+        !this.state.manual
+      ) {
+        const { asset, version } = this.release;
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15 * 60 * 1000)]);
+        this.update({ phase: 'downloading', received: 0 });
+        this.dir = await createStage();
+        await downloadRelease(asset, join(this.dir, 'update.zip'), signal, (n) => {
+          if (Date.now() - this.lastProgress > 200 || n === asset.size) {
+            this.lastProgress = Date.now();
+            this.update({ received: n });
+          }
+        });
+        signal.throwIfAborted();
+        this.update({ phase: 'verifying' });
+        await unpackUpdate(this.dir, version, process.arch, signal);
+        this.update({ phase: 'ready' });
+      } else if (action === 'install' && this.state.phase === 'ready' && this.dir && this.release) {
+        const { version } = this.release;
+        try {
+          this.options.assertIdle();
+          if (!this.options.confirm(version)) return this.state;
+          this.options.assertIdle();
+        } catch (err) {
+          this.update({ phase: 'ready', error: friendly(err) });
+          return this.state;
+        }
+        this.update({ phase: 'installing' });
+        await verifyBundle(join(this.dir, 'Agent Hub.app'), version, process.arch, controller.signal);
+        this.options.assertIdle();
+        await startInstaller(installedPath, this.dir, version);
+        this.dir = undefined; // The native helper now owns the staged app.
+        this.options.quit();
+      }
+    } catch (e) {
+      if (this.dir) await rm(this.dir, { recursive: true, force: true }).catch(() => {});
+      this.dir = undefined;
+      this.update(
+        controller.signal.aborted
+          ? { phase: 'available', received: undefined }
+          : { phase: 'failed', checkedAt: Date.now(), error: friendly(e) },
+      );
+    } finally {
+      this.operation = undefined;
+    }
+    return this.state;
+  }
+  dispose() {
+    this.operation?.abort();
+    if (this.dir)
+      try {
+        rmSync(this.dir, { recursive: true, force: true, maxRetries: 1 });
+      } catch {
+        /* Do not interrupt shutdown. */
+      }
+  }
+}

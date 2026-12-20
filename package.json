@@ -1,6 +1,6 @@
 {
   "name": "agent-hub",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Personal multi-agent hub: Claude leads, and dispatches work to Claude Code, Codex and Antigravity (Gemini).",
   "private": true,
   "type": "module",
@@ -19,6 +19,7 @@
     "desktop:dev": "npm --prefix desktop run dev:electron",
     "desktop:web": "npm --prefix desktop run dev",
     "desktop:build": "npm --prefix desktop run build",
+    "desktop:package": "npm run desktop:build && node desktop/scripts/package-mac.mjs",
     "desktop:install-app": "npm --prefix desktop run install:mac"
   },
   "license": "UNLICENSED",

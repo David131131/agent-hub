@@ -16,6 +16,7 @@ import { AgentDot } from './ui/Icons';
 
 import { projectOverrides } from '../shared/projectOverrides';
 interface ConfigViewProps {
+  onDirty: (dirty: boolean) => void;
   initialScope?:'project'|'global';
   reviewTrust?:(fingerprint:string)=>Promise<void>;
   snapshot: ConfigSnapshot;
@@ -27,20 +28,26 @@ function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v));
 }
 
-export function ConfigView({ snapshot, currentProject, onSave,initialScope,reviewTrust }: ConfigViewProps) {
+export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialScope,reviewTrust }: ConfigViewProps) {
   const [scope, setScope] = useState<'global' | 'project'>(currentProject && initialScope==='project'?'project':'global');
   const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
   const scopedConfig = scope === 'global' ? snapshot.globalEffective : (snapshot.projectEffective ?? snapshot.effective);
   const [draft, setDraft] = useState<HubConfig>(() => clone(scopedConfig));
   const [jsonText, setJsonText] = useState('');
+  const [jsonEdited, setJsonEdited] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     setDraft(clone(scopedConfig));
+    setJsonEdited(false);
     const raw = scope === 'global' ? snapshot.globalRaw : snapshot.projectRaw ?? {};
     setJsonText(JSON.stringify(scope==='project'||Object.keys(raw).length ? raw : scopedConfig, null, 2));
   }, [snapshot, scope, scopedConfig]);
+
+  const dirty = saving || JSON.stringify(draft) !== JSON.stringify(scopedConfig) || (viewMode === 'json' && jsonEdited);
+  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+  useEffect(() => () => onDirty(false), [onDirty]);
 
   const updateRouting = (type: keyof HubConfig['routing'], agent: AgentId) => {
     setDraft((prev) => ({ ...prev, routing: { ...prev.routing, [type]: agent } }));
@@ -90,6 +97,7 @@ export function ConfigView({ snapshot, currentProject, onSave,initialScope,revie
 
   const handleReset = () => {
     setDraft(clone(scopedConfig));
+    setJsonEdited(false);
     const raw = scope === 'global' ? snapshot.globalRaw : snapshot.projectRaw ?? {};
     setJsonText(JSON.stringify(scope==='project'||Object.keys(raw).length ? raw : scopedConfig, null, 2));
     setStatus(null);
@@ -142,6 +150,7 @@ export function ConfigView({ snapshot, currentProject, onSave,initialScope,revie
                 </button>
                 <button
                   onClick={() => {
+                    setJsonEdited(false);
                     setJsonText(JSON.stringify(visualPayload(), null, 2));
                     setViewMode('json');
                   }}
@@ -171,6 +180,7 @@ export function ConfigView({ snapshot, currentProject, onSave,initialScope,revie
               <textarea
                 value={jsonText}
                 onChange={(e) => {
+                  setJsonEdited(true);
                   setJsonText(e.target.value);
                   setStatus(null);
                 }}

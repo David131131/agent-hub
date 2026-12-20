@@ -21,7 +21,10 @@ import type {
 } from './types.js';
 
 import type {PageRequest,PreviewBounds,PreviewIndex,PreviewSource} from './previews.js';
+import type { UpdateAction, UpdateState } from './updates.js';
 export interface HubClient {
+  appUpdate?(action:UpdateAction):Promise<UpdateState>;
+  onUpdateState?(fn:(state:UpdateState)=>void):()=>void;
   projectPreviews?(source:PreviewSource):Promise<PreviewIndex>;
   projectMedia?(source:PreviewSource,name:string):Promise<Uint8Array>;
   openPage?(request:PageRequest):Promise<void>;

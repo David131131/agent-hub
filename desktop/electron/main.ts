@@ -1,3 +1,6 @@
+import { AppUpdates } from './updates.js';
+import { releases } from './release.js';
+import type { UpdateAction } from '../src/shared/updates.js';
 import { PageView } from './pageView.js';
 import { scheme, projectPreviews, projectMedia, resolvePreviewRoot } from './projectPreview.js';
 import type { PageRequest, PreviewBounds, PreviewSource } from '../src/shared/previews.js';
@@ -64,6 +67,35 @@ const sessions = new ProjectSessions((update) => {
   const view = mainWindow?.webContents;
   if (view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:workspace', update);
   if (quitting && !sessions.busy) setImmediate(() => app.quit());
+});
+
+let pendingWrites = 0;
+const updates = new AppUpdates({
+  version: app.getVersion(),
+  packaged: app.isPackaged,
+  rollback: process.argv.includes('--hub-update-failed'),
+  publish: (state) => {
+    const view = mainWindow?.webContents;
+    if (view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:updateState', state);
+  },
+  assertIdle: () => {
+    if (quitting || !mainWindow || mainWindow.isDestroyed()) throw new Error('请先打开 Agent Hub。');
+    if (pendingWrites || sessions.busy || sessions.applyingReview || pendingReviews.size)
+      throw new Error('有项目正在运行或保存改动，请完成后再安装。');
+  },
+  confirm: (version) =>
+    dialog.showMessageBoxSync(mainWindow!, {
+      type: 'question',
+      message: '安装 Agent Hub v' + version + ' 并重启？',
+      detail: '来自 GitHub · David131131/agent-hub。将替换当前应用并重新打开，项目和已保存的对话会保留。',
+      buttons: ['稍后', '安装并重启'],
+      defaultId: 1,
+      cancelId: 0,
+    }) === 1,
+  quit: () => {
+    quitting = true;
+    app.quit();
+  },
 });
 
 function buildAgentSnapshots(statuses: Awaited<ReturnType<typeof Hub.detect>>, dir?: string): AgentSnapshot[] {
@@ -191,8 +223,28 @@ function registerIpc() {
       )
         throw new Error('拒绝非主窗口请求。');
       validateIpc(channel, args);
+      if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
+      if (
+        /^hub:(chat|executePlan|decideReview|saveConfig|saveTeam|saveAsset|createProject|updateProject|deleteProject|savePage)$/.test(
+          channel,
+        )
+      ) {
+        pendingWrites++;
+        return Promise.resolve()
+          .then(() => listener(event, ...args))
+          .finally(() => {
+            pendingWrites--;
+          });
+      }
       return listener(event, ...args);
     });
+  handle('hub:appUpdate', async (_e, action: UpdateAction) => {
+    if (action === 'releases') {
+      await shell.openExternal(releases);
+      return updates.run('status');
+    }
+    return updates.run(action);
+  });
   handle('hub:getMeta', (): DesktopMeta => {
     const cfg = loadConfig();
     return {
@@ -528,6 +580,7 @@ else {
     mainWindow?.focus();
   });
   app.once('will-quit', () => {
+    updates.dispose();
     stopQuotaServers();
     stopHubCommands();
   });
@@ -544,6 +597,10 @@ else {
   });
 
   app.on('before-quit', (event) => {
+    if (updates.installing && !quitting) {
+      event.preventDefault();
+      return;
+    }
     if (sessions.applyingReview) {
       event.preventDefault();
       dialog.showMessageBoxSync({ type: 'info', message: '正在写入审阅结果，请完成后再退出。' });

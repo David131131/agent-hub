@@ -37,6 +37,7 @@ const optionalDir = path.optional(),
   agentDir = [agent, optionalDir];
 const schemas: Record<string, z.ZodTypeAny[]> = {
   getMeta: [],
+  appUpdate: [z.enum(['status', 'check', 'download', 'cancel', 'install', 'releases'])],
   listProjects: [],
   pickFolder: [],
   getOpenWorkspaces: [],

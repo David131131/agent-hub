@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { updateBlocker } from './shared/updates';
 import { workingCount } from './shared/activity';
 import { getHubClient, isElectronRuntime } from './services';
 import { conversationTitle } from './shared/conversations';
@@ -64,6 +65,7 @@ export function App() {
   const [sessions, setSessions] = useState<Record<string, WorkspaceState>>({});
   const [target, setTarget] = useState<{conversationId: string; messageId: string}>();
   const [mediaDrafts, setMediaDrafts] = useState<Record<string, MediaDraft>>({});
+  const [configDirty, setConfigDirty] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [opening, setOpening] = useState('');
@@ -399,6 +401,7 @@ export function App() {
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
       <Sidebar
+        updateBlocker={updateBlocker(Object.values(sessions).some(s => s.activity !== 'idle'),drafts,mediaDrafts,configDirty)}
         activeTab={activeTab}
         onSelectTab={(tab)=>{if(tab==='config')setConfigScope('global');setActiveTab(tab);}}
         projects={projects}
@@ -581,7 +584,7 @@ export function App() {
           ) : null}
 
           {activeTab === 'config' && configSnap ? (
-            <ConfigView key={path+'-'+configScope} initialScope={configScope}
+            <ConfigView onDirty={setConfigDirty} key={path+'-'+configScope} initialScope={configScope}
               reviewTrust={path && client.reviewConfig ? async(fingerprint)=>{
                 const next=await client.reviewConfig!(path,fingerprint);
                 if(currentPath.current!==path)return;

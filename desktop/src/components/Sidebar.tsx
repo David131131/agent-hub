@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
   Sun,
 } from 'lucide-react';
+import { AppUpdate } from './AppUpdate';
 import { formatUsd } from '../shared/routing';
 import type { AgentQuota, AgentSnapshot, NavTab, ProjectActivity, ProjectEntry, WorkspaceState } from '../shared/types';
 import { ProjectActionsMenu } from './ProjectActionsMenu';
@@ -25,6 +26,7 @@ const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
 import {workingCount,quotaPercent} from '../shared/activity';
 import { Signal } from './LiveActivity';
 interface SidebarProps {
+  updateBlocker: string;
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   projects: ProjectEntry[];
@@ -134,6 +136,7 @@ function QuotaBlock({
 }
 
 export function Sidebar({
+  updateBlocker,
   activeTab,
   onSelectTab,
   projects,
@@ -168,7 +171,7 @@ export function Sidebar({
       <div className={`app-drag flex items-center gap-2 px-4 ${isElectron ? 'pt-11 pb-4' : 'pt-5 pb-4'}`}>
         <HubLogo className="w-5 h-5 text-ink" />
         <span className="text-[14px] font-semibold tracking-[-0.015em] text-ink">Agent Hub</span>
-        <span className="ml-auto text-[10px] font-mono text-ink-muted bg-hover px-1.5 py-0.5 rounded">v0.3.3</span>
+        <AppUpdate blocker={updateBlocker} />
       </div>
 
       {/* Primary navigation */}

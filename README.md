@@ -10,7 +10,7 @@
 
 分配规则、负责总结的 Agent、模型与思考强度都可以在桌面端或配置文件里随时修改。
 
-> 当前版本为 **v0.3.3**，包含 CLI 和 macOS 桌面端。规划见 [docs/PLAN.md](docs/PLAN.md)。
+> 当前版本为 **v0.3.4**，包含 CLI 和 macOS 桌面端。规划见 [docs/PLAN.md](docs/PLAN.md)。
 
 ---
 
@@ -28,8 +28,19 @@ npm run desktop:install       # 首次安装桌面端依赖（React + Vite + Tai
 npm run desktop:dev           # 开发模式启动 Electron（直连本机 CLI 与 ~/.agent-hub）
 npm run desktop:web           # 浏览器预览模式（自动启用 Mock 数据）
 npm run desktop:build         # 类型检查并构建渲染层与 Electron 主进程
+npm run desktop:package       # 生成供 GitHub Release 和应用内更新使用的 Mac ZIP，不替换本机应用
 npm run desktop:install-app   # 打包安装 Agent Hub.app 到 /Applications 并创建桌面快捷入口
 ```
+
+### 在 Mac 上更新 Agent Hub
+
+v0.3.4 起，点左上角版本号打开「软件更新」。首次从旧版升级需要手动退出并替换一次 App。自动检查默认开启，可在这个面板里关闭。窗口打开后会检查一次，之后约每 6 小时检查一次 [GitHub 最新正式版](https://github.com/David131131/agent-hub/releases/latest)。检查不调用模型，不发送项目内容或对话。
+
+1. 看到「新版本」后点「下载更新」。可关闭面板继续工作，也可取消下载。
+2. 校验成功后，处理完所有项目的任务、未发送的草稿、附件和未保存配置，再点「安装并重启」。选「稍后」会保留下载直到退出应用。
+3. 更新助手在旧进程退出后交换应用包。如果新版本无法启动或启动后立即退出，会尝试恢复原版本。更新只替换桌面 App，保留项目和已保存的会话。独立安装的 CLI 不随 App 更新。
+
+**发布 Mac 版**　构建机需安装 Xcode 命令行工具。执行 `npm run desktop:package`，按版本创建正式 Release（如 `v0.3.4`），上传 `dist/Agent-Hub-0.3.4-mac-arm64.zip`。Intel 版本使用 `x64` 后缀。版本号、芯片和附件名需匹配。更新器读取 GitHub 提供的 SHA-256，验证文件大小、应用标识、版本、架构和代码签名，不安装旧版本、预发布版或缺少摘要的包。当前构建使用本地临时签名，尚未公证，发布来源依赖该 GitHub 仓库。安装目录不可写时请手动更新。
 
 > 快捷键：`⌘1` 对话与计划 · `⌘2` 任务看板 · `⌘3` 项目与历史 · `⌘4` 账号与工具 · `⌘5` 路由与配置。
 

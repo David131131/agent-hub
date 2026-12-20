@@ -2,7 +2,15 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { HubClient } from '../src/shared/client.js';
 import type { WorkspaceUpdate } from '../src/shared/types.js';
 
+import type { UpdateState } from '../src/shared/updates.js';
+
 const api: HubClient = {
+  appUpdate: (action) => ipcRenderer.invoke('hub:appUpdate', action),
+  onUpdateState: (fn) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: UpdateState) => fn(state);
+    ipcRenderer.on('hub:updateState', listener);
+    return () => ipcRenderer.removeListener('hub:updateState', listener);
+  },
   changeList: (id, task) => ipcRenderer.invoke('hub:changeList', id, task),
   filePatch: (id, file, task) => ipcRenderer.invoke('hub:filePatch', id, file, task),
   decideReview: (id, head, action) => ipcRenderer.invoke('hub:decideReview', id, head, action),

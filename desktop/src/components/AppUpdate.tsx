@@ -1,0 +1,253 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowUpCircle, CheckCircle2, Download, ExternalLink, Loader2, RefreshCw, RotateCw, X } from 'lucide-react';
+import { version } from '../../package.json';
+import type { UpdateAction, UpdateState } from '../shared/updates';
+import { HubLogo } from './ui/Icons';
+import { Button } from './ui/Button';
+
+const pref = 'hub.autoCheckUpdates';
+const interval = 6 * 60 * 60 * 1000;
+const mb = (bytes: number) => (bytes / 1048576).toFixed(1) + ' MB';
+
+export function AppUpdate({ blocker }: { blocker: string }) {
+  const api = window.agentHub;
+  const [open, setOpen] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [automatic, setAutomatic] = useState(() => localStorage.getItem(pref) !== 'off');
+  const [state, setState] = useState<UpdateState>({ phase: 'idle', current: version });
+  const [error, setError] = useState('');
+  const { phase, current, latest, size, received, checkedAt, notes, manual } = state;
+  const busy = phase === 'checking' || phase === 'verifying' || phase === 'installing';
+  const progress = phase === 'downloading' ? Math.floor((100 * (received || 0)) / (size || 1)) : 0;
+  const act = (action: UpdateAction) => {
+    setError('');
+    void api?.appUpdate?.(action).catch(() => setError('无法连接更新服务，请稍后再试。'));
+  };
+  useEffect(() => {
+    if (!api?.appUpdate) return;
+    let alive = true;
+    const off = api.onUpdateState?.(setState);
+    void api
+      .appUpdate('status')
+      .then((start) => {
+        if (!alive) return;
+        setState(start);
+        if (start.rollback) setOpen(true);
+      })
+      .catch(() => {
+        if (alive) setError('暂时无法读取版本信息。');
+      });
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, [api]);
+  useEffect(() => {
+    if (!automatic || !api?.appUpdate) return;
+    let alive = true;
+    const check = async () => {
+      const latest = await api.appUpdate!('status').catch(() => null);
+      if (
+        alive &&
+        latest &&
+        ['idle', 'current', 'failed', 'available'].includes(latest.phase) &&
+        (latest.phase === 'idle' || Date.now() - (latest.checkedAt ?? Date.now()) >= interval)
+      ) {
+        void api.appUpdate!('check').catch(() => {});
+      }
+    };
+    const timer = window.setTimeout(() => void check(), 4000);
+    const repeat = window.setInterval(() => void check(), interval + 10000);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      clearInterval(repeat);
+    };
+  }, [automatic, api]);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, [open]);
+  if (!api?.appUpdate) return <span className="ml-auto text-[10px] font-mono text-ink-muted">v{version}</span>;
+  const badge =
+    phase === 'available'
+      ? '新版本'
+      : phase === 'ready'
+        ? '待安装'
+        : phase === 'downloading'
+          ? progress + '%'
+          : phase === 'verifying'
+            ? '校验中'
+            : null;
+  const title = {
+    idle: '检查软件更新',
+    current: current === latest ? '已是最新版本' : '当前版本高于公开版 v' + latest,
+    checking: '正在检查更新…',
+    available: '发现新版 v' + latest,
+    downloading: '正在下载 v' + latest,
+    verifying: '正在校验安装包…',
+    ready: 'v' + latest + ' 已准备好',
+    installing: '正在安装并重启…',
+    failed: '更新未完成',
+  }[phase];
+  return (
+    <>
+      <button
+        type="button"
+        title={'Agent Hub v' + current + ' · 检查更新'}
+        aria-label={'软件更新，当前版本 v' + current + (badge ? '，' + badge : '')}
+        className={
+          'ml-auto app-no-drag cursor-pointer rounded-md flex items-center gap-1 px-1.5 py-1 text-[10.5px] font-medium hover:opacity-80 ' +
+          (badge ? 'text-accent-ink bg-accent' : 'text-ink-muted bg-hover')
+        }
+        onClick={() => {
+          setOpen(true);
+          if (phase === 'idle') act('check');
+        }}
+      >
+        {badge ? (
+          <>
+            <ArrowUpCircle size={12} />
+            {badge}
+          </>
+        ) : (
+          <span className="font-mono">v{current}</span>
+        )}
+      </button>
+      {open &&
+        createPortal(
+          <dialog
+            ref={dialog}
+            aria-labelledby="updateTitle"
+            className="app-no-drag fixed m-auto p-0 w-[448px] rounded-2xl bg-surface text-ink border border-line shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
+            onKeyDown={(e) => e.stopPropagation()}
+            onCancel={(e) => {
+              e.preventDefault();
+              if (phase !== 'installing') setOpen(false);
+            }}
+          >
+            <header className="flex items-center justify-between pl-5 pr-3 py-3 border-b border-line">
+              <h2 id="updateTitle" className="text-sm font-semibold">
+                软件更新
+              </h2>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="关闭软件更新"
+                disabled={phase === 'installing'}
+                onClick={() => setOpen(false)}
+              >
+                <X size={16} />
+              </Button>
+            </header>
+            <div className="p-5 text-[13px] space-y-4">
+              <div className="flex items-center gap-3.5">
+                <div className="rounded-xl p-2.5 border border-line bg-canvas">
+                  <HubLogo className="h-9 w-9" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div role="status" className="text-[16px] font-semibold flex items-center gap-2">
+                    {busy ? (
+                      <Loader2 size={16} className="animate-spin" />
+                    ) : phase === 'current' ? (
+                      <CheckCircle2 size={17} className="text-ok" />
+                    ) : null}
+                    {title}
+                  </div>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    Agent Hub v{current}
+                    {size ? ' · ' + mb(size) : ' · macOS'}
+                  </p>
+                </div>
+              </div>
+              {phase === 'downloading' && (
+                <div>
+                  <progress
+                    className="w-full h-1.5 accent-current"
+                    value={progress}
+                    max={100}
+                    aria-label="更新下载进度"
+                  />
+                  <div className="flex justify-between mt-1 text-xs text-ink-secondary tabular-nums">
+                    <span>
+                      {mb(received || 0)} / {mb(size || 0)}
+                    </span>
+                    {progress}%
+                  </div>
+                </div>
+              )}
+              {notes && (
+                <div className="max-h-40 overflow-auto bg-canvas rounded-xl border border-line p-3.5 text-xs leading-relaxed whitespace-pre-wrap break-words select-text text-ink-secondary">
+                  {notes}
+                </div>
+              )}
+              {(error || state.error) && (
+                <div role="alert" className="text-err bg-err-soft rounded-lg p-3">
+                  {error || state.error}
+                </div>
+              )}
+              {phase === 'ready' && (
+                <p className="text-xs text-ink-secondary">
+                  {blocker || '已验证 SHA-256 和应用签名。安装后会重新打开 Agent Hub。'}
+                </p>
+              )}
+              {manual && <p className="text-xs text-ink-secondary">{manual}</p>}
+              <div className="pt-3 border-t border-line flex flex-col gap-2">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="accent-current"
+                    checked={automatic}
+                    onChange={(e) => {
+                      setAutomatic(e.target.checked);
+                      localStorage.setItem(pref, e.target.checked ? 'on' : 'off');
+                    }}
+                  />
+                  自动检查更新
+                </label>
+                <span className="text-xs text-ink-muted">
+                  {checkedAt
+                    ? '上次检查 ' + new Date(checkedAt).toLocaleString('zh-CN', { hour12: false }) + ' · '
+                    : ''}
+                  仅在确认后下载和安装
+                </span>
+              </div>
+            </div>
+            <footer className="flex items-center justify-between gap-2 px-4 py-3 border-t border-line bg-canvas">
+              <Button size="sm" variant="ghost" disabled={phase === 'installing'} onClick={() => act('releases')}>
+                <ExternalLink size={13} />
+                GitHub 发布页
+              </Button>
+              {phase === 'ready' && (
+                <Button variant="ghost" size="sm" onClick={() => act('cancel')}>
+                  移除下载
+                </Button>
+              )}
+              {phase === 'downloading' ? (
+                <Button onClick={() => act('cancel')}>取消下载</Button>
+              ) : phase === 'available' && !manual ? (
+                <Button variant="primary" onClick={() => act('download')}>
+                  <Download size={14} />
+                  下载更新
+                </Button>
+              ) : phase === 'ready' ? (
+                <Button variant="primary" disabled={!!blocker} onClick={() => act('install')}>
+                  <RotateCw size={14} />
+                  安装并重启
+                </Button>
+              ) : (
+                <Button variant="primary" disabled={busy} onClick={() => act('check')}>
+                  <RefreshCw size={13} />
+                  {phase === 'failed' ? '重新检查' : '检查更新'}
+                </Button>
+              )}
+            </footer>
+          </dialog>,
+          document.body,
+        )}
+    </>
+  );
+}
