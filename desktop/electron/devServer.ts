@@ -15,7 +15,7 @@ const windows = process.platform === 'win32';
 const changed = () => new Error('项目、依赖或权限已变化，请刷新后重新确认。');
 const stopped = () => new Error('开发预览已停止。');
 
-async function nodeExecutable(root: string) {
+export async function nodeExecutable(root: string) {
   for (const dir of (process.env.PATH ?? '').split(delimiter)) {
     if (!isAbsolute(dir)) continue;
     try {
