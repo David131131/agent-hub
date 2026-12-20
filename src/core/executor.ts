@@ -14,8 +14,20 @@ import type { AdapterMap } from './adapters/index.js';
 import { hubHome, type HubConfig } from './config.js';
 import { handoff, runJournal, toolActivity, trackEdits, type WorkStep } from './journal.js';
 import * as G from './git.js';
+import { missingContributions, type PreparedTask } from './mergeEvidence.js';
 import { AssistanceDeclined, type Ask } from './assistance.js';
-import { assertRetryBase, failedRetry, interrupted, checkedJob, type SavedJob } from './recovery.js';
+import {
+  assertRetryBase,
+  failedRetry,
+  interrupted,
+  checkedJob,
+  claimPausedRun,
+  trackTasks,
+  directCheckpoint,
+  directProgress,
+  withPriorFiles,
+  type DirectProgress,
+} from './recovery.js';
 import { runWithRetries, type TaskRetry } from './retry.js';
 import { baseline, emptyReport, validateCandidate, type Delivery } from './delivery.js';
 import { changes, snapshot, taskCheck, electronGuiScripts, type Check } from './verification.js';
@@ -234,9 +246,9 @@ async function pool<T>(
 
 // In-place tasks do not have a HEAD to pin. Never continue a stale local turn
 // if files changed after the assistance checkpoint.
-function fileStamp(cwd: string) {
+function fileStamp(files: Map<string, string>) {
   return createHash('sha256')
-    .update(JSON.stringify([...snapshot(cwd)].sort()))
+    .update(JSON.stringify([...files].sort()))
     .digest('hex');
 }
 
@@ -255,6 +267,10 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   if (opts.resumeRunId && (!recovering || JSON.stringify(recovering.plan) !== JSON.stringify(plan))) {
     throw new Error('运行记录无效、仍在运行或计划已改变。');
   }
+  const pausedRun =
+    recovering?.data.jobs && Object.values(recovering.data.jobs).some((j) => 'waiting' in j)
+      ? recovering.data
+      : undefined;
   const routing = opts.routingPool ?? new RoutingPool();
   const overrides = recovering?.data.overrides ?? opts.overrides;
   const history = opts.routingHistory ?? (await routing.snapshot(cwd, config)).history;
@@ -262,8 +278,11 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const eligible = () => new Set([...available].filter((id) => !exhausted.has(providerId(id))));
   const initial = routing.signals(config, history);
   const initialWaves = planWaves(plan);
+  const restoredResults = recovering?.data.results.filter(
+    (r) => pausedRun || r.ok || r.status === 'cancelled' || r.status === 'held',
+  ) ?? [];
   for (const task of plan.tasks) {
-    if (!recovering?.data.results.some((r) => r.ok && r.task.id === task.id)) {
+    if (!restoredResults.some((r) => r.task.id === task.id)) {
       assignAgent(
         task,
         config,
@@ -273,10 +292,6 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       );
     }
   }
-  const pausedRun =
-    recovering?.data.jobs && Object.values(recovering.data.jobs).some((j) => 'waiting' in j)
-      ? recovering.data
-      : undefined;
   if (pausedRun && (!opts.permissions?.assist || !opts.manualReview)) throw new Error('请在桌面端恢复协助请求。');
   const snapshotRun = pausedRun?.mode === 'snapshot' ? pausedRun : undefined;
   const runId = snapshotRun?.runId ?? newRunId();
@@ -290,20 +305,22 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   if (retry) assertRetryBase(retry, mode, startSha, ref);
   if (pausedRun && (pausedRun.mode !== mode || pausedRun.ref !== ref || pausedRun.reviewRoot !== canonicalPath(cwd)))
     throw new Error('项目目录、模式或分支已改变，不能恢复暂停的运行。');
+  let priorDirect: DirectProgress | undefined;
   if (pausedRun && mode === 'in-place') {
     const entries = Object.entries(pausedRun.jobs!);
+    const [id, job] = entries[0];
+    const current = snapshot(cwd);
     if (
       entries.length !== 1 ||
-      !entries.every(
-        ([id, j]) =>
-          'waiting' in j &&
-          j.waiting.taskId === id &&
-          available.has(j.waiting.agent) &&
-          plan.tasks.some((t) => t.id === id) &&
-          j.head === fileStamp(cwd),
-      )
+      !('waiting' in job) ||
+      job.waiting.taskId !== id ||
+      !available.has(job.waiting.agent) ||
+      !plan.tasks.some((t) => t.id === id) ||
+      job.head !== job.stamp ||
+      job.head !== fileStamp(current)
     )
       throw new Error('原目录现场已改变，请检查已保留的改动。');
+    priorDirect = directProgress(job.direct, pausedRun.results, current);
   }
   let publishedSha: string | undefined;
   mkdirSync(logDir, { recursive: true });
@@ -346,22 +363,28 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       if (!job || ('waiting' in job && job.dismissed)) continue;
       const checked = await checkedJob(cwd, task, job, repository);
       if ('waiting' in job) {
-        if (job.stamp !== fileStamp(checked.dir)) throw new Error('暂停期间任务文件发生变化，请检查保留的文件。');
+        if (job.stamp !== fileStamp(snapshot(checked.dir))) throw new Error('暂停期间任务文件发生变化，请检查保留的文件。');
         if (!available.has(job.waiting.agent) || !supportsRole(job.waiting.agent, 'worker')) throw new Error('请先启用原执行成员后恢复。');
       }
     }
   }
+  if (pausedRun) claimPausedRun(pausedRun, cwd, runId, logDir, worktreeRoot);
   emit({ type: 'run-start', runId, mode, logDir, startSha, planReviews: recovering?.data.planReviews });
 
   if (warning) emit({ type: 'warn', message: warning });
   const candidate = `agent-hub/${runId}/_delivery`;
   const delivery: Delivery = { outcome: 'failed', published: false, verification: emptyReport() };
+  const held = restoredResults.filter((r) => r.status === 'held');
+  if (held.length) delivery.reviewTaskIds = held.map((r) => r.task.id);
+  if (priorDirect) {
+    delivery.recovery = { beforeFiles: priorDirect.files, undoFiles: [], incomplete: priorDirect.incomplete };
+    if (priorDirect.incomplete) emit({ type: 'warn', message: '旧检查点缺少完整的文件清单，请人工复核中断前的改动。' });
+  }
   const report = delivery.verification;
   const journal = runJournal(logDir, (message) => emit({ type: 'warn', message }));
   const economy = config.workMode === 'economy';
   const contextFor = projectContextReader(cwd, economy ? 1800 : config.compactContext ? 2800 : undefined);
   const timeoutMs = config.taskTimeoutMinutes * 60_000;
-  const results = new Map<string, TaskResult>();
   let waves = initialWaves;
   const planner = opts.planningAgent ?? config.lead;
   const reviews: PlanReview[] = [...(recovering?.data.planReviews ?? [])];
@@ -379,41 +402,31 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     planReviews: reviews.length ? [...reviews] : undefined,
   });
 
-  const savedJobs = new Map<string, SavedJob>(Object.entries(recovering?.data.jobs ?? {}));
   let resumeSha = startSha;
-  const checkpoint = (phase: string) => {
-    const file = join(logDir, 'checkpoint.json');
-    writeFileSync(
-      file + '.tmp',
-      JSON.stringify({
-        pid: process.pid,
-        reviewRoot,
-        snapshotFingerprint: publishSnapshot?.fingerprint ?? snapshotRun?.snapshotFingerprint,
-        jobs: savedJobs.size ? Object.fromEntries(savedJobs) : undefined,
-        overrides,
-        reviewLimit,
-        ...planState(),
-        phase,
-        worktreeRoot,
-        runId,
-        mode,
-        startSha,
-        logDir,
-        ref,
-        resumeSha,
-        delivery,
-        results: [...results.values()],
-        ok: false,
-      }),
-    );
-    renameSync(file + '.tmp', file);
+  const { results, savedJobs, checkpoint, saveTask } = trackTasks(
+    () => ({
+      reviewRoot,
+      snapshotFingerprint: publishSnapshot?.fingerprint ?? snapshotRun?.snapshotFingerprint,
+      overrides,
+      reviewLimit,
+      ...planState(),
+      worktreeRoot,
+      runId,
+      mode,
+      startSha,
+      logDir,
+      ref,
+      resumeSha,
+      delivery,
+    }),
+    recovering?.data.jobs,
+  );
+  const reportTask = (result: TaskResult) => {
+    journal.save(result);
+    emit({ type: 'task-done', result });
   };
   const recordTask = (result: TaskResult, phase: string) => {
-    savedJobs.delete(result.task.id);
-    results.set(result.task.id, result);
-    journal.save(result);
-    checkpoint(phase);
-    emit({ type: 'task-done', result });
+    if (saveTask(result, phase)) reportTask(result);
   };
   const progress = (message: string, agent?: AgentId) => {
     checkpoint(message);
@@ -454,7 +467,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           throw new Error('原项目或分支已改变，无法安全恢复。请在历史记录检查已保留的目录。');
         }
         resumeSha = data.resumeSha;
-        for (const result of data.results.filter((r) => pausedRun || r.ok)) {
+        for (const result of restoredResults) {
           results.set(result.task.id, result);
           emit({ type: 'task-done', result });
         }
@@ -473,8 +486,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     }
     progress('检查执行环境');
     const commands = await baseline(opts, recovering ? cwd : target, report, progress);
-    type Prepared = TaskResult & { branch?: string; worktree?: string };
-    const prepared = new Map<string, Prepared>();
+    const prepared = new Map<string, PreparedTask>();
     const completed = (id: string) => results.get(id) ?? prepared.get(id);
     for (let index = 0; index < waves.length; index++) {
       if (signal?.aborted) break;
@@ -538,7 +550,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         job: (typeof jobs)[number],
         transfer: (id: AgentId) => void,
         pause: Pause,
-      ): Promise<Prepared | undefined> => {
+      ): Promise<PreparedTask | undefined> => {
         const { task, reason, failedDep } = job;
         const saved = savedJobs.get(task.id);
         const waiting = saved && 'waiting' in saved ? saved.waiting : undefined;
@@ -580,7 +592,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           try {
             if (saved) {
               const checked = await checkedJob(cwd, task, saved, repository);
-              if ('waiting' in saved && saved.stamp !== fileStamp(checked.dir))
+              if ('waiting' in saved && saved.stamp !== fileStamp(snapshot(checked.dir)))
                 throw new Error('暂停期间任务文件发生变化，请检查保留的文件。');
               branch = checked.branch;
               workDir = checked.dir;
@@ -692,6 +704,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           );
 
           const before = mode === 'in-place' ? snapshot(cwd) : undefined;
+          const priorTaskFiles = before && waiting ? priorDirect?.taskFiles : undefined;
           const tried = new Set<AgentId>();
           let currentPrompt = originalPrompt;
           let restored = waiting;
@@ -706,14 +719,39 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               const started = Date.now();
               step('等待你的协助');
               {
-                const stamp = fileStamp(workDir);
+                const current = snapshot(workDir);
+                const stamp = fileStamp(current);
                 const head = mode === 'in-place' ? stamp : await G.headSha(workDir);
                 if (!head) throw new Error('无法保存任务进度。');
-                savedJobs.set(task.id, { source: saved?.source ?? runId, head, stamp, waiting: request });
+                const direct = beforeRun && before
+                  ? directCheckpoint(current, beforeRun, before, priorDirect, priorTaskFiles)
+                  : undefined;
+                savedJobs.set(task.id, { source: saved?.source ?? runId, head, stamp, waiting: request, direct });
                 checkpoint('等待你的协助');
               }
               try {
-                const response = await pause(() => ask(request, controller));
+                const response = await pause(async () => {
+                  try {
+                    return await ask(request, controller);
+                  } catch (err) {
+                    // A parked worker can wait for a slot after a decline. Close the
+                    // request on disk now, before that slot or its siblings finish.
+                    if (err instanceof AssistanceDeclined || controller.aborted) {
+                      recordTask({
+                        ...base,
+                        ...assignment(),
+                        ok: false,
+                        status: 'cancelled',
+                        text: '',
+                        error: (err as Error).message,
+                        durationMs: totalDurationMs,
+                        keptBranch: branch,
+                        keptWorktree: branch ? workDir : undefined,
+                      }, wavePhase);
+                    }
+                    throw err;
+                  }
+                });
                 controller.throwIfAborted();
                 answered = true;
                 transfer(currentAgent);
@@ -843,7 +881,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             await G.commitAll(workDir, `agent-hub(${task.id}): ${task.title} [${currentAgent}]`);
             filesChanged = await G.changedFiles(workDir, taskBase!, 'HEAD');
           } else {
-            filesChanged = before ? changes(cwd, before) : await safeDirty(workDir);
+            filesChanged = before ? withPriorFiles(priorTaskFiles, changes(cwd, before)) : await safeDirty(workDir);
           }
           const check = !error ? taskCheck(workDir, filesChanged) : undefined;
           if (check?.state === 'failed' && (!filesChanged.length || !config.verification.enabled)) error = check.detail;
@@ -915,10 +953,11 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             const result = await runJob({ task: job.task, failedDep: job.failedDep, ...choice }, reserve, pause);
             if (!result) return;
             prepared.set(result.task.id, result);
-            // In-place runs have no merge barrier. Record the result before starting the next task.
-            if (mode === 'in-place') {
-              recordTask(result, wavePhase);
-            } else if (result.ok && result.branch) {
+            // Failed tasks have no merge step. Persist them while other workers are parked.
+            if (mode === 'in-place' || !result.ok) {
+              const { branch, worktree, ...clean } = result;
+              recordTask({ ...clean, keptBranch: branch, keptWorktree: worktree }, wavePhase);
+            } else if (result.branch) {
               if (result.worktree && opts.permissions?.assist) {
                 const head = await G.headSha(result.worktree);
                 if (head) {
@@ -952,7 +991,9 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       });
       if (mode !== 'in-place') {
         let mergeBlocked: string | undefined;
-        for (const r of waveResults) {
+        const integrating = waveResults.filter((r) => !results.has(r.task.id));
+        const siblings = new Map(wave.map((t) => [t.id, results.get(t.id)]));
+        for (const r of integrating) {
           if (signal?.aborted && r.ok) Object.assign(r, { ok: false, status: 'cancelled', error: '已取消' });
           if (r.branch && r.worktree) {
             if (r.ok) {
@@ -972,26 +1013,49 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                     mergeBlocked = (error as Error).message || '合并异常，已暂停交付。';
                     return { ok: false, detail: mergeBlocked };
                   });
-              emit({ type: 'merge', taskId: r.task.id, ok: merged.ok, detail: merged.detail });
               if (!merged.ok) {
                 r.ok = false;
                 r.status = signal?.aborted ? 'cancelled' : 'merge-failed';
                 r.error = merged.detail;
+              } else {
+                const prior = resumeSha;
+                resumeSha = await G.headSha(target);
+                if (!prior || !resumeSha) throw new Error('无法核对合并后的任务版本。');
+                const range = { base: prior, head: resumeSha };
+                if (prior !== resumeSha) r.mergedRange = range;
+                const peers = [...siblings.values()].filter((s): s is TaskResult => !!s?.ok);
+                const missing = await missingContributions(target, r, range, peers, 'resolved' in merged && !!merged.resolved);
+                for (const [id, files] of missing) {
+                  const pending = integrating.find((task) => task.task.id === id);
+                  const change = {
+                    status: 'held' as const,
+                    ok: false,
+                    error: '合并后未能确认以下改动，请对照原任务复核：' + files.join('、'),
+                    keptBranch: pending?.branch,
+                    keptWorktree: pending?.worktree,
+                  };
+                  if (pending) Object.assign(pending, change);
+                  const earlier = results.get(id);
+                  if (earlier) Object.assign(earlier, change);
+                  (delivery.reviewTaskIds ??= []).push(id);
+                }
               }
+              emit({ type: 'merge', taskId: r.task.id, ok: r.ok, detail: r.error ?? merged.detail });
             }
-            if (r.ok) {
-              const prior = resumeSha;
-              resumeSha = await G.headSha(target);
-              if (prior && resumeSha && prior !== resumeSha)
-                Object.assign(r, { mergedRange: { base: prior, head: resumeSha } });
-              await cleanup(r.worktree, r.branch);
-            } else {
+            if (!r.ok) {
               r.keptBranch = r.branch;
               r.keptWorktree = r.worktree;
             }
           }
           const { branch: _b, worktree: _w, ...clean } = r;
-          recordTask(clean, wavePhase);
+          saveTask(clean, wavePhase);
+          siblings.set(clean.task.id, clean);
+        }
+        // A later resolver may drop an earlier contribution. Do not delete its
+        // source branch or announce completion until the entire wave is integrated.
+        for (const r of integrating) {
+          reportTask(results.get(r.task.id)!);
+          if (r.ok && r.worktree && r.branch) await cleanup(r.worktree, r.branch);
         }
         if (mergeBlocked) throw new Error(mergeBlocked);
       }
@@ -1048,6 +1112,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         opts: { ...opts, available: eligible() },
         dir: target,
         before: beforeRun,
+        recovery: delivery.recovery,
+        reviewTaskIds: delivery.reviewTaskIds,
         base: startSha,
         report,
         commands,
@@ -1069,6 +1135,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             delivery.outcome = 'pending';
             progress('候选版本已保存，等待人工审阅');
           } else {
+            if (delivery.reviewTaskIds?.length) throw new Error('存在待复核的任务改动，已保留分支并停止自动交付。');
             progress('更新原项目');
             if (publishSnapshot) await publishSnapshot.publish(verified);
             else {
@@ -1108,8 +1175,12 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   // A failed or stopped in-place worker can still have written files.
   if (beforeRun && reviewRoot) {
     try {
-      report.files = changes(cwd, beforeRun);
-      if (saveUndo && report.files.length) delivery.undoKey = await saveUndo(logDir, report.files);
+      const currentFiles = changes(cwd, beforeRun);
+      report.files = withPriorFiles(delivery.recovery?.beforeFiles, currentFiles);
+      if (saveUndo && currentFiles.length) {
+        delivery.undoKey = await saveUndo(logDir, currentFiles);
+        if (delivery.recovery) delivery.recovery.undoFiles = currentFiles;
+      }
     } catch {
       delivery.cleanupWarning = '无法为本次改动保存完整恢复点，请手动检查项目文件。';
     }
@@ -1184,7 +1255,7 @@ async function mergeBranch(
   signal: AbortSignal | undefined,
   lead: AgentId,
   permissions?: WorkerPolicy,
-): Promise<{ ok: boolean; detail: string }> {
+): Promise<{ ok: boolean; detail: string; resolved?: boolean }> {
   const m = await G.merge(cwd, branch, `agent-hub: merge ${task.id} ${task.title}`);
   if (m.ok) return { ok: true, detail: '已合入候选版本' };
   if (!m.conflicts.length) {
@@ -1201,7 +1272,7 @@ async function mergeBranch(
       { usageTag: { kind: 'conflict', taskId: task.id, taskType: task.type }, cwd, timeoutMs, signal },
     ).catch(() => undefined);
     if (resolution?.ok && !signal?.aborted && !(await G.unmergedFiles(cwd)).length && (await G.finishMerge(cwd))) {
-      return { ok: true, detail: `有冲突（${m.conflicts.join(', ')}），已由 ${resolver} 解决并合入候选版本` };
+      return { ok: true, resolved: true, detail: `有冲突（${m.conflicts.join(', ')}），已由 ${resolver} 解决并合入候选版本` };
     }
   }
   await G.abortMerge(cwd);
