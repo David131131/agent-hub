@@ -1,0 +1,45 @@
+import type { Device, Scheme } from '../../src/shared/checks.js';
+export interface Control {
+  id: number;
+  role: string;
+  name: string;
+  type?: string;
+  disabled?: boolean;
+  sensitive?: boolean;
+  checked?: boolean;
+  expanded?: boolean;
+  selected?: boolean;
+  value?: string;
+  href?: string;
+}
+export interface Observation {
+  text: string;
+  title: string;
+  controls: Control[];
+  width: number;
+  height: number;
+  scrollWidth: number;
+  scrollHeight: number;
+  brokenImages: number;
+  clipped: number;
+  covered: number;
+  lowContrast: number;
+  /** Visible non-text content like a canvas, image or video. */
+  media: number;
+  sensitive: boolean;
+}
+export type BrowserAction =
+  | { type: 'click' | 'hover'; id: number }
+  | { type: 'fill'; id: number; value: string }
+  | { type: 'scroll'; y: number }
+  | { type: 'drag'; id: number; to: number }
+  | { type: 'press'; key: 'Tab' | 'Escape' | 'ArrowDown' | 'ArrowUp' };
+export interface BrowserProbe {
+  signal: AbortSignal;
+  viewport(device: Device, scheme: Scheme): Promise<void>;
+  observe(): Promise<Observation>;
+  perform(action: BrowserAction): Promise<void>;
+  capture(full?: boolean): Promise<Uint8Array>;
+  issues(): {kind: 'console' | 'network'; detail: string}[];
+  dispose(): Promise<void>;
+}
