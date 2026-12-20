@@ -27,7 +27,7 @@ import { generateMedia, validateMedia } from '../../src/core/media.js';
 import { inputKind, mediaAgent, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
 import type { WorkspaceAction, WorkspaceUpdate, PersistedWorkspace, HelpCard } from '../src/shared/types.js';
 import { ProjectWorkspace } from '../src/shared/workspace.js';
-import { conversationArchive, loadWorkspace, saveWorkspace, storeAsset, findAsset } from './workspaces.js';
+import { CorruptWorkspaceError, conversationArchive, loadWorkspace, saveWorkspace, storeAsset, findAsset } from './workspaces.js';
 import { failedRetry, interrupted, dismissInterrupted } from '../../src/core/recovery.js';
 
 function recoveryReason(path: string, saved: PersistedWorkspace, card: HelpCard) {
@@ -185,8 +185,19 @@ export class ProjectSessions {
       this.sessions.delete(path);
       session = undefined;
     }
+    let saved: PersistedWorkspace | null = null;
+    if (!session?.workspace.busy && !session?.opening) {
+      try {
+        saved = loadWorkspace(path);
+      } catch (error) {
+        if (session && error instanceof CorruptWorkspaceError) {
+          this.revisions.set(path, session.workspace.state.revision + 1);
+          this.sessions.delete(path);
+        }
+        throw error;
+      }
+    }
     if (!session) {
-      const saved = loadWorkspace(path);
       const workspace = new ProjectWorkspace(
         path,
         saved,
@@ -210,7 +221,6 @@ export class ProjectSessions {
       entry.opening = this.openHub(path)
         .then((hub) => {
           assertProject(path, identity);
-          const saved = loadWorkspace(path);
           if (saved?.lead) hub.restoreLead(saved.lead);
           entry.hub = hub;
           entry.error = undefined;
