@@ -1,3 +1,5 @@
+import {responseSchema} from '../../src/core/assistance.js';
+import { PERMISSION_MODES } from '../../src/core/permissions.js';
 import { agentIdSchema } from '../../src/core/agentSchema.js';
 import { z } from 'zod';
 import { MODES } from '../../src/core/mediaTypes.js';
@@ -59,6 +61,9 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   launchLogin: agentDir,
   workspaceAction: [path, action],
   listConversations: [path, z.string()],
+  setPermissionMode: [path, z.enum(PERMISSION_MODES)],
+  respond: [path, id, responseSchema],
+  direct: [path, z.string().trim().min(1), id],
   chat: [path, z.string(), id.optional(), id.optional(), media.optional()],
   readAsset: [path, id, id],
   saveAsset: [path, id, id],

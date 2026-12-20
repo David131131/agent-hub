@@ -1,19 +1,21 @@
+import { runWorker, type WorkerPolicy } from './permissions.js';
 import { requireAdapter } from './adapters/index.js';
 import { providerId } from './registry.js';
 import { canonicalPath } from './windowsPaths.js';
 import { captureDirect } from './directUndo.js';
 import { workRoot } from './review.js';
-import { prepareSnapshot } from './snapshotRun.js';
+import { prepareSnapshot, snapshotFingerprint } from './snapshotRun.js';
 import { rm } from 'node:fs/promises';
 import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { join, relative } from 'node:path';
+import { randomBytes, createHash } from 'node:crypto';
 import { adjustableTasks, reviewNextWave, type PlanReview } from './adaptive.js';
 import type { AdapterMap } from './adapters/index.js';
 import { hubHome, type HubConfig } from './config.js';
 import { handoff, runJournal, toolActivity, trackEdits, type WorkStep } from './journal.js';
 import * as G from './git.js';
-import { assertRetryBase, failedRetry, interrupted } from './recovery.js';
+import { AssistanceDeclined, type Ask } from './assistance.js';
+import { assertRetryBase, failedRetry, interrupted, checkedJob, type SavedJob } from './recovery.js';
 import { runWithRetries, type TaskRetry } from './retry.js';
 import { baseline, emptyReport, validateCandidate, type Delivery } from './delivery.js';
 import { changes, snapshot, taskCheck, electronGuiScripts, type Check } from './verification.js';
@@ -120,6 +122,7 @@ export interface ExecuteOptions {
   /** "auto" picks worktrees when cwd is a clean git repo with at least one commit. */
   isolation?: 'auto' | IsolationMode;
   manualReview?: boolean;
+  permissions?: WorkerPolicy;
   resumeRunId?: string;
   retryRunId?: string;
   adaptive?: boolean;
@@ -163,18 +166,50 @@ export async function pickMode(
   return 'in-place';
 }
 
-/** Run up to `limit` jobs at a time, keeping result order. */
-async function pool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i]!);
+/** A suspended worker gives up its slot. Resumption waits for a free slot,
+ * without changing the plan's stable merge order. */
+type Pause = <T>(work: () => Promise<T>) => Promise<T>;
+async function pool<T, R>(items: T[], limit: number, fn: (item: T, park: Pause) => Promise<R>): Promise<R[]> {
+  const queue: Array<() => void> = [];
+  let free = limit;
+  const acquire = () =>
+    new Promise<void>((resolve) => {
+      if (free > 0) {
+        free--;
+        resolve();
+      } else queue.push(resolve);
+    });
+  const release = () => {
+    const next = queue.shift();
+    if (next) next();
+    else free++;
+  };
+  const park: Pause = async (work) => {
+    release();
+    try {
+      return await work();
+    } finally {
+      await acquire();
     }
-  });
-  await Promise.all(workers);
-  return out;
+  };
+  return Promise.all(
+    items.map(async (item) => {
+      await acquire();
+      try {
+        return await fn(item, park);
+      } finally {
+        release();
+      }
+    }),
+  );
+}
+
+// In-place tasks do not have a HEAD to pin. Never continue a stale local turn
+// if files changed after the assistance checkpoint.
+function fileStamp(cwd: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([...snapshot(cwd)].sort()))
+    .digest('hex');
 }
 
 export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<RunResult> {
@@ -210,7 +245,13 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       );
     }
   }
-  const runId = newRunId();
+  const pausedRun =
+    recovering?.data.jobs && Object.values(recovering.data.jobs).some((j) => 'waiting' in j)
+      ? recovering.data
+      : undefined;
+  if (pausedRun && (!opts.permissions?.assist || !opts.manualReview)) throw new Error('请在桌面端恢复协助请求。');
+  const snapshotRun = pausedRun?.mode === 'snapshot' ? pausedRun : undefined;
+  const runId = snapshotRun?.runId ?? newRunId();
   const logDir = join(hubHome(), 'runs', runId);
   let warning = '';
   const mode = await pickMode(cwd, opts.isolation ?? 'auto', (message) => {
@@ -219,21 +260,59 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   let startSha = mode === 'worktree' ? await G.headSha(cwd) : undefined;
   const ref = await G.branchRef(cwd);
   if (retry) assertRetryBase(retry, mode, startSha, ref);
+  if (pausedRun && (pausedRun.mode !== mode || pausedRun.ref !== ref || pausedRun.reviewRoot !== canonicalPath(cwd)))
+    throw new Error('项目目录、模式或分支已改变，不能恢复暂停的运行。');
+  if (pausedRun && mode === 'in-place') {
+    const entries = Object.entries(pausedRun.jobs!);
+    if (
+      entries.length !== 1 ||
+      !entries.every(
+        ([id, j]) =>
+          'waiting' in j &&
+          j.waiting.taskId === id &&
+          available.has(j.waiting.agent) &&
+          plan.tasks.some((t) => t.id === id) &&
+          j.head === fileStamp(cwd),
+      )
+    )
+      throw new Error('原目录现场已改变，请检查已保留的改动。');
+  }
   let publishedSha: string | undefined;
   mkdirSync(logDir, { recursive: true });
-  writeFileSync(
-    join(logDir, 'plan.json'),
-    JSON.stringify({ cwd, plan: recovering?.originalPlan ?? plan, retryOf: opts.retryRunId }, null, 2),
-  );
+  if (!snapshotRun)
+    writeFileSync(
+      join(logDir, 'plan.json'),
+      JSON.stringify({ cwd, plan: recovering?.originalPlan ?? plan, retryOf: opts.retryRunId }, null, 2),
+    );
   const worktreeRoot = workRoot(cwd, runId);
   const reviewRoot = opts.manualReview ? canonicalPath(cwd) : undefined;
   const repository = mode === 'snapshot' ? join(worktreeRoot, '_source.git-copy') : cwd;
   let publishSnapshot: Awaited<ReturnType<typeof prepareSnapshot>> | undefined;
+  const target = mode !== 'in-place' ? join(worktreeRoot, '_delivery') : cwd;
+  if (snapshotRun) {
+    const privateRoot = join(canonicalPath(hubHome()), relative(hubHome(), worktreeRoot));
+    if (
+      privateRoot !== canonicalPath(worktreeRoot) ||
+      !snapshotRun.snapshotFingerprint ||
+      !snapshotRun.startSha ||
+      !snapshotRun.resumeSha ||
+      !/^[a-f0-9]{40,64}$/.test(snapshotRun.startSha) ||
+      !/^[a-f0-9]{40,64}$/.test(snapshotRun.resumeSha) ||
+      canonicalPath(repository) !== join(canonicalPath(worktreeRoot), '_source.git-copy') ||
+      canonicalPath(target) !== join(canonicalPath(worktreeRoot), '_delivery') ||
+      (await snapshotFingerprint(cwd)) !== snapshotRun.snapshotFingerprint ||
+      (await G.headSha(repository)) !== snapshotRun.startSha ||
+      (await G.headSha(target)) !== snapshotRun.resumeSha ||
+      !(await G.isClean(target)) ||
+      (await G.branchRef(target)) !== 'refs/heads/agent-hub/' + runId + '/_delivery'
+    )
+      throw new Error('快照或原项目已改变，停止恢复。');
+    startSha = snapshotRun.startSha;
+  }
   emit({ type: 'run-start', runId, mode, logDir, startSha, planReviews: recovering?.data.planReviews });
 
   if (warning) emit({ type: 'warn', message: warning });
   const candidate = `agent-hub/${runId}/_delivery`;
-  const target = mode !== 'in-place' ? join(worktreeRoot, '_delivery') : cwd;
   const delivery: Delivery = { outcome: 'failed', published: false, verification: emptyReport() };
   const report = delivery.verification;
   const journal = runJournal(logDir, (message) => emit({ type: 'warn', message }));
@@ -257,6 +336,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     planReviews: reviews.length ? [...reviews] : undefined,
   });
 
+  const savedJobs = new Map<string, SavedJob>(Object.entries(recovering?.data.jobs ?? {}));
   let resumeSha = startSha;
   const checkpoint = (phase: string) => {
     const file = join(logDir, 'checkpoint.json');
@@ -264,6 +344,9 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       file + '.tmp',
       JSON.stringify({
         pid: process.pid,
+        reviewRoot,
+        snapshotFingerprint: publishSnapshot?.fingerprint ?? snapshotRun?.snapshotFingerprint,
+        jobs: savedJobs.size ? Object.fromEntries(savedJobs) : undefined,
         overrides,
         reviewLimit,
         ...planState(),
@@ -283,6 +366,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     renameSync(file + '.tmp', file);
   };
   const recordTask = (result: TaskResult, phase: string) => {
+    savedJobs.delete(result.task.id);
     results.set(result.task.id, result);
     journal.save(result);
     checkpoint(phase);
@@ -305,7 +389,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   try {
     beforeRun = mode === 'in-place' ? snapshot(cwd) : undefined;
     if (beforeRun && reviewRoot) saveUndo = await captureDirect(reviewRoot, beforeRun).catch(() => undefined);
-    if (mode === 'snapshot') {
+    if (mode === 'snapshot' && !snapshotRun) {
       progress('创建隔离快照，保留未提交的改动');
       mkdirSync(worktreeRoot, { recursive: true, mode: 0o700 });
       publishSnapshot = await prepareSnapshot(cwd, repository, signal);
@@ -322,7 +406,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           data.ref !== ref ||
           !data.resumeSha ||
           !/^[0-9a-f]{40,64}$/.test(data.resumeSha) ||
-          !(await G.isAncestor(cwd, startSha, data.resumeSha))
+          !(await G.isAncestor(repository, startSha, data.resumeSha))
         ) {
           throw new Error('原项目或分支已改变，无法安全恢复。请在历史记录检查已保留的目录。');
         }
@@ -332,11 +416,18 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           emit({ type: 'task-done', result });
         }
       }
-      await G.addWorktree(repository, target, candidate, resumeSha!);
+      if (!snapshotRun) await G.addWorktree(repository, target, candidate, resumeSha!);
       delivery.candidate = candidate;
       delivery.candidateDir = target;
     }
-    if (recovering && mode !== 'worktree') throw new Error('原目录运行无法安全恢复，请检查现场后重新执行。');
+    if (recovering && mode !== 'worktree' && !pausedRun)
+      throw new Error('原目录运行无法安全恢复，请检查现场后重新执行。');
+    if (pausedRun && mode === 'in-place') {
+      for (const result of pausedRun.results) {
+        results.set(result.task.id, result);
+        emit({ type: 'task-done', result });
+      }
+    }
     progress('检查执行环境');
     const commands = await baseline(opts, recovering ? cwd : target, report, progress);
     for (let index = 0; index < waves.length; index++) {
@@ -370,11 +461,18 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         tasks: jobs.map((j) => ({ id: j.task.id, title: j.task.title, agent: j.agent })),
       });
 
+      // Concurrent git worktree add processes can observe a sibling's directory
+      // before Git writes its commondir. Queue only registration, not agent work.
+      let preparing = Promise.resolve();
       const runJob = async (
         job: (typeof jobs)[number],
         transfer: (id: AgentId) => void,
+        pause: Pause,
       ): Promise<TaskResult & { branch?: string; worktree?: string }> => {
-        const { task, agent, reason, failedDep } = job;
+        const { task, reason, failedDep } = job;
+        const saved = savedJobs.get(task.id);
+        const waiting = saved && 'waiting' in saved ? saved.waiting : undefined;
+        const agent = waiting?.agent ?? job.agent;
         const workerId = agent + ' · ' + task.id;
         const base = { task, agent, workerId, assignReason: reason, filesChanged: [] as string[] };
         if (job.noneAvailable && !failedDep && !signal?.aborted) {
@@ -399,12 +497,30 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           workDir = join(worktreeRoot, task.id);
           mkdirSync(worktreeRoot, { recursive: true });
           try {
-            await G.addWorktree(repository, workDir, branch, waveBase!);
+            if (saved) {
+              const checked = await checkedJob(cwd, task, saved, repository);
+              if ('waiting' in saved && saved.stamp !== fileStamp(checked.dir))
+                throw new Error('暂停期间任务文件发生变化，请检查保留的文件。');
+              branch = checked.branch;
+              workDir = checked.dir;
+              if ('ready' in saved) return { ...saved.ready, branch, worktree: workDir };
+              if (!eligible().has(agent) || !opts.permissions?.assist)
+                throw new Error('请在桌面端启用原执行成员后继续。');
+              transfer(agent);
+            } else {
+              const taskBranch = branch;
+              const added = preparing.then(() => {
+                signal?.throwIfAborted();
+                return G.addWorktree(repository, workDir, taskBranch, waveBase!);
+              });
+              preparing = added.catch(() => {});
+              await added;
+            }
           } catch (e) {
             const r: TaskResult = {
               ...base,
               ok: false,
-              status: 'failed',
+              status: signal?.aborted ? 'cancelled' : 'failed',
               text: '',
               error: (e as Error).message,
               durationMs: 0,
@@ -470,6 +586,36 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           const before = mode === 'in-place' ? snapshot(cwd) : undefined;
           const tried = new Set<AgentId>();
           let currentPrompt = originalPrompt;
+          let restored = waiting;
+          let paused = 0;
+          // Never replay an original instruction without the user's answer, or
+          // forward a private answer to a different provider on quota failure.
+          let answered = false;
+          const ask = opts.permissions?.assist;
+          const assist: Ask | undefined =
+            ask &&
+            (async (request, controller) => {
+              const started = Date.now();
+              step('等待你的协助');
+              {
+                const stamp = fileStamp(workDir);
+                const head = mode === 'in-place' ? stamp : await G.headSha(workDir);
+                if (!head) throw new Error('无法保存任务进度。');
+                savedJobs.set(task.id, { source: saved?.source ?? runId, head, stamp, waiting: request });
+                checkpoint('等待你的协助');
+              }
+              try {
+                const response = await pause(() => ask(request, controller));
+                controller.throwIfAborted();
+                answered = true;
+                transfer(currentAgent);
+                step('继续执行');
+                return response;
+              } finally {
+                paused += Date.now() - started;
+              }
+            });
+          const permissions = opts.permissions && { ...opts.permissions, assist };
           let run!: Awaited<ReturnType<NonNullable<AdapterMap[AgentId]>['run']>>;
 
           for (;;) {
@@ -481,6 +627,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               timeoutMs,
               signal,
               limit: branch ? config.maxTaskRetries : 0,
+              pausedMs: () => paused,
+              canRetry: () => !answered,
               retries,
               dirtyFiles: () => safeDirty(workDir),
               onRetry: (retry, diagnostic) => {
@@ -492,9 +640,11 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               },
               run: (prompt, remaining) => {
                 promptChars += prompt.length;
-                return requireAdapter(adapters,currentAgent).run(prompt, {
+                const title = (retries.length ? '重试 · ' : '') + task.title;
+                const action = { title, detail: task.instructions, taskId: task.id, restored };
+                restored = undefined;
+                return runWorker(permissions, requireAdapter(adapters, currentAgent), action, prompt, {
                   cwd: workDir,
-                  mode: 'worker',
                   timeoutMs: remaining,
                   signal,
                   onOutput: (chunk, stream) => {
@@ -529,7 +679,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               `\n\n## Final message (${currentAgent})\n${run.text}\n${run.error ? `\n## Error\n${run.error}\n` : ''}`,
             );
 
-            if (run.ok || signal?.aborted || !isQuotaOrRateLimitError(run.error, run.text, run.stderr)) break;
+            if (run.ok || answered || signal?.aborted || !isQuotaOrRateLimitError(run.error, run.text, run.stderr))
+              break;
             let next: AgentId | undefined;
             if (config.smartRouting.enabled) {
               exhausted.add(providerId(currentAgent));
@@ -602,7 +753,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             ...base,
             ...assignment(),
             ok: false,
-            status: signal?.aborted ? 'cancelled' : 'failed',
+            status: signal?.aborted || err instanceof AssistanceDeclined ? 'cancelled' : 'failed',
             text: '',
             error,
             durationMs: totalDurationMs,
@@ -615,7 +766,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         }
       };
 
-      const waveResults = await pool(jobs, limit, async (job) => {
+      const waveResults = await pool(jobs, limit, async (job, park) => {
         const choice = chooseAgent(
           job.task,
           config,
@@ -630,11 +781,25 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         };
         try {
           if (!choice.noneAvailable && !job.failedDep && !signal?.aborted) reserve(choice.agent);
-          const result = await runJob({ task: job.task, failedDep: job.failedDep, ...choice }, reserve);
+          const pause: Pause = async (work) => {
+            if (mode === 'in-place') return work();
+            release?.();
+            release = undefined;
+            return park(work);
+          };
+          const result = await runJob({ task: job.task, failedDep: job.failedDep, ...choice }, reserve, pause);
           // In-place runs have no merge barrier. Record the result before starting the next task.
           if (mode === 'in-place') {
             recordTask(result, wavePhase);
           } else if (result.ok && result.branch) {
+            if (result.worktree && opts.permissions?.assist) {
+              const head = await G.headSha(result.worktree);
+              if (head) {
+                const { branch: _branch, worktree: _worktree, ...ready } = result;
+                savedJobs.set(result.task.id, { source: savedJobs.get(result.task.id)?.source ?? runId, head, ready });
+                checkpoint(wavePhase);
+              }
+            }
             emit({
               type: 'task-prepared',
               taskId: result.task.id,
@@ -664,6 +829,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                     timeoutMs,
                     signal,
                     config.lead,
+                    opts.permissions,
                   ).catch((error: unknown) => {
                     mergeBlocked = (error as Error).message || '合并异常，已暂停交付。';
                     return { ok: false, detail: mergeBlocked };
@@ -720,7 +886,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           results,
           waveIds: waveResults.map((r) => r.task.id),
           afterWave: index + 1,
-          adapter: requireAdapter(adapters,planner),
+          adapter: requireAdapter(adapters, planner),
           signal,
           timeoutMs,
         });
@@ -846,7 +1012,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     ref,
     publishedSha,
     reviewRoot,
-    snapshotFingerprint: reviewRoot ? publishSnapshot?.fingerprint : undefined,
+    snapshotFingerprint: reviewRoot ? (publishSnapshot?.fingerprint ?? snapshotRun?.snapshotFingerprint) : undefined,
     retryOf: opts.retryRunId,
     ...planState(),
     results: ordered,
@@ -879,6 +1045,7 @@ async function mergeBranch(
   timeoutMs: number,
   signal: AbortSignal | undefined,
   lead: AgentId,
+  permissions?: WorkerPolicy,
 ): Promise<{ ok: boolean; detail: string }> {
   const m = await G.merge(cwd, branch, `agent-hub: merge ${task.id} ${task.title}`);
   if (m.ok) return { ok: true, detail: '已合入候选版本' };
@@ -888,14 +1055,13 @@ async function mergeBranch(
   }
   const resolver = available.has(lead) ? lead : available.values().next().value;
   if (resolver && !signal?.aborted) {
-    const resolution = await requireAdapter(adapters,resolver)
-      .run(conflictPrompt(branch, m.conflicts), {
-        cwd,
-        mode: 'worker',
-        timeoutMs,
-        signal,
-      })
-      .catch(() => undefined);
+    const resolution = await runWorker(
+      permissions,
+      requireAdapter(adapters, resolver),
+      { title: '解决冲突 · ' + task.title, detail: m.conflicts.join('、') },
+      conflictPrompt(branch, m.conflicts),
+      { cwd, timeoutMs, signal },
+    ).catch(() => undefined);
     if (resolution?.ok && !signal?.aborted && !(await G.unmergedFiles(cwd)).length && (await G.finishMerge(cwd))) {
       return { ok: true, detail: `有冲突（${m.conflicts.join(', ')}），已由 ${resolver} 解决并合入候选版本` };
     }

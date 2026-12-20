@@ -8,6 +8,7 @@ import type {
   ExecuteResponse,
   HubConfig,
   HubEvent,
+  HelpCard,
   LeadTurnResponse,
   LiveTaskRecord,
   MeetingEvent,
@@ -16,6 +17,7 @@ import type {
   ConversationSummary,
   Plan,
   ProjectNotice,
+  PermissionMode,
   WorkspaceAction,
   WorkspaceState,
   WorkspaceUpdate,
@@ -35,11 +37,18 @@ function decision(messages: ChatMessage[], id: string, planDecision: ChatMessage
   return messages.map((m) => (m.id === id ? { ...m, planDecision } : m));
 }
 
+function interruptedCards(cards?: HelpCard[]) {
+  return Array.isArray(cards)
+    ? cards.map((card) => ({ ...card, phase: 'interrupted' as const, info: undefined }))
+    : undefined;
+}
+
 export function emptyWorkspace(path: string): WorkspaceState {
   return {
     path,
     revision: 0,
     conversationId: crypto.randomUUID(),
+    permissionMode: 'auto',
     activity: 'idle',
     phase: '',
     messages: [],
@@ -72,12 +81,49 @@ export class ProjectWorkspace {
     private readonly readLead?: () => PersistedLeadState | undefined,
   ) {
     const { lead, ...rest } = saved ?? {};
-    this.current = { ...emptyWorkspace(path), ...rest, path, totalCostUsd: lead?.totalCostUsd ?? 0 };
+    this.current = {
+      ...emptyWorkspace(path),
+      ...rest,
+      requests: interruptedCards(saved?.requests),
+      path,
+      permissionMode: saved?.askBeforeRun === true ? 'ask' : 'auto',
+      totalCostUsd: lead?.totalCostUsd ?? 0,
+    };
   }
 
   get state() {
     return this.current;
   }
+  setPermissionMode(mode: PermissionMode) {
+    if (this.busy) throw new Error('请等待当前任务结束再切换权限。');
+    if (this.current.permissionMode === mode) return;
+    if (mode === 'full') this.update({ permissionMode: mode });
+    else this.update({ permissionMode: mode, askBeforeRun: mode === 'ask' }, true);
+  }
+
+  showRequest(card: HelpCard) {
+    const requests = this.current.requests ?? [];
+    const added = !requests.some((r) => r.id === card.id);
+    const next = added ? [...requests, card] : requests.map((r) => (r.id === card.id ? card : r));
+    this.update({ requests: next }, true, added ? 'assistance' : 'change');
+  }
+
+  closeRequest(id: string, summary: string) {
+    const current = this.current;
+    const card = current.requests?.find((r) => r.id === id);
+    if (!card) return;
+    this.update(
+      {
+        requests: current.requests?.filter((r) => r.id !== id),
+        messages: [
+          ...current.messages,
+          message('system', '协助 · ' + card.query.question.slice(0, 90) + ' · ' + summary),
+        ],
+      },
+      true,
+    );
+  }
+
   get busy() {
     return !!this.controller;
   }
@@ -95,7 +141,11 @@ export class ProjectWorkspace {
         state.saveError = '运行记录保存失败：' + (err as Error).message;
       }
     }
-    this.notify({ state, reason, ...(reason==='finished'&&previous!=='idle'?{completedActivity:previous}:{}) });
+    this.notify({
+      state,
+      reason,
+      ...(reason === 'finished' && previous !== 'idle' ? { completedActivity: previous } : {}),
+    });
   }
 
   private snapshot(): PersistedWorkspace {
@@ -120,6 +170,8 @@ export class ProjectWorkspace {
       lastReviewer,
     } = state;
     return {
+      ...(state.requests?.length ? { requests: state.requests } : {}),
+      ...(state.askBeforeRun === true ? { askBeforeRun: true } : {}),
       conversationId,
       conversationTitle,
       messages,
@@ -174,6 +226,9 @@ export class ProjectWorkspace {
     const next = {
       ...emptyWorkspace(current.path),
       ...saved,
+      requests: interruptedCards('requests' in saved ? saved.requests : undefined),
+      permissionMode: current.permissionMode,
+      askBeforeRun: current.askBeforeRun,
       path: current.path,
       revision: current.revision + 1,
       totalCostUsd: lead?.totalCostUsd ?? 0,
@@ -213,10 +268,7 @@ export class ProjectWorkspace {
       );
     } else if (action.type === 'assign') {
       const plan = this.pendingPlan(action.messageId);
-      if (
-        !plan.tasks.some((t) => t.id === action.taskId) ||
-        (action.agent !== undefined && !isAgentId(action.agent))
-      ) {
+      if (!plan.tasks.some((t) => t.id === action.taskId) || (action.agent !== undefined && !isAgentId(action.agent))) {
         throw new Error('请检查任务和负责人。');
       }
       const messages = this.current.messages.map((m) => {
@@ -265,24 +317,49 @@ export class ProjectWorkspace {
 
   private finish(notice: ProjectNotice | undefined, patch: Partial<WorkspaceState>) {
     this.controller = undefined;
-    this.update({ ...patch, activity: 'idle', phase: '', jobId: undefined, jobStartedAt: undefined, activeAgent: undefined, notice }, true, 'finished');
+    this.update(
+      {
+        ...patch,
+        activity: 'idle',
+        phase: '',
+        jobId: undefined,
+        jobStartedAt: undefined,
+        activeAgent: undefined,
+        notice,
+      },
+      true,
+      'finished',
+    );
   }
 
   async chat(
     text: string,
     reviseId: string | undefined,
-    call: (ctx: JobContext<MeetingEvent> & { meeting: boolean }) => Promise<LeadTurnResponse>,
-    extra?: Pick<ChatMessage, 'mediaMode' | 'files'>,
-    agent?:AgentId,
+    call: (
+      ctx: JobContext<MeetingEvent> & { meeting: boolean; onActivity: (label: string) => void },
+    ) => Promise<LeadTurnResponse>,
+    extra?: Pick<ChatMessage, 'mediaMode' | 'files' | 'direct'>,
+    agent?: AgentId,
+    recovering = false,
   ) {
     if (reviseId) this.pendingPlan(reviseId);
-    const meeting = !reviseId && this.current.meetingEnabled;
+    const meeting = !reviseId && !extra?.direct && this.current.meetingEnabled;
     const prev = reviseId ? decision(this.current.messages, reviseId, 'revised') : this.current.messages;
-    const controller = this.begin('thinking', { activeAgent: agent ?? this.readLead?.()?.activeAgent, messages: [...prev, message('user', text, extra)] });
+    const controller = this.begin('thinking', {
+      requests: [],
+      phase: extra?.direct ? '正在直接操作本机' : '',
+      activeAgent: agent ?? this.readLead?.()?.activeAgent,
+      messages: recovering ? prev : [...prev, message('user', text, extra)],
+    });
     try {
       const turn = await call({
         signal: controller.signal,
         meeting,
+        onActivity: (label) => {
+          if (!extra?.direct || controller !== this.controller || controller.signal.aborted) return;
+          const phase = '直接执行 · ' + label;
+          if (phase !== this.current.phase) this.update({ phase });
+        },
         emit: (e) => {
           if (this.controller === controller && !controller.signal.aborted) this.onMeeting(e);
         },
@@ -313,7 +390,7 @@ export class ProjectWorkspace {
         meetingEnabled: turn.meeting ? false : this.current.meetingEnabled,
       });
     } catch (err) {
-      const stopped = controller.signal.aborted;
+      const stopped = controller.signal.aborted || (err as Error)?.name === 'AssistanceDeclined';
       const messages = this.current.messages.filter((m) => !m.meetingLive);
       messages.push(message('system', stopped ? '已停止本次对话。' : (err as Error).message, { isError: !stopped }));
       this.finish(stopped ? '已取消' : '失败', {
@@ -408,6 +485,7 @@ export class ProjectWorkspace {
             );
             this.update(
               {
+                requests: [],
                 runId: e.runId,
                 runMode: e.mode,
                 runStartSha: e.startSha,
@@ -486,7 +564,7 @@ export class ProjectWorkspace {
         this.finish(undefined, {});
         return;
       }
-      const stopped = controller.signal.aborted;
+      const stopped = controller.signal.aborted || (err as Error)?.name === 'AssistanceDeclined';
       if (!started && !stopped && !messageId) {
         this.finish(undefined, {});
         throw err;
@@ -508,7 +586,7 @@ export class ProjectWorkspace {
       s.liveTasks.map((t) => (t.task.id === id ? fn(t) : t));
     switch (e.type) {
       case 'progress':
-        this.update({ phase: e.message,activeAgent:e.agent });
+        this.update({ phase: e.message, activeAgent: e.agent });
         break;
       case 'warn':
         this.update({ runWarnings: [...s.runWarnings, e.message] });
@@ -520,9 +598,13 @@ export class ProjectWorkspace {
         this.update({ activity: 'reviewing', activeAgent: e.agent, phase: '整理交付报告' });
         break;
       case 'task-step':
-        this.update({ liveTasks: task(e.taskId, t => ({
-          ...t, lastOutputAt: e.step.time, steps: [...(t.steps ?? []), e.step].slice(-30),
-        })) });
+        this.update({
+          liveTasks: task(e.taskId, (t) => ({
+            ...t,
+            lastOutputAt: e.step.time,
+            steps: [...(t.steps ?? []), e.step].slice(-30),
+          })),
+        });
         break;
       case 'task-start':
         this.update({
@@ -605,7 +687,8 @@ export class ProjectWorkspace {
         this.update(
           {
             activity: 'reviewing',
-            phase: '正在整理总结',activeAgent:undefined,
+            phase: '正在整理总结',
+            activeAgent: undefined,
             delivery: e.result.delivery,
             planReviews: e.result.planReviews,
             liveTasks: s.liveTasks.map((t) => ({ ...t, ...e.result.results.find((r) => r.task.id === t.task.id) })),

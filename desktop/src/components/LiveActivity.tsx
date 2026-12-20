@@ -39,17 +39,24 @@ export function LiveActivity({
   const execution = (activity === 'running' && phase !== '检查工作区') || activity === 'reviewing';
   const tasks = execution ? liveTasks : [];
   const done = tasks.filter((t) => t.status === 'done').length;
-  const active = tasks.filter((t) => t.status === 'running' || t.status === 'merging');
+  const pending = state.requests ?? [];
+  const paused = new Set(pending.flatMap((r) => r.participants.map((p) => p.taskId)));
+  const active = tasks.filter((t) => !paused.has(t.task.id) && (t.status === 'running' || t.status === 'merging'));
   const meeting = messages.at(-1)?.meetingLive;
   const media = messages.at(-1)?.mediaMode;
   const creating = media && media !== 'chat';
   const lead = state.activeAgent ?? (activity === 'reviewing' ? config.reviewer : config.lead);
   const speakers = meeting?.speaking.length ? meeting.speaking : [lead];
-  const label =
-    activity === 'thinking'
+  const label = pending.length
+    ? (pending.some((r) => r.phase === 'checking')
+        ? '正在验证'
+        : pending.some((r) => r.phase === 'resuming')
+          ? '继续执行'
+          : '等待你的协助') + (active.length ? ' · 另有 ' + active.length + ' 项执行中' : '')
+    : activity === 'thinking'
       ? creating
         ? '生成作品'
-        : '分析需求与项目'
+        : phase || '分析需求与项目'
       : meeting
         ? meeting.synthesizing
           ? '汇总讨论'
@@ -77,16 +84,13 @@ export function LiveActivity({
           {label}
         </span>
         {!active.length &&
+          !pending.length &&
           (activity !== 'running' || phase.includes('Lead')) &&
           !creating &&
           speakers.map((id) => (
             <span key={id} className="flex items-center gap-1.5">
               {mascotMode !== 'off' ? (
-                <AgentSprite
-                  agent={id}
-                  state={activity === 'reviewing' ? 'done' : 'thinking'}
-                  size={24}
-                />
+                <AgentSprite agent={id} state={activity === 'reviewing' ? 'done' : 'thinking'} size={24} />
               ) : (
                 <Signal agent={id} />
               )}
@@ -103,9 +107,7 @@ export function LiveActivity({
                 size={24}
               />
             ))}
-            {active.length > 4 && (
-              <span className="text-[10px] text-ink-muted font-mono">+{active.length - 4}</span>
-            )}
+            {active.length > 4 && <span className="text-[10px] text-ink-muted font-mono">+{active.length - 4}</span>}
           </span>
         )}
         <div className="flex-1 min-w-0 flex gap-1 overflow-hidden">
@@ -159,17 +161,12 @@ export function LiveActivity({
                   lastHandoff && !merging ? (
                     <PixelHandoffCue fromAgent={lastHandoff.fromAgent} toAgent={lastHandoff.toAgent} size={30} />
                   ) : (
-                    <AgentSprite
-                      agent={t.agent}
-                      state={merging ? 'merging' : 'working'}
-                      size={42}
-                      shadow
-                    />
+                    <AgentSprite agent={t.agent} state={merging ? 'merging' : 'working'} size={42} shadow />
                   )
                 ) : null}
                 <div className="min-w-0 flex-1">
                   <span className="flex items-center gap-2 font-medium">
-                    {mascotMode === 'off' ? (merging ? <GitMerge size={14} /> : <Signal agent={t.agent} />) : null}
+                    {mascotMode === 'off' ? merging ? <GitMerge size={14} /> : <Signal agent={t.agent} /> : null}
                     {agentMeta(t.agent).shortName}{' '}
                     <span className="font-mono text-ink-secondary truncate">{t.task.id}</span>
                     <span className="ml-auto font-normal tabular-nums text-ink-secondary">
@@ -179,11 +176,17 @@ export function LiveActivity({
                   <span className="block truncate mt-0.5">{t.task.title}</span>
                   <span className="flex gap-2 mt-0.5 text-[11px] text-ink-secondary">
                     <span className="truncate flex-1">
-                      {merging ? t.filesChanged.length + ' 个文件' : last?.files?.at(-1) || last?.label || '等待工具输出'}
+                      {merging
+                        ? t.filesChanged.length + ' 个文件'
+                        : last?.files?.at(-1) || last?.label || '等待工具输出'}
                     </span>
                     {!merging && (
                       <span className={quiet >= 90 ? 'text-warn' : ''}>
-                        {quiet < 5 ? '刚有活动' : quiet >= 60 ? Math.floor(quiet / 60) + ' 分钟无输出' : quiet + ' 秒前'}
+                        {quiet < 5
+                          ? '刚有活动'
+                          : quiet >= 60
+                            ? Math.floor(quiet / 60) + ' 分钟无输出'
+                            : quiet + ' 秒前'}
                       </span>
                     )}
                   </span>

@@ -64,6 +64,9 @@ export interface HubClient {
   launchInstall(agent: AgentId, dir?: string): Promise<ActionFeedback>;
   launchLogin(agent: AgentId, dir?: string): Promise<ActionFeedback>;
   listConversations(dir: string, query: string): Promise<ConversationSummary[]>;
+  setPermissionMode(dir: string, mode: WorkspaceState['permissionMode']): Promise<void>;
+  respond(dir:string,conversationId:string,input:import('./types.js').HelpResponse):Promise<void>;
+  direct(dir: string, message: string, conversationId: string): Promise<void>;
   chat(dir: string, message: string, reviseId?: string, conversationId?: string, media?: MediaRequest): Promise<void>;
   readAsset?(dir: string, conversationId: string, id: string): Promise<Uint8Array>;
   saveAsset?(dir: string, conversationId: string, id: string): Promise<void>;

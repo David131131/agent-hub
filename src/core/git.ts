@@ -34,6 +34,11 @@ export async function headSha(cwd: string): Promise<string | undefined> {
   return r.ok ? r.out : undefined;
 }
 
+export async function hasBranchAt(cwd: string, branch: string, sha: string) {
+  const ref = await git(cwd, ['rev-parse', '--verify', 'refs/heads/' + branch]);
+  return ref.ok && ref.out === sha;
+}
+
 export async function isClean(cwd: string): Promise<boolean> {
   const r = await git(cwd, [
     '-c',

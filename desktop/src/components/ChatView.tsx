@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowUp, CheckCircle2, Loader2 } from 'lucide-react';
+import { AlertCircle, ArrowUp, CheckCircle2, Loader2, Terminal } from 'lucide-react';
 import { DEFAULT_LEAD, DEFAULT_REVIEWER } from '../shared/types';
 import { agentMeta, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
@@ -22,6 +22,7 @@ import { PixelWelcomeRow } from './pixel/PixelStage';
 import { shouldShowMascot, useMascotMode } from './pixel/registry';
 
 interface ChatViewProps {
+  assistance?: React.ReactNode;
   input: string;
   setInput: (value: string) => void;
   messages: ChatMessage[];
@@ -40,6 +41,7 @@ interface ChatViewProps {
   draft: MediaDraft;
   setMedia: (draft: MediaDraft) => void;
   onPreview?:(assetId?:string)=>void;
+  onDirect?: (text: string) => Promise<void>;
   onSend: (text: string, media?: MediaRequest) => Promise<void>;
   signals?: RoutingSignals;
   liveTasks: LiveTaskRecord[];
@@ -62,6 +64,7 @@ const STARTERS = [
 ];
 
 export function ChatView({
+  assistance,
   input,
   setInput,
   messages,
@@ -80,6 +83,7 @@ export function ChatView({
   draft,
   setMedia,
   onSend,
+  onDirect,
   onPreview,
   signals,
   liveTasks,
@@ -143,6 +147,7 @@ export function ChatView({
   const localPreview=!!onPreview && mode==='chat' && !files.length && previewCommand(input);
   const disabled = sending || (!localPreview && (isThinking || isRunning || (mode === 'chat' && !leadReady)));
   const submitted = messages.at(-1)?.mediaMode;
+  const showDirect = onDirect && !localPreview && mode === 'chat' && !files.length;
   const update = (next: MediaDraft) => {
     setError('');
     setMedia(next);
@@ -286,6 +291,7 @@ export function ChatView({
                 return (
                   <div key={msg.id} className="flex justify-end animate-fade-up">
                     <div className="max-w-[78%] rounded-2xl rounded-br-md bg-accent text-accent-ink px-4 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap">
+                      {msg.direct && <div className="text-[11px] opacity-75 mb-1">直接执行 · 原目录</div>}
                       {msg.mediaMode && msg.mediaMode !== 'chat' && (
                         <div className="text-[11px] opacity-75 mb-1">{MODES[msg.mediaMode]?.label}</div>
                       )}
@@ -427,7 +433,7 @@ export function ChatView({
             })
           )}
 
-          {isThinking && !messages.some((m) => m.meetingLive) ? (
+          {!assistance && isThinking && !messages.some((m) => m.meetingLive) ? (
             <div className="flex items-center gap-2.5 text-[13px] text-ink-muted animate-fade-up">
               {shouldShowMascot(mascotMode, true) ? (
                 <AgentSprite agent={config.lead} state="thinking" size={38} shadow bubble="…" />
@@ -435,7 +441,7 @@ export function ChatView({
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               )}
               <span>
-                {submitted && submitted !== 'chat'
+                {messages.at(-1)?.direct ? '负责人正在直接操作本机…' : submitted && submitted !== 'chat'
                   ? `正在创作 · ${MODES[submitted].label}…`
                   : submitted
                     ? '正在分析附件…'
@@ -448,8 +454,7 @@ export function ChatView({
         </div>
       </div>
 
-      {/* Bottom composer */}
-      <div className="shrink-0 bg-canvas px-6 pt-2 pb-3">
+      {assistance ?? <div className="shrink-0 bg-canvas px-6 pt-2 pb-3">
         <div className="max-w-[780px] mx-auto">
           <div className="relative surface-card rounded-2xl p-2 flex flex-wrap items-end gap-1.5 focus-within:ring-1 focus-within:ring-line-strong transition-shadow">
             {enabled && (
@@ -491,6 +496,17 @@ export function ChatView({
               }
               className="min-w-0 flex-1 [field-sizing:content] min-h-8 max-h-[22vh] resize-none overflow-y-auto bg-transparent px-1.5 py-1.5 text-[14px] leading-5 text-ink placeholder:text-ink-muted focus:outline-none"
             />
+            {showDirect && (
+              <button
+                type="button"
+                disabled={disabled || !input.trim()}
+                onClick={() => void onDirect(input.trim())}
+                title="让负责人立即在原目录动手，跳过计划和审阅，无法从交付报告撤销"
+                className="flex items-center gap-1.5 rounded-xl px-2.5 h-8 text-xs font-medium bg-warn-soft text-warn cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Terminal size={14} />直接执行
+              </button>
+            )}
                 <button
                   onClick={submit}
                   disabled={(!input.trim() && !files.length) || disabled}
@@ -500,6 +516,11 @@ export function ChatView({
                   <ArrowUp className="w-4 h-4" />
                 </button>
           </div>
+          {showDirect && (
+            <p className="mt-1.5 px-1 text-[11.5px] text-ink-muted">
+              回车正常对话。「直接执行」立即操作原目录，跳过审阅，无法一键撤销。
+            </p>
+          )}
           {localPreview&&<p className="text-xs text-ink-muted mt-2">本地预览 · 不发送给模型</p>}
           <ModelPickerBar
             config={config}
@@ -510,7 +531,7 @@ export function ChatView({
             onUpdateAgent={onUpdateAgent}
           />
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

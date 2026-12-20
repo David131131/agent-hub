@@ -69,7 +69,7 @@ export function runJournal(root: string, warn: (s: string) => void) {
 // Do not copy raw model output, user code, or tool arguments to the activity UI.
 export function toolActivity(chunk: string) {
   const label = chunk.match(
-    /^Claude · (读取文件|搜索代码|查找文件|写入文件|修改文件|执行命令|读取网页|搜索资料|更新计划|使用工具)\s*$/m,
+    /^(?:Claude|DSH) · (读取文件|搜索代码|搜索内容|查找文件|写入文件|修改文件|执行命令|读取网页|搜索资料|更新计划|使用工具)\s*$/m,
   );
   if (label) return label[1];
   if (/^exec\r?$/m.test(chunk)) return '执行命令';

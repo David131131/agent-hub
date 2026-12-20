@@ -1,3 +1,5 @@
+import { AssistanceDeclined } from './assistance.js';
+import { ApprovalDenied, runWorker } from './permissions.js';
 import { requireAdapter } from './adapters/index.js';
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -65,7 +67,7 @@ export function emptyReport(): Verification {
 export async function baseline(opts: ExecuteOptions, dir: string, report: Verification, progress: (s: string) => void) {
   const settings = opts.config.verification;
   const commands = discoverChecks(dir, settings);
-  report.baseline = await verify({ dir, original: opts.cwd, commands, settings, progress, signal: opts.signal });
+  report.baseline = await verify({ dir, original: opts.cwd, commands, settings, progress, signal: opts.signal, permissions: opts.permissions });
   return commands;
 }
 
@@ -113,6 +115,7 @@ export async function validateCandidate(input: {
       signal,
       progress,
       files: report.files,
+      permissions: opts.permissions,
       baseline: report.baseline,
     });
     const delivered = new Set(report.files);
@@ -168,12 +171,13 @@ export async function validateCandidate(input: {
     progress(`${agent} 自动修复 · 第 ${round}/${settings.maxRepairRounds} 轮`, agent);
     const trial = await G.repairTree(dir);
     try {
-      const repair = await requireAdapter(adapters,agent).run(repairPrompt(candidates, failures, round), {
-        cwd: trial.path,
-        mode: 'worker',
-        signal,
-        timeoutMs: config.taskTimeoutMinutes * 60000,
-      });
+      const repair = await runWorker(
+        opts.permissions,
+        requireAdapter(adapters, agent),
+        { title: '自动修复 · 第 ' + round + ' 轮', detail: attempt.errors.join('、') },
+        repairPrompt(candidates, failures, round),
+        { cwd: trial.path, signal, timeoutMs: config.taskTimeoutMinutes * 60000 },
+      );
       log(`${agent} · ${repair.text}\n${repair.error ?? ''}`);
       if (!repair.ok || signal?.aborted) {
         attempt.error = signal?.aborted ? '已取消' : repair.error || '修复失败';
@@ -196,6 +200,7 @@ export async function validateCandidate(input: {
       Object.assign(report, tested);
     } catch (e) {
       attempt.error = (e as Error).message;
+      if (e instanceof ApprovalDenied || e instanceof AssistanceDeclined) break;
     } finally {
       await trial.dispose().catch((e) => progress((e as Error).message));
     }

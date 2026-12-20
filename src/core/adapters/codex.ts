@@ -1,3 +1,4 @@
+import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -83,19 +84,27 @@ export class CodexAdapter extends CliAdapter {
     return { auth: 'unknown', detail: out.split('\n')[0] };
   }
 
+  private sandbox(opts: AgentRunOptions) {
+    if (opts.mode !== 'worker') return 'read-only';
+    if (opts.isolatedMedia) return 'workspace-write';
+    if (workerAccess(opts) === 'full') return 'danger-full-access';
+    if (workerAccess(opts) === 'auto' && this.cfg.workerSandbox !== 'read-only') return 'workspace-write';
+    return this.cfg.workerSandbox;
+  }
+
   buildArgs(prompt: string, opts: AgentRunOptions, files: { lastMessage: string; schema?: string }): string[] {
     const args = [
       'exec',
       '--skip-git-repo-check',
       '--sandbox',
-      opts.mode === 'worker' ? (opts.isolatedMedia ? 'workspace-write' : this.cfg.workerSandbox) : 'read-only',
+      this.sandbox(opts),
       '-o',
       files.lastMessage,
     ];
     if (this.cfg.model) args.push('--model', this.cfg.model);
     if (this.cfg.effort) args.push('-c', `model_reasoning_effort=${JSON.stringify(this.cfg.effort)}`);
     if (files.schema) args.push('--output-schema', files.schema);
-    if (opts.mode === 'worker' && !opts.isolatedMedia) args.push(...this.cfg.extraArgs);
+    if (opts.mode === 'worker' && !opts.isolatedMedia && !workerAccess(opts)) args.push(...this.cfg.extraArgs);
     for (const image of opts.images ?? []) args.push('--image', image);
     args.push('--');
     // codex exec has no system-prompt flag; put extra instructions in front of the task.
@@ -112,7 +121,7 @@ export class CodexAdapter extends CliAdapter {
         writeFileSync(files.schema, JSON.stringify(opts.schema));
       }
       const env =
-        opts.mode === 'worker' && !opts.isolatedMedia && this.cfg.workerSandbox !== 'danger-full-access'
+        opts.mode === 'worker' && !opts.isolatedMedia && this.sandbox(opts) !== 'danger-full-access'
           ? guiGuard(opts.cwd, dir)
           : undefined;
       const args = this.buildArgs(prompt, opts, files);

@@ -6,8 +6,15 @@ export interface NotificationTarget {
   tab: 'chat' | 'board';
 }
 
-// Only transitions out of a job can signal completion. Loading history and applying a review also update the UI.
+// Only new requests and transitions out of a job can signal the user.
 export function taskNotice({ state, reason, completedActivity }: WorkspaceUpdate) {
+  if (reason === 'assistance' && state.requests?.length) {
+    const target: NotificationTarget = { path: state.path, conversationId: state.conversationId, tab: 'chat' };
+    return {
+      title: state.requests.at(-1)?.query.kind === 'github' ? '需要你协助登录 GitHub' : '任务正在等待你的协助',
+      target,
+    };
+  }
   if (reason !== 'finished' || !completedActivity || completedActivity === 'idle') return;
   const run = completedActivity === 'running' || completedActivity === 'reviewing';
   let title: string;

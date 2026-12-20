@@ -761,6 +761,23 @@ export function createMockClient(): HubClient {
 
     async listConversations(dir, query) { return session(dir).conversations(query); },
 
+    async setPermissionMode(dir, mode) {
+      if (mode === 'full' && !window.confirm('开启完全访问权限的界面演示？预览模式不会操作本机。')) return;
+      session(dir).setPermissionMode(mode);
+    },
+    async respond(dir,cid,input) {
+      const ws=session(dir);
+      ws.assertConversation(cid);
+      ws.closeRequest(input.id,'已处理演示请求');
+    },
+    async direct(dir, message, cid) {
+      const ws = session(dir);
+      ws.assertConversation(cid);
+      if (ws.state.permissionMode !== 'full') throw new Error('请先开启完全访问权限。');
+      return ws.chat(message, undefined, async () => ({
+        reply: '这是界面预览，没有执行命令或改动文件。', plan: null, planErrors: [], totalCostUsd: ws.state.totalCostUsd,
+      }), { direct: true });
+    },
     async chat(dir, message, reviseId, conversationId) {
       const ws = session(dir);
       ws.assertConversation(conversationId);

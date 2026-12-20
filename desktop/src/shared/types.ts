@@ -1,3 +1,4 @@
+export type {HelpCard, HelpResponse} from '../../../src/core/assistance.js';
 import type { Check, Delivery, TaskStatus } from '../../../src/core/index.js';
 export type { Check, Delivery, HubEvent, IsolationMode, RunResult, TaskHandoff, TaskResult, TaskStatus } from '../../../src/core/index.js';
 import type { IsolationMode, RunResult, TaskHandoff } from '../../../src/core/index.js';
@@ -124,7 +125,12 @@ export interface ConversationSummary {
   matchId?: string;
 }
 
+export type PermissionMode = import('../../../src/core/permissions.js').PermissionMode;
+
 export interface PersistedWorkspace {
+  requests?: import('../../../src/core/assistance.js').HelpCard[];
+  /** Only the restrictive preference can be restored from disk. */
+  askBeforeRun?: boolean;
   conversationId?: string; // Missing in workspaces created before 0.2.5.
   conversationTitle?: string;
   messages: ChatMessage[];
@@ -242,6 +248,7 @@ export interface WorkspaceState extends Omit<PersistedWorkspace, 'lead'> {
   conversationId: string;
   path: string;
   revision: number;
+  permissionMode: PermissionMode;
   activity: ProjectActivity;
   jobId?: string;
   jobStartedAt?: number;
@@ -255,7 +262,7 @@ export interface WorkspaceState extends Omit<PersistedWorkspace, 'lead'> {
 export interface WorkspaceUpdate {
   completedActivity?: ProjectActivity;
   state: WorkspaceState;
-  reason: 'change' | 'run-start' | 'finished';
+  reason: 'change' | 'run-start' | 'finished' | 'assistance';
 }
 
 export type PlanReview = import('../../../src/core/adaptive.js').PlanReview;
@@ -316,6 +323,7 @@ export interface LiveTaskRecord {
 export type PlanDecision = 'pending' | 'running' | 'executed' | 'revised' | 'cancelled';
 
 export interface ChatMessage {
+  direct?: boolean;
   files?: Asset[];
   artifact?: Asset;
   mediaMode?: MediaMode;

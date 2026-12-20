@@ -61,7 +61,8 @@ import { fetchAllQuotas } from './quota.js';
 import { getHistoricalRunDetail, listHistoricalRuns } from './runs.js';
 import { getConfigSnapshot, saveConfigLayer } from './settings.js';
 import { trashWorkspace } from './workspaces.js';
-import { ProjectSessions, type Preflight } from './sessions.js';
+import type { PermissionMode } from '../../src/core/permissions.js';
+import { ProjectSessions, type PermissionDialog, type Preflight } from './sessions.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme, privileges: { standard: true, secure: true, corsEnabled: true } }]);
 const pageView = new PageView();
@@ -113,7 +114,7 @@ function notifyTask(update: import('../src/shared/types.js').WorkspaceUpdate) {
       alert ||
       update.reason === 'finished' ||
       current.target.conversationId !== conversationId ||
-      update.state.activity !== 'idle'
+      (update.state.activity !== 'idle' && !update.state.requests?.length)
     )
       clearAlert(path);
     // Focus can mark the report as read before the native click event arrives.
@@ -150,6 +151,47 @@ function taskbarProgress() {
   tray?.setToolTip(active.length ? 'Agent Hub · ' + active.length + ' 个项目工作中' : 'Agent Hub');
 }
 
+// Concurrent tasks share a window. Show only one permission sheet at a time,
+// and re-check cancellation when a queued task reaches the front.
+let permissionQueue = Promise.resolve();
+const confirmPermission: PermissionDialog = (project, request, signal) => {
+  const result = permissionQueue.then(async () => {
+    if (quitting || signal?.aborted || !mainWindow || mainWindow.isDestroyed()) return false;
+    const full = request.kind === 'full';
+    const message = full
+      ? '为这个项目开启完全访问权限？'
+      : request.kind === 'check'
+        ? '允许在本机运行这项检查？'
+        : '允许 ' + agentMeta(request.agent).name + ' 执行这次任务？';
+    const detail = full
+      ? [
+          project,
+          '执行成员可以运行命令、联网、读写项目外的文件，可能接触隐私数据。只对可信项目开启。',
+          '「直接执行」会立即操作原目录，不经过计划或审阅。项目外的操作和直接执行无法通过交付报告撤销。',
+          '仅对本项目生效，直到你切换权限或退出应用。操作系统和组织限制仍然有效。',
+        ]
+      : [
+          project,
+          request.kind === 'check'
+            ? '检查会在本机执行项目代码。拒绝将跳过这项检查。'
+            : '仅授权本次调用，使用「帮我批准」的工具权限。成员内部的命令不会逐条询问。',
+          '工作目录  ' + request.cwd,
+          request.title.slice(0, 150),
+          request.detail.length > 600 ? request.detail.slice(0, 600) + '…' : request.detail,
+        ];
+    const answer = await dialog.showMessageBox(mainWindow, {
+      type: full ? 'warning' : 'question',
+      message,
+      detail: detail.join('\n\n'),
+      buttons: full ? ['取消', '开启完全访问权限'] : ['拒绝', '允许这一次'],
+      defaultId: 0, cancelId: 0, signal,
+    });
+    return !quitting && !signal?.aborted && answer.response === 1;
+  });
+  permissionQueue = result.then(() => {}, () => {});
+  return result;
+};
+
 const sessions = new ProjectSessions((update) => {
   taskbarProgress();
   if (!quitting)
@@ -161,6 +203,21 @@ const sessions = new ProjectSessions((update) => {
   const view = mainWindow?.webContents;
   if (view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:workspace', update);
   if (quitting && !sessions.busy) setImmediate(() => app.quit());
+}, undefined, confirmPermission, {
+  login: async change => {
+    const args=change?['auth','switch','--hostname','github.com']:['auth','login','--hostname','github.com','--web'];
+    return openInTerminal(formatLogin({cmd:'gh',args}));
+  },
+  elevate: async (dir,card,signal)=>{
+    if(quitting||!mainWindow||mainWindow.isDestroyed()||signal.aborted)return false;
+    const result=await dialog.showMessageBox(mainWindow,{
+      type:'warning',message:'允许该成员下一次调用完全访问本机？',
+      detail:[dir,card.participants.map(p=>agentMeta(p.agent).name+' · '+p.title).join('、'),
+        '这会放开整次调用的工具权限，可联网、执行命令、读写项目外文件。项目权限设置不变。',card.query.question].join('\n\n'),
+      buttons:['取消','仅允许下一次调用'],cancelId:0,defaultId:0,signal,
+    });
+    return !quitting&&!signal.aborted&&result.response===1;
+  }
 });
 
 let pendingWrites = 0;
@@ -357,7 +414,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(chat|executePlan|decideReview|saveConfig|saveTeam|saveAsset|createProject|updateProject|deleteProject|savePage)$/.test(
+        /^hub:(chat|respond|direct|setPermissionMode|executePlan|decideReview|saveConfig|saveTeam|saveAsset|createProject|updateProject|deleteProject|savePage)$/.test(
           channel,
         )
       ) {
@@ -554,6 +611,16 @@ function registerIpc() {
     return openInTerminal(cmd);
   });
 
+  handle('hub:setPermissionMode', (_e, dir: string, mode: PermissionMode) => {
+    if (quitting) throw new Error('正在退出。');
+    assertOpenProject(dir);
+    return sessions.setPermissionMode(dir, mode);
+  });
+  handle('hub:direct', (_e, dir: string, message: string, cid: string) => {
+    if (quitting) throw new Error('正在退出。');
+    assertOpenProject(dir);
+    return sessions.direct(dir, message, cid);
+  });
   handle('hub:getOpenWorkspaces', () => sessions.states);
   handle('hub:workspaceAction', (_e, dir: string, action: WorkspaceAction) => sessions.action(dir, action));
   handle('hub:listConversations', (_e, dir: string, query: string) => sessions.conversations(dir, query));
@@ -590,25 +657,45 @@ function registerIpc() {
     if (!result.canceled && result.filePath) await writeFile(result.filePath, bytes);
   });
 
-  const confirmRun: Preflight = async (hub, signal, resumeId, retryPlan, reviewLimit, parallel) => {
+  const confirmRun: Preflight = async (hub, signal, resumeId, retryPlan, reviewLimit, parallel,pausedMode) => {
     let reason = '';
     const isolation = await pickMode(hub.cwd, 'auto', (message) => {
       reason = message;
     });
     signal.throwIfAborted();
+    const mode = sessions.states.find(s => s.path === hub.cwd)?.permissionMode;
     const settings = hub.config.verification;
     const commands = discoverChecks(hub.cwd, settings);
+    if(pausedMode && pausedMode!=='worktree'){
+      if(!mainWindow||mainWindow.isDestroyed()||quitting)throw new Error('窗口已关闭，已取消恢复。');
+      const result=await dialog.showMessageBox(mainWindow,{
+        type:'warning',signal,message:pausedMode==='snapshot'?'恢复上次等待中的快照任务？':'在原目录继续未完成的任务？',
+        detail:[hub.cwd,
+          pausedMode==='snapshot'?'核对原目录和快照后，恢复未完成的工作，交付时仍需审阅。':'改动直接写入原目录。撤销仅覆盖恢复后可以备份的改动。请先核对中断前的操作。',
+          mode==='full'?'完全访问权限已开启，可操作项目外的文件。':'',
+          '会重新显示待处理问题。未保存完成进度的其他任务可能重新启动，请先确认外部操作没有重复执行的风险。',
+          settings.enabled?'本机将运行项目检查，包括新生成的脚本。':'',
+          ...commands.map(c=>'• '+c.name)].filter(Boolean).join('\n\n'),
+        buttons:['返回','恢复任务'],cancelId:0,defaultId:0,
+      });
+      signal.throwIfAborted();
+      if(result.response!==1)throw new Error('已返回计划，未运行任务。');
+      return pausedMode;
+    }
     if ((resumeId || retryPlan) && isolation !== 'worktree') throw new Error('恢复需要干净的 Git 工作区。');
     const offerSnapshot = !!reason && (await canSnapshot(hub.cwd));
-    if (reason || settings.enabled || resumeId || retryPlan || reviewLimit) {
+    if (reason || settings.enabled || resumeId || retryPlan || reviewLimit || mode === 'full') {
       const warning = [
         hub.cwd,
+        mode === 'full'
+          ? '完全访问权限已开启。执行成员可操作原目录和项目外的文件，这些改动可能无法审阅和撤销。'
+          : mode === 'ask' ? '每次任务调用和每条验收命令会分别请求你批准。' : '',
         offerSnapshot
           ? '选择快照将复制 Git 项目文件，跳过忽略的未跟踪文件、.env、常见密钥与数据库文件。验收后等待你审阅，采纳时只回写差异并保留暂存区。原目录串行会直接改动文件，无法事先审阅。将尝试为普通文件在本机保存撤销副本，敏感或过大的文件可能无法撤销。运行期间请勿同时编辑。'
           : reason
             ? reason +
               ' 改动会直接写入当前目录，无法事先审阅。将尝试为普通文件在本机保存撤销副本，敏感或过大的文件可能无法撤销。运行期间请勿同时编辑。可返回并先自行提交改动。'
-            : '在独立副本中执行。你可以逐文件审阅改动，点击「采纳」后才会更新原项目。验收失败时会保留候选版本。',
+            : '在独立副本中执行。副本内的改动可逐文件审阅，点击「采纳」后写回原项目。验收失败时会保留候选版本。',
         resumeId ? '恢复上一次成功提交并重新执行未完成的任务。' : '',
         retryPlan
           ? `保留原失败现场。已交付任务不会重跑，以下任务将按当前配置在新副本中执行。\n${retryPlan.tasks.map((t) => '• ' + t.id + ' ' + t.title).join('\n')}`
@@ -654,6 +741,11 @@ function registerIpc() {
     }
     return isolation;
   };
+  handle('hub:respond',(_e,dir:string,cid:string,input:import('../src/shared/types.js').HelpResponse)=>{
+    if(quitting)throw new Error('正在退出。');
+    assertOpenProject(dir);
+    return sessions.respond(dir,cid,input,confirmRun);
+  });
   handle('hub:executePlan', (_e, dir: string, messageId: string, resumeId?: string, retryId?: string) => {
     if (quitting) throw new Error('正在退出。');
     return sessions.execute(dir, messageId, resumeId, confirmRun, retryId);

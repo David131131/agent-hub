@@ -52,6 +52,8 @@ export interface AgentRunOptions {
   cwd: string;
   /** worker: may edit files in cwd. readonly: may read, must not change anything. */
   mode: RunMode;
+  /** Set only at dispatch. Never serialized in plans or user configuration. */
+  workerAccess?: 'auto' | 'full';
   timeoutMs?: number;
   /** JSON Schema the final answer must follow (adapters that support it). */
   schema?: Record<string, unknown>;

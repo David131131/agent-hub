@@ -39,20 +39,23 @@ export function transientFailure(error?: string): string | undefined {
   }
 }
 
-/** The counter belongs to a task, including handoffs. Waiting consumes the worker's original timeout. */
+/** The counter belongs to a task, including handoffs. Only automatic backoff counts toward the timeout, not waiting for a person. */
 export async function runWithRetries(opts: {
   agent: AgentId;
   prompt: string;
   timeoutMs: number;
   signal?: AbortSignal;
   limit: number;
+  pausedMs?: () => number;
+  canRetry?: () => boolean;
   retries: TaskRetry[];
   dirtyFiles: () => Promise<string[]>;
   onRetry: (retry: TaskRetry, diagnostic?: string) => void;
   run: (prompt: string, timeoutMs: number) => Promise<AgentRunResult>;
 }): Promise<AgentRunResult> {
   const { agent, signal, limit, retries } = opts;
-  const deadline = Date.now() + opts.timeoutMs;
+  const clock = () => Date.now() - (opts.pausedMs?.() ?? 0);
+  const deadline = clock() + opts.timeoutMs;
   let prompt = opts.prompt;
   let durationMs = 0;
   let remaining = opts.timeoutMs;
@@ -70,12 +73,19 @@ export async function runWithRetries(opts: {
     durationMs += result.durationMs;
     const reason = transientFailure(result.error);
     const delayMs = 1000 * 2 ** retries.length;
-    if (result.ok || signal?.aborted || retries.length >= limit || !reason || deadline - Date.now() <= delayMs) {
+    if (
+      result.ok ||
+      signal?.aborted ||
+      opts.canRetry?.() === false ||
+      retries.length >= limit ||
+      !reason ||
+      deadline - clock() <= delayMs
+    ) {
       return { ...result, durationMs };
     }
 
     const partialFiles = await opts.dirtyFiles();
-    if (signal?.aborted || deadline - Date.now() <= delayMs) return { ...result, durationMs };
+    if (signal?.aborted || deadline - clock() <= delayMs) return { ...result, durationMs };
     const retry: TaskRetry = {
       agent,
       number: retries.length + 1,
@@ -94,7 +104,7 @@ export async function runWithRetries(opts: {
       if (!signal?.aborted) throw err;
     }
     durationMs += Date.now() - waiting;
-    remaining = deadline - Date.now();
+    remaining = deadline - clock();
     if (signal?.aborted || remaining <= 0) return { ...result, durationMs };
     retry.started = true;
     opts.onRetry({ ...retry });
