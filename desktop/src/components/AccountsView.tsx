@@ -17,7 +17,7 @@ export type ConnectionTab = 'cli' | 'cloud' | 'local' | 'api';
 interface AccountsViewProps {
   dir?: string;
   client: HubClient;
-  onVerified: () => void;
+  onVerified: (agent: AgentId) => void;
   tab: ConnectionTab;
   choose: (tab: ConnectionTab) => void;
   onGuide?: () => void;
@@ -40,6 +40,7 @@ export function AccountsView({
 }: AccountsViewProps) {
   const [checking, setChecking] = useState<'detect' | 'ping' | 'runtime' | null>(null);
   const runtime = meta?.nodeRuntime;
+  const [detectError, setDetectError] = useState('');
   const [starting, setStarting] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Record<string, ActionFeedback>>({});
@@ -55,7 +56,7 @@ export function AccountsView({
       const pending = pendingRefreshRef.current;
       pendingRefreshRef.current = undefined;
       lastAutoCheckRef.current = now;
-      void onDetect(false, pending);
+      void onDetect(false, pending).catch(() => setDetectError('检测失败，请检查账号配置后重新检测。'));
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
@@ -66,7 +67,10 @@ export function AccountsView({
     const pending = pendingRefreshRef.current;
     pendingRefreshRef.current = undefined;
     try {
+      setDetectError('');
       await onDetect(ping, pending);
+    } catch {
+      setDetectError('检测失败，请检查账号配置后重新检测。');
     } finally {
       setChecking(null);
     }
@@ -148,6 +152,7 @@ export function AccountsView({
               className={'text-[13px] font-medium rounded-lg px-4 py-1.5 cursor-pointer '+(tab===id?'text-ink bg-surface shadow-sm':'text-ink-muted hover:text-ink')}>{label}</button>)}
         </nav>
         {tab !== 'cli' ? <ConnectionsPanel key={tab} dir={dir} kind={tab} client={client} onVerified={onVerified} onRefresh={()=>onDetect(false)} /> : <>
+        {detectError && <p role="alert" className="text-warn text-sm">{detectError}</p>}
         <DesktopPreferences accountOnly />
         <WindowsGit />
         {runtime && (

@@ -87,7 +87,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
         return;
       }
       const result = await client.testAgent!(selected, dir);
-      if (!result.installed || result.auth !== 'ok')
+      if (result.id !== selected || !result.installed || result.auth !== 'ok')
         throw new Error(result.detail || '测试未通过，请检查登录状态和网络后重试。');
       await refresh(false);
       pass(true);

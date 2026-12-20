@@ -94,6 +94,8 @@ export interface AgentStatus {
   installed: boolean;
   version?: string;
   auth: AuthState;
+  /** Only set by an explicit successful inference probe, never a login check. */
+  pingPassed?: boolean;
   detail?: string;
 }
 

@@ -46,7 +46,6 @@ import {
   expandHome,
   discoverChecks,
   pickMode,
-  Hub,
   hubHome,
   loadConfig,
   saveTeam,
@@ -61,6 +60,7 @@ import type {
   WorkspaceAction,
   UpdateProjectInput,
 } from '../src/shared/types.js';
+import { buildAgentSnapshots } from './accountSnapshots.js';
 import { enrichProcessPath, openInTerminal, loginCommandText as formatLogin } from './env.js';
 import { listModelCatalogs } from './models.js';
 import {
@@ -282,27 +282,6 @@ const updates = new AppUpdates({
     app.quit();
   },
 });
-
-function buildAgentSnapshots(statuses: Awaited<ReturnType<typeof Hub.detect>>, dir?: string): AgentSnapshot[] {
-  const adapters = createAdapters(loadConfig(dir));
-  return statuses.map((s) => {
-    const adapter = adapters[s.id] ?? adapters[providerId(s.id)];
-    const login = adapter.loginCommand();
-    const dsh = providerId(s.id) === 'dsh';
-    const kimi = providerId(s.id) === 'kimi';
-    const current = dsh || kimi ? runtime.dsh : runtime.current;
-    const node = agentMeta(s.id).needsNode && current?.info.source !== 'unavailable' ? current : undefined;
-    const loginCommandText = formatLogin(login);
-    return {
-      ...s,
-      strengths: adapter.strengths,
-      commandPrefix: node && (!dsh || !s.installed) ? runtimeCommandPrefix(node) : undefined,
-      installCommand: node ? (kimi ? kimiInstall(node) : dsh ? dshInstall(node) : codexInstall(node)) : adapter.installCommand,
-      loginHint: login.hint,
-      loginCommandText,
-    };
-  });
-}
 
 function createWindow() {
   // electron-builder excludes its build resources directory from app.asar.
@@ -602,7 +581,7 @@ function registerIpc() {
     const project = await inspectProject(resolved, 'recent', new Date().toISOString(), runMap);
     return {
       project,
-      statuses: buildAgentSnapshots(raw, resolved),
+      statuses: buildAgentSnapshots(runtime, raw, resolved),
       config,
       workspace: session.workspace.state,
       leadReady:
@@ -623,14 +602,14 @@ function registerIpc() {
     // The account form tests exactly the saved connection, never a project model override.
     if (isApiProvider(id)) {
       const status = await new CompatibleAdapter(undefined, id).detect({ ping: true });
-      return buildAgentSnapshots([status], dir)[0];
+      return buildAgentSnapshots(runtime, [status], dir)[0];
     }
     if (!config.enabledAgents.includes(id) && (dir || !agentMeta(id).optIn)) throw new Error('请先在团队设置中启用该 Agent。');
     const status = await createAdapters(config)[id].detect({ ping: true });
-    return buildAgentSnapshots([status], dir)[0];
+    return buildAgentSnapshots(runtime, [status], dir)[0];
   });
   handle('hub:detectAgents', async (_e, ping?: boolean, dir?: string): Promise<AgentSnapshot[]> =>
-    buildAgentSnapshots(await sessions.detect(dir, !!ping), dir),
+    buildAgentSnapshots(runtime, await sessions.detect(dir, !!ping), dir),
   );
   handle('hub:getRouting', (_e, dir: string) => sessions.getRouting(dir));
   handle('hub:getQuotas', (_e, force?: boolean, dir?: string) => fetchAllQuotas(dir, force === true));

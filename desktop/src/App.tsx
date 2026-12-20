@@ -76,6 +76,8 @@ export function App() {
   const [connectionTab, setConnectionTab] = useState<ConnectionTab>('cli');
   const [guide,setGuide]=useState(false);
   const [setupRequired,setSetupRequired]=useState(false);
+  const [verifiedAgent, setVerifiedAgent] = useState<AgentId>();
+  const detection = useRef(0);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('agent-hub-theme');
     if (saved === 'light' || saved === 'dark') return saved;
@@ -314,6 +316,8 @@ export function App() {
         if (request !== openSequence.current) return;
         const path = res.project.path;
         currentPath.current = path;
+        ++detection.current;
+        setVerifiedAgent(undefined);
         // The workspace snapshot already records the selected conversation atomically.
         if (isElectron) localStorage.setItem('agent-hub-last-project',path);
         setFocusTask(undefined);
@@ -539,18 +543,32 @@ export function App() {
     try {await saveTeam(settings);} catch (err) {reportError(err);}
   };
 
-  const finishSetup = (agent?: AgentId) => {
-    if (setupRequired) setQuotaProviders(agent ? [providerId(agent)] : []);
-    else if (agent) setQuotaProviders((ids) => ids && [...new Set([...ids, providerId(agent)])]);
+  const finishSetup = useCallback((agent: AgentId) => {
+    setVerifiedAgent(agent);
+    const cli = !agentMeta(agent).connection;
+    if (setupRequired) setQuotaProviders(cli ? [providerId(agent)] : []);
+    else if (cli) setQuotaProviders((ids) => ids && [...new Set([...ids, providerId(agent)])]);
     localStorage.setItem('agent-hub-setup', 'done');
     setSetupRequired(false);
-  };
+  }, [setupRequired]);
 
   const handleDetectAgents = useCallback(
     async (ping: boolean, login?: AgentId) => {
       const dir = currentPath.current;
+      const request = ++detection.current;
+      if (ping) setVerifiedAgent(undefined);
       const next = await client.detectAgents(ping, dir);
-      if (currentPath.current !== dir) return;
+      if (currentPath.current !== dir || request !== detection.current) return;
+      if (ping && setupRequired) {
+        const passed = next.filter(s => s.pingPassed && s.installed && s.auth === 'ok' && !agentMeta(s.id).connection);
+        const selected = passed.find(s => s.id === (login ?? configSnap?.effective.lead)) ?? passed[0];
+        if (selected) {
+          finishSetup(selected.id);
+          if (!dir) setNewProjectOpen(true);
+        }
+      } else {
+        setVerifiedAgent(id => next.some(s => s.id === id && s.installed && s.auth !== 'missing') ? id : undefined);
+      }
       // Refreshing all accounts must not bind an unrelated CLI already logged in on this machine.
       if (login && !setupRequired && next.some((s) => s.id === providerId(login) && s.installed && s.auth === 'ok')) {
         setQuotaProviders((ids) => ids && [...new Set([...ids, providerId(login)])]);
@@ -562,7 +580,7 @@ export function App() {
       setLeadError(!lead?.installed?'请先安装所选负责人，或切换项目团队。':lead.auth==='missing'?'负责人尚未登录，请前往账号页登录或切换项目团队。':undefined);
       void refreshQuotas();
     },
-    [client, refreshQuotas, configSnap, setupRequired],
+    [client, refreshQuotas, configSnap, setupRequired, finishSetup],
   );
 
   const handleSaveConfig = useCallback(
@@ -892,8 +910,9 @@ export function App() {
               client={client}
               tab={connectionTab}
               choose={setConnectionTab}
-              onVerified={() => {
-                finishSetup();
+              onVerified={(agent) => {
+                if (currentPath.current !== path) return;
+                finishSetup(agent);
                 if (setupRequired && !path) setNewProjectOpen(true);
               }}
               key={path}
@@ -935,7 +954,7 @@ export function App() {
         }}
         enabled={path ? configSnap.effective.enabledAgents.filter(id=>!agentMeta(id).connection) :
           [...new Set<AgentId>([...configSnap.effective.enabledAgents.filter(id=>!agentMeta(id).connection),'dsh','kimi'])]}
-        preferred={configSnap.effective.lead} statuses={statuses}
+        preferred={verifiedAgent ?? configSnap.effective.lead} statuses={statuses}
         refresh={handleDetectAgents}
         dismiss={()=>{setGuide(false);if(setupRequired)setActiveTab('accounts')}}
         finish={(agent) => {

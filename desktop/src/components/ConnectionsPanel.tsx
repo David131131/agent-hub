@@ -3,7 +3,7 @@ import { KeyRound, ShieldCheck } from 'lucide-react';
 import type { HubClient } from '../shared/client';
 import type { ConnectionSettings } from '../shared/connections';
 import type { LocalProviderId, LocalServiceViewState, LocalModelRef } from '../shared/localModels';
-import { agentMeta, CLOUD_ENDPOINTS, CLOUD_IDS, type ApiProvider, type CloudId } from '../shared/types';
+import { agentMeta, CLOUD_ENDPOINTS, CLOUD_IDS, type ApiProvider, type AgentId, type CloudId } from '../shared/types';
 import { AgentSprite } from './pixel/AgentSprite';
 import { shouldShowMascot, useMascotMode } from './pixel/registry';
 import { AgentDot } from './ui/Icons';
@@ -11,7 +11,7 @@ import { Button } from './ui/Button';
 import { useUsage } from './UsageControls';
 import { LocalModelsPanel } from './localModels';
 
-type Props = { dir?: string; client: HubClient; onRefresh: () => Promise<void>; onVerified: () => void };
+type Props = { dir?: string; client: HubClient; onRefresh: () => Promise<void>; onVerified: (id: AgentId) => void };
 const services = ['ollama', 'lmstudio'] as const;
 const message = (err: unknown) => (err instanceof Error ? err.message : '无法读取连接设置。');
 
@@ -116,6 +116,8 @@ function Local({ client, settings, onVerified, onRefresh }: Props & { settings: 
     const state = states.find((s) => s.service.provider === provider)!;
     const port = state.service.port ?? settings[provider].port;
     const ticket = ++seq.current[provider];
+    const identity = JSON.stringify([provider, port, model]);
+    if (kind === 'test') tested.current.delete(identity);
     pending.current.add(provider);
     patch(provider, {
       busy: kind === 'select' ? 'refresh' : kind,
@@ -134,13 +136,12 @@ function Local({ client, settings, onVerified, onRefresh }: Props & { settings: 
         feedback: reply.feedback,
       });
       if (!model || !reply.feedback?.ok) return;
-      const identity = JSON.stringify([provider, port, model]);
       if (kind === 'test') tested.current.add(identity);
       if (kind === 'select') {
         patch(provider, { selectedModelId: model });
         await onRefresh();
       }
-      if (tested.current.has(identity) && (kind === 'select' || state.selectedModelId === model)) onVerified();
+      if (seq.current[provider] === ticket && tested.current.has(identity) && (kind === 'select' || state.selectedModelId === model)) onVerified(provider);
     } catch (err) {
       if (seq.current[provider] === ticket) patch(provider, { feedback: { ok: false, message: message(err) } });
     } finally {
@@ -203,6 +204,11 @@ function Api({
   const name = agentMeta(id).shortName;
   const [url, address] = useState(saved?.url ?? endpoints?.[0].url ?? '');
   const [model, choose] = useState(saved?.model ?? '');
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [key, secret] = useState('');
   const [feedback, say] = useState('');
   const current = saved && url === saved.url && model === saved.model && !key;
@@ -214,7 +220,7 @@ function Api({
     try {
       if (action === 'test') {
         const state = await client.testAgent!(id, dir);
-        if (state.auth === 'ok') onVerified();
+        if (mounted.current && state.id === id && state.installed && state.auth === 'ok') onVerified(id);
         say(state.auth === 'ok' ? '测试成功。可在项目团队中启用 ' + name + '。' : state.detail || '测试失败。');
       } else {
         const next = await client.saveApi(

@@ -64,6 +64,10 @@ jobs:
       - run: npm run typecheck && npm run build
       - run: npm run desktop:package
       - run: npm test -- --testTimeout=60000
+      - name: Check startup handlers and production Electron bridge
+        run: |
+          node desktop/test/startup.mjs
+          desktop/node_modules/.bin/electron desktop/test/startup.electron.mjs
       - name: Create and verify disk image
         run: |
           set -euo pipefail

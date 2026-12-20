@@ -626,7 +626,12 @@ export function createMockClient(): HubClient {
           s.detail = '测试调用成功（演示模式）';
         }
       }
-      return memberStatuses(clone(statuses), buildConfig(dir).effective.enabledAgents);
+      const enabled = buildConfig(dir).effective.enabledAgents;
+      const detected = clone(statuses);
+      if (ping) for (const account of detected) {
+        if (account.auth === 'ok' && enabled.some(id => providerId(id) === account.id)) account.pingPassed = true;
+      }
+      return memberStatuses(detected, enabled);
     },
 
     async getRouting() {

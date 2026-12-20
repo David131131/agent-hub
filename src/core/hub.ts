@@ -110,7 +110,18 @@ export class Hub {
       const owner = providerId(id);
       // Check model-specific local readiness, but send only one test prompt per service.
       const selected = !isLocalAgent(id) || enabled.find(member => providerId(member) === owner) === id;
-      return [adapter.detect({ ping: ping && owners.has(owner) && selected })];
+      const test = ping && owners.has(owner) && selected;
+      // A broken adapter must not prevent opening projects or connecting other accounts.
+      const probe = async (): Promise<AgentStatus> => {
+        try {
+          const status = await adapter.detect({ ping: test });
+          return test && status.installed && status.auth === 'ok' ? { ...status, pingPassed: true } : status;
+        } catch {
+          const name = adapter.name;
+          return { id, name, installed: false, auth: 'missing', detail: name + ' 检测失败，请检查连接设置后重新检测。' };
+        }
+      };
+      return [probe()];
     });
     return memberStatuses(await Promise.all(probes), enabled);
   }
