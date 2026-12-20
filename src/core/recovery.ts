@@ -1,3 +1,10 @@
+import { relative } from 'node:path';
+import { canonicalPath } from './windowsPaths.js';
+import { objectId, workRoot } from './review.js';
+import { questionSchema, type Interaction } from './assistance.js';
+import { isAgentId } from './registry.js';
+import * as G from './git.js';
+import type { TaskResult } from './executor.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { normalizePlan, planWaves } from './plan.js';
@@ -7,7 +14,30 @@ import { hubHome } from './config.js';
 import type { RunResult } from './executor.js';
 import type { AgentId, Plan } from './types.js';
 
+// Save task identities, never permission grants, credentials or selected local file contents.
+export type SavedJob = { source: string; head: string } & (
+  { waiting: Interaction; stamp: string } | { ready: TaskResult }
+);
+
+export async function checkedJob(cwd: string, task: Plan['tasks'][number], saved: SavedJob, repository = cwd) {
+  if (!/^\d{8}-\d{6}-[a-f0-9]{4}$/.test(saved.source) || !objectId.test(saved.head)) throw new Error('暂停记录无效。');
+  const dir = join(workRoot(cwd, saved.source), task.id);
+  const branch = 'agent-hub/' + saved.source + '/' + task.id;
+  const home = hubHome();
+  if (
+    canonicalPath(dir) !== join(canonicalPath(home), relative(home, dir)) ||
+    !(await G.atRepoRoot(dir)) ||
+    (await G.branchRef(dir)) !== 'refs/heads/' + branch ||
+    (await G.headSha(dir)) !== saved.head ||
+    !(await G.hasBranchAt(repository, branch, saved.head))
+  )
+    throw new Error('暂停任务的工作目录或分支发生变化，请先检查现场。');
+  if ('ready' in saved && !(await G.isClean(dir))) throw new Error('待合并的任务已发生变化。');
+  return { dir, branch };
+}
+
 export interface Checkpoint extends RunResult {
+  jobs?: Record<string, SavedJob>;
   pid: number;
   reviewLimit?: number;
   overrides?: Record<string, AgentId>;
@@ -72,6 +102,29 @@ export function interrupted(
     if (!effective || !Array.isArray(data.results)) return;
     const tasks = new Map(effective.tasks.map((task) => [task.id, task]));
     if (data.results.some((r) => JSON.stringify(tasks.get(r.task.id)) !== JSON.stringify(r.task))) return;
+    // Validate both in-place and isolated jobs before scheduling *any* work.
+    for (const [id, job] of Object.entries(data.jobs ?? {})) {
+      if (!tasks.has(id) || !/^\d{8}-\d{6}-[a-f0-9]{4}$/.test(job.source) || data.results.some((r) => r.task.id === id))
+        return;
+      if ('waiting' in job) {
+        const w = job.waiting;
+        if (
+          'ready' in job ||
+          !isAgentId(w.agent) ||
+          w.taskId !== id ||
+          typeof w.title !== 'string' ||
+          !questionSchema.safeParse(w.query).success ||
+          !/^[a-f0-9]{64}$/.test(job.stamp) ||
+          (w.sessionId !== undefined && (typeof w.sessionId !== 'string' || w.sessionId.length > 180))
+        )
+          return;
+      } else if (
+        !job.ready.ok ||
+        !isAgentId(job.ready.agent) ||
+        JSON.stringify(job.ready.task) !== JSON.stringify(tasks.get(id))
+      )
+        return;
+    }
     return { plan: effective, originalPlan: plan, data };
   } catch {
     return;

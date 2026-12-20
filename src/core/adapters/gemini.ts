@@ -1,3 +1,4 @@
+import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
 import { dirname } from 'node:path';
 import { runCommand } from '../exec.js';
@@ -60,7 +61,9 @@ export class GeminiAdapter extends CliAdapter {
     const args = ['-p', full, '--output-format', 'json'];
     if (opts.mode !== 'worker' || opts.isolatedMedia)
       args.push('--sandbox', '--disable-slash-commands', '--mode', opts.mode === 'worker' ? 'accept-edits' : 'plan');
-    else if (opts.mode === 'worker') args.push(...this.cfg.workerArgs);
+    else if (workerAccess(opts) === 'full') args.push('--dangerously-skip-permissions', '--disable-slash-commands');
+    else if (workerAccess(opts) === 'auto') args.push('--sandbox', '--mode', 'auto', '--disable-slash-commands');
+    else args.push(...this.cfg.workerArgs);
     if (this.cfg.model) {
       // agy model IDs may encode effort (e.g. "gemini-helium-high"); avoid conflicting --effort flags.
       const hasSuffix = /-(none|low|medium|high|xhigh|max)$/i.test(this.cfg.model);
@@ -80,7 +83,7 @@ export class GeminiAdapter extends CliAdapter {
     if (opts.resumeId) args.push('--conversation', opts.resumeId);
     for (const dir of new Set(opts.images?.map((image) => dirname(image))))
       if (dir !== opts.cwd) args.push('--add-dir', dir);
-    if (opts.mode === 'worker' && !opts.isolatedMedia) args.push(...this.cfg.extraArgs);
+    if (opts.mode === 'worker' && !opts.isolatedMedia && !workerAccess(opts)) args.push(...this.cfg.extraArgs);
     return args;
   }
 

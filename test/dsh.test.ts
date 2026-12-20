@@ -149,6 +149,11 @@ it('transmits schema and context through stdin, scopes permissions and reports o
   await run('work', { mode: 'worker' });
   expect(trace().mode).toBe('workspace-write');
   expect(trace().args).not.toContain('--add-dir');
+  await run('direct', { mode: 'worker', workerAccess: 'full' });
+  expect(trace().mode).toBe('danger-full-access');
+  expect(trace().args.slice(-6)).toEqual(['--json', '--permission-mode', 'danger-full-access', '--approval-policy', 'never', '-']);
+  await run('review', { mode: 'readonly', workerAccess: 'full' });
+  expect(trace().mode).toBe('read-only');
   await new DshAdapter({ bin, workerSandbox: 'read-only' }).run('work', { mode: 'worker', cwd });
   expect(trace().mode).toBe('read-only');
 });

@@ -1,3 +1,4 @@
+import type { WorkerPolicy } from './permissions.js';
 import { checkEnvironment } from './checkEnvironment.js';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { cp, mkdtemp, rm, symlink } from 'node:fs/promises';
@@ -238,6 +239,7 @@ export async function verify(opts: {
   dir: string;
   original: string;
   commands: CheckCommand[];
+  permissions?: WorkerPolicy;
   settings: Settings;
   baseline?: Check[];
   files?: string[];
@@ -262,7 +264,17 @@ export async function verify(opts: {
       await checkCopy(dir, original, temp);
       for (const cmd of commands) {
         if (signal?.aborted) break;
-        progress((baseline ? '验收 · ' : '基线 · ') + cmd.name);
+        const title = (baseline ? '验收 · ' : '基线 · ') + cmd.name;
+        progress(title);
+        if (opts.permissions?.mode === 'ask') {
+          const detail = cmd.smokeEntry || JSON.stringify(cmd.argv);
+          const allowed = await opts.permissions.approve({ kind: 'check', title, detail, cwd: temp }, signal);
+          if (signal?.aborted) break;
+          if (!allowed) {
+            checks.push({ name: cmd.name, state: 'skipped', detail: '你已拒绝运行这项检查' });
+            continue;
+          }
+        }
         const result = await runCheck(temp, cmd, settings, signal);
         const prior = baseline?.find((b) => b.name === cmd.name);
         if (prior?.state === 'passed' && result.state === 'skipped' && !signal?.aborted) result.state = 'failed';

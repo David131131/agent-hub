@@ -1,8 +1,25 @@
+import { AssistanceQueue, type HelpTools } from './assistance.js';
+import { questionSchema, type HelpResponse, type Interaction } from '../../src/core/assistance.js';
+import {
+  PERMISSION_MODES,
+  type ApprovalRequest,
+  type PermissionMode,
+  type WorkerPolicy,
+} from '../../src/core/permissions.js';
 import { canonicalPath } from '../../src/core/windowsPaths.js';
 import { decideReview, type ReviewAction } from '../../src/core/review.js';
 import { canSnapshot } from '../../src/core/snapshotRun.js';
 import { resolve, sep } from 'node:path';
-import { planWaves, createAdapters, expandHome, Hub, loadConfig, pickMode, RoutingPool, type Plan } from '../../src/core/index.js';
+import {
+  planWaves,
+  createAdapters,
+  expandHome,
+  Hub,
+  loadConfig,
+  pickMode,
+  RoutingPool,
+  type Plan,
+} from '../../src/core/index.js';
 import { generateMedia, validateMedia } from '../../src/core/media.js';
 import { inputKind, mediaAgent, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
 import type { WorkspaceAction, WorkspaceUpdate } from '../src/shared/types.js';
@@ -11,6 +28,7 @@ import { conversationArchive, loadWorkspace, saveWorkspace, storeAsset, findAsse
 import { failedRetry, interrupted } from '../../src/core/recovery.js';
 
 interface Session {
+  assistance: AssistanceQueue;
   workspace: ProjectWorkspace;
   hub?: Hub;
   error?: string;
@@ -32,7 +50,14 @@ export type Preflight = (
   retryPlan?: Plan,
   reviewLimit?: number,
   parallel?: boolean,
+  pausedMode?: 'worktree' | 'snapshot' | 'in-place',
 ) => Promise<'worktree' | 'snapshot' | 'in-place'>;
+
+export type PermissionDialog = (
+  project: string,
+  request: ApprovalRequest | { kind: 'full' },
+  signal?: AbortSignal,
+) => Promise<boolean>;
 
 export class ProjectSessions {
   private readonly routing = new RoutingPool();
@@ -43,6 +68,8 @@ export class ProjectSessions {
   constructor(
     private readonly notify: (update: WorkspaceUpdate) => void,
     private readonly openHub: (path: string) => Promise<Hub> = (dir) => Hub.open(dir),
+    private readonly confirm: PermissionDialog = async () => false,
+    private readonly helpTools?: HelpTools,
   ) {}
 
   get states() {
@@ -121,7 +148,7 @@ export class ProjectSessions {
         conversationArchive(path),
         () => this.sessions.get(path)?.hub?.serializeLead() ?? loadWorkspace(path)?.lead,
       );
-      session = { workspace, root };
+      session = { workspace, root, assistance: new AssistanceQueue(workspace, this.helpTools) };
       this.sessions.set(path, session);
     }
     const entry = session;
@@ -158,9 +185,9 @@ export class ProjectSessions {
     return session;
   }
 
-  previewRoot(dir:string){
-    const session=this.get(dir);
-    if (session.root!==canonicalPath(pathFor(dir))) throw new Error('项目的实际路径已改变，请重新打开项目。');
+  previewRoot(dir: string) {
+    const session = this.get(dir);
+    if (session.root !== canonicalPath(pathFor(dir))) throw new Error('项目的实际路径已改变，请重新打开项目。');
     return session.root;
   }
 
@@ -173,6 +200,86 @@ export class ProjectSessions {
     // Freeze the running session, including its reviewer and adapters, until its job settles.
     this.refresh(hub);
     return { hub, workspace };
+  }
+
+  async setPermissionMode(dir: string, mode: PermissionMode) {
+    const session = this.get(dir);
+    if (!PERMISSION_MODES.includes(mode)) throw new Error('无效的权限设置。');
+    const check = () => {
+      if (this.get(dir) !== session || this.assertFree(dir) !== session.root)
+        throw new Error('项目已改变，请重新打开后操作。');
+    };
+    check();
+    const before = session.workspace.state;
+    if (before.permissionMode === mode) return;
+    if (mode === 'full') {
+      if (!(await this.confirm(session.root, { kind: 'full' }))) return;
+      check();
+      if (before !== session.workspace.state) throw new Error('项目状态已改变，请重新确认权限。');
+    }
+    session.workspace.setPermissionMode(mode);
+  }
+
+  private policy(workspace: ProjectWorkspace): WorkerPolicy {
+    const { permissionMode: mode, path } = workspace.state;
+    const assist = this.get(path).assistance.ask;
+    if (mode !== 'ask') return { mode, assist };
+    return { mode, assist, approve: (request, signal) => this.confirm(path, request, signal) };
+  }
+
+  respond(dir: string, cid: string, response: HelpResponse, preflight: Preflight) {
+    const { workspace, assistance } = this.get(dir);
+    workspace.assertConversation(cid);
+    this.previewRoot(dir);
+    const card = workspace.state.requests?.find((r) => r.id === response.id);
+    if (!card) throw new Error('这个请求已失效。');
+    if (card.phase !== 'interrupted') return assistance.respond(response);
+    this.assertFree(dir);
+    if (response.action === 'dismiss') {
+      for (const current of workspace.state.requests ?? []) workspace.closeRequest(current.id, '已放弃恢复');
+      return Promise.resolve();
+    }
+    if (response.action !== 'resume') throw new Error('请先恢复任务。');
+    if (card.planning) {
+      const original = [...workspace.state.messages].reverse().find((m) => m.role === 'user');
+      if (!original || original.files?.length || !card.participants[0]) throw new Error('请重新附上资料后再提交。');
+      return this.chat(dir, original.content, undefined, cid, undefined, {
+        ...card.participants[0],
+        query: questionSchema.parse(card.query),
+      });
+    }
+    if (card.direct) {
+      const original = [...workspace.state.messages].reverse().find((m) => m.direct && m.role === 'user');
+      if (!original || !card.participants[0]) throw new Error('缺少原始任务。');
+      return this.direct(dir, original.content, cid, {
+        ...card.participants[0],
+        query: questionSchema.parse(card.query),
+      });
+    }
+    const saved = card.runId ? interrupted(card.runId, dir)?.data.jobs : undefined;
+    if (
+      !card.runId ||
+      card.runId !== workspace.state.runId ||
+      !saved ||
+      !card.participants.every((p) => !!p.taskId && saved[p.taskId] && 'waiting' in saved[p.taskId])
+    )
+      throw new Error('当前运行没有可安全恢复的检查点，请检查保留的文件。');
+    return this.execute(dir, '', card.runId, preflight);
+  }
+
+  direct(dir: string, message: string, conversationId: string, restored?: Interaction) {
+    const { workspace, hub } = this.forJob(dir);
+    workspace.assertConversation(conversationId);
+    if (!conversationId || !message.trim() || workspace.state.permissionMode !== 'full')
+      throw new Error('请确认当前项目具有完全访问权限，并输入要执行的操作。');
+    return workspace.chat(
+      message,
+      undefined,
+      ({ signal, onActivity }) => hub.lead.direct(message, signal, onActivity, this.get(dir).assistance.ask, restored),
+      { direct: true },
+      hub.lead.activeAgent,
+      !!restored,
+    );
   }
 
   async getRouting(dir: string) {
@@ -208,7 +315,14 @@ export class ProjectSessions {
     return findAsset(workspace.state, id);
   }
 
-  chat(dir: string, text: string, reviseId?: string, conversationId?: string, media?: MediaRequest) {
+  chat(
+    dir: string,
+    text: string,
+    reviseId?: string,
+    conversationId?: string,
+    media?: MediaRequest,
+    restored?: Interaction,
+  ) {
     const session = this.get(dir);
     const { workspace } = session;
     workspace.assertConversation(conversationId);
@@ -228,7 +342,27 @@ export class ProjectSessions {
       async ({ signal, meeting, emit }) => {
         if (creation) {
           if (hub) this.refresh(hub);
-          const output = await generateMedia(text, { ...media, agent: creator }, hub?.adapters ?? createAdapters(loadConfig(dir)), signal);
+          const policy = this.policy(workspace);
+          if (creator && policy.mode === 'ask') {
+            const allowed = await policy.approve(
+              {
+                kind: 'worker',
+                agent: creator,
+                title: '在独立临时目录创作媒体',
+                detail: text,
+                cwd: '临时目录',
+              },
+              signal,
+            );
+            signal.throwIfAborted();
+            if (!allowed) throw new Error('已取消创作，未启动 Agent。');
+          }
+          const output = await generateMedia(
+            text,
+            { ...media, agent: creator },
+            hub?.adapters ?? createAdapters(loadConfig(dir)),
+            signal,
+          );
           signal.throwIfAborted();
           const name = `agent-hub-${Date.now()}.${output.ext}`;
           const artifact = storeAsset(workspace.state, output.bytes, name, output.kind, output.source);
@@ -242,6 +376,8 @@ export class ProjectSessions {
         }
         if (!hub) throw new Error('Lead 尚未就绪。');
         const { turn, meeting: result } = await hub.chatWithMeeting(text, {
+          assist: session.assistance.ask,
+          restored,
           files: media?.files,
           signal,
           meeting,
@@ -261,6 +397,7 @@ export class ProjectSessions {
       },
       media ? { files, mediaMode: media.mode } : undefined,
       creation ? creator : hub?.lead.readyAgent(),
+      !!restored,
     );
   }
 
@@ -292,12 +429,16 @@ export class ProjectSessions {
           resumeId,
           retry?.plan,
           plan.tasks.some((t) => t.dependsOn.length) ? reviewsLeft : 0,
-          hub.config.concurrency > 1 && planWaves(plan).some(w => w.length > 1),
+          hub.config.concurrency > 1 && planWaves(plan).some((w) => w.length > 1),
+          recovery?.data.jobs && Object.values(recovery.data.jobs).some((job) => 'waiting' in job)
+            ? recovery.data.mode
+            : undefined,
         );
         signal.throwIfAborted();
         const result = await hub.execute(plan, {
           isolation,
           manualReview: true,
+          permissions: this.policy(workspace),
           resumeRunId: resumeId,
           retryRunId: retryId,
           adaptive,
@@ -318,7 +459,11 @@ export class ProjectSessions {
     const config = loadConfig(dir);
     const statuses = await Hub.detect(createAdapters(config), ping, config.enabledAgents);
     if (session && !session.workspace.busy && this.sessions.get(pathFor(dir!)) === session) {
-      if (!session.hub && statuses.some((s) => config.enabledAgents.includes(s.id) && s.installed && s.auth!=='missing')) await this.open(dir!);
+      if (
+        !session.hub &&
+        statuses.some((s) => config.enabledAgents.includes(s.id) && s.installed && s.auth !== 'missing')
+      )
+        await this.open(dir!);
       if (session.hub) session.hub.statuses = statuses;
     }
     return statuses;

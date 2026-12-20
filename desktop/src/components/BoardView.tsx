@@ -19,6 +19,7 @@ import { shouldShowMascot, useMascotMode, visualStateForTaskStatus } from './pix
 type GroupMode = 'waves' | 'status' | 'agent';
 
 interface BoardViewProps {
+  requests?: import('../shared/types').HelpCard[];
   runId: string | null;
   mode: IsolationMode | null;
   delivery?: Delivery;
@@ -34,9 +35,9 @@ interface BoardViewProps {
   onRetry?: (id: string) => void;
 }
 
-function TaskCard({ rec, waiting, onClick }: { rec: LiveTaskRecord; waiting?: string; onClick: () => void }) {
+function TaskCard({ rec, waiting, help, onClick }: { rec: LiveTaskRecord; help?:import('../shared/types').HelpCard; waiting?: string; onClick: () => void }) {
   const mascotMode = useMascotMode();
-  const isActive = rec.status === 'running' || rec.status === 'merging';
+  const isActive = !help && (rec.status === 'running' || rec.status === 'merging');
   const showSprite = shouldShowMascot(mascotMode, isActive);
   return (
     <button
@@ -48,15 +49,15 @@ function TaskCard({ rec, waiting, onClick }: { rec: LiveTaskRecord; waiting?: st
           {showSprite ? (
             <AgentSprite
               agent={rec.agent}
-              state={visualStateForTaskStatus(rec.status)}
+              state={help ? 'idle' : visualStateForTaskStatus(rec.status)}
               size={30}
               shadow={isActive}
             />
           ) : null}
           <span className="font-mono text-[11px] font-semibold text-ink-muted shrink-0">{rec.task.id}</span>
-          <AgentBadge agent={rec.agent} pulse={rec.status === 'running'} />
+          <AgentBadge agent={rec.agent} pulse={!help && rec.status === 'running'} />
         </div>
-        <TaskStatusPill status={rec.status} />
+        {help ? <span className="text-[11px] rounded-md text-warn bg-warn-soft px-2 py-1">{help.phase==='checking'?'正在验证':help.phase==='resuming'?'继续执行':'等待协助'}</span> : <TaskStatusPill status={rec.status} />}
       </div>
 
       <div className="text-[13.5px] font-medium text-ink leading-snug line-clamp-2">{rec.task.title}</div>
@@ -75,12 +76,12 @@ function TaskCard({ rec, waiting, onClick }: { rec: LiveTaskRecord; waiting?: st
               {rec.filesChanged.length}
             </span>
           ) : null}
-          {rec.status === 'running' || rec.durationMs !== undefined ? <TaskActivity record={rec} /> : null}
+          {help ? <span className="text-warn">处理请求 →</span> : rec.status === 'running' || rec.durationMs !== undefined ? <TaskActivity record={rec} /> : null}
         </div>
       </div>
 
       {waiting && <div className="text-[11px] text-ink-muted">{waiting}</div>}
-      {rec.status === 'running' && rec.steps?.length ? (
+      {help ? <div className="text-xs text-ink-secondary line-clamp-2">{help.query.question}</div> : rec.status === 'running' && rec.steps?.length ? (
         <div className="text-[11px] text-ink-secondary truncate">
           {[rec.steps.at(-1)?.label, rec.steps.at(-1)?.files?.[0] ?? rec.workerId].filter(Boolean).join(' · ')}
         </div>
@@ -122,6 +123,7 @@ function TaskCard({ rec, waiting, onClick }: { rec: LiveTaskRecord; waiting?: st
 }
 
 export function BoardView({
+  requests,
   runId,
   mode,
   delivery,
@@ -136,6 +138,7 @@ export function BoardView({
   onGoChat,
   onRetry,
 }: BoardViewProps) {
+  const assistance = (id:string) => requests?.find(r=>r.participants.some(p=>p.taskId===id));
   const mascotMode = useMascotMode();
   const [section, setSection] = useState<'tasks' | 'report' | 'results'>('tasks');
   const hasReport = !!(delivery || review || planReviews?.length);
@@ -164,7 +167,7 @@ export function BoardView({
     );
   }
 
-  const running = tasks.filter((t) => t.status === 'running');
+  const running = tasks.filter((t) => t.status === 'running' && !assistance(t.task.id));
   const merging = tasks.filter((t) => t.status === 'merging');
   function waitReason(t: LiveTaskRecord) {
     if (!isRunning || t.status !== 'queued') return;
@@ -399,9 +402,9 @@ export function BoardView({
           <div className="space-y-4">
             {shouldShowMascot(mascotMode, isRunning || running.length > 0 || merging.length > 0) && (
               <PixelBoardStudio
-                tasks={tasks}
-                waitReason={waitReason}
-                onSelectTask={(taskId) => setSelectedId(taskId)}
+                tasks={requests?.length ? tasks.map(t => assistance(t.task.id) ? { ...t, status: 'queued' } : t) : tasks}
+                waitReason={t => assistance(t.task.id) ? '等待你的协助' : waitReason(t)}
+                onSelectTask={(taskId) => assistance(taskId) ? onGoChat() : setSelectedId(taskId)}
               />
             )}
             <div
@@ -430,7 +433,8 @@ export function BoardView({
                         key={rec.task.id}
                         rec={rec}
                         waiting={waitReason(rec)}
-                        onClick={() => setSelectedId(rec.task.id)}
+                        help={assistance(rec.task.id)}
+                        onClick={() => assistance(rec.task.id) ? onGoChat() : setSelectedId(rec.task.id)}
                       />
                     ))
                   ) : (

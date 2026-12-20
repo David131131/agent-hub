@@ -1,3 +1,4 @@
+import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
 import { dirname } from 'node:path';
 import { runCommand } from '../exec.js';
@@ -137,7 +138,7 @@ export class ClaudeAdapter extends CliAdapter {
       opts.mode === 'worker' &&
       !!opts.onOutput &&
       !opts.schema &&
-      !this.cfg.extraArgs.some((v) => v.startsWith('--output-format'))
+      (!!workerAccess(opts) || !this.cfg.extraArgs.some((v) => v.startsWith('--output-format')))
     );
   }
 
@@ -146,7 +147,10 @@ export class ClaudeAdapter extends CliAdapter {
       prompt += `\n本轮图片请逐一用 Read 读取，若不可用请明确说明，不得虚构内容。\n${opts.images.join('\n')}`;
     const args = ['-p', prompt, '--output-format', this.streams(opts) ? 'stream-json' : 'json'];
     if (this.streams(opts)) args.push('--verbose');
-    if (opts.mode === 'worker') {
+    const access = workerAccess(opts);
+    if (access) {
+      args.push('--permission-mode', access === 'full' ? 'bypassPermissions' : 'auto');
+    } else if (opts.mode === 'worker' && !opts.isolatedMedia) {
       args.push('--permission-mode', this.cfg.workerPermissionMode);
       if (this.cfg.allowedTools.length) args.push('--allowedTools', this.cfg.allowedTools.join(','));
     } else {
@@ -160,7 +164,7 @@ export class ClaudeAdapter extends CliAdapter {
     if (opts.resumeId) args.push('--resume', opts.resumeId);
     for (const dir of new Set(opts.images?.map((image) => dirname(image))))
       if (dir !== opts.cwd) args.push('--add-dir', dir);
-    if (opts.mode === 'worker' && !opts.isolatedMedia) args.push(...this.cfg.extraArgs);
+    if (opts.mode === 'worker' && !opts.isolatedMedia && !workerAccess(opts)) args.push(...this.cfg.extraArgs);
     return args;
   }
 

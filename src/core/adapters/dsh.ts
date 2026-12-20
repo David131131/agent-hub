@@ -1,3 +1,4 @@
+import { workerAccess } from '../permissions.js';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -227,8 +228,8 @@ export class DshAdapter extends CliAdapter {
     if (model && !/^[a-z0-9][a-z0-9_./:+-]{0,199}$/i.test(model)) return fail('请检查 DSH 模型 ID。');
     if (effort && !(PROVIDERS.dsh.efforts as readonly string[]).includes(effort))
       return fail('DSH 不支持所选思考强度。');
-    const mode =
-      opts.mode === 'worker' && this.cfg.workerSandbox === 'workspace-write' ? 'workspace-write' : 'read-only';
+    const mode = workerAccess(opts) === 'full' ? 'danger-full-access'
+      : opts.mode === 'worker' && this.cfg.workerSandbox === 'workspace-write' ? 'workspace-write' : 'read-only';
     const args = ['--profile', 'headless'];
     const dir = mkdtempSync(join(tmpdir(), 'agent-hub-dsh-'));
     try {

@@ -556,7 +556,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                 <div className="px-5 pt-5 pb-3">
                   <h3 className="text-[14px] font-semibold text-ink">各 Agent 模型与沙盒</h3>
                   <p className="text-[12px] text-ink-muted mt-0.5">
-                    模型留空则始终使用各官方 CLI 的默认最新模型。
+                    模型留空时使用官方 CLI 默认模型。桌面任务优先使用左下角的权限设置，额外启动参数仅用于命令行版。
                   </p>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line">

@@ -57,6 +57,9 @@ const api: HubClient = {
   launchInstall: (agent, dir) => ipcRenderer.invoke('hub:launchInstall', agent, dir),
   launchLogin: (agent, dir) => ipcRenderer.invoke('hub:launchLogin', agent, dir),
   listConversations: (dir, query) => ipcRenderer.invoke('hub:listConversations', dir, query),
+  setPermissionMode: (dir, mode) => ipcRenderer.invoke('hub:setPermissionMode', dir, mode),
+  respond:(dir,cid,input)=>ipcRenderer.invoke('hub:respond',dir,cid,input),
+  direct: (dir, message, cid) => ipcRenderer.invoke('hub:direct', dir, message, cid),
   chat: (dir, message, reviseId, conversationId, media) =>
     ipcRenderer.invoke('hub:chat', dir, message, reviseId, conversationId, media),
   readAsset: (dir, cid, id) => ipcRenderer.invoke('hub:readAsset', dir, cid, id),

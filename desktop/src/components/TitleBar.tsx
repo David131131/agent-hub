@@ -23,6 +23,7 @@ interface TitleBarProps {
   activeTab: NavTab;
   project: ProjectEntry | null;
   projectActivity: ProjectActivity;
+  needsHelp?: boolean;
   isMock: boolean;
   isRunning: boolean;
   onStopRun: () => void;
@@ -35,6 +36,7 @@ export function TitleBar({
   activeTab,
   project,
   projectActivity,
+  needsHelp,
   isMock,
   isRunning,
   onStopRun,
@@ -71,7 +73,12 @@ export function TitleBar({
             >
               <ProjectIcon size={14} />
             </span>
-            {projectActivity !== 'idle' ? (
+            {needsHelp ? (
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap bg-warn-soft text-warn">
+                <span className="size-1.5 rounded-full bg-current" />
+                待协助
+              </span>
+            ) : projectActivity !== 'idle' ? (
               <span
                 className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap"
                 style={{ color: 'var(--status-active)', backgroundColor: 'var(--status-active-soft)' }}

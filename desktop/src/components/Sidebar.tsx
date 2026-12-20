@@ -18,6 +18,7 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
+import { PermissionPicker } from './PermissionPicker';
 import { AppUpdate } from './AppUpdate';
 import { MASCOT_MODE_LABELS, type MascotMode } from './pixel/registry';
 import { formatUsd } from '../shared/routing';
@@ -40,6 +41,7 @@ interface SidebarProps {
   onSelectTab: (tab: NavTab) => void;
   projects: ProjectEntry[];
   currentProject: ProjectEntry | null;
+  onPermissionChange: (mode: WorkspaceState['permissionMode']) => Promise<void>;
   projectActivities: Record<string, ProjectActivity>;
   sessions: Record<string, WorkspaceState>;
   opening: string;
@@ -185,7 +187,13 @@ function TeamSummary({
   const [mode, show] = useState<'hover' | 'pinned'>();
   const panel = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const close = () => show(undefined);
+  // Let the pointer cross the quota strip on its way to the permission picker.
+  const hover = useRef<number | undefined>(undefined);
+  const close = () => {
+    window.clearTimeout(hover.current);
+    show(undefined);
+  };
+  useEffect(() => () => window.clearTimeout(hover.current), []);
   useEffect(() => {
     if (!mode) return;
     const outside = (e: PointerEvent) => {
@@ -228,9 +236,11 @@ function TeamSummary({
       ref={panel}
       className="relative"
       onPointerEnter={(e) => {
-        if (e.pointerType === 'mouse' && !mode) show('hover');
+        if (e.pointerType === 'mouse' && !mode)
+          hover.current = window.setTimeout(() => show((prev) => prev ?? 'hover'), 220);
       }}
       onPointerLeave={() => {
+        window.clearTimeout(hover.current);
         if (mode === 'hover') close();
       }}
       onBlur={(e) => {
@@ -353,6 +363,7 @@ export function Sidebar({
   onSelectTab,
   projects,
   currentProject,
+  onPermissionChange,
   projectActivities,
   sessions,
   opening,
@@ -522,7 +533,11 @@ export function Sidebar({
                         <Folder className={`w-3.5 h-3.5 shrink-0 ${isCurrent ? 'text-ink' : 'text-ink-muted'}`} />
                       )}
                       <span className="truncate flex-1">{proj.name}</span>
-                      {isWorking ? (
+                      {ws?.requests?.length ? (
+                        <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium text-warn bg-warn-soft">
+                          待协助 {ws.requests.length}
+                        </span>
+                      ) : isWorking ? (
                         <span
                           className="text-[10px] font-medium shrink-0 px-1.5 py-0.5 rounded-full leading-none"
                           style={{ color: 'var(--status-active)', backgroundColor: 'var(--status-active-soft)' }}
@@ -560,6 +575,13 @@ export function Sidebar({
         )}
       </div>
       <div className="mx-3 pt-1.5 pb-2 shrink-0 border-t border-line">
+        <PermissionPicker
+          key={currentProject?.path}
+          project={currentProject?.name}
+          workspace={currentProject ? sessions[currentProject.path] : undefined}
+          opening={!!opening}
+          onChange={onPermissionChange}
+        />
         <TeamSummary
           sessions={sessions}
           quotas={quotas}

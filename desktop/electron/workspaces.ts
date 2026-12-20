@@ -24,11 +24,12 @@ function sanitizeWorkspace(ws: PersistedWorkspace): PersistedWorkspace {
     planDecision: m.planDecision === 'running' ? ('executed' as const) : m.planDecision,
     meetingLive: undefined, // Never persist transient "live speaking" state across restarts.
   }));
+  const waiting = new Set(ws.requests?.flatMap(card => card.participants.map(p => p.taskId)));
   const liveTasks = (ws.liveTasks ?? []).map((t) => ({
     ...t,
     output: t.output.length > 25_000 ? t.output.slice(-25_000) : t.output,
-    status: t.status === 'running' || t.status === 'queued' || t.status === 'merging' ? ('failed' as const) : t.status,
-    error: t.status === 'running' || t.status === 'queued' || t.status === 'merging' ? '上次运行中断，请查看项目历史并从检查点恢复。' : t.error,
+    status: waiting.has(t.task.id) ? ('queued' as const) : t.status === 'running' || t.status === 'queued' || t.status === 'merging' ? ('failed' as const) : t.status,
+    error: waiting.has(t.task.id) ? undefined : t.status === 'running' || t.status === 'queued' || t.status === 'merging' ? '上次运行中断，请查看项目历史并从检查点恢复。' : t.error,
   }));
   return {
     ...ws,

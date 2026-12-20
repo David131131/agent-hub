@@ -1,3 +1,4 @@
+import {AssistancePanel} from './components/AssistancePanel';
 import { DEFAULT_REVIEWER, memberStatuses, providerId } from './shared/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
@@ -253,6 +254,7 @@ export function App() {
     () =>
       client.onWorkspace(({ state, reason }) => {
         setSessions((prev) => mergeWorkspace(prev, state));
+        if (reason === 'assistance' && currentPath.current===state.path) setActiveTab(tab=>tab==='board'?'chat':tab);
         if (reason === 'run-start' && currentPath.current === state.path) setActiveTab('board');
         if (reason === 'finished') {
           void refreshProjectsAndRuns().catch(reportError);
@@ -331,7 +333,7 @@ export function App() {
     if (path) void client.workspaceAction(path, action).catch(reportError);
   };
 
-  const handleSend = async (text: string, reviseId?: string, media?: MediaRequest) => {
+  const handleSend = async (text: string, reviseId?: string, media?: MediaRequest, direct = false) => {
     if (!path || isRunning || isThinking || ((setupRequired||!leadReady) && (!media || media.mode === 'chat'))) return;
     const draft = drafts[draftKey];
     if (!reviseId && text === draft?.trim()) setDrafts((prev) => ({ ...prev, [draftKey]: '' }));
@@ -339,7 +341,8 @@ export function App() {
     if (media) setMediaDrafts((prev) => ({ ...prev, [draftKey]: blankMedia }));
     setError('');
     try {
-      await client.chat(path, text, reviseId, active.conversationId, media);
+      if (direct) await client.direct(path, text, active.conversationId);
+      else await client.chat(path, text, reviseId, active.conversationId, media);
     } catch (err) {
       if (draft && !reviseId) setDrafts((prev) => ({ ...prev, [draftKey]: prev[draftKey] || draft }));
       if (media && prior) setMediaDrafts((prev) => ({ ...prev, [draftKey]: prior }));
@@ -462,6 +465,9 @@ export function App() {
     <MascotModeContext.Provider value={mascotMode}>
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
       <Sidebar
+        onPermissionChange={async (mode) => {
+          if (path) await client.setPermissionMode(path, mode).catch(reportError);
+        }}
         updateBlocker={updateBlocker(Object.values(sessions).some(s => s.activity !== 'idle'),drafts,mediaDrafts,configDirty)}
         activeTab={activeTab}
         onSelectTab={(tab)=>{if(tab==='config')setConfigScope('global');setActiveTab(tab);}}
@@ -500,6 +506,7 @@ export function App() {
             <TeamPicker key={path} snapshot={configSnap} statuses={statuses} busy={isRunning || isThinking} save={saveTeam}/> : undefined}
           activeTab={activeTab}
           project={currentProject}
+          needsHelp={!!active.requests?.length}
           projectActivity={currentProject ? (projectActivities[currentProject.path] ?? 'idle') : 'idle'}
           isMock={meta?.mode === 'mock'}
           isRunning={isRunning || isThinking}
@@ -516,6 +523,13 @@ export function App() {
         {configSnap && activeTab!=='board' && active.jobId && activity !== 'idle' &&
           <LiveActivity key={active.jobId} state={active} config={configSnap.effective}
             openBoard={()=>setActiveTab('board')}/>}
+        {activeTab!=='chat' && !!active.requests?.length &&
+          <button className="shrink-0 mx-4 my-2 px-4 py-2.5 flex gap-2 items-center rounded-xl text-warn bg-warn-soft text-xs cursor-pointer"
+            onClick={()=>setActiveTab('chat')}>
+            <span className="font-medium shrink-0">{active.requests.length} 项请求等待你处理</span>
+            <span className="min-w-0 truncate opacity-80">{active.requests[0].query.question}</span>
+            <span className="ml-auto shrink-0">处理请求 →</span>
+          </button>}
         {(error || active.saveError) && (
           <div role="alert" className="flex items-center justify-between gap-3 px-5 py-2 text-xs text-err bg-err-soft">
             <span className="break-all">{error || active.saveError}</span>
@@ -542,6 +556,12 @@ export function App() {
           )}
           {activeTab === 'chat' && configSnap && path ? (
             <ChatView
+              assistance={active.requests?.length ? <AssistancePanel
+                cards={active.requests}
+                full={active.permissionMode==='full'}
+                recoverable={!!active.runMode}
+                respond={answer=>client.respond(path,active.conversationId,answer)}
+              /> : undefined}
               onPreview={openPreview}
               key={draftKey}
               dir={path}
@@ -583,6 +603,7 @@ export function App() {
               onToggleMeeting={() => act({ type: 'toggle-meeting' })}
               onUpdateAgent={handleUpdateAgentModel}
               onSend={(text, media) => handleSend(text, undefined, media)}
+              onDirect={active.permissionMode === 'full' ? (text) => handleSend(text, undefined, undefined, true) : undefined}
               signals={routing?.path === path ? routing?.signals : undefined}
               liveTasks={liveTasks}
               onAdaptive={
@@ -599,6 +620,7 @@ export function App() {
 
           {activeTab === 'board' ? (
             <BoardView
+              requests={active.requests}
               key={draftKey+'-'+runId}
               runId={runId}
               mode={runMode}

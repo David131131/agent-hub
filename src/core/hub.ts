@@ -1,3 +1,4 @@
+import type { Ask, Interaction } from './assistance.js';
 import { invalidWindowsName } from './windowsPaths.js';
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -102,12 +103,18 @@ export class Hub {
   }
 
   /** Talk to the lead. The reply may carry a plan for you to approve. */
-  chat(message: string, signal?: AbortSignal, files: Upload[] = []): Promise<LeadTurn> {
+  chat(
+    message: string,
+    signal?: AbortSignal,
+    files: Upload[] = [],
+    assist?: Ask,
+    restored?: Interaction,
+  ): Promise<LeadTurn> {
     return withChatFiles(
       files,
       this.adapters,
       signal,
-      (context, images) => this.lead.send(message + context, signal, images),
+      (context, images) => this.lead.send(message + context, signal, images, assist, restored),
       this.config.enabledAgents,
     );
   }
@@ -121,12 +128,14 @@ export class Hub {
     message: string,
     opts: {
       files?: Upload[];
+      assist?: Ask;
+      restored?: Interaction;
       meeting?: boolean;
       onMeetingEvent?: (e: MeetingEvent) => void;
       signal?: AbortSignal;
     } = {},
   ): Promise<{ turn: LeadTurn; meeting: MeetingResult | null }> {
-    const initial = await this.chat(message, opts.signal, opts.files);
+    const initial = await this.chat(message, opts.signal, opts.files, opts.assist, opts.restored);
     if (!opts.meeting || !initial.plan || initial.planErrors.length) {
       return { turn: initial, meeting: null };
     }
@@ -177,6 +186,7 @@ export class Hub {
       signal: opts.signal,
       isolation: opts.isolation,
       manualReview: opts.manualReview,
+      permissions: opts.permissions,
       resumeRunId: opts.resumeRunId,
       retryRunId: opts.retryRunId,
       adaptive: opts.adaptive,
