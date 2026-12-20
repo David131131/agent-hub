@@ -105,6 +105,43 @@ app.whenReady().then(async () => {
       await step("showCase({plan:true, signals:{snapshotAvailable:false}})");
       await check(preview + ".includes('直接写入原目录') && " + preview + ".includes('无法撤销') && calls.length === 0");
     });
+    await test(theme + ' / only a verified member can be recommended', async () => {
+      await step("showCase({modal:true})");
+      await check("!el('input[value=verified]') && !document.body.innerText.includes('Claude')");
+      await step("showCase({modal:true,verified:'gemini'})");
+      await check("!el('input[value=verified]')");
+      await step("showCase({modal:true,verified:'codex'})");
+      await check("document.body.innerText.includes('刚验证') && document.body.innerText.includes('Codex') && !document.body.innerText.includes('Qwen')");
+      await step("fill('input[type=text]', '个人作品集');el('input[value=verified]').click()");
+      await check("!closedModal && calls.length === 0");
+      await shot('verified-' + theme);
+      await step("btn('创建并进入项目').click()");
+      assert.deepEqual(await run('calls[0].team'), { enabledAgents:['codex'], lead:'codex' });
+      await check('closedModal && calls.length === 1');
+    });
+    await test(theme + ' / custom team and lead require explicit selection', async () => {
+      await step("showCase({modal:true,verified:'codex'})");
+      await step("fill('input[type=text]', '应用原型');el('input[value=custom]').click()");
+      await check("btn('创建并进入项目').disabled && !el('input[value=gemini]') && !el('input[value=qwen]').checked");
+      await step("el('input[value=qwen]').click()");
+      await step("el('input[value=claude]').click()");
+      await step("el('select').value='claude';el('select').dispatchEvent(new Event('change',{bubbles:true}))");
+      await check("document.body.innerText.includes('可能产生费用') && calls.length === 0");
+      await step("el('select').scrollIntoView({block:'center'})");
+      await shot('custom-' + theme);
+      await step("btn('创建并进入项目').click()");
+      assert.deepEqual(await run('calls[0].team'), { enabledAgents:['qwen','claude'], lead:'claude' });
+    });
+    await test(theme + ' / imports and stale verification never carry a team over', async () => {
+      await step("showCase({modal:true,verified:'codex'})");
+      await step("fill('input[type=text]', '旧项目');el('input[value=verified]').click()");
+      await step("showCase({modal:true},true)");
+      await check("btn('创建并进入项目').disabled && !el('input[value=verified]')");
+      await step("btn('选择…').click()");
+      await check("!el('input[name=team]') && document.body.innerText.includes('保留项目原有团队')");
+      await step("btn('创建并进入项目').click()");
+      await check("calls.length === 1 && !calls[0].team && calls[0].input.existingDir === '/demo/imported' && !calls[0].input.initGit");
+    });
   }
   assert.deepEqual(failures, []);
   app.quit();
