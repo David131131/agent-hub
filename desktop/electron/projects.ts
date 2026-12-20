@@ -6,13 +6,29 @@ import { homedir } from 'node:os';
 import { basename, join, parse, resolve, sep } from 'node:path';
 import { expandHome, hubHome, loadConfig } from '../../src/core/index.js';
 import { isClean, isGitRepo } from '../../src/core/git.js';
+import type { HistoryRow } from '../src/shared/history.js';
 import type { DeleteProjectResult, ProjectEntry, UpdateProjectInput } from '../src/shared/types.js';
 import { listHistoricalRuns } from './runs.js';
 
 interface DesktopState {
   recent: { path: string; lastOpenedAt: string }[];
-  hidden?: string[];
-  labels?: Record<string, string>;
+  imported: string[];
+  hidden: string[];
+  labels: Record<string, string>;
+  labelIds: Record<string, string>;
+}
+
+// The path is already the label key. Also bind it to the same filesystem fields
+// as the project store so that replacing a directory cannot transfer its name.
+function folderId(path: string, legacySavedAt?: bigint) {
+  try {
+    const info = statSync(path, { bigint: true });
+    if (!info.isDirectory()) return;
+    if (legacySavedAt !== undefined && (info.birthtimeNs <= 0n || info.birthtimeNs > legacySavedAt)) return;
+    return [info.dev, info.ino, info.birthtimeNs].join('/');
+  } catch {
+    return;
+  }
 }
 
 function statePath(): string {
@@ -21,18 +37,36 @@ function statePath(): string {
 
 function readState(): DesktopState {
   const p = statePath();
-  if (!existsSync(p)) return { recent: [], hidden: [], labels: {} };
+  if (!existsSync(p)) return { recent: [], imported: [], hidden: [], labels: {}, labelIds: {} };
   try {
     const data = JSON.parse(readFileSync(p, 'utf8')) as DesktopState;
     if (!data || !Array.isArray(data.recent)) throw new Error('invalid desktop state');
+    const recent = data.recent.filter(r => typeof r?.path === 'string' && typeof r.lastOpenedAt === 'string');
+    // Seed older installations before the next open can evict an entry from recent.
+    const imported = new Set<string>(Array.isArray(data.imported) ? data.imported.filter(p => typeof p === 'string') : []);
+    for (const { path } of recent) imported.add(path);
+    const labels = data.labels && typeof data.labels === 'object' ? data.labels : {};
+    let labelIds = data.labelIds;
+    if (!labelIds || typeof labelIds !== 'object') {
+      labelIds = {};
+      // Migrate before writing desktop.json again. Its new timestamp must not
+      // make an old alias look like it belonged to a replacement folder.
+      const savedAt = statSync(p, { bigint: true }).mtimeNs;
+      for (const path of Object.keys(labels)) {
+        const id = folderId(path, savedAt);
+        if (id) labelIds[path] = id;
+      }
+    }
     return {
-      recent: Array.isArray(data.recent) ? data.recent : [],
+      recent,
+      imported: [...imported],
       hidden: Array.isArray(data.hidden) ? data.hidden : [],
-      labels: data.labels && typeof data.labels === 'object' ? data.labels : {},
+      labels,
+      labelIds,
     };
   } catch {
     backupInvalidJson(p, readFileSync(p, 'utf8'));
-    return { recent: [], hidden: [], labels: {} };
+    return { recent: [], imported: [], hidden: [], labels: {}, labelIds: {} };
   }
 }
 
@@ -42,9 +76,12 @@ function writeState(state: DesktopState): void {
 }
 
 export function knownProjectPaths() {
-  const data = readState();
+  return projectPaths(readState());
+}
+
+function projectPaths(data: DesktopState) {
   const hidden = new Set(data.hidden);
-  const paths = new Set(data.recent.map((p) => p.path));
+  const paths = new Set(data.imported);
   const root = resolve(expandHome(loadConfig().projectsDir));
   try {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -63,7 +100,8 @@ export function recordRecentProject(dir: string): void {
     { path: normalized, lastOpenedAt: new Date().toISOString() },
     ...state.recent.filter((r) => r.path !== normalized),
   ].slice(0, 20);
-  const nextHidden = (state.hidden ?? []).filter((h) => h !== normalized);
+  const nextHidden = state.hidden.filter((h) => h !== normalized);
+  if (!state.imported.includes(normalized)) state.imported.push(normalized);
   writeState({ ...state, recent: nextRecent, hidden: nextHidden });
 }
 
@@ -73,10 +111,13 @@ export function updateProjectMeta(input: UpdateProjectInput): string {
     throw new Error(`目录不存在：${normalized}`);
   }
   const state = readState();
-  const labels = { ...(state.labels ?? {}) };
+  const labels = { ...state.labels };
   if (input.name !== undefined) {
     const trimmed = input.name.trim();
     if (!trimmed) throw new Error('项目名称不能为空');
+    const id = folderId(normalized);
+    if (!id) throw new Error('项目目录已变更，请重新打开。');
+    state.labelIds[normalized] = id;
     labels[normalized] = trimmed;
   }
   writeState({ ...state, labels });
@@ -123,15 +164,17 @@ export function removeProjectEntry(
 
     const state = readState();
     const nextRecent = state.recent.filter((r) => r.path !== normalized);
-    const nextLabels = { ...(state.labels ?? {}) };
+    const nextLabels = { ...state.labels };
     delete nextLabels[normalized];
-    const hiddenSet = new Set(state.hidden ?? []);
+    delete state.labelIds[normalized];
+    const hiddenSet = new Set(state.hidden);
     if (!moveToTrash && existsSync(normalized)) {
       hiddenSet.add(normalized);
     } else {
       hiddenSet.delete(normalized);
     }
-    writeState({ recent: nextRecent, hidden: [...hiddenSet], labels: nextLabels });
+    const imported = state.imported.filter(path => path !== normalized);
+    writeState({ ...state, recent: nextRecent, imported, hidden: [...hiddenSet], labels: nextLabels });
     return { removed: true, trashed: moveToTrash };
   })();
 }
@@ -141,14 +184,16 @@ export async function inspectProject(
   source: 'projectsDir' | 'recent',
   lastOpenedAt?: string,
   runsByCwd?: Map<string, { count: number; lastRunAt?: string }>,
+  state = readState(),
 ): Promise<ProjectEntry> {
   const resolved = resolve(expandHome(dir));
-  const state = readState();
   const repo = await isGitRepo(resolved);
   const clean = repo ? await isClean(resolved) : undefined;
   const runMeta = runsByCwd?.get(resolved);
+  const label = state.labels[resolved];
+  const id = state.labelIds[resolved];
   return {
-    name: state.labels?.[resolved] ?? basename(resolved),
+    name: typeof label === 'string' && id && id === folderId(resolved) ? label : basename(resolved),
     path: resolved,
     isGit: repo,
     isClean: clean,
@@ -162,10 +207,11 @@ export async function inspectProject(
   };
 }
 
-export async function listProjects(): Promise<ProjectEntry[]> {
-  const runs = listHistoricalRuns();
+// Pass the same full, newest-first snapshot used by the history view for a combined refresh.
+export async function listProjects(runs: readonly HistoryRow[] = listHistoricalRuns()): Promise<ProjectEntry[]> {
   const runsByCwd = new Map<string, { count: number; lastRunAt?: string }>();
   for (const r of runs) {
+    if (r.previousProject) continue;
     const key = r.cwd ? resolve(expandHome(r.cwd)) : '';
     if (!key) continue;
     const prev = runsByCwd.get(key);
@@ -174,31 +220,24 @@ export async function listProjects(): Promise<ProjectEntry[]> {
   }
 
   const state = readState();
-  const hiddenSet = new Set(state.hidden ?? []);
-  const recentMap = new Map(state.recent.map((r) => [r.path, r.lastOpenedAt]));
-  const seen = new Set<string>();
-  const candidates: { path: string; source: 'projectsDir' | 'recent'; lastOpenedAt?: string }[] = [];
-
-  for (const r of state.recent) {
-    if (hiddenSet.has(r.path)) continue;
-    if (existsSync(r.path) && !seen.has(r.path)) {
-      try {
-        if (statSync(r.path).isDirectory()) {
-          seen.add(r.path);
-          candidates.push({ path: r.path, source: 'recent', lastOpenedAt: r.lastOpenedAt });
-        }
-      } catch {
-        // skip
-      }
+  const recent = new Map(state.recent.map(r => [r.path, r.lastOpenedAt]));
+  const imported = new Set(state.imported);
+  const candidates = projectPaths(state).filter(path => {
+    try {
+      return statSync(path).isDirectory();
+    } catch {
+      // A removable drive may be unavailable. Keep its registration for next time.
+      return false;
     }
+  });
+  const entries: ProjectEntry[] = [];
+  // Imported projects are no longer capped at 20. Bound concurrent Git subprocesses.
+  for (let i = 0; i < candidates.length; i += 8) {
+    const batch = candidates.slice(i, i + 8).map(path =>
+      inspectProject(path, imported.has(path) ? 'recent' : 'projectsDir', recent.get(path), runsByCwd, state),
+    );
+    entries.push(...await Promise.all(batch));
   }
-
-  for (const path of knownProjectPaths()) {
-    if (!seen.has(path) && existsSync(path))
-      candidates.push({ path, source: 'projectsDir', lastOpenedAt: recentMap.get(path) });
-  }
-
-  const entries = await Promise.all(candidates.map((c) => inspectProject(c.path, c.source, c.lastOpenedAt, runsByCwd)));
   entries.sort((a, b) => {
     const ta = a.lastOpenedAt ?? a.lastRunAt ?? '';
     const tb = b.lastOpenedAt ?? b.lastRunAt ?? '';

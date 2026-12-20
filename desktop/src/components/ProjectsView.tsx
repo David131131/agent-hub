@@ -15,7 +15,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { agentMeta, formatDuration, formatRelativeTime } from '../shared/routing';
-import type { HistoricalRun, HistoricalRunDetail, ProjectActivity, ProjectEntry } from '../shared/types';
+import type { HistoryRow } from '../shared/history';
+import type { HistoricalRunDetail, ProjectActivity, ProjectEntry } from '../shared/types';
 import { ProjectActionsMenu } from './ProjectActionsMenu';
 import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -32,7 +33,7 @@ interface ProjectsViewProps {
   currentProject: ProjectEntry | null;
   projectActivities: Record<string, ProjectActivity>;
   sessions: Record<string,WorkspaceState>;
-  runs: HistoricalRun[];
+  runs: HistoryRow[];
   onRefresh: () => void;
   onRetry: (runId: string) => void;
   onRecover: (detail: HistoricalRunDetail) => void;
@@ -89,7 +90,7 @@ export function ProjectsView({
 
   const filteredRuns =
     runFilter === 'current' && currentProject
-      ? runs.filter((r) => r.cwd === currentProject.path)
+      ? runs.filter((r) => !r.previousProject && r.cwd === currentProject.path)
       : runs;
 
   useEffect(() => {
@@ -231,7 +232,25 @@ export function ProjectsView({
                 暂无运行记录。每次执行计划后的计划、日志和审查总结都会保存在 <code className="font-mono">~/.agent-hub/runs/</code>。
               </div>
             ) : (
-              filteredRuns.map((run) => (
+              filteredRuns.map((run) => run.unreadable || run.previousProject ? (
+                <button
+                  key={run.runId}
+                  title={run.logDir}
+                  onClick={() => onOpenPath(run.logDir)}
+                  className="w-full px-4 py-3.5 flex items-center gap-3 text-left hover:bg-hover transition-colors cursor-pointer"
+                >
+                  <XCircle className="w-4 h-4 text-warn shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13.5px] font-medium text-ink truncate">
+                      {run.summary || run.goal || run.projectName}
+                      {run.previousProject && ' · 原目录的历史记录'}
+                      {run.unreadable && ` · ${run.unreadable} 无法读取`}
+                    </div>
+                    <div className="text-[11px] text-ink-muted font-mono truncate">{run.runId}</div>
+                  </div>
+                  <span className="text-xs text-ink-secondary shrink-0">打开记录目录</span>
+                </button>
+              ) : (
                 <button
                   key={run.runId}
                   onClick={() => void openRun(run.runId)}
