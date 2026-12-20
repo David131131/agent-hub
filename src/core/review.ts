@@ -1,7 +1,8 @@
+import { canonicalPath } from './windowsPaths.js';
 import { unlink } from 'node:fs/promises';
 import { restoreDirect } from './directUndo.js';
 import { createHash } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import { atomicJson, hubHome } from './configFiles.js';
 import type { RunResult } from './executor.js';
@@ -27,7 +28,7 @@ export function deliveryRecord(id: string) {
     run.logDir !== dir ||
     !cwd ||
     resolve(cwd) !== cwd ||
-    (run.reviewRoot && realpathSync(cwd) !== run.reviewRoot)
+    (run.reviewRoot && canonicalPath(cwd) !== run.reviewRoot)
   )
     throw new Error('项目路径或交付记录已改变。');
   return { file, cwd, run, d };
@@ -44,7 +45,7 @@ export function reviewRecord(id: string) {
     !objectId.test(range.head) ||
     range.head === range.base ||
     (run.mode === 'worktree' && run.startSha !== range.base) ||
-    realpathSync(cwd) !== run.reviewRoot ||
+    canonicalPath(cwd) !== run.reviewRoot ||
     typeof run.ref !== 'string'
   )
     throw new Error('项目路径或交付记录已改变，无法核对版本。');
@@ -59,7 +60,7 @@ export type ReviewRecord = ReturnType<typeof reviewRecord>;
 
 function assertPrivatePath(path: string) {
   const home = hubHome();
-  if (realpathSync(path) !== join(realpathSync(home), relative(home, path)))
+  if (canonicalPath(path) !== join(canonicalPath(home), relative(home, path)))
     throw new Error('候选版本路径已改变，停止处理。');
 }
 
@@ -98,7 +99,7 @@ export async function decideReview(cwd: string, id: string, head: string, action
         throw new Error('此运行无法撤销或已经处理。');
       active.add(root);
       try {
-        if (realpathSync(run.logDir) !== join(realpathSync(hubHome()), 'runs', id))
+        if (canonicalPath(run.logDir) !== join(canonicalPath(hubHome()), 'runs', id))
           throw new Error('恢复点位置已变化。');
         await restoreDirect(root, run.logDir, d.verification.files, head);
         d.published = false;

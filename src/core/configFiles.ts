@@ -1,3 +1,4 @@
+import { canonicalPath } from './windowsPaths.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -6,7 +7,6 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -179,7 +179,7 @@ export function projectConfig(dir: string): { raw: Raw | null; effective: Raw; t
   const raw = parse(text, path);
   const { safe, blocked } = limitProject(raw);
   if (!blocked.length) return { raw, effective: safe };
-  const root = realpathSync(dir);
+  const root = canonicalPath(dir);
   const fingerprint = hash(root + '\0' + text);
   let saved: Raw = {};
   try {
@@ -191,7 +191,7 @@ export function projectConfig(dir: string): { raw: Raw | null; effective: Raw; t
   return { raw, effective: status === 'trusted' ? raw : safe, trust: { fingerprint, fields: blocked, status } };
 }
 export function decideProjectConfig(dir: string, fingerprint: string, trusted: boolean) {
-  const root = realpathSync(dir);
+  const root = canonicalPath(dir);
   const current = projectConfig(root).trust;
   if (!current || current.fingerprint !== fingerprint || typeof trusted !== 'boolean')
     throw new Error('项目配置已改变，请重新检查后再确认。');

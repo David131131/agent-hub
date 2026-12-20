@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, codex/windows-desktop]
     tags: ['v*']
   workflow_dispatch:
 
@@ -22,6 +22,8 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
+      - name: Verify Windows project paths before packaging
+        run: npm test -- test/windows.test.ts -t "verifies and previews" --testTimeout=60000
       - run: npm ci --prefix desktop
       - run: npm ci --prefix desktop/windows
       - run: npm run typecheck

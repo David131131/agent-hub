@@ -40,7 +40,7 @@ npm run desktop:package:win
 
 构建脚本按 `desktop/node-runtime.json` 校验 Node.js 官方 ZIP。可通过 `AGENT_HUB_NODE_ARCHIVE` 指定已有的同版 ZIP。产物位于 `dist`。
 
-[Desktop 工作流](../.github/workflows/desktop.yml) 在 Windows x64 和 Apple 芯片 Mac 上分别构建。版本标签必须与两端 package.json 的版本一致，形如 `v0.4.0-beta.1`。两边验证通过后生成 GitHub Release 草稿和 SHA256SUMS，测试版与正式版分开发布。测试不使用个人账号或真实模型额度。
+[Desktop 工作流](../.github/workflows/desktop.yml) 在 Windows x64 和 Apple 芯片 Mac 上分别构建。版本标签必须与两端 package.json 的版本一致，形如 `v0.4.0-beta.2`。两边验证通过后生成 GitHub Release 草稿和 SHA256SUMS，测试版与正式版分开发布。测试不使用个人账号或真实模型额度。
 
 正式发布前仍需在 Windows 11 桌面验证以下场景。
 

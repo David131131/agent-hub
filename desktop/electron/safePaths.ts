@@ -1,9 +1,10 @@
-import { realpathSync, statSync } from 'node:fs';
+import { canonicalPath } from '../../src/core/windowsPaths.js';
+import { statSync } from 'node:fs';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { expandHome, hubHome } from '../../src/core/config.js';
 
 function directory(path: string) {
-  const canonical = realpathSync(path);
+  const canonical = canonicalPath(path);
   if (
     !statSync(canonical).isDirectory() ||
     canonical
@@ -29,7 +30,7 @@ export function safeDirectory(target: string, projects: readonly string[]) {
   for (const sub of ['worktrees', 'runs']) {
     const root = join(hubHome(), sub);
     if (path !== root && !path.startsWith(root + sep)) continue;
-    const base = join(realpathSync(hubHome()), sub);
+    const base = join(canonicalPath(hubHome()), sub);
     if (real === base || real.startsWith(base + sep)) return real;
   }
   throw new Error('不能打开项目和运行目录以外的路径。');

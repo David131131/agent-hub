@@ -1,6 +1,6 @@
+import { canonicalPath } from '../../src/core/windowsPaths.js';
 import { decideReview, type ReviewAction } from '../../src/core/review.js';
 import { canSnapshot } from '../../src/core/snapshotRun.js';
-import { realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { planWaves, createAdapters, expandHome, Hub, loadConfig, pickMode, RoutingPool, type Plan } from '../../src/core/index.js';
 import { generateMedia, validateMedia } from '../../src/core/media.js';
@@ -66,7 +66,7 @@ export class ProjectSessions {
     const path = pathFor(dir);
     let root: string;
     try {
-      root = realpathSync(path);
+      root = canonicalPath(path);
     } catch {
       root = path;
     }
@@ -108,7 +108,7 @@ export class ProjectSessions {
 
   async open(dir: string) {
     const path = pathFor(dir);
-    const root = realpathSync(path);
+    const root = canonicalPath(path);
     if ([...this.removing].some((p) => overlaps(p, root))) throw new Error('正在移除这个项目。');
     let session = this.sessions.get(path);
     if (!session) {
@@ -160,7 +160,7 @@ export class ProjectSessions {
 
   previewRoot(dir:string){
     const session=this.get(dir);
-    if (session.root!==realpathSync(pathFor(dir))) throw new Error('项目的实际路径已改变，请重新打开项目。');
+    if (session.root!==canonicalPath(pathFor(dir))) throw new Error('项目的实际路径已改变，请重新打开项目。');
     return session.root;
   }
 

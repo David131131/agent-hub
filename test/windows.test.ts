@@ -1,9 +1,10 @@
-import { invalidWindowsName } from '../src/core/windowsPaths.js';
+import { canonicalPath, invalidWindowsName } from '../src/core/windowsPaths.js';
 import { describe, expect, it } from 'vitest';
 import { join, win32 } from 'node:path';
+import { realpath } from 'node:fs/promises';
 import { changes, snapshot, verify } from '../src/core/verification.js';
 import { ConfigSchema } from '../src/core/config.js';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { powerShellQuote, windowsCommand } from '../src/core/commands.js';
 import { runCommand } from '../src/core/exec.js';
 import { prepareNode } from '../desktop/electron/nodeRuntime.js';
@@ -19,7 +20,8 @@ it('rejects Windows devices, trailing dots and streams in relative project paths
 });
 
 it('verifies and previews a nested project with installed dependencies and non-ASCII paths', async () => {
-  const dir = realpathSync(tempDir('项目 空格 '));
+  const dir = canonicalPath(tempDir('项目 空格 '));
+  expect(dir).toBe(await realpath(dir));
   mkdirSync(join(dir, 'node_modules'));
   const dep = join(dir, 'node_modules', 'dependency.js');
   writeFileSync(dep, 'module.exports = 42;');

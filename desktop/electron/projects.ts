@@ -1,5 +1,6 @@
+import { canonicalPath } from '../../src/core/windowsPaths.js';
 import { readNote, saveNote } from '../../src/core/context.js';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { atomicJson, backupInvalidJson } from '../../src/core/configFiles.js';
 import { homedir } from 'node:os';
 import { basename, join, parse, resolve, sep } from 'node:path';
@@ -108,9 +109,9 @@ export function removeProjectEntry(
         '/Applications',
         projectsRoot,
       ]);
-      const real = existsSync(normalized) ? realpathSync(normalized) : normalized;
+      const real = existsSync(normalized) ? canonicalPath(normalized) : normalized;
       if (
-        [...forbidden].some((p) => p === normalized || real === (existsSync(p) ? realpathSync(p) : p)) ||
+        [...forbidden].some((p) => p === normalized || real === (existsSync(p) ? canonicalPath(p) : p)) ||
         normalized.slice(parse(normalized).root.length).split(sep).filter(Boolean).length < 2
       ) {
         throw new Error(`出于安全考虑，不允许将此目录移至废纸篓：${normalized}`);

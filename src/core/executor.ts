@@ -1,6 +1,6 @@
+import { canonicalPath } from './windowsPaths.js';
 import { captureDirect } from './directUndo.js';
 import { workRoot } from './review.js';
-import { realpathSync } from 'node:fs';
 import { prepareSnapshot } from './snapshotRun.js';
 import { rm } from 'node:fs/promises';
 import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
@@ -224,7 +224,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     JSON.stringify({ cwd, plan: recovering?.originalPlan ?? plan, retryOf: opts.retryRunId }, null, 2),
   );
   const worktreeRoot = workRoot(cwd, runId);
-  const reviewRoot = opts.manualReview ? realpathSync(cwd) : undefined;
+  const reviewRoot = opts.manualReview ? canonicalPath(cwd) : undefined;
   const repository = mode === 'snapshot' ? join(worktreeRoot, '_source.git-copy') : cwd;
   let publishSnapshot: Awaited<ReturnType<typeof prepareSnapshot>> | undefined;
   emit({ type: 'run-start', runId, mode, logDir, startSha, planReviews: recovering?.data.planReviews });
