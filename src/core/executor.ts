@@ -16,12 +16,15 @@ import { hubHome, type HubConfig } from './config.js';
 import { handoff, runJournal, toolActivity, trackEdits, type WorkStep } from './journal.js';
 import * as G from './git.js';
 import { missingContributions, stagedResolution, type PreparedTask } from './mergeEvidence.js';
-import { AssistanceDeclined, type Ask } from './assistance.js';
+import { AssistanceDeclined, type Ask, type Interaction } from './assistance.js';
+import { leadRecipient } from './leadRecipient.js';
+import { TaskRescue } from './taskRescue.js';
 import {
   assertRetryBase,
   failedRetry,
   interrupted,
   checkedJob,
+  checkedTaskTree,
   claimPausedRun,
   trackTasks,
   directCheckpoint,
@@ -29,7 +32,7 @@ import {
   withPriorFiles,
   type DirectProgress,
 } from './recovery.js';
-import { runWithRetries, type TaskRetry } from './retry.js';
+import { diagnoseTaskFailure, runWithRetries, type TaskRetry } from './retry.js';
 import { baseline, emptyReport, validateCandidate, type Delivery } from './delivery.js';
 import { changes, snapshot, taskCheck, electronGuiScripts, type Check } from './verification.js';
 import { normalizePlan, planWaves } from './plan.js';
@@ -65,7 +68,7 @@ export interface TaskResult {
   keptWorktree?: string;
   check?: Check;
   electronIssue?: 'aborted' | 'deferred';
-  /** Recorded when the task was handed off mid-run due to quota/rate limits. */
+  /** Records manual and quota-triggered handoffs in execution order. */
   handoffHistory?: TaskHandoff[];
   retries?: TaskRetry[];
   workerId?: string;
@@ -310,6 +313,13 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   if (retry) assertRetryBase(retry, mode, startSha, ref);
   if (pausedRun && (pausedRun.mode !== mode || pausedRun.ref !== ref || pausedRun.reviewRoot !== canonicalPath(cwd)))
     throw new Error('项目目录、模式或分支已改变，不能恢复暂停的运行。');
+  const checkRecipient = (request: Interaction) => {
+    if (request.recipient && request.recipient.fingerprint !== leadRecipient(config, request.agent).recipient.fingerprint)
+      throw new Error('原执行成员或模型已改变，请核对接收方后恢复。');
+  };
+  for (const job of Object.values(pausedRun?.jobs ?? {})) {
+    if ('waiting' in job && !job.dismissed) checkRecipient(job.waiting);
+  }
   let priorDirect: DirectProgress | undefined;
   if (pausedRun && mode === 'in-place') {
     const entries = Object.entries(pausedRun.jobs!);
@@ -651,6 +661,12 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         const retries: TaskRetry[] = [];
         let totalDurationMs = 0;
         let currentAgent: AgentId = agent;
+        const rescue = opts.controls && new TaskRescue({
+          runId, taskId: task.id, projectKey: identity, opts, available: eligible,
+          disabled: !branch ? '原目录没有独立副本，无法单独控制任务。'
+            : recovering || retry ? '恢复或重跑期间无法单独控制任务。'
+            : !opts.permissions?.assist ? '没有可用的协助通道，无法单独控制任务。' : undefined,
+        });
         let promptChars = 0;
         let stopTracking: (() => void) | undefined;
         const step = (label: string, files?: string[]) => {
@@ -664,13 +680,14 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           agent: currentAgent,
           electronIssue,
           assignReason: handoffHistory.length
-            ? `${reason} · ${handoffHistory.map((h) => h.fromAgent).join(' → ')} → ${currentAgent}（额度交接）`
+            ? `${reason} · ${handoffHistory.map((h) => h.fromAgent).join(' → ')} → ${currentAgent}（${rescue?.enabled ? '用户确认交接' : '额度交接'}）`
             : reason,
           handoffHistory: handoffHistory.length ? handoffHistory : undefined,
           retries: retries.length ? retries : undefined,
         });
         try {
           emit({ type: 'task-start', taskId: task.id, title: task.title, agent, reason, workerId });
+          if (rescue && !rescue.enabled) rescue.disable(agent, '');
           step(task.dependsOn.length ? '读取交接 · ' + task.dependsOn.join('、') : '开始执行');
           stopTracking = trackEdits(workDir, (files) => step('文件发生变化', files));
           const logFile = join(logDir, `${task.id}-${agent}.log`);
@@ -688,10 +705,10 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             };
           });
           const context = contextFor([task.title, task.instructions, plan.goal || plan.summary].join('\n'));
-          const originalPrompt = taskPrompt({
+          const buildPrompt = (worker: AgentId) => taskPrompt({
             plan,
             task,
-            agent,
+            agent: worker,
             deps,
             projectContext: context.text,
             compact: config.compactContext,
@@ -702,6 +719,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               .map((t) => t.id + ' · ' + t.title.slice(0, 80)),
             guiScripts: electronGuiScripts(workDir),
           });
+          const originalPrompt = buildPrompt(agent);
           // The application log need not keep another copy of the user's private book.
           const loggedPrompt = context.memory ? originalPrompt.replace(context.memory, '（已省略项目记忆）\n') : originalPrompt;
           writeFileSync(
@@ -719,61 +737,72 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           // forward a private answer to a different provider on quota failure.
           let answered = false;
           const ask = opts.permissions?.assist;
-          const assist: Ask | undefined =
-            ask &&
-            (async (request, controller) => {
-              const started = Date.now();
-              step('等待你的协助');
-              {
-                const current = snapshot(workDir);
-                const stamp = fileStamp(current);
-                const head = mode === 'in-place' ? stamp : await G.headSha(workDir);
-                if (!head) throw new Error('无法保存任务进度。');
-                const direct = beforeRun && before
-                  ? directCheckpoint(current, beforeRun, before, priorDirect, priorTaskFiles)
-                  : undefined;
-                savedJobs.set(task.id, { source: saved?.source ?? runId, head, stamp, waiting: request, direct });
-                checkpoint('等待你的协助');
-              }
-              try {
-                const response = await pause(async () => {
-                  try {
-                    return await ask(request, controller);
-                  } catch (err) {
-                    // A parked worker can wait for a slot after a decline. Close the
-                    // request on disk now, before that slot or its siblings finish.
-                    if (err instanceof AssistanceDeclined || controller.aborted) {
-                      recordTask({
-                        ...base,
-                        ...assignment(),
-                        ok: false,
-                        status: 'cancelled',
-                        text: '',
-                        error: (err as Error).message,
-                        durationMs: totalDurationMs,
-                        keptBranch: branch,
-                        keptWorktree: branch ? workDir : undefined,
-                      }, wavePhase);
-                    }
-                    throw err;
+          const hold = async <T>(request: Interaction, controller: AbortSignal, work: () => Promise<T>) => {
+            const started = Date.now();
+            step('等待你的协助');
+            {
+              const current = snapshot(workDir);
+              const stamp = fileStamp(current);
+              const head = mode === 'in-place' ? stamp : await G.headSha(workDir);
+              if (!head) throw new Error('无法保存任务进度。');
+              const direct = beforeRun && before
+                ? directCheckpoint(current, beforeRun, before, priorDirect, priorTaskFiles)
+                : undefined;
+              savedJobs.set(task.id, { source: saved?.source ?? runId, head, stamp, waiting: request, direct });
+              checkpoint('等待你的协助');
+            }
+            try {
+              const response = await pause(async () => {
+                try {
+                  return await work();
+                } catch (err) {
+                  // A parked worker can wait for a slot after a decline. Close the
+                  // request on disk now, before that slot or its siblings finish.
+                  if (err instanceof AssistanceDeclined || controller.aborted) {
+                    recordTask({
+                      ...base,
+                      ...assignment(),
+                      ok: false,
+                      status: 'cancelled',
+                      text: '',
+                      error: (err as Error).message,
+                      durationMs: totalDurationMs,
+                      keptBranch: branch,
+                      keptWorktree: branch ? workDir : undefined,
+                    }, wavePhase);
                   }
-                });
-                controller.throwIfAborted();
-                answered = true;
-                transfer(currentAgent);
-                step('继续执行');
-                return response;
-              } finally {
-                paused += Date.now() - started;
-              }
+                  throw err;
+                }
+              });
+              controller.throwIfAborted();
+              transfer(currentAgent);
+              step('继续执行');
+              return response;
+            } finally {
+              paused += Date.now() - started;
+            }
+          };
+          const assist: Ask | undefined = ask && ((request, controller) => {
+            if (rescue?.enabled) rescue.ordinaryAssistance(currentAgent);
+            // Keep the shared signal for GitHub requests to retain card grouping.
+            const shared = signal ?? controller;
+            if (rescue?.enabled) request = { ...request, recipient: rescue.identity(currentAgent) };
+            return hold(request, shared, () => ask(request, shared)).then((reply) => {
+              answered = true;
+              rescue?.answered(currentAgent);
+              return reply;
             });
+          });
           const permissions = opts.permissions && { ...opts.permissions, assist };
           let run!: Awaited<ReturnType<NonNullable<AdapterMap[AgentId]>['run']>>;
+          let manualRetry = false;
+          let redispatched = false;
 
           for (;;) {
             tried.add(currentAgent);
             let streamedOut = '';
-            run = await runWithRetries({
+            let active = true;
+            const attempt = (signal?: AbortSignal) => runWithRetries({
               agent: currentAgent,
               prompt: currentPrompt,
               timeoutMs,
@@ -793,7 +822,14 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               run: (prompt, remaining) => {
                 promptChars += prompt.length;
                 const title = (retries.length ? '重试 · ' : '') + task.title;
-                const action = { title, detail: task.instructions, taskId: task.id, restored };
+                const action = {
+                  title, detail: task.instructions, taskId: task.id, restored, controlled: rescue?.enabled,
+                  beforeDispatch: async () => {
+                    if (redispatched) await checkedTaskTree(cwd, task.id, runId, taskBase!, repository);
+                    if (waiting) checkRecipient(waiting);
+                    rescue?.beforeDispatch(currentAgent);
+                  },
+                };
                 restored = undefined;
                 return runWorker(permissions, requireAdapter(adapters, currentAgent), action, prompt, {
                   usageTag: {
@@ -801,13 +837,14 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                     taskId: task.id,
                     taskType: task.type,
                     runId,
-                    retry: !!opts.retryRunId || retries.some((r) => r.started && r.agent === currentAgent),
+                    retry: manualRetry || !!opts.retryRunId || retries.some((r) => r.started && r.agent === currentAgent),
                     handoff: tried.size > 1,
                   },
                   cwd: workDir,
                   timeoutMs: remaining,
                   signal,
                   onOutput: (chunk, stream, tool) => {
+                    if (!active || signal?.aborted) return;
                     if (
                       electronIssue !== 'aborted' &&
                       /Electron\.app\/Contents\/MacOS\/Electron exited with signal SIGABRT/.test(
@@ -829,6 +866,9 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                 });
               },
             });
+            const controlled = rescue?.enabled ? await rescue.attempt(currentAgent, attempt) : undefined;
+            run = controlled ? controlled.result : await attempt(signal);
+            active = false;
             if (run.guiDeferred && !electronIssue) {
               electronIssue = 'deferred';
               emit({ type: 'warn', message: `${task.id} 已阻止在沙盒启动 Electron 图形测试，界面行为待桌面复核。` });
@@ -839,7 +879,56 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               `\n\n## Final message (${currentAgent})\n${run.text}\n${run.error ? `\n## Error\n${run.error}\n` : ''}`,
             );
 
-            if (run.ok || answered || signal?.aborted || !isQuotaOrRateLimitError(run.error, run.text, run.stderr))
+            if (controlled && rescue) {
+              const { intent } = controlled;
+              if (run.ok && !intent) break;
+              const issue = intent ? undefined : diagnoseTaskFailure(run);
+              const request: Interaction = {
+                agent: currentAgent, taskId: task.id, title: task.title,
+                stableId: crypto.randomUUID(), recipient: rescue.identity(currentAgent),
+                query: {
+                  kind: 'manual',
+                  question: issue ? issue.title + '。处理后重试此项？' : '任务已暂停。继续此项？',
+                  reason: issue?.detail,
+                  nextStep: '确认后在同一隔离副本发起新调用。请先核对外部操作，避免重复执行。',
+                },
+              };
+              const decision = intent?.action === 'handoff' ? intent
+                : await hold(request, signal ?? new AbortController().signal, () => rescue.wait(request, ask!, issue));
+              await checkedTaskTree(cwd, task.id, runId, taskBase!, repository);
+              rescue.confirm(decision);
+              const next = decision.target.agent;
+              const partialFiles = await safeDirty(workDir);
+              manualRetry = next === currentAgent;
+              redispatched = true;
+              if (manualRetry) step(issue ? '用户确认重试' : '用户确认继续', partialFiles);
+              else {
+                transfer(next);
+                const entry = { fromAgent: currentAgent, toAgent: next, reason: '用户确认交接', partialFiles };
+                handoffHistory.push(entry);
+                emit({ type: 'task-handoff', taskId: task.id, ...entry });
+                step('用户确认交接给 ' + next, partialFiles);
+                currentAgent = next;
+              }
+              // Do not revive the previous member's question if the host stops
+              // during the next call. Require explicit recovery on this recipient.
+              savedJobs.set(task.id, {
+                source: runId, head: taskBase!, stamp: fileStamp(snapshot(workDir)),
+                waiting: {
+                  ...request, agent: currentAgent, stableId: crypto.randomUUID(), recipient: rescue.identity(currentAgent),
+                  query: { kind: 'manual', question: '上一次调用中断。请先核对外部操作，再决定是否继续此项。' },
+                },
+              });
+              checkpoint(wavePhase);
+              appendFileSync(logFile, `\n\n## ${manualRetry ? '继续执行' : '用户确认交接'} · ${currentAgent}\n`);
+              currentPrompt = [
+                '从中断处继续。先检查当前隔离副本、git diff 和外部操作结果，保留有效改动，只完成剩余工作。',
+                '不要重复执行已完成的操作。不能确认时先请求协助。只按原授权继续。',
+                buildPrompt(currentAgent),
+              ].join('\n');
+              continue;
+            }
+            if (opts.controls || run.ok || answered || signal?.aborted || !isQuotaOrRateLimitError(run.error, run.text, run.stderr))
               break;
             let next: AgentId | undefined;
             if (config.smartRouting.enabled) {
@@ -879,6 +968,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             currentAgent = next;
           }
 
+          if (rescue?.enabled) rescue.disable(currentAgent, '任务正在保存或合并，无法再单独控制。');
           stopTracking();
           stopTracking = undefined;
           let filesChanged: string[] = [];
@@ -907,6 +997,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           };
           return r;
         } catch (err) {
+          if (rescue?.enabled) rescue.disable(currentAgent, '任务已停止，保留隔离副本。');
           const error = (err as Error).message;
           appendFileSync(join(logDir, `${task.id}-${agent}.log`), `\n${error}\n`);
           return {

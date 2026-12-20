@@ -79,19 +79,24 @@ export function directCheckpoint(
 }
 
 export async function checkedJob(cwd: string, task: Plan['tasks'][number], saved: SavedJob, repository = cwd) {
-  if (!/^\d{8}-\d{6}-[a-f0-9]{4}$/.test(saved.source) || !objectId.test(saved.head)) throw new Error('暂停记录无效。');
-  const dir = join(workRoot(cwd, saved.source), task.id);
-  const branch = 'agent-hub/' + saved.source + '/' + task.id;
+  const checked = await checkedTaskTree(cwd, task.id, saved.source, saved.head, repository);
+  if ('ready' in saved && !(await G.isClean(checked.dir))) throw new Error('待合并的任务已发生变化。');
+  return checked;
+}
+
+export async function checkedTaskTree(cwd: string, taskId: string, source: string, head: string, repository: string) {
+  if (!/^\d{8}-\d{6}-[a-f0-9]{4}$/.test(source) || !objectId.test(head)) throw new Error('暂停记录无效。');
+  const dir = join(workRoot(cwd, source), taskId);
+  const branch = 'agent-hub/' + source + '/' + taskId;
   const home = hubHome();
   if (
     canonicalPath(dir) !== join(canonicalPath(home), relative(home, dir)) ||
     !(await G.atRepoRoot(dir)) ||
     (await G.branchRef(dir)) !== 'refs/heads/' + branch ||
-    (await G.headSha(dir)) !== saved.head ||
-    !(await G.hasBranchAt(repository, branch, saved.head))
+    (await G.headSha(dir)) !== head ||
+    !(await G.hasBranchAt(repository, branch, head))
   )
     throw new Error('暂停任务的工作目录或分支发生变化，请先检查现场。');
-  if ('ready' in saved && !(await G.isClean(dir))) throw new Error('待合并的任务已发生变化。');
   return { dir, branch };
 }
 
