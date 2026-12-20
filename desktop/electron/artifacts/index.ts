@@ -1,5 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import { assertProject } from '../../../src/core/projectIdentity.js';
+import type { Delivery } from '../../../src/core/delivery.js';
 import { checkCandidate, reviewRecord } from '../../../src/core/review.js';
 import { usageTotals } from '../../../src/core/usage.js';
 import { usageReport } from '../../../src/core/usageStore.js';
@@ -13,11 +14,30 @@ import { writeSelection, type Output } from './export.js';
 
 type Catalog = { entries: Entry[]; data: ArtifactCollection; key: string };
 
-async function historical(query: SnapshotRequest): Promise<Catalog> {
+// The renderer does not need private worktree locations, raw process output,
+// backup identifiers or any path that was filtered from the artifact index.
+function summary(d: Delivery, files: string[]): Delivery {
+  const { status, checks, baseline, repairs, added, removed } = d.verification;
+  const describe = (list: typeof checks = []) => list.map(({ name, state, durationMs }) => ({ name, state, durationMs }));
+  return {
+    outcome: d.outcome,
+    published: d.published,
+    comparison: d.comparison,
+    verification: {
+      status, files, added, removed,
+      checks: describe(checks),
+      baseline: describe(baseline),
+      repairs: (repairs ?? []).map(({ agent }) => ({ agent, errors: [] })),
+    },
+  };
+}
+
+async function historical(query: SnapshotRequest, details: boolean): Promise<Catalog> {
   const info = await record(query);
   const { dir, runId } = query;
   const { run, d, identity: key } = info;
   const saved = await stored(key, runId);
+  if (saved && saved.data.version !== info.version) throw changed();
   const conversationId = saved?.data.conversationId;
   if (query.conversationId && conversationId && query.conversationId !== conversationId) throw changed();
   const entries: Entry[] = [];
@@ -86,18 +106,24 @@ async function historical(query: SnapshotRequest): Promise<Catalog> {
     item.agents = [...new Set(tasks.map((t) => t.agent))];
     item.taskIds = tasks.map((t) => t.task.id);
   }
-  const usage = await usageReport(dir).catch(() => undefined);
+  const usage = details ? await usageReport(dir).catch(() => undefined) : undefined;
   const tokens = usage && usageTotals(usage.records.filter((r) => r.runId === runId)).tokens;
   const agents = [...new Set(run.results.map((r) => r.agent))];
-  const durationMs = run.results.reduce((total, r) => total + r.durationMs, 0);
-  if (limited) warnings.push('未完整保存快照。单文件限 50 MB，每项目限 500 MB，全局限 2 GB。');
+  // Parallel task durations cannot establish elapsed run time.
+  const durationMs = 'durationMs' in run && typeof run.durationMs === 'number' &&
+    Number.isFinite(run.durationMs) && run.durationMs >= 0 ? run.durationMs : undefined;
+  if (info.limited) warnings.push('本次文件清单仅显示前 1,000 项。');
+  if (saved?.data.limited) warnings.push('未完整保存快照。单文件限 50 MB，每项目限 500 MB，全局限 2 GB。');
+  if (d.recovery?.beforeFiles.length) warnings.push('此任务曾中断。恢复前已修改的文件没有可靠的原始版本。');
   assertProject(dir, key);
-  return { entries, key, data: { items: [], warnings, limited, delivery: d, agents, durationMs, tokens, conversationId } };
+  const files = [...new Set(entries.map(({ item }) => item.name))];
+  const delivery = summary(d, files);
+  return { entries, key, data: { items: [], warnings, limited, delivery, agents, durationMs, tokens, conversationId } };
 }
 
-async function catalog(query: ArtifactQuery): Promise<Catalog> {
+async function catalog(query: ArtifactQuery, details = false): Promise<Catalog> {
   let result: Catalog;
-  if (query.runId !== undefined) result = await historical({ ...query, runId: query.runId });
+  if (query.runId !== undefined) result = await historical({ ...query, runId: query.runId }, details);
   else {
     const { key, entries, limited } = await current(query);
     const warnings = limited ? ['项目扫描达到限制或部分目录无法读取，清单可能不完整。'] : [];
@@ -135,7 +161,7 @@ async function contents(index: Catalog, entry: Entry) {
 export const artifacts: ArtifactService = {
   capture, clearSnapshots, snapshots, pinSnapshot,
   async list(query) {
-    return (await catalog(query)).data;
+    return (await catalog(query, true)).data;
   },
   async bytes(ref) {
     const index = await catalog(ref);
@@ -163,7 +189,7 @@ export const artifacts: ArtifactService = {
     return path;
   },
   async exportTo(items, format, destination, query, extras = []) {
-    const index = await catalog(query);
+    const index = await catalog(query, format === 'report');
     const outputs: Output[] = items.map((ref) => {
       const entry = select(index, ref);
       if (entry.item.availability !== 'available') throw new Error(entry.item.reason ?? '当前版本无法导出。');
