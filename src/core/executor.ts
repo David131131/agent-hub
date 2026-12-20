@@ -39,6 +39,7 @@ import { isQuotaOrRateLimitError, pickNextAgent, workerHandoffPrompt } from './q
 import { assignAgent, chooseAgent, overrideFor, previewAssignments, sameModel, type RoutingSignals } from './router.js';
 import { RoutingPool } from './routingSignals.js';
 import type { AgentId, Plan, PlannedTask } from './types.js';
+import type { TaskControls, TaskControlState } from './taskControl.js';
 
 export type TaskStatus = 'done' | 'failed' | 'skipped' | 'merge-failed' | 'cancelled' | 'held';
 
@@ -110,6 +111,7 @@ export type HubEvent =
   | { type: 'wave-start'; index: number; total: number; tasks: { id: string; title: string; agent: AgentId }[] }
   | { type: 'review-start'; agent: AgentId }
   | { type: 'task-step'; taskId: string; step: WorkStep }
+  | { type: 'task-control'; taskId: string; control: TaskControlState }
   | { type: 'task-start'; workerId?: string; taskId: string; title: string; agent: AgentId; reason: string }
   | { type: 'task-retry'; taskId: string; retry: TaskRetry }
   | { type: 'task-output'; taskId: string; agent: AgentId; chunk: string; stream: 'stdout' | 'stderr' }
@@ -137,6 +139,7 @@ export interface ExecuteOptions {
   isolation?: 'auto' | IsolationMode;
   manualReview?: boolean;
   permissions?: WorkerPolicy;
+  controls?: TaskControls;
   resumeRunId?: string;
   retryRunId?: string;
   adaptive?: boolean;
