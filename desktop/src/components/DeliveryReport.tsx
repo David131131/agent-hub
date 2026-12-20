@@ -3,7 +3,7 @@ import { Button } from './ui/Button';
 import { FileDiff, RotateCcw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { AlertCircle, CheckCircle2, ChevronDown, FolderOpen } from 'lucide-react';
-import { ResultsGallery, ViewResults } from './ResultsGallery';
+import { ViewResults } from './ResultsGallery';
 import type { Check, Delivery } from '../shared/types';
 
 const outcome = {
@@ -42,12 +42,10 @@ function Checks({ checks }: { checks: Check[] }) {
 export function DeliveryReport({
   delivery: d,
   runId,
-  expanded,
   onChanged,
 }: {
   delivery: Delivery;
   runId?: string;
-  expanded?: boolean;
   onChanged?: () => void;
 }) {
   const [openError, setOpenError] = useState('');
@@ -75,6 +73,21 @@ export function DeliveryReport({
   const ok = d.outcome === 'completed' && v.status === 'passed';
   const tone = ok ? 'text-ok' : d.outcome === 'failed' ? 'text-err' : 'text-warn';
   const Icon = ok ? CheckCircle2 : AlertCircle;
+  const reviewAction =
+    d.comparison && runId && d.outcome !== 'discarded' && window.agentHub?.changeList ? (
+      <Button
+        variant={pending ? 'primary' : 'secondary'}
+        size="sm"
+        disabled={busy}
+        onClick={() => {
+          setOpenError('');
+          setShowDiff(true);
+        }}
+      >
+        <FileDiff size={14} />
+        {pending ? '审阅改动' : '查看改动'}
+      </Button>
+    ) : null;
   return (
     <section className="surface-card rounded-xl p-4 space-y-2 text-[12px] min-w-0">
       <div className="flex items-center gap-2 flex-wrap">
@@ -82,9 +95,11 @@ export function DeliveryReport({
         <b className="text-[13px] text-ink">
           {outcome[d.outcome]} · {status[v.status]}
         </b>
+        {pending && reviewAction}
         <ViewResults runId={runId} delivery={d} />
+        {!pending && reviewAction}
         {(canUndo || pending) && runId && undoKey && window.agentHub?.decideReview && (
-          <Button size="sm" disabled={busy} onClick={() => void reverse()}>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void reverse()}>
             {pending ? <Trash2 size={14} /> : <RotateCcw size={14} />}
             {busy ? '等待确认…' : pending ? '丢弃本次改动' : '撤销本次改动'}
           </Button>
@@ -113,39 +128,18 @@ export function DeliveryReport({
         )}
         <span>自动修复 {v.repairs.length} 轮</span>
       </div>
-      {d.comparison && runId && d.outcome !== 'discarded' && window.agentHub?.changeList && (
-        <>
-          <div className="flex gap-2 items-center flex-wrap pt-1">
-            <Button
-              variant={pending ? 'primary' : 'secondary'}
-              size="sm"
-              disabled={busy}
-              onClick={() => {
-                setOpenError('');
-                setShowDiff(true);
-              }}
-            >
-              <FileDiff size={14} />
-              {pending ? '审阅改动' : '查看改动'}
-            </Button>
-            {pending && (
-              <span className="text-ink-secondary">
-                {d.comparison.incomplete
-                  ? '部分任务未完成，请检查可交付的改动。'
-                  : '采纳或丢弃前，候选版本会保存在本机。'}
-              </span>
-            )}
-          </div>
-          {showDiff && <ReviewDialog id={runId} delivery={d} close={() => setShowDiff(false)} onChanged={onChanged} />}
-        </>
+      {pending && d.comparison && (
+        <p className="text-ink-secondary">
+          {d.comparison.incomplete ? '部分任务未完成，请检查可交付的改动。' : '采纳或丢弃前，候选版本会保存在本机。'}
+        </p>
+      )}
+      {showDiff && runId && (
+        <ReviewDialog id={runId} delivery={d} close={() => setShowDiff(false)} onChanged={onChanged} />
       )}
       {d.cleanupWarning && (
         <div role="alert" className="text-warn break-all select-text">
           {d.cleanupWarning}
         </div>
-      )}
-      {expanded && runId && (d.published || pending) && (
-        <ResultsGallery pending={pending} key={runId + d.outcome} runId={runId} files={v.files} expanded={expanded} />
       )}
       {d.error && <div className="text-err break-words select-text">{d.error}</div>}
       {d.candidateDir && (

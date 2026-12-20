@@ -25,6 +25,8 @@
   --color-gemini: var(--agent-gemini);
   --color-gemini-soft: var(--agent-gemini-soft);
 
+  --color-activity: var(--status-active);
+  --color-activity-soft: var(--status-active-soft);
   --color-ok: var(--status-ok);
   --color-ok-soft: var(--status-ok-soft);
   --color-warn: var(--status-warn);
@@ -64,6 +66,8 @@
   --agent-gemini: #0369a1;
   --agent-gemini-soft: rgba(3, 105, 161, 0.09);
 
+  --status-active: #505b78;
+  --status-active-soft: rgba(80, 91, 120, 0.1);
   --status-ok: #15803d;
   --status-ok-soft: rgba(21, 128, 61, 0.1);
   --status-warn: #a16207;
@@ -103,6 +107,8 @@
   --agent-gemini: #38bdf8;
   --agent-gemini-soft: rgba(56, 189, 248, 0.14);
 
+  --status-active: #b6c3df;
+  --status-active-soft: rgba(182, 195, 223, 0.13);
   --status-ok: #34d399;
   --status-ok-soft: rgba(52, 211, 153, 0.14);
   --status-warn: #fbbf24;
@@ -182,6 +188,13 @@ body,
 
 ::-webkit-scrollbar-thumb:hover {
   background-color: rgba(128, 128, 134, 0.45);
+}
+
+aside[data-mac] { --sidebar-inset: 18px; }
+:root:not([data-fullscreen]) aside[data-mac="true"] { --sidebar-inset: 42px; }
+.sidebar-title { padding-top: var(--sidebar-inset); }
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse-dot, .animate-fade-up { animation: none !important; }
 }
 
 @keyframes pulse-dot {

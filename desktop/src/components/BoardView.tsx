@@ -1,14 +1,8 @@
 import { PlanReviews } from './PlanReviews';
+import { ResultsGallery } from './ResultsGallery';
 import { DeliveryReport } from './DeliveryReport';
 import { useState } from 'react';
-import {
-  AlertTriangle,
-  FileCode2,
-  GitBranch,
-  KanbanSquare,
-  Layers,
-  MessageSquare,
-} from 'lucide-react';
+import { AlertTriangle, FileCode2, GitBranch, KanbanSquare, Layers, MessageSquare } from 'lucide-react';
 import { TaskActivity } from './TaskActivity';
 import { AGENT_META } from '../shared/routing';
 import type { AgentId, PlanReview, Delivery, IsolationMode, LiveTaskRecord } from '../shared/types';
@@ -54,14 +48,14 @@ function TaskCard({ rec, waiting, onClick }: { rec: LiveTaskRecord; waiting?: st
 
       <div className="text-[13.5px] font-medium text-ink leading-snug line-clamp-2">{rec.task.title}</div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-ink-muted">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pt-0.5 text-[11px] text-ink-muted">
         <div className="flex items-center gap-1.5">
           <TaskTypeBadge type={rec.task.type} />
           {rec.task.dependsOn.length > 0 ? (
             <span className="font-mono text-[10px]">← {rec.task.dependsOn.join(', ')}</span>
           ) : null}
         </div>
-        <div className="flex items-center gap-2 font-mono tabular-nums">
+        <div className="flex min-w-0 items-center gap-2 font-mono tabular-nums">
           {rec.filesChanged.length > 0 ? (
             <span className="inline-flex items-center gap-0.5">
               <FileCode2 className="w-3 h-3" />
@@ -74,7 +68,9 @@ function TaskCard({ rec, waiting, onClick }: { rec: LiveTaskRecord; waiting?: st
 
       {waiting && <div className="text-[11px] text-ink-muted">{waiting}</div>}
       {rec.status === 'running' && rec.steps?.length ? (
-        <div className="text-[11px] text-ink-secondary truncate">{rec.steps.at(-1)?.label} · {rec.steps.at(-1)?.files?.[0] ?? rec.workerId}</div>
+        <div className="text-[11px] text-ink-secondary truncate">
+          {[rec.steps.at(-1)?.label, rec.steps.at(-1)?.files?.[0] ?? rec.workerId].filter(Boolean).join(' · ')}
+        </div>
       ) : null}
       {rec.retries?.length ? (
         <div className="rounded-lg px-2.5 py-1.5 text-[11.5px] bg-hover text-ink-secondary">
@@ -117,6 +113,7 @@ export function BoardView({
   mode,
   delivery,
   planTitle,
+  phase,
   warnings,
   planReviews,
   tasks,
@@ -126,6 +123,10 @@ export function BoardView({
   onGoChat,
   onRetry,
 }: BoardViewProps) {
+  const [section, setSection] = useState<'tasks' | 'report' | 'results'>('tasks');
+  const hasReport = !!(delivery || review || planReviews?.length);
+  const hasResults = !!(runId && (delivery?.published || delivery?.outcome === 'pending'));
+  const page = (section === 'results' && !hasResults) || (section === 'report' && !hasReport) ? 'tasks' : section;
   const [groupMode, setGroupMode] = useState<GroupMode>('waves');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -161,13 +162,23 @@ export function BoardView({
     if (running.length) return '等待前一批结束';
     return '等待调度';
   }
-  const retryCount = tasks.filter(t => ['failed', 'merge-failed', 'skipped'].includes(t.status)).length;
-  const canRetry = !isRunning && mode === 'worktree' && retryCount > 0 && !delivery?.error &&
+  const retryCount = tasks.filter((t) => ['failed', 'merge-failed', 'skipped'].includes(t.status)).length;
+  const canRetry =
+    !isRunning &&
+    mode === 'worktree' &&
+    retryCount > 0 &&
+    !delivery?.error &&
     (delivery?.outcome === 'failed' || delivery?.outcome === 'partial') &&
-    !tasks.some(t => t.status === 'held' || t.status === 'cancelled');
+    !tasks.some((t) => t.status === 'held' || t.status === 'cancelled');
   const doneCount = tasks.filter((t) => t.status === 'done').length;
-  const failCount = tasks.filter((t) => t.status === 'failed' || t.status === 'held' || t.status === 'merge-failed').length;
-  const pct = Math.round(((doneCount + failCount + tasks.filter((t) => (t.status === 'skipped' || t.status === 'cancelled')).length) / tasks.length) * 100);
+  const failCount = tasks.filter(
+    (t) => t.status === 'failed' || t.status === 'held' || t.status === 'merge-failed',
+  ).length;
+  const pct = Math.round(
+    ((doneCount + failCount + tasks.filter((t) => t.status === 'skipped' || t.status === 'cancelled').length) /
+      tasks.length) *
+      100,
+  );
 
   const maxWave = Math.max(...tasks.map((t) => t.waveIndex), 0);
   const waveGroups = Array.from({ length: maxWave + 1 }, (_, idx) => ({
@@ -204,69 +215,110 @@ export function BoardView({
 
   return (
     <div className="h-full flex flex-col min-h-0">
-      {/* Run summary header */}
-      <div className="shrink-0 px-6 py-4 border-b border-line bg-canvas space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 mb-0.5">
-              <span className="font-mono text-[11px] text-ink-muted">{runId ?? '执行中'}</span>
-              {mode ? (
-                <span className="text-[11px] text-ink-muted bg-hover px-2 py-0.5 rounded-full">
-                  {mode === 'snapshot' ? '快照并行隔离' : mode === 'worktree' ? 'worktree 并行隔离' : '原目录串行 · 同时执行 1 项'}
-                </span>
-              ) : null}
-              <span className="text-[11px] font-medium tabular-nums text-ink-secondary">
-                {doneCount}/{tasks.length} 完成
-                {failCount > 0 ? <span className="text-err ml-1.5">{failCount} 异常</span> : null}
-              </span>
-            </div>
-            <h2 className="text-[15px] font-semibold text-ink truncate">{planTitle || '当前执行计划'}</h2>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {canRetry && runId && onRetry && (
-              <Button variant="primary" size="sm" onClick={() => onRetry(runId)}>
-                重跑未完成任务（{retryCount}）
-              </Button>
-            )}
-
-            <div className="inline-flex items-center rounded-lg bg-hover p-0.5 border border-line">
-              {(
-                [
-                  { id: 'waves', label: '按批次' },
-                  { id: 'status', label: '按状态' },
-                  { id: 'agent', label: '按 Agent' },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => setGroupMode(item.id)}
-                  className={`px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer ${
-                    groupMode === item.id ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
+      <div className="shrink-0 px-5 pt-2 pb-3 bg-canvas space-y-2.5">
+        <div className="flex items-center gap-3">
+          <h2
+            className="flex-1 min-w-0 truncate font-semibold text-[15px]"
+            title={[planTitle, runId, mode].filter(Boolean).join(' · ')}
+          >
+            {planTitle || '当前执行计划'}
+          </h2>
+          {isRunning && phase && (
+            <span className="text-xs text-activity truncate max-w-[32%]" role="status">
+              {phase}
+            </span>
+          )}
+          <span className="text-xs text-ink-secondary tabular-nums shrink-0">
+            {doneCount}/{tasks.length} 完成{failCount > 0 && <span className="text-err ml-1.5">{failCount} 异常</span>}
+          </span>
         </div>
-
-        {/* The live strip above the board already shows every running slot. */}
-        {!isRunning && <div className="h-1.5 w-full rounded-full bg-hover overflow-hidden">
+        <div
+          className="h-1 rounded-full bg-hover overflow-hidden"
+          role="progressbar"
+          aria-label="任务进度"
+          aria-valuenow={pct}
+        >
           <div
-            className="h-full rounded-full transition-all duration-300"
-            style={{
-              width: `${pct}%`,
-              backgroundColor:
-                failCount > 0 ||
-                (delivery && (delivery.outcome !== 'completed' || delivery.verification.status !== 'passed'))
-                  ? 'var(--status-warn)'
-                  : 'var(--status-ok)',
-            }}
+            className={
+              'h-full rounded-full transition-[width] duration-300 ' +
+              (failCount ||
+              (delivery && (delivery.outcome !== 'completed' || delivery.verification.status !== 'passed'))
+                ? 'bg-warn'
+                : isRunning
+                  ? 'bg-activity'
+                  : 'bg-ok')
+            }
+            style={{ width: pct + '%' }}
           />
-        </div>}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div role="group" aria-label="看板内容" className="inline-flex items-center rounded-lg p-0.5 bg-hover">
+            {(
+              [
+                { id: 'tasks', label: '任务', enabled: true },
+                { id: 'report', label: '验收与总结', enabled: hasReport },
+                { id: 'results', label: '成果', enabled: hasResults },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                disabled={!item.enabled}
+                aria-pressed={page === item.id}
+                title={
+                  item.enabled
+                    ? undefined
+                    : item.id === 'results'
+                      ? '本次运行暂无可查看的成果'
+                      : '验收或评审完成后可查看'
+                }
+                onClick={() => setSection(item.id)}
+                className={
+                  'flex items-center gap-1.5 rounded-md py-1 px-3 text-[12px] cursor-pointer disabled:cursor-default disabled:opacity-55 ' +
+                  (page === item.id
+                    ? 'bg-surface font-medium text-ink shadow-xs'
+                    : 'text-ink-secondary enabled:hover:text-ink')
+                }
+              >
+                {item.label}
+                {item.id === 'report' && delivery?.outcome === 'pending' && (
+                  <span aria-label="待审阅" className="rounded-full size-1.5 bg-warn" />
+                )}
+              </button>
+            ))}
+          </div>
+          {page === 'tasks' && (
+            <div className="flex items-center gap-2">
+              {canRetry && runId && onRetry && (
+                <Button variant="primary" size="sm" onClick={() => onRetry(runId)}>
+                  重跑未完成任务（{retryCount}）
+                </Button>
+              )}
 
+              <div role="group" aria-label="任务分组" className="inline-flex items-center gap-0.5">
+                {(
+                  [
+                    { id: 'waves', label: '按批次' },
+                    { id: 'status', label: '按状态' },
+                    { id: 'agent', label: '按 Agent' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    aria-pressed={groupMode === item.id}
+                    onClick={() => setGroupMode(item.id)}
+                    className={`px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer ${
+                      groupMode === item.id ? 'bg-hover text-ink' : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+      <div key={page} className="flex-1 min-h-0 overflow-auto px-5 pt-1 pb-6 space-y-4">
         {warnings.length > 0 ? (
           <div className="space-y-1">
             {warnings.map((w, i) => (
@@ -281,72 +333,95 @@ export function BoardView({
             ))}
           </div>
         ) : null}
-      </div>
-
-      {/* Board columns + post-run summary */}
-      <div className="flex-1 overflow-auto p-6 space-y-6">
-        {delivery && <DeliveryReport delivery={delivery} runId={runId ?? undefined} expanded />}
-        <PlanReviews reviews={planReviews} />
-        {review ? (
-          <div
-            className="surface-card rounded-2xl p-4 border-l-2 space-y-2 animate-fade-up"
-            style={{ borderLeftColor: `var(--agent-${reviewer})` }}
-          >
-            <div className="flex items-center gap-2">
-              <AgentDot agent={reviewer} size="sm" />
-              <span className="text-[13px] font-semibold text-ink">
-                {AGENT_META[reviewer].shortName} 工作总结（做了什么 / 还没做什么）
-              </span>
-            </div>
-            <div className="pl-4">
-              <RichText text={review} compact />
-            </div>
-          </div>
-        ) : null}
-
-        <div
-          className={`grid gap-4 items-start ${
-            columns.length === 1
-              ? 'grid-cols-1 max-w-xl'
-              : columns.length === 2
-                ? 'grid-cols-1 md:grid-cols-2'
-                : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
-          }`}
-        >
-          {columns.map((col) => (
-            <section key={col.key} className="space-y-2.5 min-w-0">
-              <header className="flex items-center justify-between px-1">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Layers className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-                  <h3 className="text-[12.5px] font-semibold text-ink truncate">{col.label}</h3>
-                  <span className="font-mono text-[11px] text-ink-muted tabular-nums">{col.items.length}</span>
+        {page === 'report' && (
+          <>
+            <p className="text-xs text-ink-muted">
+              {runId}{' '}
+              {mode &&
+                ' · ' +
+                  (mode === 'snapshot' ? '快照并行隔离' : mode === 'worktree' ? 'worktree 并行隔离' : '原目录串行')}
+            </p>
+            {delivery && <DeliveryReport delivery={delivery} runId={runId ?? undefined} />}
+            <PlanReviews reviews={planReviews} />
+            {review ? (
+              <div
+                className="surface-card rounded-2xl p-4 border-l-2 space-y-2 animate-fade-up"
+                style={{ borderLeftColor: `var(--agent-${reviewer})` }}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <AgentDot agent={reviewer} size="sm" />
+                  <span className="text-[13px] font-semibold text-ink">
+                    {AGENT_META[reviewer].shortName} 工作总结（做了什么 / 还没做什么）
+                  </span>
                 </div>
-                <span className="text-[11px] text-ink-muted truncate">{col.sub}</span>
-              </header>
-              <div className="space-y-2.5">
-                {col.items.length ? (
-                  col.items.map((rec) => (
-                    <TaskCard
-                      key={rec.task.id}
-                      rec={rec}
-                      waiting={waitReason(rec)}
-                      onClick={() => setSelectedId(rec.task.id)}
-                    />
-                  ))
-                ) : (
-                  <div className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-[12px] text-ink-muted">
-                    暂无任务
-                  </div>
-                )}
+                <div className="pl-4">
+                  <RichText text={review} compact />
+                </div>
               </div>
-            </section>
+            ) : null}
+          </>
+        )}
+        {page === 'results' &&
+          delivery &&
+          runId &&
+          (delivery.verification.files.length ? (
+            <ResultsGallery
+              key={delivery.outcome}
+              runId={runId}
+              files={delivery.verification.files}
+              pending={delivery.outcome === 'pending'}
+              expanded
+            />
+          ) : (
+            <p className="text-sm text-ink-muted py-8 text-center">
+              本次未记录文件改动，可在「验收与总结」中查看交付说明。
+            </p>
           ))}
-        </div>
+        {page === 'tasks' && (
+          <div
+            className={`grid gap-4 items-start ${
+              columns.length === 1
+                ? 'grid-cols-1 max-w-xl'
+                : columns.length === 2
+                  ? 'grid-cols-1 md:grid-cols-2'
+                  : 'grid-cols-1 md:grid-cols-2 min-[70rem]:grid-cols-3'
+            }`}
+          >
+            {columns.map((col) => (
+              <section key={col.key} className="space-y-2.5 min-w-0">
+                <header className="flex items-center justify-between px-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Layers className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                    <h3 className="text-[12.5px] font-semibold text-ink truncate">{col.label}</h3>
+                    <span className="font-mono text-[11px] text-ink-muted tabular-nums">{col.items.length}</span>
+                  </div>
+                  <span className="text-[11px] text-ink-muted truncate">{col.sub}</span>
+                </header>
+                <div className="space-y-2.5">
+                  {col.items.length ? (
+                    col.items.map((rec) => (
+                      <TaskCard
+                        key={rec.task.id}
+                        rec={rec}
+                        waiting={waitReason(rec)}
+                        onClick={() => setSelectedId(rec.task.id)}
+                      />
+                    ))
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-[12px] text-ink-muted">
+                      暂无任务
+                    </div>
+                  )}
+                </div>
+              </section>
+            ))}
+          </div>
+        )}
       </div>
 
       <LogDrawer
         record={selectedRecord}
-        runId={runId??undefined}
+        runId={runId ?? undefined}
         delivery={delivery}
         waiting={selectedRecord ? waitReason(selectedRecord) : undefined}
         onClose={() => setSelectedId(null)}

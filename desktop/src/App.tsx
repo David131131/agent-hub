@@ -491,9 +491,9 @@ export function App() {
           <button className="px-5 py-2 text-xs text-warn bg-warn-soft text-left cursor-pointer" onClick={()=>setActiveTab('accounts')}>
             Node.js 和 npm 未就绪，点此前往「账号」重试。已安装的独立 CLI 仍可使用。
           </button>}
-        {configSnap && active.jobId && activity !== 'idle' &&
+        {configSnap && activeTab!=='board' && active.jobId && activity !== 'idle' &&
           <LiveActivity key={active.jobId} state={active} config={configSnap.effective}
-            openBoard={activeTab==='board'?undefined:()=>setActiveTab('board')}/>}
+            openBoard={()=>setActiveTab('board')}/>}
         {(error || active.saveError) && (
           <div role="alert" className="flex items-center justify-between gap-3 px-5 py-2 text-xs text-err bg-err-soft">
             <span className="break-all">{error || active.saveError}</span>
@@ -577,7 +577,7 @@ export function App() {
 
           {activeTab === 'board' ? (
             <BoardView
-              key={path}
+              key={draftKey+'-'+runId}
               runId={runId}
               mode={runMode}
               planTitle={runTitle}

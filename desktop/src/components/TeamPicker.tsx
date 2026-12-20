@@ -61,16 +61,15 @@ export function TeamPicker({
   return (
     <>
       <button
-        className="app-no-drag flex items-center gap-1.5 rounded-lg bg-surface border border-line hover:border-line-strong text-xs px-2.5 h-7 whitespace-nowrap cursor-pointer"
+        className="app-no-drag flex items-center gap-1.5 rounded-lg text-ink-secondary hover:bg-hover hover:text-ink text-xs px-2.5 h-7 whitespace-nowrap cursor-pointer"
+        title={'项目团队 · '+AGENT_META[config.lead].shortName+' 负责'}
         onClick={() => {
           setDraft(projectSettings(snapshot));
           setError('');
           dialog.current?.showModal();
         }}
       >
-        <UsersRound size={14} /> 项目团队 <span className="text-ink-muted">·</span>
-        <AgentDot agent={config.lead} size="xs" />
-        {AGENT_META[config.lead].shortName} 负责
+        <UsersRound size={14} /> 团队
       </button>
       <dialog
         ref={dialog}

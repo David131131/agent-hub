@@ -12,7 +12,7 @@ import {
   chooseAgent,
   type AgentId,
 } from '../src/core/index.js';
-import { workingCount, quotaPercent } from '../desktop/src/shared/activity.js';
+import { workingCount, quotaPercent, lowestQuota } from '../desktop/src/shared/activity.js';
 import { emptyWorkspace } from '../desktop/src/shared/workspace.js';
 import { MockAdapter, tempDir } from './helpers.js';
 
@@ -91,6 +91,24 @@ it('counts live and merging workers across projects and renders true zero', () =
   expect(quotaPercent(0)).toBe(0);
   expect(quotaPercent(NaN)).toBeUndefined();
 });
+it('summarizes the most restrictive known quota without mistaking missing data for exhaustion', () => {
+  const quota: import('../desktop/src/shared/types.js').AgentQuota = {
+    id: 'codex', supported: true, available: true,
+    buckets: [
+      {id:'hour', label:'5h', window:'5h', remainingFraction:0.89},
+      {id:'week', label:'周', window:'weekly', remainingFraction:0.47},
+    ],
+  };
+  expect(lowestQuota(quota)).toBe(47);
+  quota.buckets[0]!.remainingFraction=0;
+  expect(lowestQuota(quota)).toBe(0);
+  quota.buckets[0]!.remainingFraction=NaN;
+  expect(lowestQuota(quota)).toBe(47);
+  expect(lowestQuota({...quota,available:false})).toBeUndefined();
+  expect(lowestQuota({...quota,buckets:[]})).toBeUndefined();
+  expect(lowestQuota()).toBeUndefined();
+});
+
 it('invalidates Claude data on 401 and prevents repeated reads during cooldown', async () => {
   vi.useFakeTimers();
   const dir = tempDir();

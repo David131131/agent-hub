@@ -10,6 +10,7 @@ import {
   type Asset,
   type MediaMode,
 } from '../../../src/core/mediaTypes';
+import { AGENT_META } from '../shared/routing';
 import type { AgentId } from '../shared/types';
 
 export interface MediaDraft {
@@ -45,112 +46,200 @@ export function MediaControls({
   const file = useRef<HTMLInputElement>(null);
   const { mode, files, agent } = draft;
   const vendor = provider(mode);
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const change = (next: MediaMode) => {
+    setToken('');
+    setDraft({ ...draft, mode: next });
+    if (!selectableAgent(next)) {
+      setOpen(false);
+      trigger.current?.focus();
+    }
+  };
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: Event) => {
+      if (!panel.current?.contains(e.target as Node) && !trigger.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+      document.removeEventListener('keydown', key);
+    };
+  }, [open]);
   return (
-    <div className="px-1 pt-0.5 space-y-1.5 text-xs text-ink-secondary">
-      <div className="flex items-center gap-1.5 flex-wrap">
-        <input
-          type="file"
-          multiple
-          hidden
-          accept={INPUT_ACCEPT}
-          ref={file}
-          onChange={(e) => {
-            add(Array.from(e.target.files ?? []));
-            e.target.value = '';
-          }}
-        />
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => file.current?.click()}
-          title="添加文件、拖放或粘贴图片。最多 5 个文件，单个 20 MB，总计 32 MB"
-          className="flex gap-1.5 items-center rounded-lg px-2.5 h-7 hover:bg-active bg-hover cursor-pointer disabled:opacity-50"
+    <>
+      <input
+        type="file"
+        multiple
+        hidden
+        accept={INPUT_ACCEPT}
+        ref={file}
+        onChange={(e) => {
+          add(Array.from(e.target.files ?? []));
+          e.target.value = '';
+        }}
+      />
+      {(mode !== 'chat' || !!files.length || !!error) && (
+        <div className="basis-full min-w-0 space-y-1.5 px-1 pb-1 text-xs text-ink-secondary">
+          {mode !== 'chat' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={disabled}
+                aria-label="退出创作模式"
+                className="flex gap-2 items-center py-1 px-2 bg-hover rounded-lg cursor-pointer hover:bg-active"
+                onClick={() => change('chat')}
+              >
+                {MODES[mode].label}
+                {selectableAgent(mode) && ' · ' + AGENT_META[agent].shortName}
+                <X size={13} />
+              </button>
+              {vendor && (
+                <input
+                  aria-label={vendor + ' API Key'}
+                  type="password"
+                  autoComplete="off"
+                  disabled={disabled}
+                  placeholder={vendor + ' API Key · 仅本次，已设环境变量可留空'}
+                  className="flex-1 min-w-[180px] rounded-lg px-2 h-7 border border-line text-[11px] text-ink"
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                />
+              )}
+            </div>
+          )}
+          {(mode !== 'chat' || !!files.length) && (
+            <p className={`px-1 text-[11px] ${vendor ? 'text-warn' : 'text-ink-muted'}`}>
+              {MODES[mode].help}{' '}
+              {vendor
+                ? '独立计费，发送前需确认。'
+                : mode === 'chat'
+                  ? '附件将发给相应模型处理。'
+                  : '消耗所选 CLI 额度。'}
+            </p>
+          )}
+          {!!files.length && (
+            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+              {files.map((f, i) => (
+                <button
+                  type="button"
+                  title={'移除 ' + f.name}
+                  key={i}
+                  disabled={disabled}
+                  className="flex gap-1.5 items-center rounded-lg bg-hover hover:bg-active cursor-pointer px-2 py-1 text-xs"
+                  onClick={() => setDraft({ ...draft, files: files.filter((_, j) => j !== i) })}
+                >
+                  <span className="max-w-[150px] truncate">{f.name}</span>
+                  <span className="text-[10px] text-ink-muted">{fileSize(f.size)}</span>
+                  <X className="w-3 h-3" />
+                </button>
+              ))}
+            </div>
+          )}
+          {error && (
+            <div role="alert" className="text-err px-1">
+              {error}
+            </div>
+          )}
+        </div>
+      )}
+      <button
+        ref={trigger}
+        type="button"
+        disabled={disabled}
+        aria-label="添加附件或创作"
+        title="添加附件或创作"
+        aria-expanded={open}
+        aria-controls={open ? 'compose-options' : undefined}
+        className={
+          'size-8 grid place-items-center shrink-0 rounded-full text-ink-secondary cursor-pointer hover:bg-active transition-colors ' +
+          (open ? 'bg-active' : 'bg-hover')
+        }
+        onClick={() => setOpen(!open)}
+      >
+        <Plus size={18} />
+      </button>
+      {open && (
+        <div
+          ref={panel}
+          id="compose-options"
+          role="group"
+          aria-label="附件与创作"
+          className="absolute left-0 bottom-full mb-2 z-30 p-2 w-[268px] max-h-[47vh] overflow-auto rounded-2xl bg-surface shadow-xl border border-line text-[13px] text-ink-secondary space-y-1"
         >
-          <Paperclip className="h-3.5 w-3.5" />
-          附件
-        </button>
-        <select
-          aria-label="对话或媒体创作"
-          disabled={disabled}
-          value={mode}
-          className="rounded-lg bg-hover hover:bg-active cursor-pointer h-7 px-2 text-ink outline-none focus:ring-1 ring-line-strong"
-          onChange={(e) => {
-            setToken('');
-            setDraft({ ...draft, mode: e.target.value as MediaMode });
-          }}
-        >
-          <option value="chat">对话</option>
-          {(['CLI 与本地创作', '独立计费 API'] as const).map((name, i) => (
-            <optgroup label={name} key={name}>
-              {(Object.keys(MODES) as MediaMode[])
-                .filter((m) => m !== 'chat' && !!provider(m) === !!i &&
-                  (m !== 'codex-image' || enabledAgents.includes('codex')) &&
-                  (m !== 'gemini-image' || enabledAgents.includes('gemini')))
-                .map((m) => (
-                  <option key={m} value={m}>
-                    {MODES[m].label}
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              setOpen(false);
+              file.current?.click();
+            }}
+            title="添加文件、拖放或粘贴图片。最多 5 个文件，单个 20 MB，总计 32 MB"
+            className="flex gap-1.5 items-center rounded-lg w-full px-2.5 h-9 hover:bg-hover cursor-pointer disabled:opacity-50"
+          >
+            <Paperclip className="h-3.5 w-3.5" />
+            添加附件
+          </button>
+          <div className="px-2.5 pb-2 text-[11px] text-ink-muted">也可拖入文件或粘贴图片</div>
+          <label className="px-2 pb-1 block text-[11px] text-ink-muted">对话与创作</label>
+          <select
+            aria-label="对话或媒体创作"
+            disabled={disabled}
+            value={mode}
+            className="rounded-lg w-full bg-hover hover:bg-active cursor-pointer h-8 px-2 text-ink outline-none focus:ring-1 ring-line-strong"
+            onChange={(e) => change(e.target.value as MediaMode)}
+          >
+            <option value="chat">对话</option>
+            {(['CLI 与本地创作', '独立计费 API'] as const).map((name, i) => (
+              <optgroup label={name} key={name}>
+                {(Object.keys(MODES) as MediaMode[])
+                  .filter(
+                    (m) =>
+                      m !== 'chat' &&
+                      !!provider(m) === !!i &&
+                      (m !== 'codex-image' || enabledAgents.includes('codex')) &&
+                      (m !== 'gemini-image' || enabledAgents.includes('gemini')),
+                  )
+                  .map((m) => (
+                    <option key={m} value={m}>
+                      {MODES[m].label}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+          {selectableAgent(mode) && (
+            <label className="block text-[11px] text-ink-muted px-0 pt-1">
+              <span className="block px-2 mb-1">创作 Agent</span>
+              <select
+                className="rounded-lg w-full text-ink text-[13px] bg-hover cursor-pointer h-8 px-2"
+                aria-label="创作 Agent"
+                value={agent}
+                disabled={disabled}
+                onChange={(e) => setDraft({ ...draft, agent: e.target.value as AgentId })}
+              >
+                {enabledAgents.map((id) => (
+                  <option key={id} value={id}>
+                    {AGENT_META[id].shortName}
                   </option>
                 ))}
-            </optgroup>
-          ))}
-        </select>
-        {selectableAgent(mode) && (
-          <select
-            className="rounded-lg bg-hover cursor-pointer h-7 px-2"
-            aria-label="创作 Agent"
-            value={agent}
-            disabled={disabled}
-            onChange={(e) => setDraft({ ...draft, agent: e.target.value as AgentId })}
-          >
-            {enabledAgents.map(id=><option key={id} value={id}>{id==='claude'?'Claude Code':id==='gemini'?'Gemini':'Codex'}</option>)}
-          </select>
-        )}
-        {mode === 'chat' && !files.length && (
-          <span className="text-[11px] ml-1 text-ink-muted">可粘贴图片或拖入文件、音视频</span>
-        )}
-        {vendor && (
-          <input
-            aria-label={vendor + ' API Key'}
-            type="password"
-            autoComplete="off"
-            disabled={disabled}
-            placeholder={vendor + ' API Key · 仅本次，已设环境变量可留空'}
-            className="flex-1 min-w-[180px] rounded-lg px-2 h-7 border border-line text-[11px] text-ink"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-          />
-        )}
-      </div>
-      {(mode !== 'chat' || !!files.length) && (
-        <p className={`px-1 text-[11px] ${vendor ? 'text-warn' : 'text-ink-muted'}`}>
-          {MODES[mode].help}{' '}
-          {vendor ? '独立计费，发送前需确认。' : mode === 'chat' ? '附件将发给相应模型处理。' : '消耗所选 CLI 额度。'}
-        </p>
-      )}
-      {!!files.length && (
-        <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-          {files.map((f, i) => (
-            <button
-              type="button"
-              title={'移除 ' + f.name}
-              key={i}
-              disabled={disabled}
-              className="flex gap-1.5 items-center rounded-lg bg-hover hover:bg-active cursor-pointer px-2 py-1 text-xs"
-              onClick={() => setDraft({ ...draft, files: files.filter((_, j) => j !== i) })}
-            >
-              <span className="max-w-[150px] truncate">{f.name}</span>
-              <span className="text-[10px] text-ink-muted">{fileSize(f.size)}</span>
-              <X className="w-3 h-3" />
-            </button>
-          ))}
+              </select>
+            </label>
+          )}
         </div>
       )}
-      {error && (
-        <div role="alert" className="text-err px-1">
-          {error}
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 
@@ -165,7 +254,7 @@ export function AssetCard({
   dir: string;
   cid: string;
   again?: (f: File) => void;
-  enlarge?:(id:string)=>void;
+  enlarge?: (id: string) => void;
 }) {
   const Icon = icons[asset.kind] ?? FileText;
   const model = asset.kind === 'model' && !!asset.source;
@@ -226,7 +315,11 @@ export function AssetCard({
             {fileSize(asset.size)}
           </div>
         </div>
-        {enlarge && canPreview && <button className="cursor-pointer hover:underline shrink-0" onClick={()=>enlarge(asset.id)}>{asset.kind==='image'?'大图预览':'大窗预览'}</button>}
+        {enlarge && canPreview && (
+          <button className="cursor-pointer hover:underline shrink-0" onClick={() => enlarge(asset.id)}>
+            {asset.kind === 'image' ? '大图预览' : '大窗预览'}
+          </button>
+        )}
         {canPreview && (
           <button
             className="cursor-pointer hover:underline shrink-0"
@@ -259,7 +352,13 @@ export function AssetCard({
       {open &&
         url &&
         (asset.kind === 'image' ? (
-          <button type="button" className={enlarge?'block cursor-zoom-in':'block'} disabled={!enlarge} aria-label={'放大 '+asset.name} onClick={()=>enlarge?.(asset.id)}>
+          <button
+            type="button"
+            className={enlarge ? 'block cursor-zoom-in' : 'block'}
+            disabled={!enlarge}
+            aria-label={'放大 ' + asset.name}
+            onClick={() => enlarge?.(asset.id)}
+          >
             <img src={url} alt={asset.name} className="mt-2 max-h-72 object-contain rounded-lg" onError={failed} />
           </button>
         ) : asset.kind === 'audio' ? (

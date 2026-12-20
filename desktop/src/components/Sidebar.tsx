@@ -1,4 +1,10 @@
+import { useEffect, useRef, useState } from 'react';
+import { AGENT_IDS } from '../shared/types';
+import { AGENT_META } from '../shared/routing';
 import {
+  ChevronUp,
+  Search,
+  X,
   Folder,
   FolderKanban,
   KanbanSquare,
@@ -23,7 +29,7 @@ const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
   reviewing: '总结中',
 };
 
-import {workingCount,quotaPercent} from '../shared/activity';
+import { workingCount, quotaPercent, lowestQuota } from '../shared/activity';
 import { Signal } from './LiveActivity';
 interface SidebarProps {
   updateBlocker: string;
@@ -81,33 +87,56 @@ function QuotaBlock({
   name,
   quota,
   loading,
-  extraTitle,
+  state,
+  onAccounts,
+  count,
 }: {
   agent: AgentQuota['id'];
   name: string;
   quota: AgentQuota | undefined;
   loading: boolean;
-  extraTitle?: string;
+  state?: AgentSnapshot;
+  onAccounts: () => void;
+  count: number;
 }) {
   const agentColor = `var(--agent-${agent})`;
   return (
-    <div className="space-y-1" title={extraTitle}>
-      <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-ink-secondary font-medium">
-          <AgentDot agent={agent} size="xs" />
-          {name}
+    <div className="space-y-2">
+      <button
+        className="flex gap-2 items-center w-full rounded text-left text-[12px] text-ink-secondary hover:text-ink cursor-pointer"
+        onClick={onAccounts}
+        title="管理账号"
+      >
+        {count ? <Signal agent={agent} /> : <AgentDot agent={agent} size="sm" />}
+        <strong className="font-medium">{name}</strong>
+        <span
+          className={
+            'ml-auto text-[11px] ' + (count ? 'text-activity' : state?.auth === 'ok' ? 'text-ok' : 'text-ink-muted')
+          }
+        >
+          {count
+            ? '工作中 × ' + count
+            : !state
+              ? '检测中'
+              : !state.installed
+                ? '未安装'
+                : state.auth === 'ok'
+                  ? '就绪'
+                  : state.auth === 'missing'
+                    ? '未登录'
+                    : '待验证'}
         </span>
-        {!quota?.available || quota.note ? (
-          <span className="text-[10px] text-ink-muted truncate" title={quota?.note}>
-            {quota?.note ?? (loading ? '读取中…' : '—')}
-          </span>
-        ) : null}
-      </div>
+      </button>
+      {(!quota?.available || quota.note) && (
+        <p className="text-[11px] text-ink-muted break-words pl-4">
+          {quota?.note || (loading ? '读取中…' : '暂无额度数据')}
+        </p>
+      )}
       {quota?.available ? (
-        <div className="space-y-1.5 pl-3">
+        <div className="space-y-2 pl-4">
           {quota.buckets.map((b) => {
             const pct = quotaPercent(b.remainingFraction);
-            if(pct===undefined)return null;
+            if (pct === undefined) return null;
             const resetLabel = formatResetShort(b.resetTime);
             const color = quotaBarColor(agentColor, b.remainingFraction);
             return (
@@ -118,6 +147,7 @@ function QuotaBlock({
               >
                 <div className="flex items-center justify-between leading-none">
                   <span className="text-[10px] text-ink-muted">{b.label}</span>
+                  <span className="text-ink-muted text-[10.5px]">{resetLabel}</span>
                   <span className="font-mono text-[10.5px] font-medium text-ink tabular-nums">{pct}%</span>
                 </div>
                 <div className="h-1 w-full rounded-full bg-hover overflow-hidden">
@@ -131,6 +161,184 @@ function QuotaBlock({
           })}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+const shortcut = { claude: 'C', codex: 'X', gemini: 'G' };
+function TeamSummary({
+  sessions,
+  quotas,
+  quotasLoading,
+  onRefreshQuotas,
+  statuses,
+  totalCostUsd,
+  onSelectTab,
+}: Pick<
+  SidebarProps,
+  'sessions' | 'quotas' | 'quotasLoading' | 'onRefreshQuotas' | 'statuses' | 'totalCostUsd' | 'onSelectTab'
+>) {
+  const [mode, show] = useState<'hover' | 'pinned'>();
+  const panel = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => show(undefined);
+  useEffect(() => {
+    if (!mode) return;
+    const outside = (e: PointerEvent) => {
+      if (!panel.current?.contains(e.target as Node)) close();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close();
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', key);
+    window.addEventListener('blur', close);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', key);
+      window.removeEventListener('blur', close);
+    };
+  }, [mode]);
+  const members = AGENT_IDS.map((id) => {
+    const quota = quotas.find((q) => q.id === id);
+    return {
+      id,
+      quota,
+      pct: lowestQuota(quota),
+      count: workingCount(sessions, id),
+      state: statuses.find((s) => s.id === id),
+    };
+  });
+  const local = Object.values(sessions).some(
+    (s) =>
+      s.activity === 'running' &&
+      !s.activeAgent &&
+      !s.liveTasks.some((t) => t.status === 'running' || t.status === 'merging'),
+  );
+  return (
+    <div
+      ref={panel}
+      className="relative"
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'mouse' && !mode) show('hover');
+      }}
+      onPointerLeave={() => {
+        if (mode === 'hover') close();
+      }}
+      onBlur={(e) => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) close();
+      }}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        aria-label={
+          '团队状态和剩余额度，' +
+          members
+            .map(
+              (m) =>
+                AGENT_META[m.id].shortName +
+                (m.count ? '工作中' : '') +
+                (m.pct === undefined ? '暂无数据' : m.pct + '%'),
+            )
+            .join('，')
+        }
+        aria-expanded={!!mode}
+        aria-controls={mode ? 'team-detail' : undefined}
+        className={
+          'w-full h-9 rounded-lg px-2 flex justify-between items-center gap-1 text-[11px] tabular-nums cursor-pointer hover:bg-hover ' +
+          (mode ? 'bg-hover' : '')
+        }
+        title={mode === 'pinned' ? '收起团队与额度' : '点击固定团队与额度'}
+        onClick={() => show(mode === 'pinned' ? undefined : 'pinned')}
+      >
+        {members.map(({ id, pct, count }) => (
+          <span key={id} className="flex gap-1 items-center">
+            <span className="relative font-semibold" style={{ color: 'var(--agent-' + id + ')' }}>
+              {shortcut[id]}
+              {!!count && (
+                <span
+                  aria-hidden
+                  className="absolute -top-0.5 -right-1 size-1.5 rounded-full bg-activity animate-pulse-dot"
+                />
+              )}
+            </span>
+            <span
+              className={
+                pct === undefined
+                  ? 'text-ink-muted'
+                  : pct <= 10
+                    ? 'text-err'
+                    : pct <= 25
+                      ? 'text-warn'
+                      : 'text-ink-secondary'
+              }
+            >
+              {pct === undefined ? '—' : pct + '%'}
+            </span>
+          </span>
+        ))}
+        <ChevronUp size={12} className={'text-ink-muted ' + (mode ? 'rotate-180' : '')} />
+      </button>
+      {mode && (
+        <div className="absolute left-0 bottom-full pb-1.5 w-[286px] z-40">
+          <section
+            id="team-detail"
+            aria-label="团队状态和剩余额度"
+            className="rounded-2xl border border-line bg-surface p-4 shadow-xl max-h-[calc(100vh-105px)] overflow-auto"
+          >
+            <div className="flex items-center gap-1 mb-2">
+              <h2 className="font-semibold text-[13px] flex-1">团队与剩余额度</h2>
+              <button
+                title="刷新模型额度"
+                aria-label="刷新模型额度"
+                disabled={quotasLoading}
+                onClick={onRefreshQuotas}
+                className="p-1.5 rounded-lg hover:bg-hover text-ink-secondary disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw size={13} className={quotasLoading ? 'animate-spin' : ''} />
+              </button>
+              <button
+                aria-label="关闭额度面板"
+                className="p-1.5 rounded-lg hover:bg-hover text-ink-secondary cursor-pointer"
+                onClick={() => {
+                  close();
+                  trigger.current?.focus();
+                }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <p className="text-[11px] text-ink-muted">摘要显示各家最低剩余额度 · 所有项目</p>
+            {local && <p className="text-xs text-activity my-1">本机正在处理任务</p>}
+            <div className="divide-y divide-line/70">
+              {members.map(({ id, quota, state, count }) => (
+                <div key={id} className="py-3 last:pb-0">
+                  <QuotaBlock
+                    agent={id}
+                    name={AGENT_META[id].shortName}
+                    quota={quota}
+                    state={state}
+                    count={count}
+                    loading={quotasLoading}
+                    onAccounts={() => {
+                      close();
+                      onSelectTab('accounts');
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+            {totalCostUsd > 0 && (
+              <p className="text-[11px] text-ink-muted mt-3">本次 API 等价估算 {formatUsd(totalCostUsd)}</p>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   );
 }
@@ -160,22 +368,32 @@ export function Sidebar({
   onToggleTheme,
   isElectron,
 }: SidebarProps) {
-  const background = Object.values(sessions).filter(s => s.activity !== 'idle' && s.path !== currentProject?.path).length;
-  const quotaById = new Map(quotas.map((q) => [q.id, q]));
-  const geminiQuota = quotaById.get('gemini');
-  const claudeQuota = quotaById.get('claude');
+  const background = Object.values(sessions).filter(
+    (s) => s.activity !== 'idle' && s.path !== currentProject?.path,
+  ).length;
+  const [search, setSearch] = useState('');
+  const searchable = projects.length > 6;
+  const query = searchable ? search.trim().toLowerCase() : '';
+  const visible = projects.filter(
+    (p) => !query || p.name.toLowerCase().includes(query) || p.path.toLowerCase().includes(query),
+  );
+  useEffect(() => {
+    if (!searchable) setSearch('');
+  }, [searchable]);
 
   return (
-    <aside className="w-[224px] shrink-0 h-full bg-sidebar border-r border-line flex flex-col select-none">
+    <aside
+      className="relative w-[224px] shrink-0 h-full bg-sidebar border-r border-line flex flex-col select-none"
+      data-mac={isElectron && navigator.platform.startsWith('Mac')}
+    >
       {/* Top macOS traffic light drag space */}
-      <div className={`app-drag flex items-center gap-2 px-4 ${isElectron ? 'pt-11 pb-4' : 'pt-5 pb-4'}`}>
+      <div className={`app-drag flex items-center gap-2 px-4 ${isElectron ? 'sidebar-title pb-3' : 'pt-5 pb-3'}`}>
         <HubLogo className="w-5 h-5 text-ink" />
         <span className="text-[14px] font-semibold tracking-[-0.015em] text-ink">Agent Hub</span>
-        <AppUpdate blocker={updateBlocker} />
       </div>
 
       {/* Primary navigation */}
-      <nav className="px-2.5 flex-1 overflow-y-auto space-y-0.5" aria-label="主导航">
+      <nav className="px-2.5 shrink-0 space-y-0.5" aria-label="主导航">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -184,9 +402,7 @@ export function Sidebar({
               key={item.id}
               onClick={() => onSelectTab(item.id)}
               className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] transition-colors cursor-pointer ${
-                active
-                  ? 'bg-active text-ink font-medium'
-                  : 'text-ink-secondary hover:bg-hover hover:text-ink'
+                active ? 'bg-active text-ink font-medium' : 'text-ink-secondary hover:bg-hover hover:text-ink'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" strokeWidth={active ? 2 : 1.75} />
@@ -194,9 +410,12 @@ export function Sidebar({
               {item.id === 'board' && runningCount > 0 ? (
                 <span
                   className="ml-auto inline-flex items-center gap-1 text-[10px] font-mono font-medium px-1.5 py-0.5 rounded-full tabular-nums"
-                  style={{ color: 'var(--agent-gemini)', backgroundColor: 'var(--agent-gemini-soft)' }}
+                  style={{ color: 'var(--status-active)', backgroundColor: 'var(--status-active-soft)' }}
                 >
-                  <span className="w-1 h-1 rounded-full animate-pulse-dot" style={{ backgroundColor: 'var(--agent-gemini)' }} />
+                  <span
+                    className="w-1 h-1 rounded-full animate-pulse-dot"
+                    style={{ backgroundColor: 'var(--status-active)' }}
+                  />
                   {runningCount}
                 </span>
               ) : (
@@ -205,44 +424,73 @@ export function Sidebar({
             </button>
           );
         })}
-
-        {/* Vertical project switcher */}
-        <div className="pt-5 px-2.5">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[10px] font-medium uppercase tracking-[0.06em] text-ink-muted">
-              我的项目
-              {!!background && <span className="ml-2 text-gemini">后台 {background}</span>}
-            </span>
-            <button
-              type="button"
-              onClick={onNewProject}
-              title="新建或导入项目"
-              className="app-no-drag p-1 -mr-1 rounded text-ink-muted hover:text-ink hover:bg-hover transition-colors cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          {projects.length === 0 ? (
-            <button
-              type="button"
-              onClick={onNewProject}
-              className="app-no-drag w-full px-2 py-2 rounded-lg border border-dashed border-line text-[11.5px] text-ink-muted hover:text-ink hover:border-line-strong text-left cursor-pointer transition-colors"
-            >
-              + 创建第一个项目
-            </button>
-          ) : (
-            <div className="space-y-0.5 max-h-[168px] overflow-y-auto pr-0.5">
-              {projects.map((proj) => {
+      </nav>
+      <div className="pt-4 px-3 flex flex-col flex-1 min-h-0">
+        <div className="flex items-center justify-between mb-1.5 px-1.5">
+          <span className="text-[10px] font-medium uppercase tracking-[0.06em] text-ink-muted">
+            我的项目
+            {!!background && <span className="ml-2 text-activity">后台 {background}</span>}
+          </span>
+          <button
+            type="button"
+            onClick={onNewProject}
+            title="新建或导入项目"
+            className="app-no-drag p-1 -mr-1 rounded text-ink-muted hover:text-ink hover:bg-hover transition-colors cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        {projects.length === 0 ? (
+          <button
+            type="button"
+            onClick={onNewProject}
+            className="app-no-drag w-full px-2 py-2 rounded-lg border border-dashed border-line text-[11.5px] text-ink-muted hover:text-ink hover:border-line-strong text-left cursor-pointer transition-colors"
+          >
+            + 创建第一个项目
+          </button>
+        ) : (
+          <>
+            {searchable && (
+              <label className="mb-1.5 px-2 flex gap-1.5 items-center h-7 bg-hover rounded-lg text-ink-muted focus-within:ring-1 ring-line-strong">
+                <Search size={13} />
+                <input
+                  aria-label="搜索项目"
+                  placeholder="搜索项目"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setSearch('');
+                  }}
+                  className="text-[12px] flex-1 min-w-0 bg-transparent outline-none text-ink placeholder:text-ink-muted"
+                />
+                {search && (
+                  <button type="button" aria-label="清除搜索" className="cursor-pointer" onClick={() => setSearch('')}>
+                    <X size={13} />
+                  </button>
+                )}
+              </label>
+            )}
+            <div className="space-y-0.5 min-h-0 flex-1 overflow-y-auto pb-2">
+              {!visible.length && <p className="text-xs p-2 text-ink-muted">没有找到项目</p>}
+              {visible.map((proj) => {
                 const isCurrent = currentProject?.path === proj.path;
                 const activity = projectActivities[proj.path] ?? 'idle';
                 const isWorking = activity !== 'idle';
                 const ws = sessions[proj.path];
                 const notice = ws?.saveError ? '需检查' : ws?.notice;
-                const count = ws?.liveTasks.filter(t => t.status === 'done').length ?? 0;
-                const progress = activity === 'running' && ws?.liveTasks.length && ws.phase !== '检查工作区'
-                  ? ` ${count}/${ws.liveTasks.length}` : '';
-                const tone = notice === '失败' ? 'text-err bg-err-soft' : notice === '已完成' ? 'text-ok bg-ok-soft'
-                  : notice === '待确认' || notice === '新回复' ? 'text-codex bg-codex-soft' : 'text-warn bg-warn-soft';
+                const count = ws?.liveTasks.filter((t) => t.status === 'done').length ?? 0;
+                const progress =
+                  activity === 'running' && ws?.liveTasks.length && ws.phase !== '检查工作区'
+                    ? ` ${count}/${ws.liveTasks.length}`
+                    : '';
+                const tone =
+                  notice === '失败'
+                    ? 'text-err bg-err-soft'
+                    : notice === '已完成'
+                      ? 'text-ok bg-ok-soft'
+                      : notice === '待确认' || notice === '新回复'
+                        ? 'text-codex bg-codex-soft'
+                        : 'text-warn bg-warn-soft';
                 return (
                   <div
                     key={proj.path}
@@ -261,7 +509,7 @@ export function Sidebar({
                       {isWorking ? (
                         <span
                           className="w-2 h-2 rounded-full shrink-0 animate-pulse-dot"
-                          style={{ backgroundColor: 'var(--agent-gemini)' }}
+                          style={{ backgroundColor: 'var(--status-active)' }}
                           title={ACTIVITY_LABEL[activity]}
                         />
                       ) : (
@@ -271,14 +519,19 @@ export function Sidebar({
                       {isWorking ? (
                         <span
                           className="text-[10px] font-medium shrink-0 px-1.5 py-0.5 rounded-full leading-none"
-                          style={{ color: 'var(--agent-gemini)', backgroundColor: 'var(--agent-gemini-soft)' }}
+                          style={{ color: 'var(--status-active)', backgroundColor: 'var(--status-active-soft)' }}
                         >
-                          {ACTIVITY_LABEL[activity]}{progress}
+                          {ACTIVITY_LABEL[activity]}
+                          {progress}
                         </span>
                       ) : opening === proj.path ? (
                         <span className="text-[10px] text-ink-muted shrink-0">打开中</span>
                       ) : notice ? (
-                        <span className={`text-[10px] font-medium shrink-0 px-1.5 py-0.5 rounded-full leading-none ${tone}`}>{notice}</span>
+                        <span
+                          className={`text-[10px] font-medium shrink-0 px-1.5 py-0.5 rounded-full leading-none ${tone}`}
+                        >
+                          {notice}
+                        </span>
                       ) : proj.runCount > 0 ? (
                         <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0 group-hover/proj:hidden">
                           {proj.runCount}
@@ -297,85 +550,25 @@ export function Sidebar({
                 );
               })}
             </div>
-          )}
-        </div>
-
-        {/* Compact agent readiness readout */}
-        <div className="pt-5 px-2.5">
-          <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-ink-muted mb-2.5">
-            团队状态 · 所有项目
-          </div>
-          <div className="space-y-1.5">
-            {Object.values(sessions).some(s=>s.activity==='running' && !s.activeAgent && !s.liveTasks.some(t=>t.status==='running'||t.status==='merging')) && <div className="text-xs text-ink-secondary py-1">本机正在处理任务</div>}
-            {statuses.map((s) => {
-              const count=workingCount(sessions,s.id);
-              const ready = s.installed && s.auth === 'ok';
-              const maybe = s.installed && s.auth === 'unknown';
-              return (
-                <button
-                  key={s.id}
-                  onClick={() => onSelectTab('accounts')}
-                  className="w-full flex items-center gap-2 text-left py-1 px-1.5 -mx-1.5 rounded-md hover:bg-hover transition-colors cursor-pointer"
-                >
-                  {count ? <Signal agent={s.id}/> : <AgentDot agent={s.id} size="sm" />}
-                  <span className="text-[12px] text-ink-secondary truncate flex-1">
-                    {s.id === 'claude' ? 'Claude Code' : s.id === 'codex' ? 'Codex' : 'Gemini'}
-                  </span>
-                  <span
-                    className="text-[10px] font-medium"
-                    style={{
-                      color: count?'var(--agent-'+s.id+')':ready ? 'var(--status-ok)' : maybe ? 'var(--status-warn)' : 'var(--status-err)',
-                    }}
-                  >
-                    {count ? '工作中 × ' + count : !s.installed ? '未装' : s.auth === 'ok' ? '就绪' : s.auth === 'missing' ? '未登' : '待验'}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </nav>
-
-      {/* Bottom quota panel + theme toggle */}
-      <div className="px-3.5 pt-3 pb-3 border-t border-line space-y-2.5">
+          </>
+        )}
+      </div>
+      <div className="mx-3 pt-1.5 pb-2 shrink-0 border-t border-line">
+        <TeamSummary
+          sessions={sessions}
+          quotas={quotas}
+          quotasLoading={quotasLoading}
+          statuses={statuses}
+          totalCostUsd={totalCostUsd}
+          onSelectTab={onSelectTab}
+          onRefreshQuotas={onRefreshQuotas}
+        />
         <div className="flex items-center justify-between">
-          <span className="text-[10px] font-medium uppercase tracking-[0.06em] text-ink-muted">
-            剩余额度
-          </span>
-          <button
-            onClick={onRefreshQuotas}
-            disabled={quotasLoading}
-            title="刷新模型额度"
-            className="p-1 -mr-1 rounded text-ink-muted hover:text-ink hover:bg-hover transition-colors cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3 h-3 ${quotasLoading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-
-        <div className="space-y-2 text-[11px] max-h-[210px] overflow-y-auto pr-0.5">
-          {/* Claude live usage (same numbers as Claude Code /usage) */}
-          <QuotaBlock
-            agent="claude"
-            name="Claude"
-            quota={claudeQuota}
-            loading={quotasLoading}
-            extraTitle={totalCostUsd > 0 ? `本次运行 API 等价折算 ${formatUsd(totalCostUsd)}（走订阅，不额外扣费）` : undefined}
-          />
-
-          <QuotaBlock agent="codex" name="Codex" quota={quotaById.get('codex')} loading={quotasLoading} />
-
-          {/* Gemini live quota bars (official agy usage --json) */}
-          <QuotaBlock agent="gemini" name="Gemini" quota={geminiQuota} loading={quotasLoading} />
-        </div>
-
-        <div className="pt-2 border-t border-line flex items-center justify-between gap-2">
-          <span className="text-[10.5px] text-ink-muted truncate">
-            {theme === 'light' ? '浅色外观' : '深色外观'}
-          </span>
+          <AppUpdate blocker={updateBlocker} />
           <button
             onClick={onToggleTheme}
             title={theme === 'light' ? '切换到深色模式' : '切换到浅色模式'}
-            className="w-7 h-7 rounded-lg flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-hover transition-colors cursor-pointer"
+            className="ml-auto w-7 h-7 rounded-lg flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-hover transition-colors cursor-pointer"
           >
             {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
           </button>

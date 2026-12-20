@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Users } from 'lucide-react';
 import { AGENT_META, formatDuration } from '../shared/routing';
 import type { AgentId, MeetingEntry, MeetingResult } from '../shared/types';
@@ -67,8 +67,9 @@ interface MeetingCardProps {
 }
 
 export function MeetingCard({ meeting, live }: MeetingCardProps) {
-  const [open, setOpen] = useState(true);
   const isLive = !!live && !meeting;
+  const [open, setOpen] = useState(isLive);
+  useEffect(() => setOpen(isLive), [isLive]);
   const entries = meeting ? meeting.entries : live?.entries ?? [];
   const speaking = isLive ? live?.speaking ?? [] : [];
   const synthesizing = isLive ? !!live?.synthesizing : false;
@@ -80,11 +81,12 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
     ? '汇总拍板中…'
     : isLive
       ? '团队评审中…'
-      : `${entries.filter((e) => e.status === 'ok').length} 位成员已达成共识`;
+      : `${entries.filter((e) => e.status === 'ok').length} 位成员已反馈`;
 
   return (
     <div className="surface-card rounded-2xl overflow-hidden animate-fade-up">
       <button
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-hover/40 transition-colors cursor-pointer"
       >
@@ -114,7 +116,7 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
             className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium"
             style={
               isLive
-                ? { color: 'var(--agent-gemini)', backgroundColor: 'var(--agent-gemini-soft)' }
+                ? { color: 'var(--status-active)', backgroundColor: 'var(--status-active-soft)' }
                 : { color: 'var(--status-ok)', backgroundColor: 'var(--status-ok-soft)' }
             }
           >

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowUp, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
+import { AlertCircle, ArrowUp, CheckCircle2, Loader2 } from 'lucide-react';
 import { AGENT_META, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
 import { ConversationBar, type ConversationControls } from './ConversationBar';
@@ -7,7 +7,6 @@ import {previewCommand} from '../shared/previews';
 import { MediaControls, AssetCard, type MediaDraft } from './MediaControls';
 import { MODES, validateSelection, type MediaRequest } from '../../../src/core/mediaTypes';
 import { isElectronRuntime } from '../services';
-import { ViewResults } from './ResultsGallery';
 import { DeliveryReport } from './DeliveryReport';
 import { MeetingCard } from './MeetingCard';
 import { ModelPickerBar } from './ModelPickerBar';
@@ -309,7 +308,6 @@ export function ChatView({
               }
 
               if (msg.role === 'review') {
-                const delivery=msg.runId?messages.find(m=>m.runId===msg.runId&&m.delivery)?.delivery:undefined;
                 const who = msg.reviewer ?? 'gemini';
                 return (
                   <div
@@ -317,12 +315,11 @@ export function ChatView({
                     className="surface-card rounded-2xl p-4 animate-fade-up border-l-2"
                     style={{ borderLeftColor: `var(--agent-${who})` }}
                   >
-                    <div className="flex items-center gap-2 mb-2.5">
+                    <div className="flex flex-wrap items-center gap-2 mb-2.5">
                       <CheckCircle2 className="w-4 h-4 text-ok" />
                       <span className="text-[12px] font-semibold text-ink">
                         {AGENT_META[who].shortName} 工作总结（做了什么 / 还没做什么）
                       </span>
-                      <ViewResults runId={msg.runId} delivery={delivery}/>
                       {msg.runId ? (
                         <span className="font-mono text-[10px] text-ink-muted bg-hover px-1.5 py-0.5 rounded">
                           {msg.runId}
@@ -424,9 +421,9 @@ export function ChatView({
       </div>
 
       {/* Bottom composer */}
-      <div className="shrink-0 border-t border-line bg-canvas px-6 py-4">
+      <div className="shrink-0 bg-canvas px-6 pt-2 pb-3">
         <div className="max-w-[780px] mx-auto">
-          <div className="surface-card rounded-2xl p-2 flex flex-col gap-1.5 focus-within:ring-1 focus-within:ring-line-strong transition-shadow">
+          <div className="relative surface-card rounded-2xl p-2 flex flex-wrap items-end gap-1.5 focus-within:ring-1 focus-within:ring-line-strong transition-shadow">
             {enabled && (
               <MediaControls
                 enabledAgents={config.enabledAgents}
@@ -446,7 +443,9 @@ export function ChatView({
                   add(Array.from(e.clipboardData.files));
                 }
               }}
-              rows={2}
+              rows={1}
+              aria-label="消息"
+              title="Enter 发送，Shift + Enter 换行"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
@@ -459,36 +458,21 @@ export function ChatView({
                 isRunning
                   ? '任务执行中，可先写草稿，结束后发送…'
                   : mode === 'chat'
-                    ? '描述你的目标，或向 Lead 提问（Enter 发送，Shift+Enter 换行）'
+                    ? '描述你的目标，或向 Lead 提问…'
                     : `描述你想创作的内容 · ${MODES[mode].label}`
               }
-              className="w-full resize-none bg-transparent px-2.5 pt-1.5 text-[13.5px] leading-relaxed text-ink placeholder:text-ink-muted focus:outline-none"
+              className="min-w-0 flex-1 [field-sizing:content] min-h-8 max-h-[22vh] resize-none overflow-y-auto bg-transparent px-1.5 py-1.5 text-[14px] leading-5 text-ink placeholder:text-ink-muted focus:outline-none"
             />
-            <div className="flex items-center justify-between px-1.5 pb-0.5">
-              <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
-                <Sparkles className="w-3 h-3" />
-                {localPreview?<span>本地预览 · 不发送给模型</span>:isRunning ? (
-                  <button className="cursor-pointer hover:text-ink" onClick={onOpenBoard}>
-                    正在执行 · 查看看板
-                  </button>
-                ) : (
-                  <span>
-                    {mode === 'chat' ? 'Lead 只读分析 · 执行前必须经你确认' : '独立创作 · 结果保存在本次对话'}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5">
                 <button
                   onClick={submit}
                   disabled={(!input.trim() && !files.length) || disabled}
                   aria-label={mode === 'chat' ? '发送' : '生成'}
-                  className="w-8 h-8 rounded-xl bg-accent text-accent-ink flex items-center justify-center hover:opacity-90 disabled:opacity-35 transition-opacity cursor-pointer disabled:cursor-not-allowed"
+                  className="w-8 h-8 shrink-0 rounded-full bg-accent text-accent-ink flex items-center justify-center hover:opacity-90 disabled:opacity-35 transition-opacity cursor-pointer disabled:cursor-not-allowed"
                 >
                   <ArrowUp className="w-4 h-4" />
                 </button>
-              </div>
-            </div>
           </div>
+          {localPreview&&<p className="text-xs text-ink-muted mt-2">本地预览 · 不发送给模型</p>}
           <ModelPickerBar
             config={config}
             catalogs={catalogs}

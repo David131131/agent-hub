@@ -311,7 +311,7 @@ export function ViewResults({ runId, delivery }: { runId?: string; delivery?: De
   return (
     <>
       <Button
-        variant="primary"
+        variant={pending?'secondary':'primary'}
         size="sm"
         onClick={() => {
           setError('');

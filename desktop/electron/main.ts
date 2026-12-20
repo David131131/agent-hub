@@ -237,6 +237,11 @@ function createWindow() {
     void mainWindow.loadFile(join(import.meta.dirname, '../dist/index.html'));
   }
 
+  const win = mainWindow;
+  const syncFullscreen = () => win.webContents.send('hub:fullscreen', win.isFullScreen());
+  win.on('enter-full-screen', syncFullscreen);
+  win.on('leave-full-screen', syncFullscreen);
+  win.webContents.on('dom-ready', syncFullscreen);
   mainWindow.webContents.on('did-start-loading', () => pageView.close());
   mainWindow.webContents.on('render-process-gone', () => pageView.close());
   mainWindow.on('closed', () => {

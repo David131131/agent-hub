@@ -4,6 +4,10 @@ import type { WorkspaceUpdate } from '../src/shared/types.js';
 
 import type { UpdateState } from '../src/shared/updates.js';
 
+ipcRenderer.on('hub:fullscreen', (_event, enabled: boolean) => {
+  document.documentElement.toggleAttribute('data-fullscreen', enabled);
+});
+
 const api: HubClient = {
   appUpdate: (action) => ipcRenderer.invoke('hub:appUpdate', action),
   onUpdateState: (fn) => {

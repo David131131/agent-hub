@@ -1,4 +1,4 @@
-import type { AgentId, WorkspaceState } from './types.js';
+import type { AgentId, AgentQuota, WorkspaceState } from './types.js';
 
 export function workingCount(sessions: Record<string, WorkspaceState>, agent: AgentId) {
   return Object.values(sessions).reduce((n, s) => {
@@ -17,4 +17,11 @@ export function workingCount(sessions: Record<string, WorkspaceState>, agent: Ag
 }
 export function quotaPercent(fraction: number) {
   return Number.isFinite(fraction) ? Math.round(Math.max(0, Math.min(1, fraction)) * 100) : undefined;
+}
+
+// The first exhausted window limits availability. Never present missing readings as 0%.
+export function lowestQuota(quota?: AgentQuota) {
+  if (!quota?.available) return undefined;
+  const readings = quota.buckets.map((b) => quotaPercent(b.remainingFraction)).filter((n) => n !== undefined);
+  return readings.length ? Math.min(...readings) : undefined;
 }

@@ -26,7 +26,7 @@ export function LiveActivity({
 }) {
   const [now, setNow] = useState(Date.now);
   const [selected, setSelected] = useState('');
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
@@ -54,17 +54,22 @@ export function LiveActivity({
   const total = tasks.length;
   const elapsed = (start?: number) => (start && now - start >= 1000 ? formatDuration(now - start) : '0s');
   return (
-    <section aria-label="实时进度" className="shrink-0 border-b border-line px-5 py-2.5 bg-surface text-xs">
-      <div className="flex gap-3 items-center">
+    <section aria-label="实时进度" className="shrink-0 px-3 py-1.5 mx-4 mb-1 rounded-lg bg-activity-soft text-xs">
+      <div className="flex gap-3 items-center whitespace-nowrap overflow-hidden">
         <button
-          className="inline-flex shrink-0 gap-1.5 items-center font-medium cursor-pointer"
-          aria-expanded={expanded}
+          className="inline-flex shrink-0 gap-1.5 items-center font-medium cursor-pointer text-activity disabled:cursor-default"
+          disabled={!active.length}
+          aria-expanded={expanded && !!active.length}
           onClick={() => setExpanded(!expanded)}
         >
-          <ChevronDown size={14} className={expanded ? '' : '-rotate-90'} />
+          {active.length ? (
+            <ChevronDown size={14} className={expanded ? '' : '-rotate-90'} />
+          ) : (
+            <span className="size-1.5 rounded-full bg-activity animate-pulse-dot" />
+          )}
           实时进度
         </button>
-        <span className="truncate text-ink-secondary" role="status">
+        <span className="truncate text-ink-secondary max-w-[45%]" title={label} role="status">
           {label}
         </span>
         {!active.length &&
@@ -76,7 +81,7 @@ export function LiveActivity({
               {AGENT_META[id].shortName}
             </span>
           ))}
-        <div className="flex-1 min-w-0 flex gap-1">
+        <div className="flex-1 min-w-0 flex gap-1 overflow-hidden">
           {tasks.map((t) => (
             <span
               key={t.task.id}
@@ -103,7 +108,7 @@ export function LiveActivity({
         )}
         <span className="tabular-nums text-ink-muted">{elapsed(jobStartedAt)}</span>
         {execution && openBoard && (
-          <button className="flex items-center text-gemini cursor-pointer" onClick={openBoard}>
+          <button className="flex items-center text-activity cursor-pointer" onClick={openBoard}>
             看板
             <ArrowUpRight size={13} />
           </button>

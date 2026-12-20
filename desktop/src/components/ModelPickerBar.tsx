@@ -108,16 +108,16 @@ export function ModelPickerBar({
               <button
                 disabled={disabled}
                 onClick={() => openMenu(id)}
-                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[11.5px] transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg border text-[11.5px] transition-colors cursor-pointer ${
                   isOpen
                     ? 'bg-surface border-line-strong text-ink shadow-xs'
-                    : 'bg-canvas border-line text-ink-secondary hover:text-ink hover:border-line-strong'
+                    : 'bg-hover border-transparent text-ink-secondary hover:text-ink hover:bg-active'
                 }`}
                 title={`选择 ${AGENT_META[id].name} 的模型与思考强度`}
               >
                 <AgentDot agent={id} size="xs" />
                 <span className="font-medium text-ink">{AGENT_META[id].shortName}</span>
-                <span className="text-ink-muted font-mono text-[10.5px]">
+                <span className="max-w-[72px] truncate text-ink-muted font-mono text-[10.5px]">
                   {shortModelLabel(id, agentCfg.model)}
                 </span>
                 {effortVal ? (
@@ -268,16 +268,16 @@ export function ModelPickerBar({
 
       {/* Kickoff meeting toggle */}
       <button
-        onClick={onToggleMeeting}
+        aria-pressed={meetingEnabled} onClick={onToggleMeeting}
         title={
           meetingEnabled
             ? '已开启全员评审：需求明确后，Lead 会先召集已启用成员并行讨论分工与实现，再汇总生成计划卡片。'
             : '已关闭全员评审：Lead 独自出计划（更快、更省额度）。'
         }
-        className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+        className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
           meetingEnabled
-            ? 'bg-accent text-accent-ink border-transparent'
-            : 'bg-canvas border-line text-ink-muted hover:text-ink hover:border-line-strong'
+            ? 'bg-activity-soft text-activity border-transparent'
+            : 'bg-transparent border-transparent text-ink-muted hover:text-ink hover:bg-hover'
         }`}
       >
         <Users className="w-3.5 h-3.5" />

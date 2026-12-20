@@ -71,7 +71,7 @@ export function AppUpdate({ blocker }: { blocker: string }) {
     el.showModal();
     return () => el.close();
   }, [open]);
-  if (!api?.appUpdate) return <span className="ml-auto text-[10px] font-mono text-ink-muted">v{version}</span>;
+  if (!api?.appUpdate) return <span className="px-2 text-[11px] font-mono text-ink-muted">v{version}</span>;
   const badge =
     phase === 'available'
       ? '新版本'
@@ -100,8 +100,8 @@ export function AppUpdate({ blocker }: { blocker: string }) {
         title={'Agent Hub v' + current + ' · 检查更新'}
         aria-label={'软件更新，当前版本 v' + current + (badge ? '，' + badge : '')}
         className={
-          'ml-auto app-no-drag cursor-pointer rounded-md flex items-center gap-1 px-1.5 py-1 text-[10.5px] font-medium hover:opacity-80 ' +
-          (badge ? 'text-accent-ink bg-accent' : 'text-ink-muted bg-hover')
+          'app-no-drag cursor-pointer rounded-md flex items-center gap-1 px-1.5 py-1 text-[10.5px] font-medium hover:opacity-80 ' +
+          (badge ? 'absolute top-[var(--sidebar-inset)] right-3 bg-activity-soft text-activity' : 'text-ink-muted hover:bg-hover hover:text-ink')
         }
         onClick={() => {
           setOpen(true);

@@ -220,7 +220,7 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
   }, [busy]);
 
   return (
-    <div className="shrink-0 px-6 pt-3 pb-1">
+    <div className="shrink-0 px-6 pt-1 pb-0.5">
       <div className="flex items-center gap-2 max-w-[780px] mx-auto">
         {editing ? (
           <form
@@ -263,7 +263,7 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
             disabled={busy}
           >
             <span className="truncate">{title}</span>
-            <Pencil className="w-3 h-3 text-ink-muted shrink-0" />
+            <Pencil className="w-3 h-3 text-ink-muted shrink-0 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
           </button>
         )}
         <div className="ml-auto shrink-0 flex items-center gap-1">
@@ -275,17 +275,17 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
             title={busy ? '当前任务结束后可切换对话' : '搜索和切换对话 (⌘K)'}
           >
             <History className="w-3.5 h-3.5" />
-            对话历史<kbd className="text-[10px] text-ink-muted">⌘K</kbd>
+            <span className="sr-only">对话历史</span><kbd className="text-[10px] text-ink-muted">⌘K</kbd>
           </Button>
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
+            aria-label="新对话"
             disabled={busy || !canCreate}
             onClick={create}
             title="保留当前记录，开启新对话"
           >
             <SquarePen className="w-3.5 h-3.5" />
-            新对话
           </Button>
         </div>
       </div>
