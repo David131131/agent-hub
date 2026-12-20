@@ -12,6 +12,9 @@ import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
 import { AgentDot } from './ui/Icons';
 import { RichText } from './ui/RichText';
+import { AgentSprite } from './pixel/AgentSprite';
+import { PixelBoardStudio } from './pixel/PixelBoardStudio';
+import { shouldShowMascot, useMascotMode, visualStateForTaskStatus } from './pixel/registry';
 
 type GroupMode = 'waves' | 'status' | 'agent';
 
@@ -32,6 +35,9 @@ interface BoardViewProps {
 }
 
 function TaskCard({ rec, waiting, onClick }: { rec: LiveTaskRecord; waiting?: string; onClick: () => void }) {
+  const mascotMode = useMascotMode();
+  const isActive = rec.status === 'running' || rec.status === 'merging';
+  const showSprite = shouldShowMascot(mascotMode, isActive);
   return (
     <button
       onClick={onClick}
@@ -39,6 +45,14 @@ function TaskCard({ rec, waiting, onClick }: { rec: LiveTaskRecord; waiting?: st
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
+          {showSprite ? (
+            <AgentSprite
+              agent={rec.agent}
+              state={visualStateForTaskStatus(rec.status)}
+              size={30}
+              shadow={isActive}
+            />
+          ) : null}
           <span className="font-mono text-[11px] font-semibold text-ink-muted shrink-0">{rec.task.id}</span>
           <AgentBadge agent={rec.agent} pulse={rec.status === 'running'} />
         </div>
@@ -87,7 +101,7 @@ function TaskCard({ rec, waiting, onClick }: { rec: LiveTaskRecord; waiting?: st
           title="原 agent 额度不足，已自动保留文件并交接给新 agent 接力完成"
         >
           <span className="truncate">
-            接力：{rec.handoffHistory.map((h) => `${h.fromAgent} → ${h.toAgent}`).join(' · ')}
+            接力：{rec.handoffHistory.map((h) => `${agentMeta(h.fromAgent).shortName} → ${agentMeta(h.toAgent).shortName}`).join(' · ')}
           </span>
         </div>
       ) : null}
@@ -122,6 +136,7 @@ export function BoardView({
   onGoChat,
   onRetry,
 }: BoardViewProps) {
+  const mascotMode = useMascotMode();
   const [section, setSection] = useState<'tasks' | 'report' | 'results'>('tasks');
   const hasReport = !!(delivery || review || planReviews?.length);
   const hasResults = !!(runId && (delivery?.published || delivery?.outcome === 'pending'));
@@ -348,7 +363,11 @@ export function BoardView({
                 style={{ borderLeftColor: `var(--agent-${reviewer})` }}
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <AgentDot agent={reviewer} size="sm" />
+                  {mascotMode === 'always' ? (
+                    <AgentSprite agent={reviewer} state="done" size={28} />
+                  ) : (
+                    <AgentDot agent={reviewer} size="sm" />
+                  )}
                   <span className="text-[13px] font-semibold text-ink">
                     {agentMeta(reviewer).shortName} 工作总结（做了什么 / 还没做什么）
                   </span>
@@ -377,8 +396,16 @@ export function BoardView({
             </p>
           ))}
         {page === 'tasks' && (
-          <div
-            className={`grid gap-4 items-start ${
+          <div className="space-y-4">
+            {shouldShowMascot(mascotMode, isRunning || running.length > 0 || merging.length > 0) && (
+              <PixelBoardStudio
+                tasks={tasks}
+                waitReason={waitReason}
+                onSelectTask={(taskId) => setSelectedId(taskId)}
+              />
+            )}
+            <div
+              className={`grid gap-4 items-start ${
               columns.length === 1
                 ? 'grid-cols-1 max-w-xl'
                 : columns.length === 2
@@ -414,6 +441,7 @@ export function BoardView({
                 </div>
               </section>
             ))}
+            </div>
           </div>
         )}
       </div>

@@ -39,6 +39,13 @@ import { LiveActivity } from './components/LiveActivity';
 import { TeamPicker, projectSettings } from './components/TeamPicker';
 import {ProjectPreviewDialog} from './components/ProjectPreview';
 import { TitleBar } from './components/TitleBar';
+import {
+  MASCOT_MODE_STORAGE_KEY,
+  MascotModeContext,
+  loadMascotMode,
+  nextMascotMode,
+  type MascotMode,
+} from './components/pixel/registry';
 
 export function App() {
   const client = useMemo(() => getHubClient(), []);
@@ -52,6 +59,7 @@ export function App() {
     if (saved === 'light' || saved === 'dark') return saved;
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
+  const [mascotMode, setMascotMode] = useState<MascotMode>(() => loadMascotMode());
 
   const [preview,setPreview]=useState<{key:string;first?:string;pendingId?:string}>();
   const [configScope,setConfigScope]=useState<'project'|'global'>('global');
@@ -137,6 +145,14 @@ export function App() {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('agent-hub-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MASCOT_MODE_STORAGE_KEY, mascotMode);
+    } catch {
+      // Ignore storage access errors.
+    }
+  }, [mascotMode]);
 
   // Keyboard shortcuts Cmd+1..5
   useEffect(() => {
@@ -443,6 +459,7 @@ export function App() {
   );
 
   return (
+    <MascotModeContext.Provider value={mascotMode}>
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
       <Sidebar
         updateBlocker={updateBlocker(Object.values(sessions).some(s => s.activity !== 'idle'),drafts,mediaDrafts,configDirty)}
@@ -467,6 +484,8 @@ export function App() {
         totalCostUsd={totalCostUsd}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        mascotMode={mascotMode}
+        onCycleMascotMode={() => setMascotMode((m) => nextMascotMode(m))}
         isElectron={isElectron}
       />
 
@@ -693,5 +712,6 @@ export function App() {
         onConfirm={handleDeleteProjectConfirm}
       />
     </div>
+    </MascotModeContext.Provider>
   );
 }

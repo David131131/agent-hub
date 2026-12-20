@@ -15,9 +15,11 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Sun,
 } from 'lucide-react';
 import { AppUpdate } from './AppUpdate';
+import { MASCOT_MODE_LABELS, type MascotMode } from './pixel/registry';
 import { formatUsd } from '../shared/routing';
 import type { AgentQuota, AgentSnapshot, NavTab, ProjectActivity, ProjectEntry, WorkspaceState } from '../shared/types';
 import { ProjectActionsMenu } from './ProjectActionsMenu';
@@ -55,6 +57,8 @@ interface SidebarProps {
   totalCostUsd: number;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  mascotMode: MascotMode;
+  onCycleMascotMode: () => void;
   isElectron: boolean;
 }
 
@@ -366,6 +370,8 @@ export function Sidebar({
   totalCostUsd,
   theme,
   onToggleTheme,
+  mascotMode,
+  onCycleMascotMode,
   isElectron,
 }: SidebarProps) {
   const background = Object.values(sessions).filter(
@@ -563,15 +569,26 @@ export function Sidebar({
           onSelectTab={onSelectTab}
           onRefreshQuotas={onRefreshQuotas}
         />
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-1.5">
           <AppUpdate blocker={updateBlocker} />
-          <button
-            onClick={onToggleTheme}
-            title={theme === 'light' ? '切换到深色模式' : '切换到浅色模式'}
-            className="ml-auto w-7 h-7 rounded-lg flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-hover transition-colors cursor-pointer"
-          >
-            {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
-          </button>
+          <div className="ml-auto flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={onCycleMascotMode}
+              title="切换像素角色显示：常驻 / 仅运行时 / 关闭"
+              className="inline-flex items-center gap-1 px-1.5 h-7 rounded-lg text-[10.5px] text-ink-muted hover:text-ink hover:bg-hover transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Sparkles className="w-3 h-3 shrink-0" />
+              <span>{MASCOT_MODE_LABELS[mascotMode]}</span>
+            </button>
+            <button
+              onClick={onToggleTheme}
+              title={theme === 'light' ? '切换到深色模式' : '切换到浅色模式'}
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-hover transition-colors cursor-pointer"
+            >
+              {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+            </button>
+          </div>
         </div>
       </div>
     </aside>

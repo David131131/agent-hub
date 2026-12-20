@@ -1,0 +1,156 @@
+import type { AgentId, LiveTaskRecord, LiveTaskStatus } from '../../shared/types.js';
+import type { MascotVisualState } from './registry.js';
+
+export interface StudioSlot {
+  agent: AgentId;
+  /** Primary representative task for clicking the desk label / tooltip. */
+  task: LiveTaskRecord;
+  /** Total tasks assigned to this agent in the current run. */
+  totalTasks: number;
+  /** Active concurrent task count while running/merging. */
+  activeCount: number;
+  doneCount: number;
+  /** Visual state of the mascot character. */
+  visualState: MascotVisualState;
+  /** Whether the character sits behind the desk facing the monitor. */
+  seated: boolean;
+  /** Primary status driving desk monitor light & label. */
+  status: LiveTaskStatus;
+  /** Wait reason if queued behind dependencies/concurrency. */
+  waitingText?: string;
+  /** Seconds since last output while running (used for quiet indicator). */
+  quietSeconds?: number;
+  /** Latest handoff involving this agent, if any. */
+  lastHandoff?: { fromAgent: AgentId; toAgent: AgentId };
+}
+
+const STATUS_PRIORITY: Record<LiveTaskStatus, number> = {
+  running: 0,
+  merging: 1,
+  failed: 2,
+  'merge-failed': 3,
+  held: 4,
+  queued: 5,
+  done: 6,
+  skipped: 7,
+  cancelled: 8,
+};
+
+export function studioSlotsForTasks(
+  tasks: LiveTaskRecord[],
+  now = Date.now(),
+  waitReason?: (task: LiveTaskRecord) => string | undefined,
+): StudioSlot[] {
+  const byAgent = new Map<AgentId, LiveTaskRecord[]>();
+  for (const rec of tasks) {
+    const bucket = byAgent.get(rec.agent);
+    if (bucket) bucket.push(rec);
+    else byAgent.set(rec.agent, [rec]);
+  }
+
+  const slots: StudioSlot[] = [];
+  for (const [agent, records] of byAgent.entries()) {
+    const sorted = [...records].sort((a, b) => STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status]);
+    const primary = sorted[0]!;
+    const activeCount = records.filter((r) => r.status === 'running' || r.status === 'merging').length;
+    const doneCount = records.filter((r) => r.status === 'done').length;
+    const hasError = records.some(
+      (r) => r.status === 'failed' || r.status === 'held' || r.status === 'merge-failed',
+    );
+    const hasRunning = records.some((r) => r.status === 'running');
+    const hasMerging = records.some((r) => r.status === 'merging');
+    const hasQueued = records.some((r) => r.status === 'queued');
+
+    let status: LiveTaskStatus = primary.status;
+    let visualState: MascotVisualState = 'idle';
+    let seated = false;
+
+    if (hasRunning) {
+      status = 'running';
+      visualState = 'working';
+      seated = true;
+    } else if (hasMerging) {
+      status = 'merging';
+      visualState = 'merging';
+      seated = false;
+    } else if (hasError) {
+      status = primary.status;
+      visualState = 'error';
+      seated = false;
+    } else if (hasQueued) {
+      status = 'queued';
+      visualState = 'idle';
+      seated = false;
+    } else if (doneCount > 0) {
+      status = 'done';
+      visualState = 'done';
+      seated = false;
+    }
+
+    const lastOut = primary.lastOutputAt ?? primary.startedAt;
+    const quietSeconds = hasRunning && lastOut !== undefined ? Math.max(0, Math.floor((now - lastOut) / 1000)) : undefined;
+    const lastHandoffEntry = primary.handoffHistory?.at(-1);
+
+    slots.push({
+      agent,
+      task: primary,
+      totalTasks: records.length,
+      activeCount,
+      doneCount,
+      visualState,
+      seated,
+      status,
+      waitingText: status === 'queued' && waitReason ? waitReason(primary) : undefined,
+      quietSeconds,
+      lastHandoff: lastHandoffEntry
+        ? { fromAgent: lastHandoffEntry.fromAgent, toAgent: lastHandoffEntry.toAgent }
+        : undefined,
+    });
+  }
+
+  return slots;
+}
+
+/**
+ * Detect agents that just transitioned from active (`running`/`merging`/`queued`)
+ * into `done` between two renders so we never spam celebration bubbles when
+ * opening an already-finished historical run.
+ */
+export function findNewlyCompletedAgents(
+  prev: Map<AgentId, LiveTaskStatus> | null,
+  slots: StudioSlot[],
+): AgentId[] {
+  if (!prev) return [];
+  const celebrated: AgentId[] = [];
+  for (const slot of slots) {
+    const oldStatus = prev.get(slot.agent);
+    if (
+      slot.status === 'done' &&
+      oldStatus !== undefined &&
+      oldStatus !== 'done' &&
+      oldStatus !== 'skipped' &&
+      oldStatus !== 'cancelled'
+    ) {
+      celebrated.push(slot.agent);
+    }
+  }
+  return celebrated;
+}
+
+/**
+ * Detect agents that just stepped into `running` for the first time from `queued`.
+ */
+export function findNewlyStartedAgents(
+  prev: Map<AgentId, LiveTaskStatus> | null,
+  slots: StudioSlot[],
+): AgentId[] {
+  if (!prev) return [];
+  const started: AgentId[] = [];
+  for (const slot of slots) {
+    const oldStatus = prev.get(slot.agent);
+    if (slot.status === 'running' && oldStatus !== undefined && oldStatus !== 'running') {
+      started.push(slot.agent);
+    }
+  }
+  return started;
+}

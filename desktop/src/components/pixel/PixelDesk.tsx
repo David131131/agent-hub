@@ -1,0 +1,281 @@
+import { formatDuration, agentMeta } from '../../shared/routing';
+import { AgentSprite } from './AgentSprite';
+import { getMascotProfile, type MascotVisualState } from './registry';
+import type { StudioSlot } from './studioState';
+
+interface PixelDeskProps {
+  slot: StudioSlot;
+  bubble?: string;
+  bubbleAlign?: 'left' | 'center' | 'right';
+  celebrating: boolean;
+  pokeKind?: 'hop' | 'spam';
+  pokeNonce: number;
+  now: number;
+  onPoke: () => void;
+  onOpenTask: () => void;
+}
+
+export function PixelDesk({
+  slot,
+  bubble,
+  bubbleAlign = 'center',
+  celebrating,
+  pokeKind,
+  pokeNonce,
+  now,
+  onPoke,
+  onOpenTask,
+}: PixelDeskProps) {
+  const { agent, task, seated, status, activeCount, totalTasks, doneCount, waitingText, quietSeconds } = slot;
+  const profile = getMascotProfile(agent);
+  const name = agentMeta(agent).shortName;
+  const persona = profile?.persona ?? name;
+
+  const isRunning = status === 'running';
+  const isDone = status === 'done';
+  const isError = status === 'failed' || status === 'held' || status === 'merge-failed';
+  const isMerging = status === 'merging';
+  const isQuiet = isRunning && quietSeconds !== undefined && quietSeconds >= 90;
+
+  let displayState: MascotVisualState = slot.visualState;
+  if (pokeKind === 'spam') {
+    displayState = 'error';
+  } else if (pokeKind === 'hop') {
+    displayState = isRunning ? 'working' : 'done';
+  } else if (isDone && !celebrating) {
+    // Settle calmly after the celebration finishes (clicking replays happy hop + line).
+    displayState = 'idle';
+  } else if (isQuiet) {
+    displayState = 'thinking';
+  }
+
+  // Seated behind the right side of the desk right beside the glowing monitor (face 100% clear!).
+  // Stands up in front/right of the desk when idle, merging, celebrating, or errored.
+  const charTransform = seated
+    ? 'translate(14px, 13px)'
+    : isMerging
+      ? 'translate(22px, 2px)'
+      : isDone
+        ? 'translate(18px, 3px)'
+        : isError
+          ? 'translate(18px, 4px)'
+          : 'translate(22px, 4px)';
+
+  const elapsedMs = isRunning && task.startedAt !== undefined ? Math.max(0, now - task.startedAt) : undefined;
+  const elapsed =
+    elapsedMs !== undefined
+      ? elapsedMs < 1000
+        ? '0s'
+        : formatDuration(elapsedMs)
+      : isDone && task.durationMs !== undefined
+        ? formatDuration(task.durationMs)
+        : undefined;
+
+  const statusTag = isRunning
+    ? elapsed
+      ? `${elapsed}`
+      : '工作中'
+    : isMerging
+      ? '待合并'
+      : isDone
+        ? '已完成'
+        : isError
+          ? '异常'
+          : '待轮到';
+
+  const bubblePositionClass =
+    bubbleAlign === 'left'
+      ? 'left-6 translate-x-0'
+      : bubbleAlign === 'right'
+        ? 'right-6 translate-x-0'
+        : 'left-1/2 studio-bubble-pos';
+
+  const monitorScreenColor = isRunning
+    ? `var(--agent-${agentMeta(agent).color}-soft)`
+    : isDone
+      ? 'var(--status-ok-soft)'
+      : isError
+        ? 'var(--status-err-soft)'
+        : 'var(--bg-hover)';
+
+  const monitorAccentColor = isRunning
+    ? `var(--agent-${agentMeta(agent).color})`
+    : isDone
+      ? 'var(--status-ok)'
+      : isError
+        ? 'var(--status-err)'
+        : 'var(--text-muted)';
+
+  const tooltip = [
+    `${name} · ${persona}`,
+    `${task.task.id} · ${task.task.title}`,
+    waitingText || (isQuiet ? `${Math.floor((quietSeconds ?? 0) / 60)} 分钟无输出` : statusTag),
+    '点击角色互动，点击下方标签看日志',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return (
+    <div className="relative flex flex-col items-center w-[144px] shrink-0 select-none">
+      {/* Stage scene */}
+      <div className="relative w-[138px] h-[98px] flex items-end justify-center">
+        {/* Speech bubble */}
+        {bubble ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`absolute -top-2 z-50 px-2.5 py-1 rounded-full bg-elevated border border-line shadow-sm text-[11px] font-medium text-ink whitespace-nowrap max-w-[164px] truncate pointer-events-none ${
+              bubbleAlign === 'center' ? 'studio-bubble-pop' : ''
+            } ${bubblePositionClass}`}
+          >
+            {bubble}
+          </div>
+        ) : null}
+
+        {/* Celebration sparkles */}
+        {(celebrating || (pokeKind === 'hop' && !isRunning)) && (
+          <div className="absolute top-6 right-1 z-35 pointer-events-none flex flex-col gap-1.5" aria-hidden="true">
+            <span className="studio-sparkle text-[11px] leading-none" style={{ color: `var(--agent-${agentMeta(agent).color})` }}>
+              ✦
+            </span>
+            <span
+              className="studio-sparkle text-[9px] leading-none ml-2"
+              style={{ color: 'var(--status-ok)', animationDelay: '220ms' }}
+            >
+              ✦
+            </span>
+          </div>
+        )}
+
+        {/* Chair back behind right side of desk (z-0) */}
+        <div
+          className="absolute bottom-[10px] left-[66px] z-0 w-[34px] h-[34px] rounded-t-md border border-line bg-hover/80"
+          aria-hidden="true"
+        />
+
+        {/* Character button (behind desk z-10 when seated, in front z-30 when standing) */}
+        <button
+          type="button"
+          onClick={onPoke}
+          title={tooltip}
+          aria-label={`与 ${name}（${persona}）互动`}
+          className={`studio-character absolute bottom-[6px] left-1/2 -ml-[30px] cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-line-strong ${
+            seated ? 'z-10' : 'z-30'
+          }`}
+          style={{ transform: charTransform }}
+        >
+          <span
+            key={`${pokeNonce}-${pokeKind ?? 'none'}`}
+            className={`inline-flex ${
+              pokeKind === 'spam' ? 'studio-poke-spam' : pokeKind === 'hop' ? 'studio-poke-hop' : ''
+            }`}
+          >
+            <AgentSprite agent={agent} state={displayState} size={60} shadow={!seated} />
+          </span>
+        </button>
+
+        {/* Minimalist pixel workstation desk (z-20: monitor on left, seated character fully visible on right!) */}
+        <div className="absolute bottom-[6px] left-[16px] z-20 w-[106px] pointer-events-none" aria-hidden="true">
+          {/* Monitor sitting on left edge of desk top */}
+          <div className="flex items-end gap-1.5 px-1.5 -mb-[1px]">
+            <div className="flex flex-col items-center">
+              <div
+                className={`w-[36px] h-[25px] rounded-[4px] border border-line-strong bg-sidebar p-[3px] flex flex-col justify-center gap-[2px] ${
+                  isRunning && !isQuiet ? 'studio-monitor-glow' : ''
+                }`}
+              >
+                <div
+                  className="w-full h-full rounded-[2px] flex flex-col items-center justify-center gap-[2px] px-1"
+                  style={{ backgroundColor: monitorScreenColor }}
+                >
+                  {isRunning ? (
+                    <>
+                      <span
+                        className="block w-full h-[2px] rounded-full opacity-90"
+                        style={{ backgroundColor: monitorAccentColor }}
+                      />
+                      <span
+                        className="block w-[72%] self-start h-[2px] rounded-full opacity-65"
+                        style={{ backgroundColor: monitorAccentColor }}
+                      />
+                      <span
+                        className="block w-[85%] self-start h-[2px] rounded-full opacity-45"
+                        style={{ backgroundColor: monitorAccentColor }}
+                      />
+                    </>
+                  ) : isDone ? (
+                    <span className="text-[10px] font-bold leading-none" style={{ color: 'var(--status-ok)' }}>
+                      ✓
+                    </span>
+                  ) : isError ? (
+                    <span className="text-[10px] font-bold leading-none" style={{ color: 'var(--status-err)' }}>
+                      !
+                    </span>
+                  ) : (
+                    <span className="w-1.5 h-1.5 rounded-full opacity-40" style={{ backgroundColor: monitorAccentColor }} />
+                  )}
+                </div>
+              </div>
+              <div className="w-[10px] h-[3px] bg-line-strong" />
+            </div>
+
+            {/* Tiny desk mug next to monitor */}
+            <div className="flex items-end pb-[1px]">
+              <span
+                className="w-[7px] h-[8px] rounded-[1px] border border-line-strong bg-surface"
+                style={{ borderTopColor: isRunning ? monitorAccentColor : undefined }}
+              />
+            </div>
+          </div>
+
+          {/* Desk tabletop & subtle panel front */}
+          <div className="h-[5px] w-full rounded-[2px] bg-elevated border border-line-strong" />
+          <div className="mx-1 h-[14px] bg-surface border-x border-b border-line rounded-b-[2px] flex items-center justify-center">
+            {activeCount > 1 ? (
+              <span className="font-mono text-[9.5px] font-semibold text-ink-secondary tabular-nums leading-none">
+                ×{activeCount}
+              </span>
+            ) : (
+              <span className="w-[24px] h-[2px] rounded-full bg-line-strong/60" />
+            )}
+          </div>
+        </div>
+
+        {/* Hairline floor */}
+        <div className="w-full h-[1px] bg-line absolute bottom-[5px] left-0" aria-hidden="true" />
+      </div>
+
+      {/* Bottom clickable task tag (opens LogDrawer) */}
+      <button
+        type="button"
+        onClick={onOpenTask}
+        title={tooltip}
+        className="mt-1.5 max-w-full inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-hover text-[11px] transition-colors cursor-pointer"
+      >
+        <span
+          className="w-1.5 h-1.5 rounded-full shrink-0"
+          style={{
+            backgroundColor: isRunning
+              ? 'var(--status-active)'
+              : isDone
+                ? 'var(--status-ok)'
+                : isError
+                  ? 'var(--status-err)'
+                  : 'var(--text-muted)',
+          }}
+        />
+        <span className="font-medium text-ink truncate">{name}</span>
+        <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0">{statusTag}</span>
+      </button>
+      <div className="text-[10px] text-ink-muted truncate max-w-[126px] leading-tight">
+        {waitingText
+          ? waitingText
+          : isRunning
+            ? task.task.id
+            : totalTasks > 1
+              ? `${doneCount}/${totalTasks} 完成`
+              : task.task.id}
+      </div>
+    </div>
+  );
+}

@@ -17,6 +17,9 @@ import { PlanCard } from './PlanCard';
 import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
 import { RichText } from './ui/RichText';
+import { AgentSprite } from './pixel/AgentSprite';
+import { PixelWelcomeRow } from './pixel/PixelStage';
+import { shouldShowMascot, useMascotMode } from './pixel/registry';
 
 interface ChatViewProps {
   input: string;
@@ -91,6 +94,7 @@ export function ChatView({
   onOpenBoard,
   onOpenAccounts,
 }: ChatViewProps) {
+  const mascotMode = useMascotMode();
   const busy = isThinking || isRunning || !leadReady;
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -241,7 +245,14 @@ export function ChatView({
           ) : null}
 
           {messages.length === 0 ? (
-            <div className="pt-14 pb-8 text-center animate-fade-up">
+            <div className="pt-12 pb-8 text-center animate-fade-up">
+              {mascotMode === 'always' ? (
+                <PixelWelcomeRow
+                  agents={config.enabledAgents.filter(
+                    (id) => config.enabledAgents.length <= 4 || id === config.lead || (config.review && id === config.reviewer),
+                  )}
+                />
+              ) : null}
               <div className="inline-flex flex-wrap max-w-full justify-center items-center gap-2 px-3 py-1 rounded-2xl bg-hover border border-line text-[11px] font-medium text-ink-secondary mb-5">
                 {config.enabledAgents.filter(id=>config.enabledAgents.length<=4 || id===config.lead || (config.review && id===config.reviewer)).map(id=><span key={id} className="flex items-center gap-1">
                   <AgentDot agent={id} size="xs"/>{agentMeta(id).shortName}
@@ -321,7 +332,11 @@ export function ChatView({
                     style={{ borderLeftColor: `var(--agent-${agentMeta(who).color})` }}
                   >
                     <div className="flex flex-wrap items-center gap-2 mb-2.5">
-                      <CheckCircle2 className="w-4 h-4 text-ok" />
+                      {mascotMode === 'always' ? (
+                        <AgentSprite agent={who} state="done" size={28} />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4 text-ok" />
+                      )}
                       <span className="text-[12px] font-semibold text-ink">
                         {agentMeta(who).shortName} 工作总结（做了什么 / 还没做什么）
                       </span>
@@ -346,7 +361,11 @@ export function ChatView({
               return (
                 <div key={msg.id} className="animate-fade-up">
                   <div className="flex items-center gap-2 mb-2">
-                    <AgentDot agent={leadAgent} size="sm" />
+                    {mascotMode === 'always' ? (
+                      <AgentSprite agent={leadAgent} state={msg.plan ? 'done' : 'idle'} size={28} />
+                    ) : (
+                      <AgentDot agent={leadAgent} size="sm" />
+                    )}
                     <span className="text-[12px] font-semibold text-ink">
                       {agentMeta(leadAgent).shortName}
                     </span>
@@ -409,8 +428,12 @@ export function ChatView({
           )}
 
           {isThinking && !messages.some((m) => m.meetingLive) ? (
-            <div className="flex items-center gap-2 text-[13px] text-ink-muted animate-fade-up">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <div className="flex items-center gap-2.5 text-[13px] text-ink-muted animate-fade-up">
+              {shouldShowMascot(mascotMode, true) ? (
+                <AgentSprite agent={config.lead} state="thinking" size={38} shadow bubble="…" />
+              ) : (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              )}
               <span>
                 {submitted && submitted !== 'chat'
                   ? `正在创作 · ${MODES[submitted].label}…`
