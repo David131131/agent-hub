@@ -202,11 +202,11 @@ export function ResultsGallery({
         <PanelsTopLeft size={16} className="text-gemini" />
         <b className="text-[13px]">成果预览</b>
         <span className="text-ink-muted">
-          {list.length} 个文件 · {pending ? '候选版本' : '当前项目版本'}
+          {list.length} 个文件 · {pending ? '候选版本' : '当前项目文件，可能与交付时不同'}
         </span>
         <span className="flex-1" />
         {!open &&
-          list.slice(0, 3).map((f) => (
+          list.slice(0, 2).map((f) => (
             <span key={f} className="font-mono max-w-32 truncate rounded-md bg-hover px-2 py-1">
               {f.split('/').at(-1)}
             </span>

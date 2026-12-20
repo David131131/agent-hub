@@ -61,6 +61,10 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
   const visible = useMemo(() => filterFiles(groups, search, type, sort), [groups, search, type, sort]);
   const index = Math.max(0, visible.findIndex(g => g.key === key));
   const group = visible[index];
+  const selectedButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!full) selectedButton.current?.scrollIntoView({ block: 'nearest' });
+  }, [group?.key, grid, full, sort]);
   const item = group?.versions.find(f => f.id === version) ?? group?.file;
   const other = group?.versions.find(f => f.id === compare && f.id !== item.id);
   const alternatives = group?.versions.filter(f => f.id !== item.id && f.availability === 'available') ?? [];
@@ -90,6 +94,13 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
     const saved = await client.exportArtifacts!({ ...query, format, items: items.map(toRef) });
     if (saved) { show(undefined); notify(format === 'reveal' ? '已定位文件' : '已保存'); }
   });
+  const counts = delivery?.verification;
+  const details = collection ? [
+    collection.agents?.map(agentShortName).join(' / ') || '成员未记录',
+    collection.durationMs != null ? formatDuration(collection.durationMs) : '耗时未记录',
+    counts ? counts.files.length + ' 个文件' : '文件数未记录',
+    collection.tokens != null ? collection.tokens.toLocaleString() + ' Token' : 'Token 未记录',
+  ].join(' · ') : '';
   const warnings = [...collection?.warnings ?? []];
   if (collection?.limited) warnings.push('仅展示部分成果。');
   if (delivery?.reviewTaskIds?.length) warnings.unshift('需人工核对任务 ' + delivery.reviewTaskIds.join('、'));
@@ -98,8 +109,8 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
     className={'app-no-drag flex flex-col text-ink min-h-0 gap-3 bg-canvas outline-none ' +
       (full ? 'fixed z-50 inset-0 p-4' : 'h-full px-4 py-3')}
     onKeyDown={e => {
+      if (e.key === 'Escape' && full && !panel) { e.stopPropagation(); expand(false); return; }
       if (panel || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement).closest('input,select,textarea,video,audio,[contenteditable]')) return;
-      if (e.key === 'Escape' && full) expand(false);
       if (visible.length > 1 && ['ArrowLeft','ArrowRight'].includes(e.key)) {
         e.preventDefault();
         if (e.key === 'ArrowLeft') prev(); else next();
@@ -127,13 +138,10 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
         <div className="flex items-center gap-2">
           <h2 className="text-[14px] font-semibold text-ink truncate" title={run?.goal}>{run?.goal || runId}</h2>
           <span className={'shrink-0 ' + (warning ? 'text-warn' : verification === 'passed' ? 'text-ok' : '')}>
-            {[outcome && outcomes[outcome], verification && checks[verification]].filter(Boolean).join(' · ')}
+            {[outcome && outcomes[outcome], verification ? checks[verification] : '验收未记录'].filter(Boolean).join(' · ')}
           </span>
         </div>
-        <div className="mt-1 truncate">{[collection?.agents?.map(agentShortName).join(' / '),
-          collection?.durationMs != null && formatDuration(collection.durationMs),
-          delivery && delivery.verification.files.length + ' 个文件',
-          collection?.tokens != null && collection.tokens.toLocaleString() + ' Token'].filter(Boolean).join('  ·  ')}</div>
+        <div className="mt-1 truncate" title={details}>{details}</div>
       </div>
       {client.exportArtifacts && !available && collection && <Button size="sm" onClick={() => open('export')}>导出报告</Button>}
       <Button size="sm" onClick={() => onReview(runId)}>{pending ? '审阅改动' : '验收报告'}</Button>
@@ -141,21 +149,21 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
     {!!warnings.length && <div className="bg-warn-soft text-warn rounded-lg text-xs px-3 py-2 max-h-20 overflow-auto break-all">{warnings.join(' ')}</div>}
     {error || !collection ? <p role="status" className="m-auto p-5 text-[13px] text-ink-secondary break-all">{error || '正在读取成果…'}</p>
       : <div className="surface-card flex-1 min-h-0 flex rounded-xl overflow-hidden text-xs">
-        {!full && <aside className="w-[29%] min-w-48 max-w-72 flex flex-col border-r border-line bg-sidebar/50">
+        {!full && <aside className="w-[29%] min-w-[214px] max-w-72 flex flex-col border-r border-line bg-sidebar/50">
           <div className="flex flex-col gap-2 p-2.5 border-b border-line">
             <label className="flex items-center gap-2 bg-surface border border-line rounded-lg px-2 h-8 text-ink-muted focus-within:border-line-strong">
               <Search size={14}/><input type="search" className="min-w-0 flex-1 outline-none text-ink" aria-label="搜索成果" placeholder="搜索文件、成员或任务"
                 value={search} onChange={e => { find(e.target.value); select(''); }}/>
             </label>
             <div className="flex items-center gap-1">
-              <select aria-label="成果分类" className={selectStyle + ' flex-1'} value={type} onChange={e => { category(e.target.value as typeof type); select(''); }}>
+              <select aria-label="成果分类" className={selectStyle + ' flex-1 px-1! text-[11px]!'} value={type} onChange={e => { category(e.target.value as typeof type); select(''); }}>
                 <option value="">全部 {groups.length}</option>
                 {Object.entries(types).map(([t,label]) => {
                   const count = groups.filter(g => g.file.type === t).length;
                   return count || type === t ? <option key={t} value={t}>{label} {count}</option> : null;
                 })}
               </select>
-              <select aria-label="成果排序" className={selectStyle + ' flex-1'} value={sort} onChange={e => order(e.target.value as typeof sort)}>
+              <select aria-label="成果排序" className={selectStyle + ' flex-1 px-1! text-[11px]!'} value={sort} onChange={e => order(e.target.value as typeof sort)}>
                 {Object.entries(orders).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
               </select>
               <Button aria-label={grid ? '列表视图' : '网格视图'} size="sm" className="px-1.5!" onClick={() => layout(!grid)}>
@@ -167,7 +175,7 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
             {visible.map(({file, key: k}) => {
               const Icon = icons[file.type] ?? File;
               const selected = k === group?.key;
-              return <button key={k} type="button" data-file={file.name} title={file.name} aria-pressed={selected} onClick={() => select(k)}
+              return <button key={k} type="button" data-file={file.name} ref={selected ? selectedButton : undefined} title={file.name} aria-pressed={selected} onClick={() => select(k)}
                 className={'flex shrink-0 rounded-lg gap-2 p-2 min-w-0 items-center cursor-pointer ' +
                   (grid ? 'flex-col text-center' : 'text-left') + (selected ? ' bg-active text-ink' : ' hover:bg-hover text-ink-secondary')}>
                 {grid && file.type === 'image' ? <Thumbnail item={file} client={client}/> : <Icon className={file.type === 'image' ? 'text-gemini' : file.type === 'web' ? 'text-codex' : 'text-ink-muted'} size={grid ? 28 : 17}/>}
