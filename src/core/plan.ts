@@ -1,3 +1,4 @@
+import { schedule } from './scheduling.js';
 import { agentIdSchema } from './agentSchema.js';
 import { z } from 'zod';
 import { AGENT_IDS, TASK_TYPES, type Plan, type PlannedTask, type TaskType } from './types.js';
@@ -127,17 +128,5 @@ export function normalizePlan(raw: unknown): NormalizeResult {
  * so a wave's tasks can run at the same time. Order inside a wave follows the plan.
  */
 export function planWaves(plan: Plan): PlannedTask[][] {
-  const remaining = new Map(plan.tasks.map((t) => [t.id, t]));
-  const done = new Set<string>();
-  const waves: PlannedTask[][] = [];
-  while (remaining.size) {
-    const wave = [...remaining.values()].filter((t) => t.dependsOn.every((d) => done.has(d)));
-    if (!wave.length) throw new Error(`任务之间有循环依赖：${[...remaining.keys()].join(', ')}`);
-    for (const t of wave) {
-      remaining.delete(t.id);
-    }
-    wave.forEach((t) => done.add(t.id));
-    waves.push(wave);
-  }
-  return waves;
+  return schedule(plan).waves;
 }

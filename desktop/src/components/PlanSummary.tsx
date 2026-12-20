@@ -1,3 +1,4 @@
+import { schedule } from '../../../src/core/scheduling';
 import type { Forecast } from '../../../src/core/usage';
 import type { AgentId, IsolationMode, Plan } from '../shared/types';
 import { agentMeta } from '../shared/routing';
@@ -38,6 +39,7 @@ interface PlanSummaryProps {
 
 export function PlanSummary({ plan, preview, calls, isolation, snapshotAvailable, fullAccess }: PlanSummaryProps) {
   const files = mentionedFiles(plan);
+  const { collisions } = schedule(plan, true);
   const counts = new Map<AgentId, number>();
   let pending = 0;
   for (const assignment of preview.values()) {
@@ -66,6 +68,10 @@ export function PlanSummary({ plan, preview, calls, isolation, snapshotAvailable
           </>
         ) : '未列出具体文件，实际改动待核对。'}
       </dd>
+      {!!collisions.length && <>
+        <dt className="text-ink-muted">错开写入</dt>
+        <dd className="min-w-0 break-all">多个任务可能修改 {collisions.slice(0, 3).join('、')}{collisions.length > 3 ? ' 等文件' : ''}，已分批执行。</dd>
+      </>}
       <dt className="text-ink-muted">写入位置</dt>
       <dd>
         {writeLocation(isolation, snapshotAvailable)}

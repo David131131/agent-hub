@@ -32,7 +32,8 @@ import {
 import { runWithRetries, type TaskRetry } from './retry.js';
 import { baseline, emptyReport, validateCandidate, type Delivery } from './delivery.js';
 import { changes, snapshot, taskCheck, electronGuiScripts, type Check } from './verification.js';
-import { normalizePlan, planWaves } from './plan.js';
+import { schedule } from './scheduling.js';
+import { normalizePlan } from './plan.js';
 import { projectContextReader } from './context.js';
 import { conflictPrompt, taskPrompt } from './prompts.js';
 import { isQuotaOrRateLimitError, pickNextAgent, workerHandoffPrompt } from './quota.js';
@@ -282,7 +283,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const exhausted = new Set<AgentId>();
   const eligible = () => new Set([...available].filter((id) => !exhausted.has(providerId(id))));
   const initial = routing.signals(config, history);
-  const initialWaves = planWaves(plan);
+  const initialSchedule = schedule(plan);
   const restoredResults = recovering?.data.results.filter(
     (r) => pausedRun || r.ok || r.status === 'cancelled' || r.status === 'held',
   ) ?? [];
@@ -292,7 +293,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         task,
         config,
         available,
-        { ...initial, sameModel: sameModel(initialWaves.find((w) => w.includes(task)) ?? [], task) },
+        { ...initial, sameModel: sameModel(initialSchedule.waves.find((w) => w.includes(task)) ?? [], task) },
         overrideFor(overrides, task.id),
       );
     }
@@ -391,7 +392,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const economy = config.workMode === 'economy';
   const contextFor = projectContextReader(cwd, economy ? 1800 : config.compactContext ? 2800 : undefined);
   const timeoutMs = config.taskTimeoutMinutes * 60_000;
-  let waves = initialWaves;
+  let { waves, priorWriters } = initialSchedule;
   const planner = opts.planningAgent ?? config.lead;
   const reviews: PlanReview[] = [...(recovering?.data.planReviews ?? [])];
   const requested = opts.adaptive ?? config.adaptivePlanning.enabled;
@@ -534,7 +535,9 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           : [];
       const nextReady = () => {
         if (signal?.aborted) return;
+        // A prepared branch isn't yet in the base of a later writer's worktree.
         const i = future.findIndex((t) =>
+          ![...(priorWriters.get(t.id) ?? [])].some((id) => !results.has(id)) &&
           t.dependsOn.every((id) => {
             if (results.has(id)) return results.get(id)!.ok;
             const saved = savedJobs.get(id);
@@ -1109,7 +1112,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           if (review.status === 'applied') {
             plan = next.plan;
             // Only unstarted tasks can gain prerequisites, so past waves keep their indices.
-            waves = planWaves(plan);
+            ({ waves, priorWriters } = schedule(plan));
           }
         }
       }

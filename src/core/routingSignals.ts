@@ -7,12 +7,13 @@ import { hubHome, type HubConfig } from './config.js';
 import { transientFailure } from './retry.js';
 import { isQuotaOrRateLimitError } from './quota.js';
 import type { RunResult } from './executor.js';
-import type { AgentNumbers, RoutingSignals } from './router.js';
+import type { AgentNumbers, RoutingSignals, TaskHistory } from './router.js';
 import { isAgentId, TASK_TYPES, type AgentId } from './types.js';
 
 /** Only count attributable worker outcomes, never other projects, cancellations or infrastructure failures. */
 export async function projectHistory(cwd: string): Promise<RoutingSignals['history']> {
   const history: NonNullable<RoutingSignals['history']> = {};
+  const times = new Map<TaskHistory, number[]>();
   const root = join(hubHome(), 'runs');
   const dirs = await readdir(root).catch(() => []);
   const identity = projectIdentity(cwd);
@@ -47,12 +48,25 @@ export async function projectHistory(cwd: string): Promise<RoutingSignals['histo
         const byAgent = (history[r.task.type] ??= {});
         const count = (byAgent[r.agent] ??= { ok: 0, total: 0 });
         count.total++;
-        if (r.ok) count.ok++;
+        if (r.ok) {
+          count.ok++;
+          if (!r.handoffHistory?.length && !r.retries?.length && Number.isFinite(r.durationMs) && r.durationMs > 0) {
+            const samples = times.get(count) ?? [];
+            samples.push(r.durationMs);
+            times.set(count, samples);
+          }
+        }
       }
       if (++completed >= 30) break;
     } catch {
       // Older, incomplete and corrupt run records do not prevent a new run.
     }
+  }
+  for (const [count, samples] of times) {
+    if (samples.length < 3) continue;
+    samples.sort((a, b) => a - b);
+    const mid = Math.floor(samples.length / 2);
+    count.medianMs = samples.length % 2 ? samples[mid] : Math.round((samples[mid - 1] + samples[mid]) / 2);
   }
   return history;
 }

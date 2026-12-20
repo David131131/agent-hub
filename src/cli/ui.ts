@@ -1,8 +1,9 @@
+import { schedule } from '../core/scheduling.js';
 import { deliverySummary } from '../core/delivery.js';
 import pc from 'picocolors';
 import type { AgentId, AgentStatus, HubEvent, Plan, RunResult, TaskResult } from '../core/index.js';
 import type { HubConfig } from '../core/index.js';
-import { pickMode, type IsolationMode, planWaves, previewAssignments, RoutingPool } from '../core/index.js';
+import { pickMode, type IsolationMode, previewAssignments, RoutingPool } from '../core/index.js';
 
 import { agentMeta, isProvider, providerId } from '../core/registry.js';
 export const tag = (a: AgentId) => pc[agentMeta(a).terminalColor](`[${a}]`);
@@ -40,9 +41,11 @@ export async function printPlan(plan: Plan, config: HubConfig, available: Set<Ag
   const isolation = mode ?? await pickMode(cwd, 'auto', () => {});
   const signals = await new RoutingPool().snapshot(cwd, config);
   if (isolation === 'in-place') signals.slotLimit = 1;
-  const preview = previewAssignments(planWaves(plan), config, available, signals);
+  const { waves, collisions } = schedule(plan);
+  const preview = previewAssignments(waves, config, available, signals);
   console.log();
   console.log(pc.bold(`📋 计划：${plan.summary || plan.goal}`));
+  if (collisions.length) info('已错开对同一文件的写入：' + collisions.join('、'));
   for (const t of plan.tasks) {
     const a = preview.get(t.id)!;
     const who = a.noneAvailable ? pc.red(`[${a.reason}]`) : `${tag(a.agent)} ${pc.dim(a.reason)}`;

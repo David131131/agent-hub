@@ -1,3 +1,4 @@
+import { schedule } from '../../../src/core/scheduling.js';
 import type { Plan, PlannedTask, TaskType } from './types.js';
 
 import { agentMeta, isAgentId } from './types.js';
@@ -22,20 +23,7 @@ export const TASK_TYPE_LABELS: Record<TaskType, { label: string; desc: string }>
 export { availableAgents as availableAgentSet, overrideFor, previewAssignments, type RoutingSignals } from '../../../src/core/router.js';
 
 export function groupPlanWaves(plan: Plan): PlannedTask[][] {
-  const remaining = new Map(plan.tasks.map((t) => [t.id, t]));
-  const done = new Set<string>();
-  const waves: PlannedTask[][] = [];
-  while (remaining.size) {
-    const wave = [...remaining.values()].filter((t) => t.dependsOn.every((d) => done.has(d)));
-    if (!wave.length) {
-      waves.push([...remaining.values()]);
-      break;
-    }
-    for (const t of wave) remaining.delete(t.id);
-    for (const t of wave) done.add(t.id);
-    waves.push(wave);
-  }
-  return waves;
+  return schedule(plan, true).waves;
 }
 
 export function formatDuration(ms?: number): string {

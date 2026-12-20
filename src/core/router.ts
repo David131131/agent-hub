@@ -9,6 +9,7 @@ export interface Assignment {
 }
 
 export type AgentNumbers = Partial<Record<AgentId, number>>;
+export interface TaskHistory { ok: number; total: number; medianMs?: number }
 export interface RoutingSignals {
   /** Advisory preview only. The desktop checks again before execution. */
   isolation?: import('./executor.js').IsolationMode;
@@ -19,7 +20,7 @@ export interface RoutingSignals {
   slotLimit?: number;
   snapshotAvailable?: boolean;
   sameModel?: boolean;
-  history?: Partial<Record<TaskType, Partial<Record<AgentId, { ok: number; total: number }>>>>;
+  history?: Partial<Record<TaskType, Partial<Record<AgentId, TaskHistory>>>>;
 }
 
 export function availableAgents(statuses: Pick<AgentStatus, 'installed' | 'auth' | 'id'>[]): Set<AgentId> {
@@ -80,11 +81,11 @@ export function chooseAgent(
 
   const reasons: string[] = [];
   if (!available.has(preferred)) reasons.push(`${agentMeta(preferred).shortName} 不可用`);
-  else if (remaining?.[preferred] === 0) reasons.push(`${agentMeta(preferred).shortName} 额度已用完`);
+  else if (quota(preferred) === 0) reasons.push(`${agentMeta(preferred).shortName} 额度已用完`);
 
   if (enabled && !manual) {
     // A missing reading must not, by itself, displace a positive preferred agent.
-    const healthy = candidates.filter((id) => remaining?.[id] !== undefined && !low(id));
+    const healthy = candidates.filter((id) => quota(id) !== undefined && !low(id));
     if (healthy.length) {
       if (low(candidates[0])) reasons.push(`${percent(candidates[0])}，已到保留线`);
       candidates = low(preferred) || low(candidates[0]) ? healthy : candidates.filter((id) => !low(id));
@@ -101,6 +102,30 @@ export function chooseAgent(
       if (load(candidates[0]) > min)
         reasons.push(`${agentMeta(candidates[0]).shortName} 正在执行 ${load(candidates[0])} 项任务`);
       candidates = candidates.filter((id) => load(id) === min);
+    }
+
+    // Require comparable reliability, quota and a substantial advantage. Never undo a
+    // deliberate model choice just because another member was faster in the past.
+    const first = candidates[0];
+    const base = stats?.[first];
+    if (!lead && !light && base?.medianMs && base.ok >= 3) {
+      let best = first;
+      let fastest = base.medianMs;
+      for (const id of candidates.slice(1)) {
+        const sample = stats?.[id];
+        if (!sample?.medianMs || sample.ok < 3 || sample.ok * base.total < base.ok * sample.total) continue;
+        if (low(id) || (quota(first) !== undefined && quota(id) === undefined)) continue;
+        if (sample.medianMs < fastest && sample.medianMs <= base.medianMs * 0.7) {
+          best = id;
+          fastest = sample.medianMs;
+        }
+      }
+      if (best !== first) {
+        const time = (ms: number) => ms >= 1000 ? (ms / 1000).toFixed(1) + ' 秒' : ms + ' 毫秒';
+        reasons.push('同类成功任务耗时中位数 ' + agentMeta(best).shortName + ' ' + time(fastest) + '，' +
+          agentMeta(first).shortName + ' ' + time(base.medianMs));
+        candidates = [best];
+      }
     }
   }
 
