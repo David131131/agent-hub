@@ -2,7 +2,7 @@ import { agentMeta, isProvider, supportsRole, type AgentId, type AgentSnapshot }
 import { AgentDot } from './ui/Icons';
 
 export interface ProjectTeam {
-  enabledAgents: AgentId[];
+  enabledAgents: [AgentId, ...AgentId[]];
   lead: AgentId;
 }
 
@@ -24,7 +24,9 @@ export function selectedTeam(choice: TeamChoice | undefined, options: ReturnType
   if (!choice?.lead || !choice.members.includes(choice.lead) || !supportsRole(choice.lead, 'lead')) return;
   if (choice.source === 'verified' && choice.lead !== options.verified) return;
   if (!choice.members.every(id => options.members.includes(id))) return;
-  return { enabledAgents: choice.members, lead: choice.lead };
+  const [first, ...others] = choice.members;
+  if (!first) return;
+  return { enabledAgents: [first, ...others], lead: choice.lead };
 }
 
 interface ProjectTeamChoiceProps {

@@ -10,6 +10,8 @@ export interface Assignment {
 
 export type AgentNumbers = Partial<Record<AgentId, number>>;
 export interface RoutingSignals {
+  /** Advisory preview only. The desktop checks again before execution. */
+  isolation?: import('./executor.js').IsolationMode;
   /** Percent left in the most constrained known window. Missing is unknown. */
   remaining?: AgentNumbers;
   active?: AgentNumbers;

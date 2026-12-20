@@ -3,7 +3,7 @@ import { useAssistance } from './components/assistance/useAssistance';
 import { byTask, preferred, requestSummary, shortSummary, taskGroups, requestStatus, toneClass } from './components/assistance/displayState';
 import { applyProgress } from './shared/desktop';
 import { DesktopBanner, DesktopProvider, NewTaskDialog } from './components/DesktopPreferences';
-import { DEFAULT_REVIEWER, memberStatuses, providerId, agentMeta } from './shared/types';
+import { DEFAULT_REVIEWER, isProvider, providerId, agentMeta } from './shared/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
 import { HubLogo } from './components/ui/Icons';
@@ -116,6 +116,22 @@ export function App() {
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [focusTask, setFocusTask] = useState<{path: string; runId?: string; taskId: string}>();
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [projectGit, setProjectGit] = useState<boolean | 'checking'>('checking');
+  const [newAccounts, setNewAccounts] = useState<AgentSnapshot[]>([]);
+  useEffect(() => {
+    if (!newProjectOpen) return;
+    let active = true;
+    setProjectGit('checking');
+    setNewAccounts([]);
+    void (client.gitAvailable?.() ?? Promise.resolve(true))
+      .then(ok => { if (active) setProjectGit(ok); })
+      .catch(() => { if (active) setProjectGit(false); });
+    // Never copy the current project's named models into an unrelated new project.
+    void client.detectAgents(false).then(accounts => {
+      if (active) setNewAccounts(accounts.filter(s => isProvider(s.id)));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [client,newProjectOpen]);
   const [editingProject, setEditingProject] = useState<ProjectEntry | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ project: ProjectEntry; mode: 'remove' | 'trash' } | null>(null);
   const [sessions, setSessions] = useState<Record<string, WorkspaceState>>({});
@@ -532,8 +548,9 @@ export function App() {
     const next = await client.saveTeam(path, team);
     if (currentPath.current !== path) return;
     setConfigSnap(next);
-    const hasLocal = next.effective.enabledAgents.some(id=>agentMeta(id).connection==='local');
-    const members = hasLocal ? await client.detectAgents(false,path) : memberStatuses(statuses,next.effective.enabledAgents);
+    ++detection.current;
+    setVerifiedAgent(undefined);
+    const members = await client.detectAgents(false, path);
     if (currentPath.current !== path) return;
     setStatuses(members);
     const lead = members.find(s=>s.id===next.effective.lead);
@@ -835,6 +852,7 @@ export function App() {
               onSend={(text, media) => handleSend(text, undefined, media)}
               onDirect={active.permissionMode === 'full' ? (text) => handleSend(text, undefined, undefined, true) : undefined}
               signals={routing?.path === path ? routing?.signals : undefined}
+              planIsolation={routing?.path === path ? routing?.signals.isolation : undefined}
               liveTasks={liveTasks}
               onAdaptive={
                 isElectron ? (messageId, enabled) => act({ type: 'adaptive', messageId, enabled }) : undefined
@@ -981,11 +999,16 @@ export function App() {
         }}/>}
       <NewProjectModal
         open={newProjectOpen}
+        statuses={newAccounts}
+        verifiedAgent={verifiedAgent}
+        gitAvailable={projectGit}
+        onManageAgents={() => { setNewProjectOpen(false); setActiveTab('accounts'); }}
         defaultProjectsDir={meta?.projectsDir}
         onClose={() => setNewProjectOpen(false)}
         onPickFolder={() => client.pickFolder()}
-        onSubmit={async (input) => {
-          const created = await client.createProject(input);
+        onSubmit={async (input, team) => {
+          const created = await client.createProject(input, team);
+          if (created.setupError) return { createdDir: created.path, message: created.setupError };
           resetTeamHint(created.path);
           await openProjectDir(created.path);
         }}

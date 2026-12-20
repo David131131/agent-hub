@@ -423,6 +423,7 @@ export class ProjectSessions {
       this.routing.snapshot(cwd, loadConfig(cwd)),
       pickMode(cwd, 'auto', () => {}),
     ]);
+    signals.isolation = mode;
     if (mode === 'in-place') {
       signals.snapshotAvailable = await canSnapshot(cwd);
       if (!signals.snapshotAvailable) signals.slotLimit = 1;
