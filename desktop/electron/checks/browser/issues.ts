@@ -4,10 +4,15 @@ import type { BrowserProbe } from '../contract.js';
 
 type Issues = ReturnType<BrowserProbe['issues']>;
 const recordings = new WeakMap<WebContents, Issues>();
+const muted = new WeakSet<WebContents>();
+export function muteIssues(wc: WebContents, value: boolean) {
+  if (value) muted.add(wc);
+  else muted.delete(wc);
+}
 
 export function record(wc: WebContents, kind: Issues[number]['kind'], message: string) {
   const list = recordings.get(wc);
-  if (!list || !message) return;
+  if (!list || !message || muted.has(wc)) return;
   // Keep a small diagnostic, never request bodies, script sources or URLs.
   const detail = redact(message.slice(0, 2048).split(/[\r\n]/, 1)[0])
     .replace(/(?:[a-z][\w+.-]*:\/\/|(?:[A-Za-z]:)?[\\/])\S+/gi, '[地址]')

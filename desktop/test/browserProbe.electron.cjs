@@ -195,6 +195,16 @@ async function test() {
   assert.equal((await probe.observe()).scrollTop, 0);
   console.log('PASS search insert and clear, stale target rejection, Tab, hover, drag and scroll');
   page = await probe.observe();
+  const fill = assert.rejects(probe.perform({ type: 'fill', id: control('搜索').id, value: 'overwrite' }));
+  await delay(45);
+  await read('document.getElementById("q").value="user-update"');
+  await fill;
+  assert.equal(await read('document.getElementById("q").value'), 'user-update');
+  await read('document.getElementById("q").value=""');
+  await read('window.lastKey="";document.addEventListener("keydown",ev=>{window.lastKey=ev.key})');
+  await probe.perform({ type: 'press', key: 'Escape' });
+  assert.equal(await read('window.lastKey'), 'Escape');
+  console.log('PASS existing value survived concurrent edit and Escape stayed in the page');
   const pending = probe.perform({ type: 'click', id: control('计数 3').id });
   const interrupted = assert.rejects(pending);
   await delay(60);
@@ -204,7 +214,9 @@ async function test() {
   assert.equal(await read('n'), 3);
   await assert.rejects(probe.observe());
   await assert.rejects(probe.capture());
+  await read("console.error('private manual user output')");
   await probe.takeover(false);
+  assert.ok(!JSON.stringify(probe.issues()).includes('private manual user output'));
   await read(
     `document.querySelector('section').insertAdjacentHTML('afterbegin','<input type=password value="private-example">')`,
   );
@@ -216,6 +228,9 @@ async function test() {
     probe.perform({ type: 'fill', id: page.controls.find((c) => c.type === 'password').id, value: 'no' }),
   );
   await read("document.querySelector('input[type=password]').remove()");
+  await read("document.querySelector('input').value='eyJhbGciOiJub25lIn0.eyJ0ZXN0IjoxfQ.test-signature'");
+  await assert.rejects(probe.capture(), /敏感/);
+  await read("document.querySelector('input').value=''");
   await probe.viewport('phone', 'dark');
   await Promise.all([probe.dispose(), probe.dispose()]);
   assert.ok(probe.signal.aborted);

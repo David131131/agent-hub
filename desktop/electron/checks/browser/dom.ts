@@ -61,7 +61,7 @@ function inspectPage(request: Request) {
 
   const clean = (s?: string | null) => s?.replace(/\s+/g, ' ').trim().slice(0, 160) ?? '';
   const privateText =
-    /(?:\b(?:bearer|basic)\s+[a-z\d._-]{8,}|(?:secret|token|api[-_ ]?key|authorization|password|passwd|cookie|密码|密钥|验证码)\s*[:=：]\s*\S|-----BEGIN .*PRIVATE KEY|(?:sk-|ghp_|github_pat_|AKIA)[\w.-]{10,}|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:\d[ -]?){13,19}\b)/i;
+    /(?:\b(?:bearer|basic)\s+[a-z\d._-]{8,}|(?:secret|token|api[-_ ]?key|authorization|password|passwd|cookie|密码|密钥|验证码)\s*[:=：]\s*\S|\beyJ[\w-]+\.[\w-]+\.[\w-]+|https?:\/\/[^/\s@]+:[^/\s@]+@|-----BEGIN .*PRIVATE KEY|(?:sk-|ghp_|github_pat_|AKIA)[\w.-]{10,}|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b1[3-9]\d{9}\b|\b(?:\d[ -]?){13,19}\b)/i;
   const privateField =
     /pass(?:word|wd|code)|secret|token|api[-_ ]?key|authenticat|otp|one-time|two.factor|credit|card.?number|cc-|cvv|cvc|phone|e-?mail|username|bank|身份证|口令|密码|密钥|账号|验证码|邮箱|手机|银行|银行卡|支付|信用卡/i;
   const sensitiveAction =
@@ -220,6 +220,7 @@ function inspectPage(request: Request) {
       const focused = describe(el).control;
       if (document.activeElement !== el || focused.sensitive || identity(focused) !== item.key) return null;
       el.select();
+      if (document.activeElement !== el || identity(describe(el).control) !== item.key) return null;
     }
     return point;
   }
