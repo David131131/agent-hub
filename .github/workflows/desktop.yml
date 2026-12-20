@@ -1,0 +1,38 @@
+name: Desktop
+on:
+  push:
+    branches: [main, codex/windows-desktop]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm ci --prefix desktop
+      - run: npm ci --prefix desktop/windows
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm run desktop:package:win
+      - run: npm test -- test/windows.test.ts test/plan.test.ts test/markdown.test.ts test/executor.test.ts test/routing.test.ts test/conversations.test.ts --testTimeout=60000
+      - run: ./desktop/windows/smoke.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/Agent-Hub-*-win-x64-Setup.exe
+            dist/Agent-Hub-*-win-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -152,7 +152,7 @@ export function localTeam(dir: string) {
 export type HubConfig = z.infer<typeof ConfigSchema>;
 
 export function expandHome(p: string): string {
-  return p === '~' ? homedir() : p.startsWith('~/') ? join(homedir(), p.slice(2)) : p;
+  return p === '~' ? homedir() : (p.startsWith('~/') || (process.platform === 'win32' && p.startsWith('~\\'))) ? join(homedir(), p.slice(2)) : p;
 }
 
 export function userConfigPath(): string {

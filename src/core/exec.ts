@@ -1,4 +1,14 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { join } from 'node:path';
+import { resolveCommand, windows, system32 } from './commands.js';
+
+export function stopWindowsTree(child: ChildProcess) {
+  if (!windows || !child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const result = spawnSync(join(system32, 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], {
+    windowsHide: true, timeout: 5000, stdio: 'ignore',
+  });
+  if (result.status !== 0) child.kill();
+}
 
 const liveChildren = new Set<() => void>();
 export function stopHubCommands() {
@@ -7,6 +17,7 @@ export function stopHubCommands() {
 
 export interface ExecOptions {
   cwd?: string;
+  input?: string;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -38,13 +49,27 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
     let aborted = false;
     let settled = false;
 
-    const group = process.platform !== 'win32';
-    const child = spawn(cmd, args, {
-      detached: group,
-      cwd: opts.cwd,
-      env: opts.env ?? process.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const group = !windows;
+    const launch = () => {
+      const command = resolveCommand(cmd, args, opts.env);
+      return spawn(command.cmd, command.args, {
+        detached: group,
+        windowsHide: true,
+        cwd: opts.cwd,
+        env: opts.env ?? process.env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    };
+    let child: ReturnType<typeof launch>;
+    try {
+      child = launch();
+    } catch (err) {
+      resolve({ exitCode: null, spawnError: (err as Error).message, stdout, stderr, timedOut, aborted,
+        durationMs: Date.now() - started });
+      return;
+    }
+    child.stdin.on('error', () => { /* CLI may close stdin without reading it. */ });
+    child.stdin.end(opts.input);
 
     const finish = (r: Omit<ExecResult, 'stdout' | 'stderr' | 'durationMs' | 'timedOut' | 'aborted'>) => {
       if (settled) return;
@@ -59,7 +84,7 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
       if (settled || !child.pid) return;
       try {
         if (group) process.kill(-child.pid, signal);
-        else child.kill(signal);
+        else stopWindowsTree(child);
       } catch {
         /* process already stopped */
       }
@@ -67,6 +92,7 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
     const terminate = () => interrupt('SIGKILL');
     liveChildren.add(terminate);
     const stop = () => {
+      if (windows) return terminate();
       interrupt('SIGINT');
       setTimeout(() => interrupt('SIGTERM'), 2_000).unref();
       setTimeout(() => interrupt('SIGKILL'), 5_000).unref();
@@ -114,7 +140,9 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
 /** Run a command attached to the user's terminal (for interactive logins/installs). */
 export function runInteractive(cmd: string, args: string[], cwd?: string): Promise<number | null> {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { cwd, stdio: 'inherit' });
+    let command;
+    try { command = resolveCommand(cmd, args); } catch { return resolve(null); }
+    const child = spawn(command.cmd, command.args, { cwd, stdio: 'inherit' });
     child.on('error', () => resolve(null));
     child.on('close', (code) => resolve(code));
   });

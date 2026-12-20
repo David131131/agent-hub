@@ -1,3 +1,5 @@
+import { powerShellQuote, system32, windows } from '../../src/core/commands.js';
+export { powerShellQuote };
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -9,6 +11,21 @@ import { delimiter, join } from 'node:path';
  */
 export function enrichProcessPath(): string {
   const home = homedir();
+  if (windows) {
+    const env = process.env;
+    const local = env.LOCALAPPDATA || join(home, 'AppData', 'Local');
+    const programs = env.ProgramFiles || 'C:\\Program Files';
+    const dirs = [
+      system32, join(system32, 'WindowsPowerShell', 'v1.0'),
+      ...(env.PATH || '').split(delimiter),
+      join(home, '.local', 'bin'), join(home, '.antigravity', 'bin'),
+      join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'npm'),
+      join(local, 'Microsoft', 'WindowsApps'), join(local, 'Programs', 'Git', 'cmd'),
+      join(programs, 'Git', 'cmd'), join(programs, 'nodejs'), join(local, 'Volta', 'bin'),
+    ].map(p => p.replace(/^"|"$/g, '')).filter(p => /^[a-z]:[\\/]/i.test(p));
+    process.env.PATH = [...new Set(dirs)].join(delimiter);
+    return process.env.PATH;
+  }
   const extra = [
     join(home, '.local', 'bin'),
     '/opt/homebrew/bin',
@@ -54,10 +71,30 @@ export function shellQuote(s: string): string {
 export function loginCommandText(login: { cmd: string; args: string[] }) {
   const words = [login.cmd, ...login.args];
   if (!login.cmd || words.some((w) => /[\x00-\x1f\x7f]/.test(w))) throw new Error('登录命令包含无效字符。');
+  if (windows) {
+    const cmd = login.cmd === 'codex' ? 'codex.cmd' : login.cmd;
+    return '& ' + [cmd, ...login.args].map(powerShellQuote).join(' ');
+  }
   return words.map(shellQuote).join(' ');
 }
 
 export function openInTerminal(command: string): Promise<{ ok: boolean; message: string }> {
+  if (windows) {
+    const shell = join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    if (/["\x00-\x1f\x7f]/.test(command)) return Promise.resolve({ ok: false, message: 'PowerShell 命令包含无效字符。' });
+    // Start a separate interactive console. Never pass a project directory as its working directory.
+    const script = 'Start-Process -ErrorAction Stop -FilePath ' + powerShellQuote(shell) +
+      ' -ArgumentList ' + powerShellQuote('-NoProfile -NoExit -Command "' + command + '"');
+    return new Promise((resolve) => {
+      const child = spawn(shell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+        cwd: homedir(), windowsHide: true, stdio: 'ignore',
+      });
+      child.on('error', () => resolve({ok: false, message: '无法启动 Windows PowerShell。'}));
+      child.on('close', code => resolve(code === 0
+        ? {ok: true, message: '请在 PowerShell 中完成操作，再返回刷新状态。'}
+        : {ok: false, message: '无法打开 PowerShell，请检查系统设置。'}));
+    });
+  }
   if (process.platform === 'darwin') {
     const wrapped = `export PATH=${shellQuote(process.env.PATH ?? '')}; ${command}`;
     const script = `tell application "Terminal"\n  activate\n  do script "${escapeAppleScriptString(wrapped)}"\nend tell`;

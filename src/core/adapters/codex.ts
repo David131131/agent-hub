@@ -58,7 +58,7 @@ export class CodexAdapter extends CliAdapter {
   readonly id = 'codex' as const;
   readonly name = 'Codex';
   readonly strengths = '后端、API、数据库、脚本与自动化、测试、数据处理、部署配置';
-  readonly installCommand = 'npm install -g @openai/codex';
+  readonly installCommand = process.platform === 'win32' ? 'npm.cmd install -g @openai/codex' : 'npm install -g @openai/codex';
 
   constructor(private readonly cfg: CodexConfig) {
     super(cfg.bin);
@@ -114,7 +114,11 @@ export class CodexAdapter extends CliAdapter {
         opts.mode === 'worker' && !opts.isolatedMedia && this.cfg.workerSandbox !== 'danger-full-access'
           ? guiGuard(opts.cwd, dir)
           : undefined;
-      const exec = await runCommand(this.bin, this.buildArgs(prompt, opts, files), {
+      const args = this.buildArgs(prompt, opts, files);
+      // Windows limits the entire command line to 32K UTF-16 characters.
+      const input = process.platform === 'win32' ? args.splice(-1, 1, '-')[0] : undefined;
+      const exec = await runCommand(this.bin, args, {
+        input,
         env,
         cwd: opts.cwd,
         timeoutMs: opts.timeoutMs,

@@ -2,7 +2,7 @@ import { readNote, saveNote } from '../../src/core/context.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, realpathSync } from 'node:fs';
 import { atomicJson, backupInvalidJson } from '../../src/core/configFiles.js';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, parse, resolve, sep } from 'node:path';
 import { expandHome, hubHome, loadConfig } from '../../src/core/index.js';
 import { isClean, isGitRepo } from '../../src/core/git.js';
 import type { DeleteProjectResult, ProjectEntry, UpdateProjectInput } from '../src/shared/types.js';
@@ -97,7 +97,8 @@ export function removeProjectEntry(
     if (moveToTrash) {
       // Safety guard against trashing root, home, Desktop, Applications, or projectsDir itself.
       const forbidden = new Set([
-        '/',
+        parse(normalized).root,
+        ...(process.platform === 'win32' ? [process.env.SystemRoot, process.env.ProgramFiles, process.env.LOCALAPPDATA, process.env.APPDATA].filter((p): p is string => !!p) : []),
         resolve(homedir()),
         resolve(join(homedir(), 'Desktop')),
         resolve(join(homedir(), 'Documents')),
@@ -110,7 +111,7 @@ export function removeProjectEntry(
       const real = existsSync(normalized) ? realpathSync(normalized) : normalized;
       if (
         [...forbidden].some((p) => p === normalized || real === (existsSync(p) ? realpathSync(p) : p)) ||
-        normalized.split('/').filter(Boolean).length < 2
+        normalized.slice(parse(normalized).root.length).split(sep).filter(Boolean).length < 2
       ) {
         throw new Error(`出于安全考虑，不允许将此目录移至废纸篓：${normalized}`);
       }

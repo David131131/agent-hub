@@ -5,6 +5,10 @@ import { downloadRelease, latestRelease, newer, type Release } from './release.j
 import { createStage, installedPath, manualReason, startInstaller, unpackUpdate, verifyBundle } from './macUpdate.js';
 import type { UpdateAction, UpdateState } from '../src/shared/updates.js';
 
+import { windowsManualReason, windowsStage, verifyWindows, startWindowsInstaller } from './windowsUpdate.js';
+
+const windows = process.platform === 'win32';
+
 interface Options {
   version: string;
   packaged: boolean;
@@ -18,7 +22,7 @@ interface Options {
 function friendly(err: unknown) {
   const e = err as Error & { code?: string };
   if (e.code === 'EACCES' || e.code === 'EPERM' || e.code === 'EROFS')
-    return '没有写入安装目录的权限，请将 App 移到可写的「应用程序」目录，或从发布页手动更新。';
+    return '没有写入安装目录的权限，请从发布页手动更新到当前用户可写的目录。';
   if (e.code === 'ENOSPC') return '磁盘空间不足，请清理空间再试。';
   if (e.name === 'TimeoutError') return '连接超时，请检查网络后重试。';
   if (e instanceof TypeError || e instanceof SyntaxError)
@@ -35,7 +39,7 @@ export class AppUpdates {
   private lastProgress = 0;
   private readonly manual?: string;
   constructor(private options: Options) {
-    this.manual = manualReason(options.packaged, process.arch);
+    this.manual = (windows ? windowsManualReason : manualReason)(options.packaged, process.arch);
     this.state = {
       current: options.version,
       phase: options.rollback ? 'failed' : 'idle',
@@ -95,7 +99,7 @@ export class AppUpdates {
             checkedAt,
             manual:
               this.manual ??
-              (!release.asset ? '该版本未提供匹配当前 Mac 且带校验摘要的 ZIP。请查看发布页。' : undefined),
+              (!release.asset ? '该版本未提供匹配当前系统和架构 且带校验摘要的 ZIP。请查看发布页。' : undefined),
           });
         }
       } else if (
@@ -107,7 +111,7 @@ export class AppUpdates {
         const { asset, version } = this.release;
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15 * 60 * 1000)]);
         this.update({ phase: 'downloading', received: 0 });
-        this.dir = await createStage();
+        this.dir = await (windows ? windowsStage() : createStage());
         await downloadRelease(asset, join(this.dir, 'update.zip'), signal, (n) => {
           if (Date.now() - this.lastProgress > 200 || n === asset.size) {
             this.lastProgress = Date.now();
@@ -116,7 +120,8 @@ export class AppUpdates {
         });
         signal.throwIfAborted();
         this.update({ phase: 'verifying' });
-        await unpackUpdate(this.dir, version, process.arch, signal);
+        if (windows) await verifyWindows(this.dir, version, asset.sha256, signal);
+        else await unpackUpdate(this.dir, version, process.arch, signal);
         this.update({ phase: 'ready' });
       } else if (action === 'install' && this.state.phase === 'ready' && this.dir && this.release) {
         const { version } = this.release;
@@ -129,9 +134,10 @@ export class AppUpdates {
           return this.state;
         }
         this.update({ phase: 'installing' });
-        await verifyBundle(join(this.dir, 'Agent Hub.app'), version, process.arch, controller.signal);
+        if (!windows) await verifyBundle(join(this.dir, 'Agent Hub.app'), version, process.arch, controller.signal);
         this.options.assertIdle();
-        await startInstaller(installedPath, this.dir, version);
+        if (windows) await startWindowsInstaller(this.dir, version, this.release.asset!.sha256);
+        else await startInstaller(installedPath, this.dir, version);
         this.dir = undefined; // The native helper now owns the staged app.
         this.options.quit();
       }

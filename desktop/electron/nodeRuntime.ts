@@ -1,3 +1,4 @@
+import { resolveCommand } from '../../src/core/commands.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
@@ -6,9 +7,11 @@ import { delimiter, isAbsolute, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import distribution from '../node-runtime.json' with { type: 'json' };
 import type { NodeInfo } from '../src/shared/types.js';
-import { shellQuote } from './env.js';
+import { shellQuote, powerShellQuote } from './env.js';
 
 const exec = promisify(execFile);
+const windows = process.platform === 'win32';
+const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32');
 interface RuntimeOptions {
   path: string;
   userData: string;
@@ -24,9 +27,10 @@ export interface Runtime {
 
 async function versions(path: string) {
   // Avoid executing a project's local wrapper or loading NODE_OPTIONS during discovery.
-  const env = { PATH: path, HOME: process.env.HOME, npm_config_update_notifier: 'false' };
+  const env = { ...(windows ? { SystemRoot: process.env.SystemRoot, USERPROFILE: process.env.USERPROFILE, TEMP: process.env.TEMP, APPDATA: process.env.APPDATA } : {}), PATH: path, HOME: process.env.HOME, npm_config_update_notifier: 'false' };
   const version = async (name: string) => {
-    const result = await exec(name, ['--version'], { cwd: '/', env, timeout: 5000, maxBuffer: 8192 });
+    const command = resolveCommand(name, ['--version'], env);
+    const result = await exec(command.cmd, command.args, { cwd: windows ? system32 : '/', env, timeout: 5000, maxBuffer: 8192, windowsHide: true });
     return result.stdout.trim();
   };
   try {
@@ -41,7 +45,8 @@ async function versions(path: string) {
 }
 
 export async function verifyArchive(archive: string, arch: string) {
-  const expected = distribution.sha256[arch as keyof typeof distribution.sha256];
+  const hashes: Record<string, string> = windows ? distribution.windowsSha256 : distribution.sha256;
+  const expected = hashes[arch];
   const info = await lstat(archive);
   if (!expected || !info.isFile() || info.size > 128 * 1024 * 1024) throw new Error('runtime archive');
   const hash = createHash('sha256');
@@ -53,12 +58,13 @@ async function privateVersions(dir: string) {
   try {
     if (!(await lstat(dir)).isDirectory()) return;
     const root = await realpath(dir);
-    for (const name of ['node', 'npm', 'npx']) {
-      const file = join(dir, 'bin', name);
+    const bin = windows ? dir : join(dir, 'bin');
+    for (const name of windows ? ['node.exe', 'npm.cmd', 'npx.cmd', 'node_modules/npm/bin/npm-cli.js'] : ['node', 'npm', 'npx']) {
+      const file = join(bin, name);
       if (!(await realpath(file)).startsWith(root + sep)) return;
       await access(file, constants.X_OK);
     }
-    const found = await versions(join(dir, 'bin') + delimiter + '/usr/bin:/bin');
+    const found = await versions(bin + delimiter + (windows ? system32 : '/usr/bin:/bin'));
     if (found?.node === distribution.version) return found;
   } catch {
     /* incomplete installation */
@@ -72,8 +78,9 @@ async function install(archive: string, root: string, destination: string, arch:
   const stage = await mkdtemp(join(root, '.install-'));
   let previous: string | undefined;
   try {
-    await exec('/usr/bin/tar', ['-xzf', archive, '-C', stage, '--strip-components=1'], {
-      env: { PATH: '/usr/bin:/bin' },
+    await exec(windows ? join(system32, 'tar.exe') : '/usr/bin/tar', [windows ? '-xf' : '-xzf', archive, '-C', stage, '--strip-components=1'], {
+      env: windows ? { SystemRoot: process.env.SystemRoot, PATH: system32 } : { PATH: '/usr/bin:/bin' },
+      windowsHide: true,
       timeout: 90000,
       maxBuffer: 65536,
     });
@@ -105,9 +112,9 @@ export async function prepareNode(opts: RuntimeOptions): Promise<Runtime> {
   const tools = join(opts.userData, 'tools');
   const system = opts.path
     .split(delimiter)
-    .filter((p) => isAbsolute(p) && !p.includes('/node_modules/.bin'))
+    .filter((p) => isAbsolute(p) && !/[\\/]node_modules[\\/]\.bin(?:[\\/]|$)/i.test(p))
     .join(delimiter);
-  const path = [system, join(tools, 'bin')].filter(Boolean).join(delimiter);
+  const path = [system, windows ? tools : join(tools, 'bin')].filter(Boolean).join(delimiter);
   const found = await versions(system);
   if (found) return { info: { source: 'system', ...found }, path, tools };
   if (!opts.archive)
@@ -121,7 +128,7 @@ export async function prepareNode(opts: RuntimeOptions): Promise<Runtime> {
     const dir = join(root, 'node-v' + distribution.version + '-' + opts.arch);
     if ((await lstat(root).catch(() => undefined))?.isSymbolicLink()) throw new Error('invalid runtime root');
     const managed = (await privateVersions(dir)) ?? (await install(opts.archive, root, dir, opts.arch));
-    const bin = join(dir, 'bin');
+    const bin = windows ? dir : join(dir, 'bin');
     return { info: { source: 'managed', ...managed }, path: bin + delimiter + path, tools, bin };
   } catch (e) {
     const message =
@@ -133,12 +140,14 @@ export async function prepareNode(opts: RuntimeOptions): Promise<Runtime> {
 }
 
 export function codexInstall(runtime: Runtime) {
+  if (windows) return 'npm.cmd install -g --prefix ' + powerShellQuote(runtime.tools) + ' @openai/codex';
   return 'npm install -g --prefix ' + shellQuote(runtime.tools) + ' @openai/codex';
 }
 
-// Copied commands also work outside the Terminal launched by Agent Hub.
+// Copied commands also work outside the terminal launched by Agent Hub.
 export function runtimeCommandPrefix(runtime: Runtime) {
-  const paths = [runtime.bin, join(runtime.tools, 'bin')].filter(Boolean).join(delimiter);
+  const paths = [runtime.bin, windows ? runtime.tools : join(runtime.tools, 'bin')].filter(Boolean).join(delimiter);
+  if (windows) return '$env:Path = ' + powerShellQuote(paths + ';') + ' + $env:Path; ';
   return 'PATH=' + shellQuote(paths) + ':"$PATH" ';
 }
 

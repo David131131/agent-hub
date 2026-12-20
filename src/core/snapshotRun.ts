@@ -20,6 +20,7 @@ function safeName(file: string) {
   return (
     file &&
     !file.includes('\\') &&
+    (process.platform !== 'win32' || !file.includes(':')) &&
     !file.includes('\ufffd') &&
     !file.split('/').some((p) => !p || p === '.' || p === '..')
   );
@@ -145,7 +146,7 @@ export async function dropSnapshot(dir: string, base: string) {
     (await git(dir, ['rev-parse', '--is-bare-repository'])).trim() !== 'true' ||
     (await G.headSha(dir)) !== base ||
     (await git(dir, ['for-each-ref', '--format=%(refname)'])).trim() !== 'refs/heads/main' ||
-    (await git(dir, ['worktree', 'list', '--porcelain'])).trim() !== 'worktree ' + (await realpath(dir)) + '\nbare'
+    (await git(dir, ['worktree', 'list', '--porcelain'])).trim() !== 'worktree ' + (await realpath(dir)).split(sep).join('/') + '\nbare'
   ) {
     throw new Error('快照仍有关联的任务或分支，已保留副本。');
   }

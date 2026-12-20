@@ -42,7 +42,7 @@ export function newer(latest: string, current: string) {
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
   return false;
 }
-export function parseRelease(data: unknown, arch: string): Release {
+export function parseRelease(data: unknown, arch: string, platform: NodeJS.Platform = process.platform): Release {
   const parsed = payload.safeParse(data);
   if (!parsed.success) throw new Error('未获取到有效的正式版信息。');
   const r = parsed.data;
@@ -54,7 +54,8 @@ export function parseRelease(data: unknown, arch: string): Release {
     .replace(/^[# ]+|\*\*/gm, '')
     .trim()
     .slice(0, 1600);
-  const name = 'Agent-Hub-' + version + '-mac-' + arch + '.zip';
+  const target = platform === 'win32' ? 'win' : 'mac';
+  const name = 'Agent-Hub-' + version + '-' + target + '-' + arch + '.zip';
   const url = releases + '/download/v' + version + '/' + name;
   const matches = r.assets.filter((a) => a.name === name);
   const a = matches[0];

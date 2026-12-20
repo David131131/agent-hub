@@ -68,7 +68,7 @@ const runtime = runtimeSetup({
   path: enrichProcessPath(),
   userData: app.getPath('userData'),
   archive:
-    app.isPackaged && process.platform === 'darwin' ? join(process.resourcesPath, 'node-runtime.tar.gz') : undefined,
+    app.isPackaged ? join(process.resourcesPath, process.platform === 'win32' ? 'node-runtime.zip' : 'node-runtime.tar.gz') : undefined,
   arch: process.arch,
 });
 

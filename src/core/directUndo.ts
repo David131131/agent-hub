@@ -14,7 +14,7 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { atomicJson } from './configFiles.js';
 import { runCommand } from './exec.js';
 import * as git from './git.js';
@@ -33,6 +33,7 @@ const stop = () => new Error('文件或项目版本已变化，无法安全撤�
 function eligible(name: string) {
   return (
     name.length > 0 &&
+    (process.platform !== 'win32' || !name.includes(':')) &&
     !/[\\\x00-\x1f\ufffd]/.test(name) &&
     name
       .split('/')
@@ -59,7 +60,7 @@ async function indexStamp(root: string) {
   return hash(JSON.stringify([await git.branchRef(root), await git.headSha(root), index.stdout]));
 }
 async function image(root: string, name: string, limit = max): Promise<Image | null> {
-  if (!eligible(name) || !root.startsWith('/') || root === dirname(root)) throw stop();
+  if (!eligible(name) || !isAbsolute(root) || root === dirname(root)) throw stop();
   const path = join(root, name);
   let parent = dirname(path);
   while (parent !== root) {

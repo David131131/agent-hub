@@ -28,7 +28,7 @@ const program = new Command();
 program
   .name('agent-hub')
   .description('和所选 Lead 对话，由它把任务分给 Claude Code、Codex 和 Gemini（Antigravity）。')
-  .version('0.3.8');
+  .version('0.4.0');
 
 function asAgent(name: string): AgentId {
   if (!(AGENT_IDS as readonly string[]).includes(name)) {
@@ -212,7 +212,9 @@ program
     const answer = (await rl.question('继续吗？[y/N] ')).trim();
     rl.close();
     if (!/^y(es)?$/i.test(answer)) return ui.info('已取消。');
-    const code = await runInteractive('/bin/sh', ['-c', adapter.installCommand]);
+    const code = process.platform === 'win32'
+      ? await runInteractive('powershell.exe', ['-NoProfile', '-Command', adapter.installCommand])
+      : await runInteractive('/bin/sh', ['-c', adapter.installCommand]);
     if (code === 0) ui.ok(`安装完成。接着运行：agent-hub login ${name}`);
     else ui.error(`安装命令退出码 ${code}。可以把上面的命令复制到终端里手动运行。`);
   });

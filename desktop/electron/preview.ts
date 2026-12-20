@@ -9,6 +9,7 @@ export function assertPreviewName(name: string) {
   if (
     !name ||
     name.includes('\\') ||
+    (process.platform === 'win32' && name.split('/').some(p => /:|[ .]$|^(con|prn|nul|aux|com\d|lpt\d)(?:\.|$)/i.test(p))) ||
     name.includes('\0') ||
     name
       .split('/')

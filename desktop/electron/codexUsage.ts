@@ -1,3 +1,5 @@
+import { resolveCommand, windows } from '../../src/core/commands.js';
+import { stopWindowsTree } from '../../src/core/exec.js';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type { AgentQuota, QuotaBucket } from '../src/shared/types.js';
@@ -52,7 +54,9 @@ export function parseCodexQuota(data: RateLimitsResponse): AgentQuota {
 // no chat thread, model request, or direct credential access is needed.
 function readQuota(bin: string): Promise<AgentQuota> {
   return new Promise<AgentQuota>((resolve) => {
-    const child = spawn(bin, ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'] });
+    let command;
+    try { command = resolveCommand(bin, ['app-server']); } catch { return resolve(fail('未检测到 Codex CLI')); }
+    const child = spawn(command.cmd, command.args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
     liveServers.add(child);
     child.once('close',()=>liveServers.delete(child));
     const lines = createInterface({ input: child.stdout });
@@ -65,7 +69,8 @@ function readQuota(bin: string): Promise<AgentQuota> {
       lines.close();
       child.stdin.end();
       if (child.exitCode === null && child.signalCode === null && child.pid) {
-        child.kill();
+        if (windows) stopWindowsTree(child);
+        else child.kill();
         const killTimer = setTimeout(() => child.kill('SIGKILL'), 1500);
         killTimer.unref();
         child.once('close', () => clearTimeout(killTimer));
@@ -104,7 +109,7 @@ function readQuota(bin: string): Promise<AgentQuota> {
         finish(parseCodexQuota(msg.result));
       }
     });
-    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'agent_hub', title: 'Agent Hub', version: '0.3.8' } } });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'agent_hub', title: 'Agent Hub', version: '0.4.0' } } });
   }).catch(() => fail('启动失败'));
 }
 
@@ -112,7 +117,10 @@ function readQuota(bin: string): Promise<AgentQuota> {
 const CACHE_MS = 45_000;
 const liveServers=new Set<ReturnType<typeof spawn>>();
 export function stopQuotaServers(){
-  for(const child of liveServers)if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
+  for(const child of liveServers)if(child.exitCode===null&&child.signalCode===null) {
+    if (windows) stopWindowsTree(child);
+    else child.kill('SIGKILL');
+  }
 }
 const pending = new Map<string, Promise<AgentQuota>>();
 const resultCache = new Map<string, { at: number; value: AgentQuota }>();

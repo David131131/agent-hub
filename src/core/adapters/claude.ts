@@ -100,7 +100,9 @@ export class ClaudeAdapter extends CliAdapter {
   readonly id = 'claude' as const;
   readonly name = 'Claude Code';
   readonly strengths = '前端、UI 与视觉审美、交互设计、复杂推理、代码审查与整合';
-  readonly installCommand = 'curl -fsSL https://claude.ai/install.sh | bash';
+  readonly installCommand = process.platform === 'win32'
+    ? 'Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression'
+    : 'curl -fsSL https://claude.ai/install.sh | bash';
 
   constructor(private readonly cfg: ClaudeConfig) {
     super(cfg.bin);
@@ -163,7 +165,10 @@ export class ClaudeAdapter extends CliAdapter {
 
   async run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
     const stream = this.streams(opts) ? workerStream(opts.onOutput!) : undefined;
-    const exec = await runCommand(this.bin, this.buildArgs(prompt, opts), {
+    const args = this.buildArgs(prompt, opts);
+    const input = process.platform === 'win32' ? args.splice(1, 1)[0] : undefined;
+    const exec = await runCommand(this.bin, args, {
+      input,
       cwd: opts.cwd,
       timeoutMs: opts.timeoutMs,
       signal: opts.signal,

@@ -4,10 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, s
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
-const { version, sha256 } = JSON.parse(readFileSync(join(root, 'node-runtime.json'), 'utf8'));
-const base = 'node-v' + version + '-darwin-' + process.arch;
-const expected = sha256[process.arch];
-const name = base + '.tar.gz';
+const { version, sha256, windowsSha256 } = JSON.parse(readFileSync(join(root, 'node-runtime.json'), 'utf8'));
+const win = process.platform === 'win32';
+const base = 'node-v' + version + (win ? '-win-' : '-darwin-') + process.arch;
+const expected = (win ? windowsSha256 : sha256)[process.arch];
+const name = base + (win ? '.zip' : '.tar.gz');
 const url = 'https://nodejs.org/dist/v' + version + '/' + name;
 
 function verify(path) {
@@ -21,7 +22,7 @@ function verify(path) {
 
 // Only the packaging machine contacts nodejs.org. Never package the builder's own global modules or npm configuration.
 export function runtimeArchive() {
-  if (process.platform !== 'darwin' || !expected) throw new Error('Unsupported Node.js target: ' + base);
+  if ((!win && process.platform !== 'darwin') || !expected) throw new Error('Unsupported Node.js target: ' + base);
   const cache = join(root, 'dist-runtime');
   const supplied = process.env.AGENT_HUB_NODE_ARCHIVE;
   const archive = supplied ? resolve(supplied) : join(cache, name);
@@ -32,7 +33,7 @@ export function runtimeArchive() {
       const part = join(tmp, name);
       console.log('[node] Fetching ' + url);
       execFileSync(
-        '/usr/bin/curl',
+        win ? join(process.env.SystemRoot, 'System32', 'curl.exe') : '/usr/bin/curl',
         [
           '--disable',
           '--fail',
