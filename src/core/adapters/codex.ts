@@ -1,3 +1,4 @@
+import { PROVIDERS } from '../registry.js';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -56,8 +57,8 @@ exec /bin/sh "$@"
 /** OpenAI Codex, driven with `codex exec`. The final message is read from `-o <file>`. */
 export class CodexAdapter extends CliAdapter {
   readonly id = 'codex' as const;
-  readonly name = 'Codex';
-  readonly strengths = '后端、API、数据库、脚本与自动化、测试、数据处理、部署配置';
+  readonly name = PROVIDERS[this.id].name;
+  readonly strengths = PROVIDERS[this.id].strengths;
   readonly installCommand = process.platform === 'win32' ? "npm.cmd install -g '@openai/codex'" : 'npm install -g @openai/codex';
 
   constructor(private readonly cfg: CodexConfig) {

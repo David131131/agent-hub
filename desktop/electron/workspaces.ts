@@ -5,7 +5,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve, extname } from 'node:path';
 import { expandHome, hubHome, type Asset } from '../../src/core/index.js';
 import type { ConversationArchive } from '../src/shared/conversations.js';
-import { AGENT_IDS, type PersistedWorkspace, type WorkspaceState } from '../src/shared/types.js';
+import { isAgentId, type PersistedWorkspace, type WorkspaceState } from '../src/shared/types.js';
 
 function workspacesDir(): string {
   return join(hubHome(), 'workspaces');
@@ -111,7 +111,7 @@ function parseConversation(raw: string, id: string): PersistedWorkspace {
         (m.plan && (!Array.isArray(m.plan.tasks) || m.plan.tasks.some((t) => !t || typeof t.id !== 'string'))) ||
         (m.meeting && (!Array.isArray(m.meeting.entries) || m.meeting.entries.some((e) => !e))),
     ) ||
-    (chat.lead?.activeAgent && !AGENT_IDS.includes(chat.lead.activeAgent)) ||
+    (chat.lead?.activeAgent && !isAgentId(chat.lead.activeAgent)) ||
     (chat.lead?.history && !Array.isArray(chat.lead.history))
   ) {
     throw new Error('对话记录损坏，无法打开。');

@@ -1,7 +1,7 @@
 import { remainingQuota } from './quotaCache.js';
 import type { HubConfig } from './config.js';
 import { truncate } from './json.js';
-import type { AgentId } from './types.js';
+import { memberOrder, providerId, type AgentId } from './types.js';
 
 const QUOTA_PATTERNS = [
   /\breached (?:your|the) (?:[a-z0-9-]+ ){0,4}(?:usage |rate |session |weekly |daily )?limit\b/i,
@@ -45,13 +45,15 @@ export function pickNextAgent(
   available: Set<AgentId>,
   remaining = remainingQuota(config),
 ): AgentId | undefined {
-  for (const id of config.fallbackOrder) {
-    if (remaining[id] !== 0 && !tried.has(id) && config.enabledAgents.includes(id) && available.has(id)) return id;
-  }
-  for (const id of available) {
-    if (remaining[id] !== 0 && !tried.has(id) && config.enabledAgents.includes(id)) return id;
-  }
-  return undefined;
+  const attempted = new Set([...tried].map(providerId));
+  const order = memberOrder(config.fallbackOrder, config.enabledAgents);
+  return [...order, ...available].find(
+    (id) =>
+      config.enabledAgents.includes(id) &&
+      available.has(id) &&
+      !attempted.has(providerId(id)) &&
+      (remaining[providerId(id)] ?? remaining[id]) !== 0,
+  );
 }
 
 /**

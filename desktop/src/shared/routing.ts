@@ -1,45 +1,11 @@
-import type { AgentId, Plan, PlannedTask, TaskType } from './types.js';
+import type { Plan, PlannedTask, TaskType } from './types.js';
 
-export interface AgentMeta {
-  id: AgentId;
-  name: string;
-  shortName: string;
-  role: string;
-  provider: string;
-  cli: string;
-}
+import { agentMeta, isAgentId } from './types.js';
+export { agentMeta };
 
-/** Historical records can contain provider IDs from other versions. */
 export function agentShortName(agent: string) {
-  return Object.hasOwn(AGENT_META, agent) ? AGENT_META[agent as AgentId].shortName : agent;
+  return isAgentId(agent) ? agentMeta(agent).shortName : agent;
 }
-
-export const AGENT_META: Record<AgentId, AgentMeta> = {
-  claude: {
-    id: 'claude',
-    name: 'Claude Code',
-    shortName: 'Claude',
-    role: '前端 / 设计 / 综合',
-    provider: 'Anthropic',
-    cli: 'claude',
-  },
-  codex: {
-    id: 'codex',
-    name: 'Codex',
-    shortName: 'Codex',
-    role: '后端 / API / 测试 / 数据',
-    provider: 'OpenAI',
-    cli: 'codex',
-  },
-  gemini: {
-    id: 'gemini',
-    name: 'Gemini (Antigravity)',
-    shortName: 'Gemini',
-    role: '全栈实现 / 数据调研 / 总结',
-    provider: 'Google',
-    cli: 'agy',
-  },
-};
 
 export const TASK_TYPE_LABELS: Record<TaskType, { label: string; desc: string }> = {
   backend: { label: '后端', desc: 'API、服务端逻辑、数据库' },

@@ -4,9 +4,8 @@ import { DeliveryReport } from './DeliveryReport';
 import { useState } from 'react';
 import { AlertTriangle, FileCode2, GitBranch, KanbanSquare, Layers, MessageSquare } from 'lucide-react';
 import { TaskActivity } from './TaskActivity';
-import { AGENT_META } from '../shared/routing';
+import { agentMeta } from '../shared/routing';
 import type { AgentId, PlanReview, Delivery, IsolationMode, LiveTaskRecord } from '../shared/types';
-import { AGENT_IDS } from '../shared/types';
 import { LogDrawer } from './LogDrawer';
 import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -204,10 +203,10 @@ export function BoardView({
     },
   ];
 
-  const agentGroups = (AGENT_IDS as readonly AgentId[]).map((id) => ({
+  const agentGroups = [...new Set(tasks.map(t=>t.agent))].map((id) => ({
     key: id,
-    label: AGENT_META[id].name,
-    sub: AGENT_META[id].role,
+    label: agentMeta(id).name,
+    sub: agentMeta(id).role,
     items: tasks.filter((t) => t.agent === id),
   }));
 
@@ -351,7 +350,7 @@ export function BoardView({
                 <div className="flex flex-wrap items-center gap-2">
                   <AgentDot agent={reviewer} size="sm" />
                   <span className="text-[13px] font-semibold text-ink">
-                    {AGENT_META[reviewer].shortName} 工作总结（做了什么 / 还没做什么）
+                    {agentMeta(reviewer).shortName} 工作总结（做了什么 / 还没做什么）
                   </span>
                 </div>
                 <div className="pl-4">

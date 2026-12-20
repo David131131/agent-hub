@@ -1,12 +1,7 @@
-import { TASK_TYPE_LABELS } from '../../shared/routing';
+import { agentMeta, TASK_TYPE_LABELS } from '../../shared/routing';
 import type { AgentId, AuthState, LiveTaskStatus, TaskType } from '../../shared/types';
 import { AgentDot } from './Icons';
 
-const AGENT_STYLE: Record<AgentId, { color: string; bg: string; label: string }> = {
-  claude: { color: 'var(--agent-claude)', bg: 'var(--agent-claude-soft)', label: 'Claude' },
-  codex: { color: 'var(--agent-codex)', bg: 'var(--agent-codex-soft)', label: 'Codex' },
-  gemini: { color: 'var(--agent-gemini)', bg: 'var(--agent-gemini-soft)', label: 'Gemini' },
-};
 
 export function AgentBadge({
   agent,
@@ -19,18 +14,18 @@ export function AgentBadge({
   pulse?: boolean;
   labelOverride?: string;
 }) {
-  const s = AGENT_STYLE[agent];
+  const { color, shortName } = agentMeta(agent);
   return (
     <span
       className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-medium leading-none tracking-[0.01em] whitespace-nowrap"
       style={{
-        color: s.color,
-        backgroundColor: subtle ? 'transparent' : s.bg,
+        color: `var(--agent-${color}, var(--text-secondary))`,
+        backgroundColor: subtle ? 'transparent' : `var(--agent-${color}-soft, var(--bg-hover))`,
         border: subtle ? `1px solid var(--border-subtle)` : '1px solid transparent',
       }}
     >
       <AgentDot agent={agent} size="xs" pulse={pulse} />
-      {labelOverride ?? s.label}
+      {labelOverride ?? shortName}
     </span>
   );
 }

@@ -1,3 +1,4 @@
+import { PROVIDERS } from '../registry.js';
 import { dirname } from 'node:path';
 import { runCommand } from '../exec.js';
 import { extractJson } from '../json.js';
@@ -18,8 +19,8 @@ interface AgyJson {
 /** Gemini through the Antigravity CLI, driven with `agy -p … --output-format json`. */
 export class GeminiAdapter extends CliAdapter {
   readonly id = 'gemini' as const;
-  readonly name = 'Gemini (Antigravity)';
-  readonly strengths = '全栈开发、前后端代码与脚本、数据处理、测试、调研文档与执行总结';
+  readonly name = PROVIDERS[this.id].name;
+  readonly strengths = PROVIDERS[this.id].strengths;
   readonly installCommand = process.platform === 'win32'
     ? 'Invoke-RestMethod https://antigravity.google/cli/install.ps1 | Invoke-Expression'
     : 'curl -fsSL https://antigravity.google/cli/install.sh | bash';

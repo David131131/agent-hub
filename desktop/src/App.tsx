@@ -1,3 +1,4 @@
+import { DEFAULT_REVIEWER, memberStatuses, providerId } from './shared/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
 import { HubLogo } from './components/ui/Icons';
@@ -345,8 +346,10 @@ export function App() {
     const next = await client.saveTeam(path, team);
     if (currentPath.current !== path) return;
     setConfigSnap(next);
-    const lead = statuses.find(s=>s.id===next.effective.lead);
-    setLeadReady(statuses.some(s=>next.effective.enabledAgents.includes(s.id) && s.installed && s.auth!=='missing'));
+    const members = memberStatuses(statuses,next.effective.enabledAgents);
+    setStatuses(members);
+    const lead = members.find(s=>s.id===next.effective.lead);
+    setLeadReady(members.some(s=>next.effective.enabledAgents.includes(s.id) && s.installed && s.auth!=='missing'));
     setLeadError(!lead?.installed?'负责人未安装。':lead.auth==='missing'?'负责人未登录。':undefined);
   };
 
@@ -456,7 +459,7 @@ export function App() {
         onOpenProjectConfig={(p) => void handleOpenProjectConfig(p)}
         onOpenProjectFinder={(p) => void client.openPath(p.path).catch(reportError)}
         onRemoveProjectRequest={(project, mode) => setDeleteTarget({ project, mode })}
-        statuses={statuses.filter(s=>!path||!configSnap||configSnap.effective.enabledAgents.includes(s.id)||workingCount(sessions,s.id)>0)}
+        statuses={statuses.filter(s=>!path||!configSnap||configSnap.effective.enabledAgents.some(id=>providerId(id)===s.id)||workingCount(sessions,s.id)>0)}
         quotas={quotas}
         quotasLoading={quotasLoading}
         onRefreshQuotas={() => void refreshQuotas(true)}
@@ -588,7 +591,7 @@ export function App() {
               tasks={liveTasks}
               isRunning={isRunning}
               review={lastReview}
-              reviewer={lastReviewer ?? configSnap?.effective.reviewer ?? 'gemini'}
+              reviewer={lastReviewer ?? configSnap?.effective.reviewer ?? DEFAULT_REVIEWER}
               onRetry={isElectron && !isThinking ? handleRetry : undefined}
               onGoChat={() => setActiveTab('chat')}
             />

@@ -1,14 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Users } from 'lucide-react';
-import { AGENT_META, formatDuration } from '../shared/routing';
+import { agentMeta, formatDuration } from '../shared/routing';
 import type { AgentId, MeetingEntry, MeetingResult } from '../shared/types';
 import { AgentDot } from './ui/Icons';
 
-const ROLE_FALLBACK: Record<AgentId, string> = {
-  claude: '前端 / 设计与统筹',
-  codex: '后端 / 架构与测试',
-  gemini: '文档 / 调研与文案',
-};
 
 function renderInline(line: string): ReactNode[] {
   const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
@@ -139,7 +134,7 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
                 <div className="flex items-center gap-2 min-w-0">
                   <AgentDot agent={entry.agent} size="sm" />
                   <span className="text-[12px] font-semibold text-ink">
-                    {AGENT_META[entry.agent].shortName}
+                    {agentMeta(entry.agent).shortName}
                   </span>
                   <span className="text-[11px] text-ink-muted truncate">{entry.role}</span>
                 </div>
@@ -174,8 +169,8 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
             .map((id) => (
               <div key={`speaking-${id}`} className="px-4 py-3 flex items-center gap-2 text-[12px] text-ink-muted">
                 <AgentDot agent={id} size="sm" pulse />
-                <span className="font-medium text-ink-secondary">{AGENT_META[id].shortName}</span>
-                <span>{ROLE_FALLBACK[id]}</span>
+                <span className="font-medium text-ink-secondary">{agentMeta(id).shortName}</span>
+                <span>{agentMeta(id).role}</span>
                 <span className="ml-auto inline-flex items-center gap-1 text-[11px]">
                   <Loader2 className="w-3 h-3 animate-spin" />
                   审阅项目并思考中…

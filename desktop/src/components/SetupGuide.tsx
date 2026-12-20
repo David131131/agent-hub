@@ -2,8 +2,8 @@ import { WindowsGit } from './WindowsGit';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, RefreshCw } from 'lucide-react';
 import { setupAgent, setupStep } from '../shared/setup';
-import { AGENT_META } from '../shared/routing';
-import type { AgentId, AgentSnapshot, DesktopMeta } from '../shared/types';
+import { agentMeta } from '../shared/routing';
+import { providerId, type AgentId, type AgentSnapshot, type DesktopMeta } from '../shared/types';
 import type { HubClient } from '../shared/client';
 import { Button } from './ui/Button';
 import { HubLogo } from './ui/Icons';
@@ -29,7 +29,11 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
   const [passed, pass] = useState(false);
   const agent = statuses.find((s) => s.id === selected);
   const step = setupStep(agent, confirmed, passed);
-  const name = selected ? AGENT_META[selected].shortName : 'Agent';
+  const name = selected ? agentMeta(providerId(selected)).shortName : 'Agent';
+  const connections = enabled.filter((id, index) =>
+    selected && providerId(id) === providerId(selected)
+      ? id === selected
+      : index === enabled.findIndex(other => providerId(id) === providerId(other)));
   const runtime = meta.nodeRuntime;
   const waiting = useRef(false);
   const run = async (label: string, fn: () => Promise<void>) => {
@@ -113,8 +117,8 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
           </div>
         </header>
         <WindowsGit />
-        <div className="flex gap-2">
-          {enabled.map((id) => (
+        <div className="flex flex-wrap gap-2">
+          {connections.map((id) => (
             <button
               key={id}
               disabled={!!busy}
@@ -128,12 +132,12 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
               }}
               className="cursor-pointer focus-visible:outline-offset-2 focus-visible:outline-ink-secondary flex-1 border rounded-xl py-3 space-y-1 transition-colors hover:bg-hover disabled:cursor-default"
               style={{
-                borderColor: selected === id ? 'var(--agent-' + id + ')' : 'var(--border-subtle)',
-                background: selected === id ? 'var(--agent-' + id + '-soft)' : undefined,
+                borderColor: selected === id ? 'var(--agent-' + agentMeta(id).color + ')' : 'var(--border-subtle)',
+                background: selected === id ? 'var(--agent-' + agentMeta(id).color + '-soft)' : undefined,
               }}
             >
-              <div className="text-[13px] font-semibold" style={{ color: 'var(--agent-' + id + ')' }}>
-                {AGENT_META[id].shortName}
+              <div className="text-[13px] font-semibold" style={{ color: 'var(--agent-' + agentMeta(id).color + ')' }}>
+                {agentMeta(providerId(id)).shortName}
               </div>
               <div className="text-[11px] text-ink-secondary">
                 {(() => {

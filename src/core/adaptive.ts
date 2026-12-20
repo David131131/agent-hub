@@ -1,3 +1,4 @@
+import { agentIdSchema } from './agentSchema.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import type { AgentAdapter } from './adapters/index.js';
 import type { TaskResult } from './executor.js';
 import { extractJson, truncate } from './json.js';
 import { normalizePlan, planWaves } from './plan.js';
-import { AGENT_IDS, type Plan } from './types.js';
+import { type Plan } from './types.js';
 
 const change = z
   .object({
@@ -29,7 +30,7 @@ const proposal = z
 const recordedReview = proposal
   .extend({
     afterWave: z.number().int().positive(),
-    agent: z.enum(AGENT_IDS),
+    agent: agentIdSchema,
     status: z.enum(['applied', 'unchanged', 'rejected', 'unavailable', 'interrupted']),
   })
   .refine((r) => (r.status === 'applied') === r.changes.length > 0);

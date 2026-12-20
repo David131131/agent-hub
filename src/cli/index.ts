@@ -5,13 +5,14 @@ import { createRequire } from 'node:module';
 import pc from 'picocolors';
 import { writeFile, access } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
-import { MODES, type MediaMode, provider } from '../core/mediaTypes.js';
+import { MODES, type MediaMode, mediaAgent, provider } from '../core/mediaTypes.js';
 import { generateMedia } from '../core/media.js';
 import { loadUploads } from '../core/attachments.js';
 import { createInterface } from 'node:readline/promises';
 import { runInteractive } from '../core/exec.js';
 import {
   AGENT_IDS,
+  isAgentId,
   createAdapters,
   createProject,
   Hub,
@@ -28,7 +29,7 @@ import * as ui from './ui.js';
 const program = new Command();
 program
   .name('agent-hub')
-  .description('和所选 Lead 对话，由它把任务分给 Claude Code、Codex 和 Gemini（Antigravity）。')
+  .description('和所选 Lead 对话，把任务分给项目团队中的 Agent。')
   .version(createRequire(import.meta.url)('../../package.json').version);
 
 function asAgent(name: string): AgentId {
@@ -150,14 +151,18 @@ attach(program.command('create'))
       )
         throw new Error('输出文件已存在，请换个文件名。');
       const files = await loadUploads(f.file, mode);
-      const adapters = createAdapters(loadConfig(process.cwd()));
+      const config = loadConfig(process.cwd());
+      if (!isAgentId(f.agent)) throw new Error('未知的项目成员。');
+      const agent = mediaAgent(mode, f.agent, config.enabledAgents);
+      if (!provider(mode) && !agent) throw new Error('请先在团队中启用相应的创作成员。');
+      const adapters = createAdapters(config);
       const ac = new AbortController();
       const stop = () => ac.abort();
       process.once('SIGINT', stop);
       try {
         const output = await generateMedia(
           prompt.join(' '),
-          { mode, files, agent: asAgent(f.agent), confirmApi: f.confirmApi },
+          { mode, files, agent, confirmApi: f.confirmApi },
           adapters,
           ac.signal,
         );
@@ -172,14 +177,14 @@ attach(program.command('create'))
 
 program
   .command('doctor')
-  .description('检查三个 agent 是否已安装、已登录')
+  .description('检查已注册的 Agent 是否已安装、已登录')
   .option('--ping', '发一个很小的测试请求，确认真的能用（会消耗少量额度）')
   .action(async (f: { ping?: boolean }) => {
     const config = loadConfig(process.cwd());
     const adapters = createAdapters(config);
-    if (f.ping) ui.info('正在给每个 agent 发测试请求，可能要几十秒…');
-    const statuses = await Hub.detect(adapters, !!f.ping);
-    const hints = Object.fromEntries(AGENT_IDS.map((id) => [id, adapters[id].installCommand])) as Record<AgentId, string>;
+    if (f.ping) ui.info('每个已启用的 CLI 账号只发一次测试请求，可能要几十秒…');
+    const statuses = await Hub.detect(adapters, !!f.ping, config.enabledAgents);
+    const hints = Object.fromEntries(AGENT_IDS.map(id => [id, adapters[id].installCommand])) as Record<AgentId, string>;
     ui.printStatuses(statuses, hints);
     ui.info(`\n配置文件：${userConfigPath()}（agent-hub config --init 生成）`);
   });

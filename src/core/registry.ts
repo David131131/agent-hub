@@ -1,0 +1,184 @@
+/**
+ * The only list of built-in providers. Keep this module safe for the isolated
+ * renderer: no credentials, process access or executable factories.
+ */
+export type AgentRole = 'lead' | 'review' | 'worker';
+export interface ProviderSpec {
+  name: string;
+  shortName: string;
+  provider: string;
+  cli: string;
+  initial: string;
+  role: string;
+  strengths: string;
+  roles: readonly AgentRole[];
+  session: 'native' | 'transcript';
+  color: string;
+  terminalColor: 'yellow' | 'green' | 'cyan';
+  supportsImages: boolean;
+  efforts: readonly (keyof typeof EFFORT_LABELS)[];
+  setting: { label: string; field: string; options?: readonly string[] };
+  modelEffortSuffix?: boolean;
+  needsNode?: boolean;
+}
+
+export const EFFORT_LABELS = { none: '关', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最大' };
+export const PROVIDERS = {
+  claude: {
+    name: 'Claude Code',
+    shortName: 'Claude',
+    provider: 'Anthropic',
+    cli: 'claude',
+    initial: 'C',
+    role: '前端 / 设计与统筹',
+    strengths: '前端、UI 与视觉审美、交互设计、复杂推理、代码审查与整合',
+    roles: ['lead', 'review', 'worker'],
+    session: 'native',
+    supportsImages: true,
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    setting: {
+      field: 'workerPermissionMode',
+      label: '权限模式',
+      options: ['acceptEdits', 'auto', 'bypassPermissions'],
+    },
+    color: 'claude',
+    terminalColor: 'yellow',
+  },
+  codex: {
+    name: 'Codex',
+    shortName: 'Codex',
+    provider: 'OpenAI',
+    cli: 'codex',
+    initial: 'X',
+    role: '后端 / 架构与测试',
+    strengths: '后端、API、数据库、脚本与自动化、测试、数据处理、部署配置',
+    roles: ['lead', 'review', 'worker'],
+    session: 'transcript',
+    supportsImages: true,
+    needsNode: true,
+    efforts: ['low', 'medium', 'high', 'xhigh'],
+    setting: {
+      field: 'workerSandbox',
+      label: '执行沙盒',
+      options: ['workspace-write', 'read-only', 'danger-full-access'],
+    },
+    color: 'codex',
+    terminalColor: 'green',
+  },
+  gemini: {
+    name: 'Gemini (Antigravity)',
+    shortName: 'Gemini',
+    provider: 'Google',
+    cli: 'agy',
+    initial: 'G',
+    role: '全栈实现 / 数据调研与总结',
+    strengths: '全栈开发、前后端代码与脚本、数据处理、测试、调研文档与执行总结',
+    roles: ['lead', 'review', 'worker'],
+    session: 'native',
+    supportsImages: true,
+    modelEffortSuffix: true,
+    efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+    setting: { field: 'bin', label: 'CLI 可执行名' },
+    color: 'gemini',
+    terminalColor: 'cyan',
+  },
+} as const satisfies Record<string, ProviderSpec>;
+
+export type ProviderId = keyof typeof PROVIDERS;
+export type MemberId = `${ProviderId}@${string}`;
+export type AgentId = ProviderId | MemberId;
+export const AGENT_IDS = Object.freeze(Object.keys(PROVIDERS) as ProviderId[]);
+export const DEFAULT_LEAD: ProviderId = 'claude';
+export const DEFAULT_REVIEWER: ProviderId = 'gemini';
+
+// The self-contained identifier keeps old log entries readable even after removal.
+// Names are also used in local log filenames. No path, command or provider overrides.
+export function isProvider(id: unknown): id is ProviderId {
+  return typeof id === 'string' && Object.hasOwn(PROVIDERS, id);
+}
+export function isAgentId(id: unknown): id is AgentId {
+  if (isProvider(id)) return true;
+  if (typeof id !== 'string') return false;
+  const i = id.indexOf('@');
+  return i > 0 && isProvider(id.slice(0, i)) && /^[\p{L}\p{N}][\p{L}\p{N}_-]{0,19}$/u.test(id.slice(i + 1));
+}
+export function providerId(id: AgentId): ProviderId {
+  return id.split('@', 1)[0] as ProviderId;
+}
+export function memberId(provider: ProviderId, label: string): MemberId {
+  const id: MemberId = `${provider}@${label.trim()}`;
+  if (!isAgentId(id)) throw new Error('成员名限 1–20 个字，可用中文、字母、数字、下划线和短横线，以文字或数字开头。');
+  return id;
+}
+
+export function supportsRole(id: AgentId, role: AgentRole) {
+  return isAgentId(id) && (PROVIDERS[providerId(id)] as ProviderSpec).roles.includes(role);
+}
+export function agentMeta(id: AgentId): ProviderSpec & { id: AgentId } {
+  // History can refer to a provider no longer installed. Never use its label to dispatch.
+  if (!isAgentId(id))
+    return {
+      id,
+      name: String(id),
+      shortName: String(id),
+      initial: '?',
+      provider: '',
+      cli: '',
+      role: '未注册',
+      strengths: '',
+      efforts: [],
+      setting: { field: '', label: '' },
+      roles: [],
+      color: 'unknown',
+      terminalColor: 'cyan',
+      session: 'transcript',
+      supportsImages: false,
+    };
+  const spec = PROVIDERS[providerId(id)];
+  if (isProvider(id)) return { ...spec, id };
+  const label = id.slice(id.indexOf('@') + 1);
+  return { ...spec, id, shortName: label, name: label + ' · ' + spec.shortName };
+}
+
+export function roster(enabled: readonly AgentId[], custom?: object): AgentId[] {
+  return [...new Set<AgentId>([...AGENT_IDS, ...enabled, ...Object.keys(custom ?? {}).filter(isAgentId)])];
+}
+
+// Connection state belongs to a provider. Execution identity belongs to a member.
+export function memberStatuses<T extends { id: AgentId; name: string }>(
+  statuses: readonly T[],
+  enabled: readonly AgentId[],
+): T[] {
+  const base = statuses.filter((s) => isProvider(s.id));
+  const extra: T[] = [];
+  for (const id of enabled) {
+    if (isProvider(id)) continue;
+    const source = base.find((s) => s.id === providerId(id));
+    if (source) extra.push({ ...source, id, name: agentMeta(id).name });
+  }
+  return [...base, ...extra];
+}
+
+type Choice = { model?: string; effort?: string };
+export function modelSettings(agents: Record<ProviderId, Choice> & Partial<Record<MemberId, Choice>>, id: AgentId) {
+  const base = agents[providerId(id)];
+  return { model: agents[id]?.model ?? base.model, effort: agents[id]?.effort ?? base.effort };
+}
+
+export function effortOptions(id: ProviderId) {
+  return PROVIDERS[id].efforts.map((effort) => ({ id: effort, label: EFFORT_LABELS[effort] }));
+}
+
+/** A provider slot in a user's fallback order also covers its named members. */
+export function memberOrder(order: readonly AgentId[], enabled: readonly AgentId[]): AgentId[] {
+  const members = enabled.filter((id) => !isProvider(id));
+  return [
+    ...new Set(
+      order.flatMap((id) => (isProvider(id) ? [id, ...members.filter((member) => providerId(member) === id)] : [id])),
+    ),
+  ];
+}
+
+export function memberForProvider(enabled: readonly AgentId[], provider: ProviderId) {
+  return enabled.includes(provider) ? provider : enabled.find((id) => providerId(id) === provider);
+}

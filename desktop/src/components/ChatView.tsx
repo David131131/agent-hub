@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowUp, CheckCircle2, Loader2 } from 'lucide-react';
-import { AGENT_META, formatUsd } from '../shared/routing';
+import { DEFAULT_LEAD, DEFAULT_REVIEWER } from '../shared/types';
+import { agentMeta, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
 import { ConversationBar, type ConversationControls } from './ConversationBar';
 import {previewCommand} from '../shared/previews';
@@ -54,7 +55,7 @@ interface ChatViewProps {
 const STARTERS = [
   '帮我做个人作品集首页，带 API 和双语简介',
   '补充项目 README、目录说明与基础测试',
-  '介绍一下你和 Codex、Gemini 如何分工',
+  '介绍一下当前团队和你建议的分工',
 ];
 
 export function ChatView({
@@ -227,7 +228,7 @@ export function ChatView({
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="flex-1">
-                <div className="font-medium mb-0.5">{setupRequired?'完成连接后即可开始对话':<>Lead（{AGENT_META[config.lead].name}）暂未就绪</>}</div>
+                <div className="font-medium mb-0.5">{setupRequired?'完成连接后即可开始对话':<>Lead（{agentMeta(config.lead).name}）暂未就绪</>}</div>
                 <p className="m-0 opacity-90">{setupRequired?'选择一个 Agent，完成安装、登录与测试。':leadError ?? '请在项目团队切换负责人，或先安装并登录。'}</p>
               </div>
               <Button variant="secondary" size="sm" onClick={onOpenAccounts}>
@@ -238,15 +239,16 @@ export function ChatView({
 
           {messages.length === 0 ? (
             <div className="pt-14 pb-8 text-center animate-fade-up">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-hover border border-line text-[11px] font-medium text-ink-secondary mb-5">
-                {config.enabledAgents.map(id=><span key={id} className="flex items-center gap-1">
-                  <AgentDot agent={id} size="xs"/>{AGENT_META[id].shortName}
+              <div className="inline-flex flex-wrap max-w-full justify-center items-center gap-2 px-3 py-1 rounded-2xl bg-hover border border-line text-[11px] font-medium text-ink-secondary mb-5">
+                {config.enabledAgents.filter(id=>config.enabledAgents.length<=4 || id===config.lead || (config.review && id===config.reviewer)).map(id=><span key={id} className="flex items-center gap-1">
+                  <AgentDot agent={id} size="xs"/>{agentMeta(id).shortName}
                   {id===config.lead?' 负责':''}{config.review && id===config.reviewer?' 总结':''}
                 </span>)}
+                {config.enabledAgents.length > 4 && <span>共 {config.enabledAgents.length} 位成员</span>}
               </div>
               <h2 className="text-[24px] font-semibold tracking-[-0.025em] text-ink mb-2">直接说你想做什么</h2>
               <p className="text-[14px] text-ink-muted max-w-[460px] mx-auto leading-relaxed mb-8">
-                {AGENT_META[config.lead].shortName} 会先读项目说明，按依赖拆分任务。
+                {agentMeta(config.lead).shortName} 会先读项目说明，按依赖拆分任务。
                 <br />
                 确认后按依赖执行，交付前检查项目改动。
               </p>
@@ -308,17 +310,17 @@ export function ChatView({
               }
 
               if (msg.role === 'review') {
-                const who = msg.reviewer ?? 'gemini';
+                const who = msg.reviewer ?? DEFAULT_REVIEWER;
                 return (
                   <div
                     key={msg.id}
                     className="surface-card rounded-2xl p-4 animate-fade-up border-l-2"
-                    style={{ borderLeftColor: `var(--agent-${who})` }}
+                    style={{ borderLeftColor: `var(--agent-${agentMeta(who).color})` }}
                   >
                     <div className="flex flex-wrap items-center gap-2 mb-2.5">
                       <CheckCircle2 className="w-4 h-4 text-ok" />
                       <span className="text-[12px] font-semibold text-ink">
-                        {AGENT_META[who].shortName} 工作总结（做了什么 / 还没做什么）
+                        {agentMeta(who).shortName} 工作总结（做了什么 / 还没做什么）
                       </span>
                       {msg.runId ? (
                         <span className="font-mono text-[10px] text-ink-muted bg-hover px-1.5 py-0.5 rounded">
@@ -337,16 +339,16 @@ export function ChatView({
                 );
               }
 
-              const leadAgent = msg.agent ?? 'claude';
+              const leadAgent = msg.agent ?? DEFAULT_LEAD;
               return (
                 <div key={msg.id} className="animate-fade-up">
                   <div className="flex items-center gap-2 mb-2">
                     <AgentDot agent={leadAgent} size="sm" />
                     <span className="text-[12px] font-semibold text-ink">
-                      {AGENT_META[leadAgent].shortName}
+                      {agentMeta(leadAgent).shortName}
                     </span>
                     <span className="text-[11px] text-ink-muted">
-                      {msg.handoff ? `接手 Lead（原 ${AGENT_META[msg.handoff.fromAgent].shortName}）` : 'Lead'}
+                      {msg.handoff ? `接手 Lead（原 ${agentMeta(msg.handoff.fromAgent).shortName}）` : 'Lead'}
                     </span>
                     {msg.costUsd !== undefined ? (
                       <span className="ml-auto font-mono text-[10px] text-ink-muted tabular-nums">

@@ -12,7 +12,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { AGENT_META, formatDuration, formatRelativeTime } from '../shared/routing';
+import { agentMeta, formatDuration, formatRelativeTime } from '../shared/routing';
 import type { HistoricalRun, HistoricalRunDetail, ProjectActivity, ProjectEntry } from '../shared/types';
 import { ProjectActionsMenu } from './ProjectActionsMenu';
 import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
@@ -351,7 +351,7 @@ export function ProjectsView({
                   {detail.review ? (
                     <div className="rounded-xl border border-line bg-canvas p-4">
                       <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-2">
-                        {AGENT_META[detail.meta.reviewer ?? 'claude'].shortName} 工作总结
+                        {detail.meta.reviewer ? agentMeta(detail.meta.reviewer).shortName + ' ' : ''}工作总结
                       </div>
                       <p className="m-0 text-[13px] text-ink-secondary leading-relaxed whitespace-pre-wrap">
                         {detail.review}
@@ -382,7 +382,7 @@ export function ProjectsView({
                         {r.assignReason && <div className="mt-1 text-[11px] text-ink-muted">{r.assignReason === 'lead' ? '按 Lead 建议' : r.assignReason === 'routing' ? '按任务类型分配' : r.assignReason}</div>}
                         {r.retries?.map(a => (
                           <div key={a.number} className="text-[11.5px] text-ink-secondary">
-                            {AGENT_META[a.agent].shortName} · {a.reason} · {a.started ? `第 ${a.number} 次自动重试` : '等待结束前已停止'}
+                            {agentMeta(a.agent).shortName} · {a.reason} · {a.started ? `第 ${a.number} 次自动重试` : '等待结束前已停止'}
                           </div>
                         ))}
                         {r.error ? <div className="text-[12px] text-err">{r.error}</div> : null}

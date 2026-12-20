@@ -1,7 +1,7 @@
 import { shortcut } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
 import { AGENT_IDS } from '../shared/types';
-import { AGENT_META } from '../shared/routing';
+import { agentMeta } from '../shared/routing';
 import {
   ChevronUp,
   Search,
@@ -100,7 +100,7 @@ function QuotaBlock({
   onAccounts: () => void;
   count: number;
 }) {
-  const agentColor = `var(--agent-${agent})`;
+  const agentColor = `var(--agent-${agentMeta(agent).color})`;
   return (
     <div className="space-y-2">
       <button
@@ -166,7 +166,6 @@ function QuotaBlock({
   );
 }
 
-const quotaInitial = { claude: 'C', codex: 'X', gemini: 'G' };
 function TeamSummary({
   sessions,
   quotas,
@@ -204,7 +203,7 @@ function TeamSummary({
       window.removeEventListener('blur', close);
     };
   }, [mode]);
-  const members = AGENT_IDS.map((id) => {
+  const members = AGENT_IDS.filter(id => !statuses.length || statuses.some(s=>s.id===id)).map((id) => {
     const quota = quotas.find((q) => q.id === id);
     return {
       id,
@@ -242,7 +241,7 @@ function TeamSummary({
           members
             .map(
               (m) =>
-                AGENT_META[m.id].shortName +
+                agentMeta(m.id).shortName +
                 (m.count ? '工作中' : '') +
                 (m.pct === undefined ? '暂无数据' : m.pct + '%'),
             )
@@ -260,7 +259,7 @@ function TeamSummary({
         {members.map(({ id, pct, count }) => (
           <span key={id} className="flex gap-1 items-center">
             <span className="relative font-semibold" style={{ color: 'var(--agent-' + id + ')' }}>
-              {quotaInitial[id]}
+              {agentMeta(id).initial}
               {!!count && (
                 <span
                   aria-hidden
@@ -321,7 +320,7 @@ function TeamSummary({
                 <div key={id} className="py-3 last:pb-0">
                   <QuotaBlock
                     agent={id}
-                    name={AGENT_META[id].shortName}
+                    name={agentMeta(id).shortName}
                     quota={quota}
                     state={state}
                     count={count}

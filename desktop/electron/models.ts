@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { loadConfig } from '../../src/core/index.js';
+import { AGENT_IDS, effortOptions, type ProviderId, loadConfig } from '../../src/core/index.js';
 import { runCommand } from '../../src/core/exec.js';
 import type { AgentModelCatalog, ModelOption } from '../src/shared/types.js';
 
@@ -56,50 +56,25 @@ async function readGemini(bin: string): Promise<ModelOption[]> {
 
 export async function listModelCatalogs(projectDir?: string): Promise<AgentModelCatalog[]> {
   const cfg = loadConfig(projectDir);
-  const codexDefault = readCodexDefaultModel();
-  const geminiModels = await fetchGeminiModels(cfg.agents.gemini.bin);
-
-  return [
-    {
-      id: 'claude',
-      models: [
-        { id: 'opus', label: 'Opus（最强推理）' },
-        { id: 'sonnet', label: 'Sonnet（均衡主力）' },
-        { id: 'haiku', label: 'Haiku（快速轻量）' },
-        { id: 'fable', label: 'Fable' },
-      ],
-      efforts: [
-        { id: 'low', label: '低' },
-        { id: 'medium', label: '中' },
-        { id: 'high', label: '高' },
-        { id: 'xhigh', label: '超高' },
-        { id: 'max', label: '最大' },
-      ],
-      allowCustomModel: true,
+  const readers: Record<ProviderId, () => ModelOption[] | Promise<ModelOption[]>> = {
+    claude: () => [
+      { id: 'opus', label: 'Opus（最强推理）' },
+      { id: 'sonnet', label: 'Sonnet（均衡主力）' },
+      { id: 'haiku', label: 'Haiku（快速轻量）' },
+      { id: 'fable', label: 'Fable' },
+    ],
+    codex: () => {
+      const id = readCodexDefaultModel();
+      return id ? [{ id, label: id + '（当前默认）' }] : [];
     },
-    {
-      id: 'codex',
-      models: codexDefault ? [{ id: codexDefault, label: `${codexDefault}（当前默认）` }] : [],
-      efforts: [
-        { id: 'low', label: '低' },
-        { id: 'medium', label: '中' },
-        { id: 'high', label: '高' },
-        { id: 'xhigh', label: '超高' },
-      ],
-      allowCustomModel: true,
-    },
-    {
-      id: 'gemini',
-      models: geminiModels,
-      efforts: [
-        { id: 'none', label: '关' },
-        { id: 'low', label: '低' },
-        { id: 'medium', label: '中' },
-        { id: 'high', label: '高' },
-        { id: 'xhigh', label: '超高' },
-        { id: 'max', label: '最大' },
-      ],
-      allowCustomModel: true,
-    },
-  ];
+    gemini: () => fetchGeminiModels(cfg.agents.gemini.bin),
+  };
+  return Promise.all(
+    AGENT_IDS.map(async (id) => {
+      const models = await Promise.resolve()
+        .then(readers[id])
+        .catch(() => []);
+      return { id, models, efforts: effortOptions(id), allowCustomModel: true };
+    }),
+  );
 }

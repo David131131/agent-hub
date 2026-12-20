@@ -1,3 +1,4 @@
+import { agentMeta } from '../../shared/types';
 import type { AgentId } from '../../shared/types';
 
 export function HubLogo({ className = 'w-5 h-5' }: { className?: string }) {
@@ -19,16 +20,11 @@ export function HubLogo({ className = 'w-5 h-5' }: { className?: string }) {
 }
 
 export function AgentDot({ agent, pulse = false, size = 'sm' }: { agent: AgentId; pulse?: boolean; size?: 'xs' | 'sm' | 'md' }) {
-  const colorMap: Record<AgentId, string> = {
-    claude: 'var(--agent-claude)',
-    codex: 'var(--agent-codex)',
-    gemini: 'var(--agent-gemini)',
-  };
   const dim = size === 'xs' ? 'w-1.5 h-1.5' : size === 'md' ? 'w-2.5 h-2.5' : 'w-2 h-2';
   return (
     <span
       className={`inline-block shrink-0 rounded-full ${dim} ${pulse ? 'animate-pulse-dot' : ''}`}
-      style={{ backgroundColor: colorMap[agent] }}
+      style={{ backgroundColor: `var(--agent-${agentMeta(agent).color}, currentColor)` }}
     />
   );
 }

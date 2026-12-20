@@ -1,18 +1,20 @@
+import { isProvider, providerId } from './types.js';
 import type { AgentId, AgentQuota, WorkspaceState } from './types.js';
 
 export function workingCount(sessions: Record<string, WorkspaceState>, agent: AgentId) {
+  const matches = (id?:AgentId) => id === agent || !!id && isProvider(agent) && providerId(id) === agent;
   return Object.values(sessions).reduce((n, s) => {
     if (s.activity === 'idle') return n;
     if (s.activity === 'meeting') {
       const live = s.messages.at(-1)?.meetingLive;
-      if (live && !live.synthesizing) return n + Number(live.speaking.includes(agent));
-      if (live) return n + Number(live.participants[0] === agent);
+      if (live && !live.synthesizing) return n + live.speaking.filter(matches).length;
+      if (live) return n + Number(matches(live.participants[0]));
     }
     if (s.activity === 'running') {
-      const jobs = s.liveTasks.filter((t) => t.agent === agent && (t.status === 'running' || t.status === 'merging'));
-      return n + Math.max(jobs.length, Number(s.activeAgent === agent));
+      const jobs = s.liveTasks.filter((t) => matches(t.agent) && (t.status === 'running' || t.status === 'merging'));
+      return n + Math.max(jobs.length, Number(matches(s.activeAgent)));
     }
-    return n + Number(s.activeAgent === agent);
+    return n + Number(matches(s.activeAgent));
   }, 0);
 }
 export function quotaPercent(fraction: number) {

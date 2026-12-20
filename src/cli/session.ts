@@ -150,7 +150,7 @@ export async function chatLoop(hub: Hub, opts: SessionOptions, firstMessage?: st
       if (!line) continue;
       if (line === '/exit' || line === '/quit') break;
       if (line === '/status') {
-        hub.statuses.forEach((s) => console.log(`${ui.tag(s.id)} ${s.installed ? (s.auth === 'missing' ? '未登录' : '可用') : '未安装'}`));
+        hub.statuses.filter(s => hub.config.enabledAgents.includes(s.id)).forEach((s) => console.log(`${ui.tag(s.id)} ${s.installed ? (s.auth === 'missing' ? '未登录' : '可用') : '未安装'}`));
         continue;
       }
       if (line === '/cost') {

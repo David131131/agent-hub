@@ -1,8 +1,9 @@
+import { isProvider } from '../shared/types';
 import { WindowsGit } from './WindowsGit';
 import { isWindows } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Check, Copy, Download, Loader2, LogIn, RefreshCw, ShieldCheck, Terminal } from 'lucide-react';
-import { AGENT_META } from '../shared/routing';
+import { agentMeta } from '../shared/routing';
 import type { ActionFeedback, AgentId, AgentSnapshot, DesktopMeta } from '../shared/types';
 import { AuthStatusPill } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -83,7 +84,7 @@ export function AccountsView({ onGuide, statuses, meta, onDetect, onRetryNode, o
             <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-ink">账号与官方 CLI</h2>
             <p className="text-[13px] text-ink-muted mt-1 max-w-2xl leading-relaxed">
               Agent Hub <strong className="text-ink-secondary font-medium">不保存任何账号密码或令牌</strong>
-              ，直接调用三家官方命令行工具。账号由各 CLI 自己登录、自己保管。
+              ，通过官方命令行工具登录。同一账号的多个项目成员共享登录状态和额度。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -164,8 +165,8 @@ export function AccountsView({ onGuide, statuses, meta, onDetect, onRetryNode, o
           </section>
         )}
         <div className="space-y-3.5">
-          {statuses.map((s) => {
-            const info = AGENT_META[s.id];
+          {statuses.filter(s=>isProvider(s.id)).map((s) => {
+            const info = agentMeta(s.id);
             const fb = feedback[s.id];
             const display = s.installed ? s.loginCommandText : s.installCommand;
             const command = (s.commandPrefix ?? '') + display;
@@ -190,7 +191,7 @@ export function AccountsView({ onGuide, statuses, meta, onDetect, onRetryNode, o
                       <Button
                         variant="primary"
                         size="sm"
-                        disabled={starting || (s.id === 'codex' && runtime?.source === 'unavailable')}
+                        disabled={starting || (info.needsNode && runtime?.source === 'unavailable')}
                         onClick={() => void handleInstall(s.id)}
                       >
                         <Download className="w-3.5 h-3.5" />

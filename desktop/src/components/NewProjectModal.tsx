@@ -153,7 +153,7 @@ export function NewProjectModal({
           <label className="block space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-[12.5px] font-medium text-ink">{existingDir.trim() ? '项目备注（仅存本机）' : '项目上下文（写入 PROJECT.md）'}</span>
-              <span className="text-[11px] text-ink-muted">会分发给 Claude / Codex / Gemini</span>
+              <span className="text-[11px] text-ink-muted">会提供给参与任务的团队成员</span>
             </div>
             <textarea
               rows={4}

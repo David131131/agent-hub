@@ -4,13 +4,8 @@ import type { AgentId, AgentStatus, HubEvent, Plan, RunResult, TaskResult } from
 import type { HubConfig } from '../core/index.js';
 import { pickMode, type IsolationMode, planWaves, previewAssignments, RoutingPool } from '../core/index.js';
 
-const AGENT_COLOR: Record<AgentId, (s: string) => string> = {
-  claude: (s) => pc.yellow(s),
-  codex: (s) => pc.green(s),
-  gemini: (s) => pc.cyan(s),
-};
-
-export const tag = (a: AgentId) => AGENT_COLOR[a](`[${a}]`);
+import { agentMeta, isProvider, providerId } from '../core/registry.js';
+export const tag = (a: AgentId) => pc[agentMeta(a).terminalColor](`[${a}]`);
 export const info = (s: string) => console.log(pc.dim(s));
 export const warn = (s: string) => console.log(pc.yellow(`⚠ ${s}`));
 export const error = (s: string) => console.error(pc.red(`✖ ${s}`));
@@ -18,6 +13,7 @@ export const ok = (s: string) => console.log(pc.green(`✔ ${s}`));
 
 export function printStatuses(statuses: AgentStatus[], installHints: Record<AgentId, string>) {
   for (const s of statuses) {
+    if (!isProvider(s.id)) continue;
     const state = !s.installed
       ? pc.red('未安装')
       : s.auth === 'ok'
@@ -26,6 +22,8 @@ export function printStatuses(statuses: AgentStatus[], installHints: Record<Agen
           ? pc.red('未登录')
           : pc.yellow('已安装（登录状态未知）');
     console.log(`${tag(s.id)} ${pc.bold(s.name)}  ${state}${s.version ? pc.dim(`  ${s.version}`) : ''}`);
+    const members = statuses.filter(member => member.id !== s.id && providerId(member.id) === s.id);
+    if (members.length) info('    项目成员 ' + members.map(member => member.id).join('、'));
     if (s.detail) info(`    ${s.detail}`);
     if (!s.installed) info(`    安装：agent-hub install ${s.id}   （${installHints[s.id]}）`);
     else if (s.auth !== 'ok') info(`    登录：agent-hub login ${s.id}   确认能用：agent-hub doctor --ping`);

@@ -25,7 +25,7 @@ import { taskNotice, type NotificationTarget } from '../src/shared/notifications
 import { resolveCommand, system32, windows } from '../../src/core/commands.js';
 import { app, Menu, Tray, Notification, BrowserWindow, dialog, ipcMain, shell, protocol } from 'electron';
 import {
-  AGENT_IDS,
+  isAgentId, providerId, agentMeta,
   createAdapters,
   createProject as coreCreateProject,
   expandHome,
@@ -192,10 +192,10 @@ const updates = new AppUpdates({
 function buildAgentSnapshots(statuses: Awaited<ReturnType<typeof Hub.detect>>, dir?: string): AgentSnapshot[] {
   const adapters = createAdapters(loadConfig(dir));
   return statuses.map((s) => {
-    const adapter = adapters[s.id];
+    const adapter = adapters[s.id] ?? adapters[providerId(s.id)];
     const login = adapter.loginCommand();
     const node = runtime.current;
-    const codex = s.id === 'codex' && node && node.info.source !== 'unavailable' ? node : undefined;
+    const codex = agentMeta(s.id).needsNode && node && node.info.source !== 'unavailable' ? node : undefined;
     const loginCommandText = formatLogin(login);
     return {
       ...s,
@@ -291,7 +291,7 @@ function createWindow() {
 }
 
 function assertAgentId(id: string): AgentId {
-  if (!(AGENT_IDS as readonly string[]).includes(id)) {
+  if (!isAgentId(id)) {
     throw new Error(`不认识的 agent：${id}`);
   }
   return id as AgentId;
@@ -520,8 +520,8 @@ function registerIpc() {
 
   handle('hub:launchInstall', async (_e, rawId: string, dir?: string): Promise<ActionFeedback> => {
     const id = assertAgentId(rawId);
-    const adapter = createAdapters(loadConfig(dir))[id];
-    if (id === 'codex') {
+    const adapter = createAdapters(loadConfig(dir))[providerId(id)];
+    if (providerId(id) === 'codex') {
       const node = await runtime.ensure();
       if (node.info.source === 'unavailable') return { ok: false, message: node.info.message };
       return openInTerminal(codexInstall(node));
@@ -531,7 +531,7 @@ function registerIpc() {
 
   handle('hub:launchLogin', async (_e, rawId: string, dir?: string): Promise<ActionFeedback> => {
     const id = assertAgentId(rawId);
-    const adapter = createAdapters(loadConfig(dir))[id];
+    const adapter = createAdapters(loadConfig(dir))[providerId(id)];
     const login = adapter.loginCommand();
     const cmd = formatLogin(login);
     return openInTerminal(cmd);

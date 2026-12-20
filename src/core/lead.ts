@@ -1,3 +1,4 @@
+import { DEFAULT_LEAD, agentMeta, providerId, supportsRole } from './registry.js';
 import type { AdapterMap, AgentAdapter } from './adapters/index.js';
 import type { HubConfig } from './config.js';
 import type { RunResult } from './executor.js';
@@ -94,9 +95,10 @@ export class LeadSession {
 
   /** Restore prior chat memory after an app restart. */
   restoreSession(state: SerializedLeadState): void {
-    const changed = (state.configuredLead ?? 'claude') !== this.adapter.id;
-    const active = state.activeAgent ?? state.configuredLead ?? 'claude';
-    const reuse = !changed && (!this.config || this.config.enabledAgents.includes(active));
+    const changed = (state.configuredLead ?? DEFAULT_LEAD) !== this.adapter.id;
+    const active = state.activeAgent ?? state.configuredLead ?? DEFAULT_LEAD;
+    const reuse =
+      !changed && supportsRole(active, 'lead') && (!this.config || this.config.enabledAgents.includes(active));
     this.activeAgent = reuse ? active : this.adapter.id;
     this.sessionId = reuse ? state.sessionId : undefined;
     this.lastDelivery = state.lastDelivery;
@@ -144,10 +146,12 @@ export class LeadSession {
     signal?: AbortSignal,
     images?: string[],
   ): Promise<AgentRunResult> {
+    if (images?.length && !agentMeta(agentId).supportsImages)
+      throw new Error('当前负责人不支持图片，请换一位支持图片的成员。');
     const r = await this.adapterFor(agentId).run(prompt, {
       cwd: this.cwd,
       mode: 'readonly',
-      schema: leadReplySchema(this.config?.enabledAgents),
+      schema: leadReplySchema(this.config?.enabledAgents.filter((id) => supportsRole(id, 'worker'))),
       images,
       systemPrompt: this.systemPrompt,
       resumeId,
@@ -155,7 +159,7 @@ export class LeadSession {
       signal,
     });
     // With --resume, Claude reports the whole conversation's cost so far.
-    if (agentId === 'claude' && r.costUsd !== undefined) this.totalCostUsd = r.costUsd;
+    if (providerId(agentId) === 'claude' && r.costUsd !== undefined) this.totalCostUsd = r.costUsd;
     return r;
   }
 
@@ -181,7 +185,8 @@ export class LeadSession {
       this.onHandoff?.(handoff);
       currentAgent = alternate;
     }
-    const needsTranscript = (handoff || !this.sessionId || this.activeAgent === 'codex') && this.history.length > 0;
+    const needsTranscript =
+      (handoff || !this.sessionId || agentMeta(this.activeAgent).session === 'transcript') && this.history.length > 0;
     let promptToSend = needsTranscript
       ? leadHandoffPrompt({
           previousAgent: this.activeAgent,
@@ -196,7 +201,7 @@ export class LeadSession {
       const resumeId = currentAgent === this.activeAgent ? this.sessionId : undefined;
       let raw = await this.callAgent(currentAgent, promptToSend, resumeId, signal, images);
       if (
-        currentAgent === 'claude' &&
+        agentMeta(currentAgent).session === 'native' &&
         resumeId &&
         !raw.ok &&
         !signal?.aborted &&

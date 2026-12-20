@@ -1,5 +1,5 @@
 // This module is shared with the renderer. It must not import Node modules.
-import type { AgentId } from './types.js';
+import { isAgentId, memberForProvider, providerId, supportsRole, type AgentId } from './registry.js';
 
 export const FORMATS = {
   image: ['png', 'jpg', 'jpeg', 'webp'],
@@ -83,6 +83,16 @@ export function provider(mode: MediaMode) {
 }
 export function selectableAgent(mode: MediaMode) {
   return mode === 'model' || mode === 'compose' || mode === 'animation';
+}
+/** Native image tools require their own provider even when a different member is Lead. */
+export function mediaAgent(mode: MediaMode, selected?: AgentId, enabled?: readonly AgentId[]): AgentId | undefined {
+  if (mode === 'chat' || provider(mode)) return;
+  const owner = mode === 'codex-image' ? 'codex' : mode === 'gemini-image' ? 'gemini' : undefined;
+  const preferred =
+    selected && isAgentId(selected) && (!owner || providerId(selected) === owner) ? selected : (owner ?? 'codex');
+  const id =
+    !enabled || enabled.includes(preferred) ? preferred : owner ? memberForProvider(enabled, owner) : undefined;
+  return id && supportsRole(id, 'worker') ? id : undefined;
 }
 export function inputKind(name: string): InputKind {
   const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();

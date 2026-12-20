@@ -1,3 +1,4 @@
+import { isAgentId } from './registry.js';
 import { canonicalPath } from './windowsPaths.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -138,7 +139,7 @@ function limitProject(raw: Raw) {
     else if (key === 'agents' && isRecord(value)) {
       const agents: Raw = {};
       for (const [id, opts] of Object.entries(value)) {
-        if (!isRecord(opts) || !['claude', 'codex', 'gemini'].includes(id)) {
+        if (!isRecord(opts) || !isAgentId(id)) {
           blocked.push('agents.' + id);
           continue;
         }

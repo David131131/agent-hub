@@ -1,5 +1,5 @@
+import { agentIdSchema } from '../../src/core/agentSchema.js';
 import { z } from 'zod';
-import { AGENT_IDS } from '../../src/core/types.js';
 import { MODES } from '../../src/core/mediaTypes.js';
 const path = z
   .string()
@@ -7,7 +7,7 @@ const path = z
   .max(8192)
   .refine((p) => !p.includes('\0'));
 const id = z.string().min(1).max(256);
-const agent = z.enum(AGENT_IDS);
+const agent = agentIdSchema;
 const context = z.string().optional();
 const messageId = id;
 const runId = z.string().regex(/^\d{8}-\d{6}-[a-f0-9]{4}$/);

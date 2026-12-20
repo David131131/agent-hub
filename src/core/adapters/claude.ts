@@ -1,3 +1,4 @@
+import { PROVIDERS } from '../registry.js';
 import { dirname } from 'node:path';
 import { runCommand } from '../exec.js';
 import { extractJson } from '../json.js';
@@ -98,8 +99,8 @@ function workerStream(send: NonNullable<AgentRunOptions['onOutput']>) {
 /** Use streaming output for live workers only. Lead and structured calls retain JSON. */
 export class ClaudeAdapter extends CliAdapter {
   readonly id = 'claude' as const;
-  readonly name = 'Claude Code';
-  readonly strengths = '前端、UI 与视觉审美、交互设计、复杂推理、代码审查与整合';
+  readonly name = PROVIDERS[this.id].name;
+  readonly strengths = PROVIDERS[this.id].strengths;
   readonly installCommand = process.platform === 'win32'
     ? 'Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression'
     : 'curl -fsSL https://claude.ai/install.sh | bash';

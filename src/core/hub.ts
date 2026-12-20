@@ -15,7 +15,15 @@ import { leadSystemPrompt, reviewPrompt } from './prompts.js';
 import { remainingQuota } from './quotaCache.js';
 import { pickNextAgent } from './quota.js';
 import { availableAgents } from './router.js';
-import { AGENT_IDS, type AgentId, type AgentStatus, type Plan } from './types.js';
+import {
+  AGENT_IDS,
+  memberStatuses,
+  supportsRole,
+  providerId,
+  type AgentId,
+  type AgentStatus,
+  type Plan,
+} from './types.js';
 
 export interface HubOptions {
   config?: HubConfig;
@@ -45,7 +53,7 @@ export class Hub {
     return new LeadSession(this.adapters[this.config.lead], this.cwd, this.systemPrompt(), {
       adapters: this.adapters,
       config: this.config,
-      getAvailable: () => this.available(),
+      getAvailable: () => new Set([...this.available()].filter((id) => supportsRole(id, 'lead'))),
     });
   }
 
@@ -77,7 +85,11 @@ export class Hub {
   }
 
   static detect(adapters: AdapterMap, ping = false, enabled: readonly AgentId[] = AGENT_IDS): Promise<AgentStatus[]> {
-    return Promise.all(AGENT_IDS.map((id) => adapters[id].detect({ ping: ping && enabled.includes(id) })));
+    // One account probe per CLI even if a project has several named members.
+    const owners = new Set(enabled.map(providerId));
+    return Promise.all(AGENT_IDS.map((id) => adapters[id].detect({ ping: ping && owners.has(id) }))).then((statuses) =>
+      memberStatuses(statuses, enabled),
+    );
   }
 
   private systemPrompt(): string {
@@ -114,7 +126,9 @@ export class Hub {
       return { turn: initial, meeting: null };
     }
     const available = this.available();
-    const hasPeers = AGENT_IDS.some((id) => id !== initial.agent && available.has(id));
+    const hasPeers = this.config.enabledAgents.some(
+      (id) => id !== initial.agent && supportsRole(id, 'review') && available.has(id),
+    );
     if (!hasPeers) return { turn: initial, meeting: null };
     return runKickoffMeeting({
       goal: message,
@@ -136,6 +150,7 @@ export class Hub {
     const prev = this.lead.serialize();
     (this as { config: HubConfig }).config = config;
     (this as { adapters: AdapterMap }).adapters = adapters;
+    this.statuses = memberStatuses(this.statuses, config.enabledAgents);
     const nextLead = this.createLeadSession();
     nextLead.restoreSession(prev);
     (this as { lead: LeadSession }).lead = nextLead;
@@ -170,8 +185,8 @@ export class Hub {
     if (!wantReview || opts.signal?.aborted) return { run };
 
     const latest = remainingQuota(this.config);
-    for (const id of available) if (latest[id] === 0) available.delete(id);
-    const preferred = this.config.reviewer ?? 'gemini';
+    for (const id of available) if (latest[id] === 0 || !supportsRole(id, 'review')) available.delete(id);
+    const preferred = this.config.reviewer;
     const tried = new Set<AgentId>();
     let candidate: AgentId | undefined = available.has(preferred)
       ? preferred

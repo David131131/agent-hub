@@ -2,48 +2,10 @@ import type { Check, Delivery, TaskStatus } from '../../../src/core/index.js';
 export type { Check, Delivery, HubEvent, IsolationMode, RunResult, TaskHandoff, TaskResult, TaskStatus } from '../../../src/core/index.js';
 import type { IsolationMode, RunResult, TaskHandoff } from '../../../src/core/index.js';
 
-export const AGENT_IDS = ['claude', 'codex', 'gemini'] as const;
-export type AgentId = (typeof AGENT_IDS)[number];
-
-export const TASK_TYPES = [
-  'backend',
-  'frontend',
-  'design',
-  'writing',
-  'research',
-  'data',
-  'devops',
-  'testing',
-  'general',
-] as const;
-export type TaskType = (typeof TASK_TYPES)[number];
-
-export interface PlannedTask {
-  id: string;
-  title: string;
-  type: TaskType;
-  agent?: AgentId;
-  instructions: string;
-  dependsOn: string[];
-  acceptance?: string;
-}
-
-export interface Plan {
-  goal: string;
-  summary: string;
-  tasks: PlannedTask[];
-}
-
-export type AuthState = 'ok' | 'missing' | 'unknown';
-
-export interface AgentStatus {
-  id: AgentId;
-  name: string;
-  installed: boolean;
-  version?: string;
-  auth: AuthState;
-  detail?: string;
-}
+import type { AgentId, AgentStatus, PlannedTask, Plan } from '../../../src/core/types.js';
+export * from '../../../src/core/registry.js';
+export { TASK_TYPES } from '../../../src/core/types.js';
+export type { AgentStatus, AuthState, TaskType, Plan, PlannedTask } from '../../../src/core/types.js';
 
 export interface AgentInfo {
   id: AgentId;
@@ -73,31 +35,6 @@ export interface AgentQuota {
   available: boolean;
   buckets: QuotaBucket[];
   note?: string;
-}
-
-export interface ClaudeAgentConfig {
-  bin: string;
-  model?: string;
-  effort?: string;
-  workerPermissionMode: string;
-  allowedTools: string[];
-  extraArgs: string[];
-}
-
-export interface CodexAgentConfig {
-  bin: string;
-  model?: string;
-  effort?: string;
-  workerSandbox: string;
-  extraArgs: string[];
-}
-
-export interface GeminiAgentConfig {
-  bin: string;
-  model?: string;
-  effort?: string;
-  workerArgs: string[];
-  extraArgs: string[];
 }
 
 export type HubConfig = import('../../../src/core/config.js').HubConfig;

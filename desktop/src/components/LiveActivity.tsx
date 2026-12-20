@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, ChevronDown, GitMerge } from 'lucide-react';
 import type { AgentId, HubConfig, WorkspaceState } from '../shared/types';
-import { AGENT_META, formatDuration } from '../shared/routing';
+import { agentMeta, formatDuration } from '../shared/routing';
 import { LogDrawer } from './LogDrawer';
 
 export function Signal({ agent }: { agent: AgentId }) {
@@ -78,7 +78,7 @@ export function LiveActivity({
           speakers.map((id) => (
             <span key={id} className="flex items-center gap-1.5">
               <Signal agent={id} />
-              {AGENT_META[id].shortName}
+              {agentMeta(id).shortName}
             </span>
           ))}
         <div className="flex-1 min-w-0 flex gap-1 overflow-hidden">
@@ -129,7 +129,7 @@ export function LiveActivity({
               >
                 <span className="flex items-center gap-2 font-medium">
                   {merging ? <GitMerge size={14} /> : <Signal agent={t.agent} />}
-                  {AGENT_META[t.agent].shortName}{' '}
+                  {agentMeta(t.agent).shortName}{' '}
                   <span className="font-mono text-ink-secondary truncate">{t.task.id}</span>
                   <span className="ml-auto font-normal tabular-nums text-ink-secondary">
                     {merging ? '待合并' : elapsed(t.startedAt)}

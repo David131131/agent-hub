@@ -5,12 +5,13 @@ import { getHubClient } from '../services';
 import {
   INPUT_ACCEPT,
   MODES,
+  mediaAgent,
   provider,
   selectableAgent,
   type Asset,
   type MediaMode,
 } from '../../../src/core/mediaTypes';
-import { AGENT_META } from '../shared/routing';
+import { agentMeta } from '../shared/routing';
 import type { AgentId } from '../shared/types';
 
 export interface MediaDraft {
@@ -102,7 +103,7 @@ export function MediaControls({
                 onClick={() => change('chat')}
               >
                 {MODES[mode].label}
-                {selectableAgent(mode) && ' · ' + AGENT_META[agent].shortName}
+                {selectableAgent(mode) && ' · ' + agentMeta(agent).shortName}
                 <X size={13} />
               </button>
               {vendor && (
@@ -208,8 +209,7 @@ export function MediaControls({
                     (m) =>
                       m !== 'chat' &&
                       !!provider(m) === !!i &&
-                      (m !== 'codex-image' || enabledAgents.includes('codex')) &&
-                      (m !== 'gemini-image' || enabledAgents.includes('gemini')),
+                      (selectableAgent(m) || !!provider(m) || !!mediaAgent(m, draft.agent, enabledAgents)),
                   )
                   .map((m) => (
                     <option key={m} value={m}>
@@ -231,7 +231,7 @@ export function MediaControls({
               >
                 {enabledAgents.map((id) => (
                   <option key={id} value={id}>
-                    {AGENT_META[id].shortName}
+                    {agentMeta(id).shortName}
                   </option>
                 ))}
               </select>

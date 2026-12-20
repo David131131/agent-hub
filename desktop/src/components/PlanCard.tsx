@@ -10,9 +10,9 @@ import {
   Play,
   X,
 } from 'lucide-react';
-import { AGENT_IDS } from '../shared/types';
+import { providerId, roster, supportsRole } from '../shared/types';
 import {
-  AGENT_META,
+  agentMeta,
   previewAssignments,
   overrideFor,
   availableAgentSet,
@@ -186,15 +186,15 @@ export function PlanCard({
                             onChange={(e) => onAssign(task.id, (e.target.value || undefined) as AgentId | undefined)}
                           >
                             <option value="">自动分配</option>
-                            {AGENT_IDS.map((id) => {
+                            {roster(config.enabledAgents).filter(id=>supportsRole(id,'worker')).map((id) => {
                               const why = !config.enabledAgents.includes(id) ? '未启用' : !available.has(id)
                                 ? '不可用'
-                                : config.smartRouting.enabled && signals?.remaining?.[id] === 0
+                                : config.smartRouting.enabled && (signals?.remaining?.[providerId(id)] ?? signals?.remaining?.[id]) === 0
                                   ? '额度已用完'
                                   : '';
                               return (
                                 <option key={id} value={id} disabled={!!why}>
-                                  {AGENT_META[id].shortName}
+                                  {agentMeta(id).shortName}
                                   {why && `（${why}）`}
                                 </option>
                               );

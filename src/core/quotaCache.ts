@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { hubHome, type HubConfig } from './config.js';
 import type { AgentNumbers } from './router.js';
-import { AGENT_IDS, type AgentId } from './types.js';
+import { AGENT_IDS, isProvider, providerId, type AgentId } from './types.js';
 
 interface QuotaReading {
   id: AgentId;
@@ -65,11 +65,15 @@ export function remainingQuota(config: HubConfig, now = Date.now()): AgentNumber
   if (!data || !Number.isFinite(data.at) || data.at > now || now - data.at >= 120_000 || !Array.isArray(data.windows))
     return remaining;
   for (const window of data.windows) {
-    if (!window || !AGENT_IDS.includes(window.id)) continue;
+    if (!window || !isProvider(window.id)) continue;
     const { id, percent, reset } = window;
     if (reset !== undefined && (!Number.isFinite(reset) || reset <= now)) continue;
     if (Number.isFinite(percent) && percent >= 0 && percent <= 100)
       remaining[id] = Math.min(remaining[id] ?? 100, percent);
+  }
+  for (const id of config.enabledAgents) {
+    const percent = remaining[providerId(id)];
+    if (percent !== undefined) remaining[id] = percent;
   }
   return remaining;
 }

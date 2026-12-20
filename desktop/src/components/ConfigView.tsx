@@ -13,9 +13,9 @@ import {
   Save,
   SlidersHorizontal,
 } from 'lucide-react';
-import { AGENT_META, TASK_TYPE_LABELS } from '../shared/routing';
+import { agentMeta, TASK_TYPE_LABELS } from '../shared/routing';
 import type { AgentId, ConfigSnapshot, HubConfig, ProjectEntry } from '../shared/types';
-import { AGENT_IDS, TASK_TYPES } from '../shared/types';
+import { AGENT_IDS, TASK_TYPES, DEFAULT_REVIEWER, effortOptions, roster, supportsRole } from '../shared/types';
 import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
 
@@ -190,7 +190,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
     <div className="h-full flex flex-col min-h-0">
       <div className="flex-1 overflow-y-auto px-6 py-6">
         <div className="max-w-[920px] mx-auto space-y-6">
-          {snapshot.team && <p className="text-xs px-3 py-2 bg-hover text-ink-secondary rounded-xl">此项目已使用本机团队设置。负责人、总结、并行和已指定的模型以「项目团队」为准，恢复跟随配置后使用这里的值。</p>}
+          {snapshot.team && <p className="text-xs px-3 py-2 bg-hover text-ink-secondary rounded-xl">此项目已使用本机团队设置。负责人、总结、并行、模型和已指定的优先成员以「项目团队」为准，恢复跟随配置后使用这里的值。</p>}
           {/* Header & switches */}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
@@ -355,7 +355,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                         </div>
 
                         <div className="inline-flex items-center rounded-xl bg-hover p-0.5">
-                          {(AGENT_IDS as readonly AgentId[]).map((agent) => {
+                          {roster(draft.enabledAgents,draft.agents).filter(id=>supportsRole(id,'worker')).map((agent) => {
                             const active = selected === agent;
                             return (
                               <button
@@ -370,7 +370,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                                 <span className={active ? 'opacity-100' : 'opacity-35 transition-opacity'}>
                                   <AgentDot agent={agent} size="xs" />
                                 </span>
-                                {AGENT_META[agent].shortName}
+                                {agentMeta(agent).shortName}
                               </button>
                             );
                           })}
@@ -455,7 +455,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                         value={draft.verification.repairAgent ?? ''}
                         onChange={e => setDraft({ ...draft, verification: { ...draft.verification, repairAgent: (e.target.value || undefined) as AgentId | undefined } })}>
                         <option value="">原任务负责人</option>
-                        {AGENT_IDS.map(id => <option key={id} value={id}>{AGENT_META[id].shortName}</option>)}
+                        {roster(draft.enabledAgents,draft.agents).filter(id=>supportsRole(id,'worker')).map(id => <option key={id} value={id}>{agentMeta(id).shortName}</option>)}
                       </select>
                     </label>
                     <p className="text-[11px] text-ink-muted">自定义命令与超时可在 JSON 中设置 verification.commands 和 timeoutSeconds。</p>
@@ -465,16 +465,16 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                       <span className="text-[12.5px] text-ink-secondary">负责总结的 Agent</span>
                       <select
                         disabled={!draft.review}
-                        value={draft.reviewer ?? 'gemini'}
+                        value={draft.reviewer ?? DEFAULT_REVIEWER}
                         onChange={(e) => {
                           setDraft((p) => ({ ...p, reviewer: e.target.value as AgentId }));
                           setStatus(null);
                         }}
                         className="h-8 px-2.5 rounded-lg bg-canvas border border-line text-[12px] text-ink"
                       >
-                        <option value="gemini">Gemini（默认）</option>
-                        <option value="claude">Claude Code</option>
-                        <option value="codex">Codex</option>
+                        {roster(draft.enabledAgents,draft.agents).filter(id=>supportsRole(id,'review')).map(id=>(
+                          <option key={id} value={id}>{agentMeta(id).name}{id===DEFAULT_REVIEWER?'（默认）':''}</option>
+                        ))}
                       </select>
                     </label>
 
@@ -512,7 +512,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                         <div className="flex items-center gap-2.5">
                           <span className="font-mono text-[11px] text-ink-muted w-4">{idx + 1}.</span>
                           <AgentDot agent={id} size="sm" />
-                          <span className="text-[13px] font-medium text-ink">{AGENT_META[id].name}</span>
+                          <span className="text-[13px] font-medium text-ink">{agentMeta(id).name}</span>
                         </div>
                         <div className="flex items-center gap-1">
                           <button
@@ -560,218 +560,41 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                   </p>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line">
-                  {/* Claude */}
-                  <div className="p-4 space-y-3">
-                    <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
-                      <AgentDot agent="claude" size="sm" />
-                      Claude Code
-                    </div>
-                    <label className="block space-y-1">
-                      <span className="text-[11px] text-ink-muted">模型覆盖（可选）</span>
-                      <input
-                        type="text"
-                        placeholder="默认最新"
-                        value={draft.agents.claude.model ?? ''}
-                        onChange={(e) => {
-                          setStatus(null);
-                          setDraft((p) => ({
-                            ...p,
-                            agents: {
-                              ...p.agents,
-                              claude: { ...p.agents.claude, model: e.target.value || undefined },
-                            },
-                          }));
-                        }}
-                        className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
-                      />
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-[11px] text-ink-muted">思考强度（reasoning effort）</span>
-                      <select
-                        value={draft.agents.claude.effort ?? ''}
-                        onChange={(e) => {
-                          setStatus(null);
-                          setDraft((p) => ({
-                            ...p,
-                            agents: {
-                              ...p.agents,
-                              claude: { ...p.agents.claude, effort: e.target.value || undefined },
-                            },
-                          }));
-                        }}
-                        className="w-full h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
-                      >
-                        <option value="">默认</option>
-                        <option value="low">low（低）</option>
-                        <option value="medium">medium（中）</option>
-                        <option value="high">high（高）</option>
-                        <option value="xhigh">xhigh（超高）</option>
-                        <option value="max">max（最大）</option>
-                      </select>
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-[11px] text-ink-muted">权限模式</span>
-                      <select
-                        value={draft.agents.claude.workerPermissionMode}
-                        onChange={(e) => {
-                          setStatus(null);
-                          setDraft((p) => ({
-                            ...p,
-                            agents: {
-                              ...p.agents,
-                              claude: { ...p.agents.claude, workerPermissionMode: e.target.value },
-                            },
-                          }));
-                        }}
-                        className="w-full h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
-                      >
-                        <option value="acceptEdits">acceptEdits</option>
-                        <option value="auto">auto</option>
-                        <option value="bypassPermissions">bypassPermissions</option>
-                      </select>
-                    </label>
-                  </div>
-
-                  {/* Codex */}
-                  <div className="p-4 space-y-3">
-                    <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
-                      <AgentDot agent="codex" size="sm" />
-                      Codex
-                    </div>
-                    <label className="block space-y-1">
-                      <span className="text-[11px] text-ink-muted">模型覆盖（可选）</span>
-                      <input
-                        type="text"
-                        placeholder="默认最新"
-                        value={draft.agents.codex.model ?? ''}
-                        onChange={(e) => {
-                          setStatus(null);
-                          setDraft((p) => ({
-                            ...p,
-                            agents: {
-                              ...p.agents,
-                              codex: { ...p.agents.codex, model: e.target.value || undefined },
-                            },
-                          }));
-                        }}
-                        className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
-                      />
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-[11px] text-ink-muted">思考强度（reasoning effort）</span>
-                      <select
-                        value={draft.agents.codex.effort ?? ''}
-                        onChange={(e) => {
-                          setStatus(null);
-                          setDraft((p) => ({
-                            ...p,
-                            agents: {
-                              ...p.agents,
-                              codex: { ...p.agents.codex, effort: e.target.value || undefined },
-                            },
-                          }));
-                        }}
-                        className="w-full h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
-                      >
-                        <option value="">默认</option>
-                        <option value="low">low（低）</option>
-                        <option value="medium">medium（中）</option>
-                        <option value="high">high（高）</option>
-                        <option value="xhigh">xhigh（超高）</option>
-                      </select>
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-[11px] text-ink-muted">沙盒范围</span>
-                      <select
-                        value={draft.agents.codex.workerSandbox}
-                        onChange={(e) => {
-                          setStatus(null);
-                          setDraft((p) => ({
-                            ...p,
-                            agents: {
-                              ...p.agents,
-                              codex: { ...p.agents.codex, workerSandbox: e.target.value },
-                            },
-                          }));
-                        }}
-                        className="w-full h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
-                      >
-                        <option value="workspace-write">workspace-write</option>
-                        <option value="read-only">read-only</option>
-                        <option value="danger-full-access">danger-full-access</option>
-                      </select>
-                    </label>
-                  </div>
-
-                  {/* Gemini */}
-                  <div className="p-4 space-y-3">
-                    <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
-                      <AgentDot agent="gemini" size="sm" />
-                      Gemini (Antigravity)
-                    </div>
-                    <label className="block space-y-1">
-                      <span className="text-[11px] text-ink-muted">模型覆盖（可选）</span>
-                      <input
-                        type="text"
-                        placeholder="默认最新"
-                        value={draft.agents.gemini.model ?? ''}
-                        onChange={(e) => {
-                          setStatus(null);
-                          setDraft((p) => ({
-                            ...p,
-                            agents: {
-                              ...p.agents,
-                              gemini: { ...p.agents.gemini, model: e.target.value || undefined },
-                            },
-                          }));
-                        }}
-                        className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
-                      />
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-[11px] text-ink-muted">思考强度（effort）</span>
-                      <select
-                        value={draft.agents.gemini.effort ?? ''}
-                        onChange={(e) => {
-                          setStatus(null);
-                          setDraft((p) => ({
-                            ...p,
-                            agents: {
-                              ...p.agents,
-                              gemini: { ...p.agents.gemini, effort: e.target.value || undefined },
-                            },
-                          }));
-                        }}
-                        className="w-full h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
-                      >
-                        <option value="">默认</option>
-                        <option value="none">none（关）</option>
-                        <option value="low">low（低）</option>
-                        <option value="medium">medium（中）</option>
-                        <option value="high">high（高）</option>
-                        <option value="xhigh">xhigh（超高）</option>
-                        <option value="max">max（最大）</option>
-                      </select>
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-[11px] text-ink-muted">CLI 可执行名</span>
-                      <input
-                        type="text"
-                        value={draft.agents.gemini.bin}
-                        onChange={(e) => {
-                          setStatus(null);
-                          setDraft((p) => ({
-                            ...p,
-                            agents: {
-                              ...p.agents,
-                              gemini: { ...p.agents.gemini, bin: e.target.value },
-                            },
-                          }));
-                        }}
-                        className="w-full h-8 px-2.5 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink"
-                      />
-                    </label>
-                  </div>
+                  {AGENT_IDS.map(id => {
+                    const {name,setting}=agentMeta(id);
+                    const settings=draft.agents[id];
+                    const update=(field:string,value:string | undefined)=>{
+                      setStatus(null);
+                      setDraft(p=>({...p,agents:{...p.agents,[id]:{...p.agents[id],[field]:value}}}));
+                    };
+                    const input='w-full h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-[12px] text-ink';
+                    const value=Reflect.get(settings,setting.field) ?? '';
+                    return <div key={id} className="p-4 space-y-3 min-w-0">
+                      <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+                        <AgentDot agent={id} size="sm" />{name}
+                      </div>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-ink-muted">模型覆盖（可选）</span>
+                        <input className={input} placeholder="使用默认模型" value={settings.model ?? ''}
+                          onChange={e=>update('model',e.target.value||undefined)}/>
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-ink-muted">思考强度</span>
+                        <select className={input} value={settings.effort ?? ''} onChange={e=>update('effort',e.target.value||undefined)}>
+                          <option value="">默认</option>
+                          {effortOptions(id).map(o=><option key={o.id} value={o.id}>{o.id}（{o.label}）</option>)}
+                        </select>
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-ink-muted">{setting.label}</span>
+                        {setting.options ? (
+                          <select className={input} value={value} onChange={e=>update(setting.field,e.target.value)}>
+                            {setting.options.map(choice=><option key={choice} value={choice}>{choice}</option>)}
+                          </select>
+                        ) : <input className={input} value={value} onChange={e=>update(setting.field,e.target.value)}/>}
+                      </label>
+                    </div>;
+                  })}
                 </div>
               </section>
             </VisualSettings>
