@@ -50,5 +50,9 @@ export async function runCheck(ws: Workspace, task: Task, plan: ReturnType<typeo
   });
   const text = masked([result.stdout, result.stderr].filter(Boolean).join('\n')).replaceAll(ws.root, '<项目>');
   const summary = plan.label + ' · 退出码 ' + (result.code ?? '未知') + (result.truncated ? '（部分输出已截断）' : '');
-  return { ok: result.code === 0, output: bounded(summary + '\n' + text) };
+  const empty = plan.label === 'node --test' && result.code === 0 && /^(?:#|ℹ)\s+tests\s+0\s*$/im.test(result.stdout);
+  return {
+    ok: result.code === 0 && !empty,
+    output: bounded(summary + (empty ? ' · 未发现测试，未完成验证。' : '') + '\n' + text),
+  };
 }

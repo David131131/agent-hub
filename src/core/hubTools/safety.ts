@@ -4,7 +4,7 @@ import { invalidWindowsName } from '../windowsPaths.js';
 export class ToolError extends Error {}
 export const conflict = () => new ToolError('文件或项目已变化，未覆盖原内容。请重新读取后再试。');
 export const blocked = () => new ToolError('只能访问项目内的普通文件和目录，不允许链接、隐藏路径、依赖或凭据。');
-export const maxOutput = 12000;
+export const maxOutput = 8000;
 const skipped =
   /^(?:node_modules|vendor|__pycache__|dist|coverage|venv|target|CVS|__MACOSX|ssh|keychains?|credentials?|secrets?|passwords?|private[-_]?keys?)$/i;
 const privateName =
@@ -23,8 +23,9 @@ export function safePart(part: string) {
   );
 }
 export function relativeName(raw: string, allowRoot = false) {
-  if (allowRoot && raw === '.') return '.';
-  const name = raw.startsWith('./') ? raw.slice(2) : raw;
+  if (allowRoot && (raw === '.' || raw === './')) return '.';
+  const trimmed = allowRoot && raw.endsWith('/') ? raw.slice(0, -1) : raw;
+  const name = trimmed.startsWith('./') ? trimmed.slice(2) : trimmed;
   const parts = name.split('/');
   if (name.length > 768 || parts.length > 40 || parts.some((p) => !safePart(p))) throw blocked();
   return name;
@@ -45,14 +46,14 @@ export function masked(text: string) {
   const value = clean(text.replace(/\r\n?/g, '\n'));
   // Classify before slicing or searching so a later page cannot reveal a key body.
   if (
-    /-----\s*(?:BEGIN|END) [^-]*PRIVATE KEY|(?:api[-_ ]?key|password|authorization|secret|token|credential)["']?\s*[:=][ \t]*[|>]?[\t ]*\n/i.test(
+    /-----\s*(?:BEGIN|END) [^-]*PRIVATE KEY|(?:api[-_ ]?key|password|authorization|secret|token|credential)["']?\s*[:=][ \t]*(?:[|>][\t ]*)?\n/i.test(
       value,
     )
   )
     return hidden;
   return value
     .split('\n')
-    .map((line) => (sensitive(line) ? hidden : line))
+    .map((line) => (line && sensitive(line) ? hidden : line))
     .join('\n');
 }
 export function bounded(text: string, limit = maxOutput) {
