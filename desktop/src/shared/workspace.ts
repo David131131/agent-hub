@@ -85,6 +85,7 @@ export class ProjectWorkspace {
   private update(patch: Partial<WorkspaceState>, persist = false, reason: WorkspaceUpdate['reason'] = 'change') {
     clearTimeout(this.outputTimer);
     this.outputTimer = undefined;
+    const previous = this.current.activity;
     const state = (this.current = { ...this.current, ...patch, revision: this.current.revision + 1 });
     if (persist) {
       try {
@@ -94,7 +95,7 @@ export class ProjectWorkspace {
         state.saveError = '运行记录保存失败：' + (err as Error).message;
       }
     }
-    this.notify({ state, reason });
+    this.notify({ state, reason, ...(reason==='finished'&&previous!=='idle'?{completedActivity:previous}:{}) });
   }
 
   private snapshot(): PersistedWorkspace {

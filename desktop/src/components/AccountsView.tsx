@@ -7,6 +7,7 @@ import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
 
 interface AccountsViewProps {
+  onGuide?:()=>void;
   statuses: AgentSnapshot[];
   meta: DesktopMeta | null;
   onDetect: (ping: boolean) => Promise<void>;
@@ -15,7 +16,7 @@ interface AccountsViewProps {
   onLogin: (agent: AgentId) => Promise<ActionFeedback>;
 }
 
-export function AccountsView({ statuses, meta, onDetect, onRetryNode, onInstall, onLogin }: AccountsViewProps) {
+export function AccountsView({ onGuide, statuses, meta, onDetect, onRetryNode, onInstall, onLogin }: AccountsViewProps) {
   const [checking, setChecking] = useState<'detect' | 'ping' | 'runtime' | null>(null);
   const runtime = meta?.nodeRuntime;
   const [starting, setStarting] = useState(false);
@@ -84,6 +85,7 @@ export function AccountsView({ statuses, meta, onDetect, onRetryNode, onInstall,
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {onGuide&&<Button size="sm" onClick={onGuide}>连接向导</Button>}
             <Button variant="secondary" size="sm" onClick={() => void runCheck(false)} disabled={checking !== null}>
               {checking === 'detect' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />

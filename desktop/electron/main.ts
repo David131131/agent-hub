@@ -5,7 +5,10 @@ import type { UpdateAction } from '../src/shared/updates.js';
 import { PageView } from './pageView.js';
 import { scheme, projectPreviews, projectMedia, resolvePreviewRoot } from './projectPreview.js';
 import type { PageRequest, PreviewBounds, PreviewSource } from '../src/shared/previews.js';
-import { reviewRecord, type ReviewAction } from '../../src/core/review.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { previewType } from '../src/shared/previews.js';
+import { deliveryRecord, reviewRecord, type ReviewAction } from '../../src/core/review.js';
 import { changeList, filePatch } from './diff.js';
 import { stopHubCommands } from '../../src/core/exec.js';
 import { stopQuotaServers } from './codexUsage.js';
@@ -15,10 +18,11 @@ import { decideProjectConfig, projectConfig } from '../../src/core/config.js';
 import { deliveryFile, previewFile } from './preview.js';
 import { canSnapshot } from '../../src/core/snapshotRun.js';
 import { existsSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { readFile, writeFile, lstat } from 'node:fs/promises';
 import { MODES, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
-import { app, BrowserWindow, dialog, ipcMain, shell, protocol } from 'electron';
+import { taskNotice, type NotificationTarget } from '../src/shared/notifications.js';
+import { app, Notification, BrowserWindow, dialog, ipcMain, shell, protocol } from 'electron';
 import {
   AGENT_IDS,
   createAdapters,
@@ -70,7 +74,74 @@ const runtime = runtimeSetup({
 
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
+let notificationTarget: NotificationTarget | undefined;
+const unread = new Set<string>();
+const alerts = new Map<string, { target: NotificationTarget; notification?: Notification }>();
+function focusWindow() {
+  if (quitting || !app.isReady()) return;
+  if (!mainWindow) createWindow();
+  if (mainWindow?.isMinimized()) mainWindow.restore();
+  mainWindow?.show();
+  mainWindow?.focus();
+}
+function markRead(path: string) {
+  if (unread.delete(path)) app.dock?.setBadge(unread.size ? String(unread.size) : '');
+}
+function clearAlert(path: string) {
+  const old = alerts.get(path);
+  if (!old) return;
+  alerts.delete(path);
+  try {
+    old.notification?.close();
+  } catch {
+    /* System notifications are optional. */
+  }
+  markRead(path);
+}
+function notifyTask(update: import('../src/shared/types.js').WorkspaceUpdate) {
+  const { path, notice, conversationId } = update.state;
+  const alert = taskNotice(update);
+  const current = alerts.get(path);
+  if (current) {
+    if (
+      alert ||
+      update.reason === 'finished' ||
+      current.target.conversationId !== conversationId ||
+      update.state.activity !== 'idle'
+    )
+      clearAlert(path);
+    // Focus can mark the report as read before the native click event arrives.
+    else if (!notice) markRead(path);
+  }
+  if (!alert || quitting) return;
+  const { target, title } = alert;
+  const entry: { target: NotificationTarget; notification?: Notification } = { target };
+  alerts.set(path, entry);
+  unread.add(path);
+  app.dock?.setBadge(String(unread.size));
+  if (!Notification.isSupported()) return;
+  const notification = (entry.notification = new Notification({
+    title,
+    body: basename(path) + ' · ' + (target.tab === 'board' ? '打开任务看板' : '返回对话'),
+  }));
+  notification.on('click', () => {
+    if (quitting || alerts.get(path) !== entry) return;
+    notificationTarget = target;
+    focusWindow();
+    mainWindow?.webContents.send('hub:notification');
+  });
+  notification.on('close', () => {
+    if (alerts.get(path) === entry) entry.notification = undefined;
+  });
+  notification.show();
+}
 const sessions = new ProjectSessions((update) => {
+  if (!quitting)
+    try {
+      notifyTask(update);
+    } catch {
+      /* Do not interrupt a job if macOS declines notifications. */
+    }
   const view = mainWindow?.webContents;
   if (view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:workspace', update);
   if (quitting && !sessions.busy) setImmediate(() => app.quit());
@@ -250,6 +321,12 @@ function registerIpc() {
       }
       return listener(event, ...args);
     });
+  handle('hub:takeNotification', () => {
+    const target = notificationTarget;
+    notificationTarget = undefined;
+    if (target && sessions.states.some((s) => s.path === target.path && s.conversationId === target.conversationId))
+      return target;
+  });
   handle('hub:appUpdate', async (_e, action: UpdateAction) => {
     if (action === 'releases') {
       await shell.openExternal(releases);
@@ -323,11 +400,13 @@ function registerIpc() {
   handle('hub:deleteProject', async (_e, dir: string, moveToTrash?: boolean) => {
     if (!knownProjectPaths().includes(resolve(expandHome(dir))) && !sessions.states.some((s) => s.path === dir))
       throw new Error('请先导入此项目。');
-    return sessions.remove(dir, async () => {
+    const removed = await sessions.remove(dir, async () => {
       const res = await removeProjectEntry(dir, !!moveToTrash, (target) => shell.trashItem(target));
       if (moveToTrash) await trashWorkspace(dir, (target) => shell.trashItem(target));
       return res;
     });
+    clearAlert(resolve(expandHome(dir)));
+    return removed;
   });
 
   handle('hub:openProject', async (_e, dir: string): Promise<OpenProjectResult> => {
@@ -363,6 +442,14 @@ function registerIpc() {
     };
   });
 
+  handle('hub:testAgent', async (_e, rawId: string, dir?: string) => {
+    if (dir) assertOpenProject(dir);
+    const id = assertAgentId(rawId);
+    const config = loadConfig(dir);
+    if (!config.enabledAgents.includes(id)) throw new Error('请先在团队设置中启用该 Agent。');
+    const status = await createAdapters(config)[id].detect({ ping: true });
+    return buildAgentSnapshots([status], dir)[0];
+  });
   handle('hub:detectAgents', async (_e, ping?: boolean, dir?: string): Promise<AgentSnapshot[]> =>
     buildAgentSnapshots(await sessions.detect(dir, !!ping), dir),
   );
@@ -439,9 +526,10 @@ function registerIpc() {
       const warning = [
         hub.cwd,
         offerSnapshot
-          ? '选择快照将复制 Git 项目文件，跳过忽略的未跟踪文件、.env、常见密钥与数据库文件。验收后等待你审阅，采纳时只回写差异并保留暂存区。原目录串行会直接改动文件，不支持采纳前审阅或一键回滚。'
+          ? '选择快照将复制 Git 项目文件，跳过忽略的未跟踪文件、.env、常见密钥与数据库文件。验收后等待你审阅，采纳时只回写差异并保留暂存区。原目录串行会直接改动文件，无法事先审阅。将尝试为普通文件在本机保存撤销副本，敏感或过大的文件可能无法撤销。运行期间请勿同时编辑。'
           : reason
-            ? reason + ' 改动会直接写入当前目录，不支持采纳前审阅或一键回滚。可返回并先自行提交改动。'
+            ? reason +
+              ' 改动会直接写入当前目录，无法事先审阅。将尝试为普通文件在本机保存撤销副本，敏感或过大的文件可能无法撤销。运行期间请勿同时编辑。可返回并先自行提交改动。'
             : '在独立副本中执行。你可以逐文件审阅改动，点击「采纳」后才会更新原项目。验收失败时会保留候选版本。',
         resumeId ? '恢复上一次成功提交并重新执行未完成的任务。' : '',
         retryPlan
@@ -501,12 +589,20 @@ function registerIpc() {
   };
   handle('hub:changeList', (_e, id: string, task?: string) => changeList(reviewFor(id), task));
   handle('hub:filePatch', (_e, id: string, file: string, task?: string) => filePatch(reviewFor(id), file, task));
+  const decisionFor = (id: string, action: ReviewAction) => {
+    if (action === 'undo') {
+      const record = deliveryRecord(id);
+      if (!known(record.cwd)) throw new Error('请先重新打开这次任务的项目。');
+      if (record.run.mode === 'in-place' && record.d.undoKey) return { ...record, range: { head: record.d.undoKey } };
+    }
+    return reviewFor(id);
+  };
   handle('hub:decideReview', async (_e, id: string, head: string, action: ReviewAction) => {
     if (!mainWindow || mainWindow.isDestroyed() || quitting) throw new Error('应用正在退出。');
-    const { cwd, range, d, run } = reviewFor(id);
+    const { cwd, range, d, run } = decisionFor(id, action);
     if (head !== range.head) throw new Error('版本已经变化，请重新打开审阅。');
     sessions.assertFree(cwd);
-    const label = { accept: '采纳', discard: '丢弃', undo: '回滚' }[action];
+    const label = { accept: '采纳', discard: '丢弃', undo: '撤销' }[action];
     const detail = [
       cwd,
       id + ' · ' + d.verification.files.length + ' 个文件 · ' + range.head.slice(0, 10),
@@ -520,9 +616,13 @@ function registerIpc() {
             .join('\n')
         : action === 'discard'
           ? '丢弃本次候选版本。原项目不变，失败任务的独立目录会保留。'
-          : run.mode === 'snapshot'
-            ? '反向应用本次差异，保留原来的未提交内容和暂存区。'
-            : '新增一条恢复提交，文件将回到这次执行前的状态。已有 Git 历史会保留。',
+          : run.mode === 'in-place'
+            ? '将恢复原文件并移除本次新增的文件。运行期间你或其他程序做的修改也可能被撤销。交付后文件若有变化，撤销将停止。\n\n' +
+              d.verification.files.slice(0, 6).join('\n') +
+              (d.verification.files.length > 6 ? '\n…' : '')
+            : run.mode === 'snapshot'
+              ? '反向应用本次差异，保留原来的未提交内容和暂存区。'
+              : '新增一条恢复提交，文件将回到这次执行前的状态。已有 Git 历史会保留。',
     ].join('\n\n');
     const answer = await dialog.showMessageBox(mainWindow, {
       type: action === 'accept' && d.verification.status === 'passed' ? 'question' : 'warning',
@@ -533,7 +633,7 @@ function registerIpc() {
       cancelId: 1,
     });
     if (answer.response !== 0 || quitting) return null;
-    if (reviewFor(id).cwd !== cwd) throw new Error('项目发生变化。');
+    if (decisionFor(id, action).cwd !== cwd) throw new Error('项目发生变化。');
     return sessions.decide(cwd, id, head, action);
   });
   handle('hub:getRunDetail', (_e, runId: string) => getHistoricalRunDetail(runId));
@@ -550,6 +650,19 @@ function registerIpc() {
   handle('hub:closePage', (_e, token: string) => pageView.close(token));
   handle('hub:savePage', (_e, token: string) => pageView.save(token));
   handle('hub:previewFile', (_e, id: string, file: string) => previewFile(id, file));
+  handle('hub:editResult', async (_e, id: string, file: string) => {
+    const { cwd, d } = deliveryRecord(id);
+    if (process.platform !== 'darwin' || !previewType(file)?.startsWith('text/') || !known(cwd))
+      throw new Error('请在 Finder 中选择编辑器。');
+    if (!d.published) throw new Error('采纳后才能在编辑器中打开。');
+    const { path } = await deliveryFile(id, file);
+    await promisify(execFile)('/usr/bin/open', ['-a', 'TextEdit', path], { timeout: 10000 });
+  });
+  handle('hub:resultFolder', async (_e, id: string) => {
+    const { cwd, d } = deliveryRecord(id);
+    if (!known(cwd) || !d.published) throw new Error('项目路径或交付状态已变化。');
+    return openDirectory(cwd, [cwd], (p) => shell.openPath(p));
+  });
   handle('hub:revealFile', async (_e, id: string, file: string) =>
     shell.showItemInFolder((await deliveryFile(id, file)).path),
   );
@@ -595,14 +708,9 @@ function registerIpc() {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => {
-    if (quitting || !app.isReady()) return;
-    if (!mainWindow) createWindow();
-    if (mainWindow?.isMinimized()) mainWindow.restore();
-    mainWindow?.show();
-    mainWindow?.focus();
-  });
+  app.on('second-instance', focusWindow);
   app.once('will-quit', () => {
+    for (const path of alerts.keys()) clearAlert(path);
     updates.dispose();
     stopQuotaServers();
     stopHubCommands();

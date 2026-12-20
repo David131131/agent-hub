@@ -1,4 +1,7 @@
-import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Button } from './ui/Button';
+import type { Delivery } from '../shared/types';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { ChevronDown, FileText, FolderOpen, Monitor, Smartphone, X, RefreshCw, PanelsTopLeft } from 'lucide-react';
 import { previewRank, previewType, type ProjectPreview } from '../shared/previews';
 import { RichText } from './ui/RichText';
@@ -139,6 +142,7 @@ function Content({ data }: { data: ProjectPreview }) {
   );
 }
 
+export const OpenResultPage = createContext<((name: string, pendingId?: string) => void) | undefined>(undefined);
 export function ResultsGallery({
   runId,
   files,
@@ -150,15 +154,18 @@ export function ResultsGallery({
   expanded?: boolean;
   pending?: boolean;
 }) {
+  const openPage = useContext(OpenResultPage);
   const [open, setOpen] = useState(expanded);
   const list = [...new Set(files)].sort((a, b) => previewRank(a) - previewRank(b));
   const [selected, setSelected] = useState(list[0]);
   const [data, setData] = useState<ProjectPreview>();
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [version, reload] = useState(0);
   const select = (f: string) => {
     setData(undefined);
     setError('');
+    setActionError('');
     setSelected(f);
     reload((n) => n + 1);
   };
@@ -192,7 +199,9 @@ export function ResultsGallery({
       >
         <PanelsTopLeft size={16} className="text-gemini" />
         <b className="text-[13px]">成果预览</b>
-        <span className="text-ink-muted">{list.length} 个文件 · {pending?'候选版本':'当前项目版本'}</span>
+        <span className="text-ink-muted">
+          {list.length} 个文件 · {pending ? '候选版本' : '当前项目版本'}
+        </span>
         <span className="flex-1" />
         {!open &&
           list.slice(0, 3).map((f) => (
@@ -226,6 +235,26 @@ export function ResultsGallery({
               <span className="truncate font-mono flex-1" title={selected}>
                 {selected}
               </span>
+              {openPage && data?.type === 'text/html' && (
+                <button
+                  className="cursor-pointer hover:text-gemini"
+                  onClick={() => openPage(selected, pending ? runId : undefined)}
+                >
+                  打开网页
+                </button>
+              )}
+              {!pending && window.agentHub.editResult && previewType(selected)?.startsWith('text/') && (
+                <button
+                  className="cursor-pointer hover:text-gemini"
+                  onClick={() =>
+                    void window.agentHub
+                      ?.editResult?.(runId, selected)
+                      .catch(() => setActionError('无法用文本编辑打开。请在 Finder 中选择其他应用。'))
+                  }
+                >
+                  用编辑器打开
+                </button>
+              )}
               <button
                 aria-label="刷新预览"
                 className="cursor-pointer hover:text-gemini"
@@ -236,16 +265,22 @@ export function ResultsGallery({
               <button
                 className="cursor-pointer hover:text-gemini flex gap-1 items-center"
                 onClick={() =>
-                  void window.agentHub?.revealFile(runId, selected).catch(() => setError('无法定位，文件可能已移动。'))
+                  void window.agentHub
+                    ?.revealFile(runId, selected)
+                    .catch(() => setActionError('无法定位，文件可能已移动。'))
                 }
               >
-                <FolderOpen size={14} />
-                定位文件
+                <FolderOpen size={14} />在 Finder 中显示
               </button>
               <button aria-label="收起预览" className="cursor-pointer hover:text-gemini" onClick={() => setOpen(false)}>
                 <X size={14} />
               </button>
             </div>
+            {actionError && (
+              <p role="alert" className="m-3 text-err">
+                {actionError}
+              </p>
+            )}
             {error ? (
               <p className="m-4 text-ink-muted">{error}</p>
             ) : data ? (
@@ -257,5 +292,72 @@ export function ResultsGallery({
         </div>
       )}
     </section>
+  );
+}
+
+export function ViewResults({ runId, delivery }: { runId?: string; delivery?: Delivery }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [show, setShow] = useState(false);
+  const [error, setError] = useState('');
+  const pending = delivery?.outcome === 'pending';
+  useEffect(() => {
+    if (!show || !ref.current) return;
+    const dialog = ref.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [show]);
+  if (!runId || !delivery || (!pending && !delivery.published) || !window.agentHub) return null;
+  const files = delivery.verification.files;
+  return (
+    <>
+      <Button
+        variant="primary"
+        size="sm"
+        onClick={() => {
+          setError('');
+          setShow(true);
+        }}
+      >
+        <PanelsTopLeft size={14} />
+        查看成果
+      </Button>
+      {show &&
+        createPortal(
+          <dialog
+            ref={ref}
+            aria-label="查看成果"
+            onKeyDown={(e) => e.stopPropagation()}
+            onCancel={() => setShow(false)}
+            className="app-no-drag fixed m-auto w-[90vw] max-w-[1150px] max-h-[88vh] rounded-2xl border border-line shadow-2xl text-ink bg-surface p-5 backdrop:bg-black/30 backdrop:backdrop-blur-[3px]"
+          >
+            <div className="flex items-center gap-3 mb-4">
+              <h2 className="text-base font-semibold mr-auto">{pending ? '待采纳的成果' : '项目成果'}</h2>
+              {!pending && window.agentHub.resultFolder && (
+                <Button
+                  size="sm"
+                  onClick={() => void window.agentHub?.resultFolder?.(runId).catch((e) => setError(e.message))}
+                >
+                  <FolderOpen size={14} />
+                  打开项目文件夹
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" aria-label="关闭成果" onClick={() => setShow(false)}>
+                <X size={16} />
+              </Button>
+            </div>
+            {error && (
+              <p role="alert" className="text-err text-xs">
+                {error}
+              </p>
+            )}
+            {files.length ? (
+              <ResultsGallery runId={runId} files={files} pending={pending} expanded />
+            ) : (
+              <p className="text-ink-secondary text-sm">这次没有记录到改动的文件，请查看工作总结或项目文件夹。</p>
+            )}
+          </dialog>,
+          document.body,
+        )}
+    </>
   );
 }

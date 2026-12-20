@@ -316,6 +316,7 @@ export interface WorkspaceState extends Omit<PersistedWorkspace, 'lead'> {
 }
 
 export interface WorkspaceUpdate {
+  completedActivity?: ProjectActivity;
   state: WorkspaceState;
   reason: 'change' | 'run-start' | 'finished';
 }

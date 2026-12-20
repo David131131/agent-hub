@@ -7,6 +7,7 @@ import {previewCommand} from '../shared/previews';
 import { MediaControls, AssetCard, type MediaDraft } from './MediaControls';
 import { MODES, validateSelection, type MediaRequest } from '../../../src/core/mediaTypes';
 import { isElectronRuntime } from '../services';
+import { ViewResults } from './ResultsGallery';
 import { DeliveryReport } from './DeliveryReport';
 import { MeetingCard } from './MeetingCard';
 import { ModelPickerBar } from './ModelPickerBar';
@@ -25,6 +26,7 @@ interface ChatViewProps {
   catalogs: AgentModelCatalog[];
   statuses: AgentSnapshot[];
   leadReady: boolean;
+  setupRequired?:boolean;
   leadError?: string;
   isThinking: boolean;
   isRunning: boolean;
@@ -64,6 +66,7 @@ export function ChatView({
   catalogs,
   statuses,
   leadReady,
+  setupRequired,
   leadError,
   isThinking,
   isRunning,
@@ -225,11 +228,11 @@ export function ChatView({
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="flex-1">
-                <div className="font-medium mb-0.5">Lead（{AGENT_META[config.lead].name}）暂未就绪</div>
-                <p className="m-0 opacity-90">{leadError ?? '请在项目团队切换负责人，或先安装并登录。'}</p>
+                <div className="font-medium mb-0.5">{setupRequired?'完成连接后即可开始对话':<>Lead（{AGENT_META[config.lead].name}）暂未就绪</>}</div>
+                <p className="m-0 opacity-90">{setupRequired?'选择一个 Agent，完成安装、登录与测试。':leadError ?? '请在项目团队切换负责人，或先安装并登录。'}</p>
               </div>
               <Button variant="secondary" size="sm" onClick={onOpenAccounts}>
-                前往账号页
+                打开连接向导
               </Button>
             </div>
           ) : null}
@@ -306,6 +309,7 @@ export function ChatView({
               }
 
               if (msg.role === 'review') {
+                const delivery=msg.runId?messages.find(m=>m.runId===msg.runId&&m.delivery)?.delivery:undefined;
                 const who = msg.reviewer ?? 'gemini';
                 return (
                   <div
@@ -318,6 +322,7 @@ export function ChatView({
                       <span className="text-[12px] font-semibold text-ink">
                         {AGENT_META[who].shortName} 工作总结（做了什么 / 还没做什么）
                       </span>
+                      <ViewResults runId={msg.runId} delivery={delivery}/>
                       {msg.runId ? (
                         <span className="font-mono text-[10px] text-ink-muted bg-hover px-1.5 py-0.5 rounded">
                           {msg.runId}

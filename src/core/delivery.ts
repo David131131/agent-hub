@@ -19,6 +19,8 @@ export interface Delivery {
   outcome: 'completed' | 'partial' | 'failed' | 'cancelled' | 'interrupted' | 'pending' | 'discarded' | 'reverted';
   comparison?: { mode: 'worktree' | 'snapshot'; base: string; head: string; incomplete?: boolean };
   cleanupWarning?: string;
+  /** Digest of the local preimages for a desktop in-place run. */
+  undoKey?: string;
   published: boolean;
   error?: string;
   candidate?: string;

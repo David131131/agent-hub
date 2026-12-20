@@ -40,6 +40,11 @@ export interface HubClient {
     action: import('../../../src/core/review.js').ReviewAction,
   ): Promise<import('./types.js').Delivery | null>;
   previewFile(runId: string, file: string): Promise<import('./previews.js').ProjectPreview>;
+  editResult?(runId:string,file:string):Promise<void>;
+  resultFolder?(runId:string):Promise<void>;
+  testAgent?(agent:AgentId, dir?:string):Promise<AgentSnapshot>;
+  takeNotification?():Promise<import('./notifications.js').NotificationTarget | undefined>;
+  onNotification?(fn:()=>void):()=>void;
   revealFile(runId: string, file: string): Promise<void>;
   saveTeam(dir: string, settings: import('./types.js').TeamSettings | null): Promise<ConfigSnapshot>;
   getMeta(): Promise<DesktopMeta>;

@@ -1,3 +1,4 @@
+import { captureDirect } from './directUndo.js';
 import { workRoot } from './review.js';
 import { realpathSync } from 'node:fs';
 import { prepareSnapshot } from './snapshotRun.js';
@@ -223,7 +224,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     JSON.stringify({ cwd, plan: recovering?.originalPlan ?? plan, retryOf: opts.retryRunId }, null, 2),
   );
   const worktreeRoot = workRoot(cwd, runId);
-  const reviewRoot = opts.manualReview && mode !== 'in-place' ? realpathSync(cwd) : undefined;
+  const reviewRoot = opts.manualReview ? realpathSync(cwd) : undefined;
   const repository = mode === 'snapshot' ? join(worktreeRoot, '_source.git-copy') : cwd;
   let publishSnapshot: Awaited<ReturnType<typeof prepareSnapshot>> | undefined;
   emit({ type: 'run-start', runId, mode, logDir, startSha, planReviews: recovering?.data.planReviews });
@@ -297,8 +298,11 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       emit({ type: 'warn', message: (err as Error).message });
     }
   };
+  let beforeRun: Map<string, string> | undefined;
+  let saveUndo: Awaited<ReturnType<typeof captureDirect>> | undefined;
   try {
-    const beforeRun = mode === 'in-place' ? snapshot(cwd) : undefined;
+    beforeRun = mode === 'in-place' ? snapshot(cwd) : undefined;
+    if (beforeRun && reviewRoot) saveUndo = await captureDirect(reviewRoot, beforeRun).catch(() => undefined);
     if (mode === 'snapshot') {
       progress('创建隔离快照，保留未提交的改动');
       mkdirSync(worktreeRoot, { recursive: true, mode: 0o700 });
@@ -794,6 +798,15 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   if (signal?.aborted && !delivery.published) {
     delivery.outcome = 'cancelled';
     report.status = 'cancelled';
+  }
+  // A failed or stopped in-place worker can still have written files.
+  if (beforeRun && reviewRoot) {
+    try {
+      report.files = changes(cwd, beforeRun);
+      if (saveUndo && report.files.length) delivery.undoKey = await saveUndo(logDir, report.files);
+    } catch {
+      delivery.cleanupWarning = '无法为本次改动保存完整恢复点，请手动检查项目文件。';
+    }
   }
   const ordered = plan.tasks.map((task): TaskResult => {
     const done = results.get(task.id);

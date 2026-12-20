@@ -305,9 +305,9 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
                 原项目尚未更新。采纳会应用全部改动。
               </>
             ) : d.published ? (
-              '已采纳 · 回滚前会检查项目是否有新改动。'
+              '已采纳 · 撤销前会检查项目是否有新改动。'
             ) : d.outcome === 'reverted' ? (
-              '已回滚 · 此处展示当时的改动。'
+              '已撤销 · 此处展示当时的改动。'
             ) : (
               '仅供查看，无法直接采纳。'
             )}
@@ -328,7 +328,7 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
           ) : d.published ? (
             <Button disabled={busy} onClick={() => void decide('undo')}>
               <RotateCcw size={14} />
-              回滚本次改动
+              撤销本次改动
             </Button>
           ) : (
             <Button onClick={close}>关闭</Button>

@@ -1,3 +1,5 @@
+import { unlink } from 'node:fs/promises';
+import { restoreDirect } from './directUndo.js';
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
@@ -12,21 +14,30 @@ export function workRoot(cwd: string, id: string) {
   const repoKey = basename(cwd) + '-' + createHash('sha1').update(cwd).digest('hex').slice(0, 8);
   return join(hubHome(), 'worktrees', repoKey, id);
 }
-export function reviewRecord(id: string) {
+export function deliveryRecord(id: string) {
   if (!/^\d{8}-\d{6}-[a-f0-9]{4}$/.test(id)) throw new Error('无效运行编号。');
   const dir = join(hubHome(), 'runs', id);
   const { cwd } = JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8')) as { cwd: string };
   const file = join(dir, 'result.json');
   const run = JSON.parse(readFileSync(file, 'utf8')) as RunResult;
-  const d = run.delivery,
-    range = d?.comparison;
+  const d = run.delivery;
   if (
     !d ||
-    !range ||
     run.runId !== id ||
     run.logDir !== dir ||
     !cwd ||
     resolve(cwd) !== cwd ||
+    (run.reviewRoot && realpathSync(cwd) !== run.reviewRoot)
+  )
+    throw new Error('项目路径或交付记录已改变。');
+  return { file, cwd, run, d };
+}
+
+export function reviewRecord(id: string) {
+  const { file, cwd, run, d } = deliveryRecord(id);
+  const range = d.comparison;
+  if (
+    !range ||
     !['worktree', 'snapshot'].includes(run.mode) ||
     run.mode !== range.mode ||
     !objectId.test(range.base) ||
@@ -72,6 +83,35 @@ export async function checkCandidate(record: ReviewRecord) {
 const active = new Set<string>();
 /** Re-read after confirmation. No path, ref or Git argument comes from the renderer. */
 export async function decideReview(cwd: string, id: string, head: string, action: ReviewAction) {
+  if (action === 'undo') {
+    const { file, cwd: original, run, d } = deliveryRecord(id);
+    if (run.mode === 'in-place') {
+      const root = run.reviewRoot;
+      if (
+        !root ||
+        cwd !== original ||
+        active.has(root) ||
+        !['completed', 'partial', 'failed', 'cancelled'].includes(d.outcome) ||
+        !d.undoKey ||
+        d.undoKey !== head
+      )
+        throw new Error('此运行无法撤销或已经处理。');
+      active.add(root);
+      try {
+        if (realpathSync(run.logDir) !== join(realpathSync(hubHome()), 'runs', id))
+          throw new Error('恢复点位置已变化。');
+        await restoreDirect(root, run.logDir, d.verification.files, head);
+        d.published = false;
+        d.outcome = 'reverted';
+        run.ok = false;
+        atomicJson(file, run);
+        await unlink(join(run.logDir, 'undo.json')).catch(() => {});
+        return run;
+      } finally {
+        active.delete(root);
+      }
+    }
+  }
   const record = reviewRecord(id);
   const { file, run, d, range, repo, target, branch } = record;
   if (record.cwd !== cwd || range.head !== head || active.has(run.reviewRoot!))

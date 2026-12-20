@@ -1,4 +1,4 @@
-import { reviewRecord } from '../../src/core/review.js';
+import { deliveryRecord } from '../../src/core/review.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
@@ -51,10 +51,10 @@ function sanitizeWorkspace(ws: PersistedWorkspace): PersistedWorkspace {
 function reconcileReviews(projectDir:string,ws:PersistedWorkspace){
   const lookup=new Map<string,typeof ws.delivery>();
   function current(id?: string|null, fallback?:typeof ws.delivery) {
-    if(!id||!fallback?.comparison || !['pending','completed','partial'].includes(fallback.outcome))return fallback;
+    if(!id||(!fallback?.comparison && !fallback?.undoKey) || !['pending','completed','partial','failed','cancelled'].includes(fallback.outcome))return fallback;
     if(!lookup.has(id)){
       try {
-        const {d,cwd}=reviewRecord(id);
+        const {d,cwd}=deliveryRecord(id);
         if(cwd===projectDir) lookup.set(id,d);
       }catch{ /* Keep the report visible when the underlying project is offline. */ }
     }

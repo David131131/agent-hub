@@ -20,6 +20,9 @@ import type {
   WorkspaceAction,
   WorkspaceState,
 } from './shared/types';
+import { OpenResultPage } from './components/ResultsGallery';
+import { SetupGuide } from './components/SetupGuide';
+import { needsSetup } from './shared/setup';
 import { AccountsView } from './components/AccountsView';
 import { BoardView } from './components/BoardView';
 import type { RoutingSignals } from './shared/routing';
@@ -40,13 +43,16 @@ export function App() {
   const client = useMemo(() => getHubClient(), []);
   const isElectron = isElectronRuntime();
 
+  const [initialized,setInitialized]=useState(false);
+  const [guide,setGuide]=useState(false);
+  const [setupRequired,setSetupRequired]=useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('agent-hub-theme');
     if (saved === 'light' || saved === 'dark') return saved;
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
 
-  const [preview,setPreview]=useState<{key:string;first?:string}>();
+  const [preview,setPreview]=useState<{key:string;first?:string;pendingId?:string}>();
   const [configScope,setConfigScope]=useState<'project'|'global'>('global');
   const [activeTab, setActiveTab] = useState<NavTab>('chat');
   const [meta, setMeta] = useState<DesktopMeta | null>(null);
@@ -77,7 +83,7 @@ export function App() {
   const path = currentProject?.path;
   const active = (path && sessions[path]) || emptyWorkspace('');
   const draftKey = `${path}\0${active.conversationId}`;
-  const openPreview=client.projectPreviews?(first?:string)=>setPreview({key:draftKey,first}):undefined;
+  const openPreview=client.projectPreviews?(first?:string)=>setPreview({key:draftKey,first,pendingId:delivery?.outcome==='pending'?runId??undefined:undefined}):undefined;
   const listConversations = useCallback((query: string) => client.listConversations(path!, query), [client,path]);
   const {
     messages,
@@ -257,6 +263,11 @@ export function App() {
       setConfigSnap(cfg);
       setCatalogs(models);
       setSessions((prev) => open.reduce(mergeWorkspace, prev));
+      const first=m.mode==='electron'&&!!client.testAgent&&needsSetup(localStorage.getItem('agent-hub-setup'),projs.length>0);
+      if(first){
+        localStorage.setItem('agent-hub-setup','pending');
+        setSetupRequired(true);
+      }
       if (projs.length > 0) await openProjectDir(projs[0]!.path);
       else {
         void refreshQuotas();
@@ -267,27 +278,44 @@ export function App() {
             setActiveTab(tab=>tab==='chat'?'accounts':tab);
         }
       }
-    })().catch(reportError);
+      if(first)setGuide(true);
+    })().catch(reportError).finally(()=>setInitialized(true));
   }, [client, openProjectDir, refreshQuotas, reportError]);
 
+  useEffect(()=>{
+    if(!initialized||!client.takeNotification)return;
+    const navigate=()=>void client.takeNotification!().then(target=>{
+      if(!target)return;
+      if(currentPath.current===target.path)setActiveTab(target.tab);
+      else void openProjectDir(target.path,target.tab);
+    }).catch(reportError);
+    const off=client.onNotification?.(navigate);
+    navigate();
+    return off;
+  },[client,initialized,openProjectDir,reportError]);
+
   useEffect(() => {
-    if (!path || !active.notice || (activeTab !== 'chat' && activeTab !== 'board')) return;
+    if (guide || !path || !active.notice || (activeTab !== 'chat' && activeTab !== 'board')) return;
     if (activeTab === 'board' && (active.notice === '待确认' || active.notice === '新回复')) return;
     const read = () => {
-      if (!document.hidden)
+      if (!document.hidden && document.hasFocus())
         void client.workspaceAction(path, { type: 'read', revision: active.revision }).catch(reportError);
     };
     read();
     document.addEventListener('visibilitychange', read);
-    return () => document.removeEventListener('visibilitychange', read);
-  }, [client, path, active.notice, active.revision, activeTab, reportError]);
+    window.addEventListener('focus', read);
+    return () => {
+      document.removeEventListener('visibilitychange', read);
+      window.removeEventListener('focus',read);
+    };
+  }, [client, guide, path, active.notice, active.revision, activeTab, reportError]);
 
   const act = (action: WorkspaceAction) => {
     if (path) void client.workspaceAction(path, action).catch(reportError);
   };
 
   const handleSend = async (text: string, reviseId?: string, media?: MediaRequest) => {
-    if (!path || isRunning || isThinking || (!leadReady && (!media || media.mode === 'chat'))) return;
+    if (!path || isRunning || isThinking || ((setupRequired||!leadReady) && (!media || media.mode === 'chat'))) return;
     const draft = drafts[draftKey];
     if (!reviseId && text === draft?.trim()) setDrafts((prev) => ({ ...prev, [draftKey]: '' }));
     const prior = mediaDrafts[draftKey];
@@ -402,7 +430,7 @@ export function App() {
   );
   const runningCount = activity==='running'?liveTasks.filter((t)=>t.status==='running'||t.status==='merging').length:0;
 
-  if (isElectron && !meta && !error) return (
+  if (isElectron && (!meta||!initialized) && !error) return (
     <main className="app-drag h-screen flex flex-col items-center justify-center bg-canvas text-ink gap-3" role="status">
       <HubLogo className="w-12 h-12" />
       <h1 className="text-lg font-semibold">正在准备 Agent Hub</h1>
@@ -442,7 +470,7 @@ export function App() {
       <div className="flex-1 min-w-0 flex flex-col h-full">
         {preview?.key===draftKey && path && currentProject &&
           <ProjectPreviewDialog key={draftKey} dir={path} title={currentProject.name} cid={active.conversationId}
-            first={preview.first} pendingId={delivery?.outcome==='pending'?runId??undefined:undefined}
+            first={preview.first} pendingId={preview.pendingId}
             artifacts={messages.flatMap(m=>m.artifact?[m.artifact]:[])} close={()=>setPreview(undefined)}/>}
         <TitleBar
           onPreview={path && openPreview && (activeTab==='chat'||activeTab==='board')?()=>openPreview():undefined}
@@ -476,6 +504,8 @@ export function App() {
             )}
           </div>
         )}
+        <OpenResultPage.Provider value={path && openPreview && (activeTab==='chat'||activeTab==='board')
+          ?(name,pendingId)=>setPreview({key:draftKey,first:'project/'+name,pendingId}):undefined}>
         <main className="flex-1 min-h-0 overflow-hidden bg-canvas">
           {activeTab === 'chat' && configSnap && !path && !opening && (
             <div className="h-full flex flex-col justify-center items-center gap-4 text-sm text-ink-secondary">
@@ -522,7 +552,8 @@ export function App() {
               config={configSnap.effective}
               catalogs={catalogs}
               statuses={statuses}
-              leadReady={leadReady}
+              leadReady={leadReady&&!setupRequired}
+              setupRequired={setupRequired}
               leadError={leadError}
               isThinking={isThinking}
               isRunning={isRunning}
@@ -540,7 +571,7 @@ export function App() {
               onRevisePlan={(id, fb) => handleSend(`请根据我的意见修改计划：${fb}`, id)}
               onCancelPlan={(id) => act({ type: 'cancel-plan', messageId: id })}
               onOpenBoard={() => setActiveTab('board')}
-              onOpenAccounts={() => setActiveTab('accounts')}
+              onOpenAccounts={() => client.testAgent ? setGuide(true) : setActiveTab('accounts')}
             />
           ) : null}
 
@@ -594,6 +625,7 @@ export function App() {
               key={path}
               statuses={statuses}
               meta={meta}
+              onGuide={client.testAgent?()=>setGuide(true):undefined}
               onDetect={handleDetectAgents}
               onRetryNode={async () => {
                 if(!client.retryNode)return;
@@ -618,7 +650,20 @@ export function App() {
               }:undefined} snapshot={configSnap} currentProject={currentProject} onSave={handleSaveConfig} />
           ) : null}
         </main>
+        </OpenResultPage.Provider>
       </div>
+      {guide && meta && configSnap && <SetupGuide key={path} client={client} meta={meta} dir={path}
+        enabled={configSnap.effective.enabledAgents} preferred={configSnap.effective.lead} statuses={statuses}
+        refresh={handleDetectAgents}
+        dismiss={()=>{setGuide(false);if(setupRequired)setActiveTab('accounts')}}
+        finish={()=>{
+          localStorage.setItem('agent-hub-setup','done');
+          setSetupRequired(false);
+          setGuide(false);
+          if(path)setActiveTab('chat');
+          else{setActiveTab('projects');setNewProjectOpen(true)}
+        }}
+      />}
       <NewProjectModal
         open={newProjectOpen}
         defaultProjectsDir={meta?.projectsDir}

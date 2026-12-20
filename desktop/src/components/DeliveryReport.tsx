@@ -1,9 +1,9 @@
 import { ReviewDialog } from './ReviewDialog';
 import { Button } from './ui/Button';
-import { FileDiff, RotateCcw } from 'lucide-react';
+import { FileDiff, RotateCcw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { AlertCircle, CheckCircle2, ChevronDown, FolderOpen } from 'lucide-react';
-import { ResultsGallery } from './ResultsGallery';
+import { ResultsGallery, ViewResults } from './ResultsGallery';
 import type { Check, Delivery } from '../shared/types';
 
 const outcome = {
@@ -14,7 +14,7 @@ const outcome = {
   interrupted: '运行中断',
   pending: '待审阅',
   discarded: '已丢弃',
-  reverted: '已回滚',
+  reverted: '已撤销',
 };
 const status = { passed: '检查通过', failed: '验收失败', unverified: '未完整验证', cancelled: '验收取消' };
 const states = { passed: '通过', failed: '失败', existing: '已有问题', skipped: '未验证' };
@@ -54,12 +54,17 @@ export function DeliveryReport({
   const [showDiff, setShowDiff] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = d.outcome === 'pending';
-  const undo = async () => {
-    if (!runId || !d.comparison || busy) return;
+  const undoKey = d.undoKey ?? d.comparison?.head;
+  const canUndo =
+    (d.published || !!d.undoKey) &&
+    !['pending', 'discarded', 'reverted'].includes(d.outcome) &&
+    d.verification.files.length > 0;
+  const reverse = async () => {
+    if (!runId || !undoKey || busy) return;
     setBusy(true);
     setOpenError('');
     try {
-      if (await window.agentHub!.decideReview!(runId, d.comparison.head, 'undo')) onChanged?.();
+      if (await window.agentHub!.decideReview!(runId, undoKey, pending ? 'discard' : 'undo')) onChanged?.();
     } catch (e) {
       setOpenError((e as Error).message);
     } finally {
@@ -77,6 +82,13 @@ export function DeliveryReport({
         <b className="text-[13px] text-ink">
           {outcome[d.outcome]} · {status[v.status]}
         </b>
+        <ViewResults runId={runId} delivery={d} />
+        {(canUndo || pending) && runId && undoKey && window.agentHub?.decideReview && (
+          <Button size="sm" disabled={busy} onClick={() => void reverse()}>
+            {pending ? <Trash2 size={14} /> : <RotateCcw size={14} />}
+            {busy ? '等待确认…' : pending ? '丢弃本次改动' : '撤销本次改动'}
+          </Button>
+        )}
         <span className="ml-auto text-ink-muted">
           {pending
             ? '等待你采纳 · 原项目未更新'
@@ -92,6 +104,7 @@ export function DeliveryReport({
         </span>
       </div>
       <div className="flex gap-3 text-ink-muted items-center flex-wrap tabular-nums">
+        {canUndo && !undoKey && !d.cleanupWarning && <span className="text-warn">没有完整恢复点，无法安全撤销。</span>}
         <span>改动 {v.files.length} 个文件</span>
         {v.added !== undefined && (
           <span className="font-mono">
@@ -122,12 +135,6 @@ export function DeliveryReport({
                   : '采纳或丢弃前，候选版本会保存在本机。'}
               </span>
             )}
-            {d.published && (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void undo()}>
-                <RotateCcw size={14} />
-                {busy ? '回滚中…' : '回滚本次改动'}
-              </Button>
-            )}
           </div>
           {showDiff && <ReviewDialog id={runId} delivery={d} close={() => setShowDiff(false)} onChanged={onChanged} />}
         </>
@@ -137,7 +144,7 @@ export function DeliveryReport({
           {d.cleanupWarning}
         </div>
       )}
-      {runId && (d.published || pending) && (
+      {expanded && runId && (d.published || pending) && (
         <ResultsGallery pending={pending} key={runId + d.outcome} runId={runId} files={v.files} expanded={expanded} />
       )}
       {d.error && <div className="text-err break-words select-text">{d.error}</div>}

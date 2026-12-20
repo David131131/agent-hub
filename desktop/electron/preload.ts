@@ -26,6 +26,15 @@ const api: HubClient = {
     return ()=>ipcRenderer.removeListener('hub:pageExit',listener);
   },
   previewFile: (id, file) => ipcRenderer.invoke('hub:previewFile', id, file),
+  editResult: (id,file)=>ipcRenderer.invoke('hub:editResult',id,file),
+  resultFolder: id=>ipcRenderer.invoke('hub:resultFolder',id),
+  testAgent: (agent,dir)=>ipcRenderer.invoke('hub:testAgent',agent,dir),
+  takeNotification: ()=>ipcRenderer.invoke('hub:takeNotification'),
+  onNotification: fn=>{
+    const listener=()=>fn();
+    ipcRenderer.on('hub:notification',listener);
+    return ()=>ipcRenderer.removeListener('hub:notification',listener);
+  },
   revealFile: (id, file) => ipcRenderer.invoke('hub:revealFile', id, file),
   saveTeam: (dir, team) => ipcRenderer.invoke('hub:saveTeam', dir, team),
   getMeta: () => ipcRenderer.invoke('hub:getMeta'),

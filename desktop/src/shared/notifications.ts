@@ -1,0 +1,42 @@
+import type { WorkspaceUpdate } from './types.js';
+
+export interface NotificationTarget {
+  path: string;
+  conversationId: string;
+  tab: 'chat' | 'board';
+}
+
+// Only transitions out of a job can signal completion. Loading history and applying a review also update the UI.
+export function taskNotice({ state, reason, completedActivity }: WorkspaceUpdate) {
+  if (reason !== 'finished' || !completedActivity || completedActivity === 'idle') return;
+  const run = completedActivity === 'running' || completedActivity === 'reviewing';
+  let title: string;
+  switch (state.notice) {
+    case '待确认':
+      title = '执行计划需要你确认';
+      break;
+    case '待审阅':
+      title = '任务完成，请确认是否采纳改动';
+      break;
+    case '失败':
+      title = run ? '任务执行失败' : '请求失败';
+      break;
+    case '已完成':
+      title = '任务已完成';
+      break;
+    case '部分完成':
+      title = '任务部分完成，请查看报告';
+      break;
+    case '需检查':
+      title = run ? '任务结束，请检查结果' : '计划需要你检查';
+      break;
+    default:
+      return;
+  }
+  const target: NotificationTarget = {
+    path: state.path,
+    conversationId: state.conversationId,
+    tab: run ? 'board' : 'chat',
+  };
+  return { title, target };
+}

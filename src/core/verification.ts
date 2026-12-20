@@ -122,7 +122,7 @@ function relativeFiles(dir: string, base = dir): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     if (skippedDirs.has(e.name)) return [];
     const path = join(dir, e.name);
-    return e.isDirectory() ? relativeFiles(path, base) : e.isFile() ? [relative(base, path)] : [];
+    return e.isDirectory() ? relativeFiles(path, base) : e.isFile() || e.isSymbolicLink() ? [relative(base, path)] : [];
   });
 }
 
@@ -130,7 +130,7 @@ function relativeFiles(dir: string, base = dir): string[] {
 export function snapshot(dir: string) {
   return new Map(
     relativeFiles(dir).map((file) => {
-      const st = statSync(join(dir, file), { bigint: true });
+      const st = lstatSync(join(dir, file), { bigint: true });
       return [file, `${st.ctimeNs}:${st.size}`];
     }),
   );

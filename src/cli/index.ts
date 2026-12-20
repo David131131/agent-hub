@@ -28,7 +28,7 @@ const program = new Command();
 program
   .name('agent-hub')
   .description('和所选 Lead 对话，由它把任务分给 Claude Code、Codex 和 Gemini（Antigravity）。')
-  .version('0.3.5');
+  .version('0.3.6');
 
 function asAgent(name: string): AgentId {
   if (!(AGENT_IDS as readonly string[]).includes(name)) {
