@@ -9,7 +9,7 @@ export interface SessionOptions {
   /** Execute plans without asking. */
   yes: boolean;
   inPlace?: boolean;
-  review: boolean;
+  review?: boolean;
   adaptive?: boolean;
 }
 

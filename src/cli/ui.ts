@@ -24,7 +24,11 @@ export function printStatuses(statuses: AgentStatus[], installHints: Partial<Rec
           : pc.yellow('已安装（登录状态未知）');
     console.log(`${tag(s.id)} ${pc.bold(s.name)}  ${state}${s.version ? pc.dim(`  ${s.version}`) : ''}`);
     const members = statuses.filter(member => member.id !== s.id && providerId(member.id) === s.id);
-    if (members.length) info('    项目成员 ' + members.map(member => member.id).join('、'));
+    if (members.length) info('    项目成员 ' + members.map(member => {
+      if (!s.pingTarget) return member.id;
+      return member.id + (member.pingPassed ? '（已测试）' : '（未测试）');
+    }).join('、'));
+    if (s.pingModel) info('    本次测试的模型 ' + s.pingModel);
     if (s.detail) info(`    ${s.detail}`);
     if (connection) continue;
     if (!s.installed) info(`    安装：agent-hub install ${s.id}   （${installHints[s.id]}）`);

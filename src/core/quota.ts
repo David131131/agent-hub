@@ -1,7 +1,7 @@
 import { remainingQuota } from './quotaCache.js';
 import type { HubConfig } from './config.js';
 import { truncate } from './json.js';
-import { memberOrder, providerId, type AgentId } from './types.js';
+import { memberOrder, providerId, type AgentId, type AgentRunResult } from './types.js';
 
 const QUOTA_PATTERNS = [
   /\breached (?:your|the) (?:[a-z0-9-]+ ){0,4}(?:usage |rate |session |weekly |daily )?limit\b/i,
@@ -19,9 +19,18 @@ const QUOTA_PATTERNS = [
   /\bspending limit\b/i,
   /\bhttp\s*429\b|\bstatus[: ]*429\b|\berror\s*429\b/i,
   /额度(?:已)?(?:用完|耗尽|不足|达上限)/,
+  /^接口限流（429）$/,
   /超过(?:了)?(?:速率|用量|额度)?限制/,
   /达到(?:了)?(?:使用|速率|用量)?上限/,
 ];
+
+/** Structured provider errors take precedence over incidental phrases in output. */
+export function isQuotaFailure(result: AgentRunResult) {
+  if (result.ok) return false;
+  return result.errorKind
+    ? result.errorKind === 'rate-limit'
+    : isQuotaOrRateLimitError(result.error, result.text, result.stderr);
+}
 
 /** Detect whether an agent run failed due to exhausted quota, credits, or rate limits. */
 export function isQuotaOrRateLimitError(error?: string, text?: string, stderr?: string): boolean {
