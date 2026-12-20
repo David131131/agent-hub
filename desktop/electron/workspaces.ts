@@ -1,7 +1,9 @@
 import { memoryFile } from '../../src/core/memoryStore.js';
+import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
+export { pendingProjectData } from './projectMigration.js';
 import { canonicalPath } from '../../src/core/windowsPaths.js';
 import { deliveryRecord } from '../../src/core/review.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve, extname, basename } from 'node:path';
@@ -14,9 +16,7 @@ function workspacesDir(): string {
 }
 
 function fileFor(projectDir: string): string {
-  const normalized = resolve(expandHome(projectDir));
-  const hash = createHash('sha1').update(normalized).digest('hex').slice(0, 16);
-  return join(workspacesDir(), `${hash}.json`);
+  return join(workspacesDir(), projectKey(expandHome(projectDir)) + '.json');
 }
 
 function sanitizeWorkspace(ws: PersistedWorkspace): PersistedWorkspace {
@@ -148,6 +148,7 @@ export function parseConversation(raw: string, id?: string): PersistedWorkspace 
 }
 
 export function conversationArchive(projectDir: string): ConversationArchive {
+  const identity = projectKey(expandHome(projectDir));
   const dir = archiveDir(projectDir);
   function pathFor(id: string) {
     if (typeof id !== 'string' || !validId.test(id)) throw new Error('对话编号无效。');
@@ -155,11 +156,13 @@ export function conversationArchive(projectDir: string): ConversationArchive {
   }
   return {
     write(data) {
+      assertProject(expandHome(projectDir), identity);
       const path = pathFor(data.conversationId ?? '');
       mkdirSync(dir, { recursive: true });
       writeSnapshot(path, data);
     },
     read(id) {
+      assertProject(expandHome(projectDir), identity);
       const path = pathFor(id);
       try {
         return reconcileReviews(projectDir, parseConversation(readFileSync(path, 'utf8'), id));
@@ -203,13 +206,21 @@ export function prepareMemoryTrash(dir: string) {
 
 /** Keep both the active conversation and the archive recoverable alongside a trashed project. */
 export async function trashWorkspace(projectDir: string, trash: (path: string) => Promise<void>): Promise<void> {
-  for (const path of [fileFor(projectDir), archiveDir(projectDir), mediaDir(projectDir)]) {
-    if (existsSync(path)) await trash(path);
-  }
+  await prepareWorkspaceTrash(projectDir)?.(trash);
+}
+
+export function prepareWorkspaceTrash(projectDir: string) {
+  const root = resolve(expandHome(projectDir));
+  if (!existsSync(root) || !lstatSync(root).isDirectory()) return;
+  const paths = Object.values(workspacePaths(root));
+  return async (trash: (path: string) => Promise<void>) => {
+    for (const path of paths) if (existsSync(path)) await trash(path);
+  };
 }
 
 export function workspacePaths(dir: string) {
-  return { current: fileFor(dir), archive: archiveDir(dir), media: mediaDir(dir) };
+  const current = fileFor(dir);
+  return { current, archive: current.replace(/\.json$/, '.chats'), media: current.replace(/\.json$/, '.media') };
 }
 
 function mediaDir(dir: string) {

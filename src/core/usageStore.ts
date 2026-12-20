@@ -1,12 +1,11 @@
 import { isLocalAgent, supportsRole } from './registry.js';
-import { createHash } from 'node:crypto';
+import { projectKey, assertProject } from './projectIdentity.js';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { AdapterMap, AgentAdapter } from './adapters/index.js';
 import { atomicJson, hubHome } from './configFiles.js';
-import { canonicalPath } from './windowsPaths.js';
 import { isAgentId, TASK_TYPES, type AgentId, type AgentRunResult } from './types.js';
 import {
   DEFAULT_USAGE,
@@ -42,11 +41,7 @@ const recordSchema = z.object({
   handoff: z.boolean().optional(),
 });
 export function usageFolder(dir: string) {
-  const root = canonicalPath(dir);
-  const key = createHash('sha256')
-    .update(process.platform === 'win32' ? root.toLowerCase() : root)
-    .digest('hex');
-  return join(hubHome(), 'usage', key);
+  return join(hubHome(), 'usage', projectKey(dir));
 }
 function dateKey(d: Date) {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
@@ -105,6 +100,7 @@ function reserve(dir: string, record: UsageRecord) {
 
 const original = new WeakMap<AgentAdapter, AgentAdapter>();
 export function meteredAdapters(dir: string, adapters: AdapterMap): AdapterMap {
+  const identity = projectKey(dir);
   const wrapped: AdapterMap = {};
   for (const [key, input] of Object.entries(adapters)) {
     if (!input || !isAgentId(key)) continue;
@@ -118,6 +114,7 @@ export function meteredAdapters(dir: string, adapters: AdapterMap): AdapterMap {
       detect: (opts) => base.detect(opts),
       async run(prompt, opts) {
         opts.signal?.throwIfAborted();
+        assertProject(dir, identity);
         // Recheck immediately before dispatch, including resumed jobs, summaries and quota handoffs.
         if (usageSettings(dir).mode === 'local-only' && !isLocalAgent(key))
           throw new Error('仅本地模式已阻止云端调用，请选择本机模型或更改工作模式。');

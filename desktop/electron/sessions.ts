@@ -9,6 +9,7 @@ import {
   type WorkerPolicy,
 } from '../../src/core/permissions.js';
 import { canonicalPath } from '../../src/core/windowsPaths.js';
+import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
 import { decideReview, type ReviewAction } from '../../src/core/review.js';
 import { canSnapshot } from '../../src/core/snapshotRun.js';
 import { resolve, sep } from 'node:path';
@@ -56,6 +57,7 @@ function recoveryReason(path: string, saved: PersistedWorkspace, card: HelpCard)
 }
 
 interface Session {
+  identity: string;
   assistance: AssistanceQueue;
   workspace: ProjectWorkspace;
   hub?: Hub;
@@ -90,6 +92,7 @@ export type PermissionDialog = (
 export class ProjectSessions {
   private readonly routing = new RoutingPool();
   private readonly sessions = new Map<string, Session>();
+  private readonly revisions = new Map<string, number>();
   private readonly deciding = new Set<string>();
   private readonly removing = new Set<string>();
 
@@ -160,7 +163,10 @@ export class ProjectSessions {
     this.removing.add(root);
     try {
       const result = await remove();
-      this.sessions.delete(pathFor(dir));
+      const path = pathFor(dir);
+      const removed = this.sessions.get(path);
+      if (removed) this.revisions.set(path, removed.workspace.state.revision + 1);
+      this.sessions.delete(path);
       return result;
     } finally {
       this.removing.delete(root);
@@ -172,24 +178,38 @@ export class ProjectSessions {
     const root = canonicalPath(path);
     if ([...this.removing].some((p) => overlaps(p, root))) throw new Error('正在移除这个项目。');
     let session = this.sessions.get(path);
+    const identity = projectKey(path);
+    if (session && session.identity !== identity) {
+      this.assertFree(dir);
+      this.revisions.set(path, session.workspace.state.revision + 1);
+      this.sessions.delete(path);
+      session = undefined;
+    }
     if (!session) {
       const saved = loadWorkspace(path);
       const workspace = new ProjectWorkspace(
         path,
         saved,
         this.notify,
-        (data) => saveWorkspace(path, data),
+        (data) => {
+          assertProject(path, identity);
+          saveWorkspace(path, data);
+        },
         conversationArchive(path),
         () => this.sessions.get(path)?.hub?.serializeLead() ?? loadWorkspace(path)?.lead,
         (snapshot, card) => recoveryReason(path, snapshot, card),
       );
-      session = { workspace, root, assistance: new AssistanceQueue(workspace, this.helpTools) };
+      // The renderer merges snapshots by path and revision. A new folder must
+      // supersede any prior snapshot cached under the same path.
+      workspace.state.revision = this.revisions.get(path) ?? 0;
+      session = { workspace, root, identity, assistance: new AssistanceQueue(workspace, this.helpTools) };
       this.sessions.set(path, session);
     }
     const entry = session;
     if (!entry.hub && !entry.opening) {
       entry.opening = this.openHub(path)
         .then((hub) => {
+          assertProject(path, identity);
           const saved = loadWorkspace(path);
           if (saved?.lead) hub.restoreLead(saved.lead);
           entry.hub = hub;
@@ -204,6 +224,7 @@ export class ProjectSessions {
     }
     await entry.opening;
     if (this.sessions.get(path) !== entry) throw new Error('项目已移除。');
+    assertProject(path, identity);
     return entry;
   }
 
@@ -215,6 +236,7 @@ export class ProjectSessions {
   private get(dir: string) {
     const session = this.sessions.get(pathFor(dir));
     if (!session) throw new Error('请先打开项目。');
+    assertProject(session.workspace.state.path, session.identity);
     return session;
   }
 
@@ -340,6 +362,11 @@ export class ProjectSessions {
   }
 
   action(dir: string, action: WorkspaceAction) {
+    // A moved or removed directory must never prevent stopping its existing job.
+    if (action.type === 'stop') {
+      this.sessions.get(pathFor(dir))?.workspace.action(action, () => {});
+      return;
+    }
     const { workspace, hub } = this.get(dir);
     if (this.deciding.has(this.get(dir).root) && action.type !== 'read') throw new Error('正在处理交付或清理存储，请稍候。');
     workspace.action(action, (lead) => {
@@ -532,7 +559,7 @@ export class ProjectSessions {
   }
 
   updateContext(dir: string) {
-    const hub = this.sessions.get(pathFor(dir))?.hub;
-    if (hub) this.refresh(hub);
+    const session = this.sessions.get(pathFor(dir));
+    if (session?.hub && projectKey(pathFor(dir)) === session.identity) this.refresh(session.hub);
   }
 }

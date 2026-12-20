@@ -1,6 +1,7 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { basename, join, resolve } from 'node:path';
-import { lstatSync, readFileSync, statSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { basename, join } from 'node:path';
+import { lstatSync, readFileSync } from 'node:fs';
+import { projectKey } from './projectIdentity.js';
 import { hubHome, atomicJson } from './configFiles.js';
 import { canonicalPath } from './windowsPaths.js';
 import {
@@ -14,15 +15,7 @@ import {
 } from './memory.js';
 
 export function memoryFile(dir: string) {
-  const root = canonicalPath(resolve(dir));
-  // A different checkout created later at the same path must not inherit the old book.
-  const identity = statSync(root, { bigint: true });
-  if (!identity.isDirectory()) throw Error('请选择项目文件夹。');
-  const key = createHash('sha256')
-    .update(process.platform === 'win32' ? root.toLowerCase() : root)
-    .update('\0' + identity.ino.toString())
-    .digest('hex');
-  return join(hubHome(), 'memory', key + '.json');
+  return join(hubHome(), 'memory', projectKey(dir) + '.json');
 }
 export function readMemory(dir: string): MemoryBook {
   const file = memoryFile(dir);
