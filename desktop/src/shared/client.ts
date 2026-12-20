@@ -21,6 +21,13 @@ import type {
 } from './types.js';
 
 export interface HubClient {
+  changeList?(id: string, task?: string): Promise<import('../../electron/diff.js').ChangeList>;
+  filePatch?(id: string, name: string, task?: string): Promise<import('../../electron/diff.js').FilePatch>;
+  decideReview?(
+    id: string,
+    head: string,
+    action: import('../../../src/core/review.js').ReviewAction,
+  ): Promise<import('./types.js').Delivery | null>;
   previewFile(runId: string, file: string): Promise<import('./previews.js').ProjectPreview>;
   revealFile(runId: string, file: string): Promise<void>;
   saveTeam(dir: string, settings: import('./types.js').TeamSettings | null): Promise<ConfigSnapshot>;

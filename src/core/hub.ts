@@ -155,6 +155,7 @@ export class Hub {
       onEvent: opts.onEvent,
       signal: opts.signal,
       isolation: opts.isolation,
+      manualReview: opts.manualReview,
       resumeRunId: opts.resumeRunId,
       retryRunId: opts.retryRunId,
       adaptive: opts.adaptive,
@@ -189,7 +190,7 @@ export class Hub {
         // A standalone read-only call avoids re-sending the entire lead conversation
         // and prevents a reviewer from accidentally producing a second plan.
         const res = await this.adapters[candidate].run(handoffNote + basePrompt, {
-          cwd: this.cwd,
+          cwd: run.delivery?.outcome === 'pending' ? run.delivery.candidateDir! : this.cwd,
           mode: 'readonly',
           timeoutMs: 3 * 60_000,
           signal: opts.signal,

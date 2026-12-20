@@ -1,0 +1,341 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Check, FileDiff, GitCompareArrows, Loader2, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import type { ChangeFile, ChangeList, FilePatch } from '../../electron/diff';
+import type { ReviewAction } from '../../../src/core/review';
+import type { Delivery } from '../shared/types';
+import { diffLines } from '../shared/diffLines';
+import { Button } from './ui/Button';
+
+const label = { A: '新增', D: '删除', M: '修改', T: '类型' };
+function Counts({ files }: { files: ChangeFile[] }) {
+  const plus = files.reduce((n, f) => n + f.added, 0);
+  const minus = files.reduce((n, f) => n + f.removed, 0);
+  return (
+    <span className="inline-flex gap-2 font-mono tabular-nums text-[11.5px] shrink-0">
+      <span className="text-ok">+{plus}</span>
+      <span className="text-err">−{minus}</span>
+    </span>
+  );
+}
+
+function Patch({ id, file, task }: { id: string; file: ChangeFile; task?: string }) {
+  const [patch, setPatch] = useState<FilePatch>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (file.binary || file.restricted) return;
+    let alive = true;
+    void window.agentHub!.filePatch!(id, file.name, task)
+      .then((p) => {
+        if (alive) setPatch(p);
+      })
+      .catch((e) => {
+        if (alive) setError(e.message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [id, file.name, task, file.binary, file.restricted]);
+  const note = file.restricted
+    ? '此路径可能含有敏感信息，已隐藏内容。'
+    : file.binary
+      ? '二进制文件没有逐行差异，可在成果预览中检查支持的文件。'
+      : error;
+  if (note || !patch)
+    return (
+      <div
+        role="status"
+        className={'flex items-center justify-center flex-1 text-[13px] p-6 ' + (error ? 'text-err' : 'text-ink-muted')}
+      >
+        {note || '正在读取改动…'}
+      </div>
+    );
+  const rows = diffLines(patch.text);
+  const truncated = patch.truncated || patch.text.split('\n').length > 3001;
+  return (
+    <>
+      {truncated && (
+        <div className="bg-warn-soft text-warn px-4 py-2 text-xs">
+          内容过长，仅显示开头部分。采纳将包含整个文件，请先核对完整改动。
+        </div>
+      )}
+      <div className="flex-1 overflow-auto select-text py-2" tabIndex={0} aria-label="逐行差异">
+        <div className="w-full font-mono text-[12.5px] leading-[22px]">
+          {rows.map(({ line, before, after, kind }, i) => (
+            <div
+              key={i}
+              className={
+                'flex whitespace-pre-wrap break-all pr-4 ' +
+                (kind === 'add'
+                  ? 'bg-ok-soft'
+                  : kind === 'remove'
+                    ? 'bg-err-soft'
+                    : kind === 'meta'
+                      ? 'text-ink-muted bg-hover'
+                      : '')
+              }
+            >
+              <div
+                className="select-none shrink-0 flex text-ink-muted text-[11px] text-right mr-3 border-r border-line pr-3"
+                aria-hidden="true"
+              >
+                <span className="w-[6ch]">{before}</span>
+                <span className="w-[6ch]">{after}</span>
+              </div>
+              <span className={kind === 'add' ? 'text-ok' : kind === 'remove' ? 'text-err' : ''}>
+                {line === '\\ No newline at end of file' ? '文件末尾没有换行符' : line}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+interface Props {
+  id: string;
+  delivery: Delivery;
+  initialTask?: string;
+  initialFile?: string;
+  close: () => void;
+  onChanged?: () => void;
+}
+export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close, onChanged }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [task, setTask] = useState(initialTask);
+  const [selected, setSelected] = useState(initialFile);
+  const [query, setQuery] = useState('');
+  const [visible, setVisible] = useState(200);
+  const [list, setList] = useState<ChangeList>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pending = d.outcome === 'pending';
+  const range = d.comparison!;
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    setError('');
+    setList(undefined);
+    void window.agentHub!.changeList!(id, task)
+      .then((result) => {
+        if (!alive) return;
+        if (!task && (range.head !== result.head || range.base !== result.base))
+          throw new Error('候选版本已变化，请重新打开记录。');
+        setList(result);
+      })
+      .catch((e) => {
+        if (alive) setError(e.message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [task, id, range.head, range.base]);
+  const files = list?.files.filter((f) => f.name.toLowerCase().includes(query.trim().toLowerCase())) ?? [];
+  const missing = !!(selected && list && !list.files.some((f) => f.name === selected));
+  const current = files.find((f) => f.name === selected) ?? (missing && !query ? undefined : files[0]);
+  const switchTask = (value?: string) => {
+    setSelected(undefined);
+    setVisible(200);
+    setQuery('');
+    setList(undefined);
+    setTask(value);
+  };
+  const decide = async (action: ReviewAction) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const next = await window.agentHub!.decideReview!(id, range.head, action);
+      if (next) {
+        onChanged?.();
+        close();
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return createPortal(
+    <dialog
+      ref={dialog}
+      aria-labelledby="review-heading"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) close();
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+      className="app-no-drag fixed m-auto p-0 w-[94vw] max-w-[1280px] h-[86vh] max-h-[960px] overflow-hidden rounded-2xl border border-line shadow-2xl text-ink bg-surface backdrop:bg-black/30 backdrop:backdrop-blur-[3px]"
+    >
+      <div className="h-full flex flex-col text-[12.5px]">
+        <header className="flex items-center gap-3 px-5 py-4 border-b border-line">
+          <GitCompareArrows size={19} />
+          <div className="mr-auto">
+            <h2 id="review-heading" className="text-[15px] font-semibold">
+              {pending ? '审阅改动' : '查看改动'}
+            </h2>
+            <div className="text-[11px] font-mono text-ink-muted mt-0.5 select-text">
+              {id} · {(list ?? range).base.slice(0, 8)} → {(list ?? range).head.slice(0, 8)}
+            </div>
+          </div>
+          <select
+            aria-label="按任务查看"
+            className="max-w-[40%] truncate bg-hover text-ink rounded-lg px-2 py-1.5 border border-line"
+            value={task ?? ''}
+            disabled={busy}
+            onChange={(e) => switchTask(e.target.value || undefined)}
+          >
+            <option value="">全部改动 · 最终版本</option>
+            {list?.tasks.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.id} · {t.agent} · {t.title}
+              </option>
+            ))}
+          </select>
+          <Button variant="ghost" size="sm" aria-label="关闭改动对比" onClick={close} disabled={busy}>
+            <X size={16} />
+          </Button>
+        </header>
+        <div className="flex flex-1 min-h-0">
+          <aside className="w-[29%] min-w-[220px] max-w-[340px] bg-canvas border-r border-line flex flex-col">
+            <div className="p-3 border-b border-line space-y-3">
+              <div className="flex justify-between items-center px-1">
+                <b>改动文件 {list?.files.length ?? '…'}</b>
+                {list && <Counts files={list.files} />}
+              </div>
+              <label className="flex gap-2 items-center bg-surface border border-line px-2.5 rounded-lg focus-within:border-line-strong">
+                <Search className="text-ink-muted" size={14} />
+                <input
+                  aria-label="搜索文件"
+                  placeholder="搜索文件"
+                  value={query}
+                  onChange={(e) => {
+                    setVisible(200);
+                    setQuery(e.target.value);
+                  }}
+                  className="py-1.5 min-w-0 flex-1 outline-none"
+                />
+              </label>
+            </div>
+            <nav aria-label="改动文件" className="flex-1 min-h-0 overflow-auto p-2 space-y-1">
+              {list && !files.length && <div className="p-3 text-ink-muted">没有匹配的文件</div>}
+              {files.slice(0, visible).map((f) => (
+                <button
+                  key={f.name}
+                  aria-pressed={current === f}
+                  title={f.name}
+                  onClick={() => setSelected(f.name)}
+                  className={
+                    'w-full flex items-center gap-2 px-2 py-2.5 cursor-pointer rounded-lg text-left ' +
+                    (current === f ? 'bg-active' : 'hover:bg-hover')
+                  }
+                >
+                  <span
+                    className={
+                      'text-[10px] font-medium px-1 py-0.5 rounded shrink-0 ' +
+                      (f.status === 'A'
+                        ? 'bg-ok-soft text-ok'
+                        : f.status === 'D'
+                          ? 'bg-err-soft text-err'
+                          : 'bg-surface text-ink-secondary border border-line')
+                    }
+                  >
+                    {label[f.status]}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{f.name.split('/').at(-1)}</span>
+                    {f.name.includes('/') && (
+                      <span className="block truncate text-ink-muted text-[11px] mt-0.5">
+                        {f.name.slice(0, f.name.lastIndexOf('/'))}
+                      </span>
+                    )}
+                  </span>
+                  {f.binary ? <span className="text-[10px] text-ink-muted">二进制</span> : <Counts files={[f]} />}
+                </button>
+              ))}
+              {files.length > visible && (
+                <Button size="sm" className="w-full" onClick={() => setVisible((n) => n + 200)}>
+                  显示更多文件（剩余 {files.length - visible}）
+                </Button>
+              )}
+            </nav>
+          </aside>
+          <main className="flex flex-col min-w-0 flex-1">
+            {current ? (
+              <>
+                <div className="flex items-center gap-2 py-3 px-4 border-b border-line">
+                  <FileDiff size={15} />
+                  <span className="font-mono truncate select-text" title={current.name}>
+                    {current.name}
+                  </span>
+                </div>
+                <Patch key={JSON.stringify([id, task, current.name])} id={id} file={current} task={task} />
+              </>
+            ) : (
+              <div className="m-auto text-ink-muted">
+                {!list && !error ? (
+                  <Loader2 size={18} className="animate-spin" />
+                ) : missing ? (
+                  '该文件没有单独的合并差异，请从左侧选择文件。'
+                ) : (
+                  '请选择文件'
+                )}
+              </div>
+            )}
+          </main>
+        </div>
+        {error && (
+          <div role="alert" className="bg-err-soft text-err px-5 py-2 select-text break-all">
+            {error}
+          </div>
+        )}
+        <footer className="flex gap-2 items-center px-5 py-3.5 border-t border-line">
+          <div className="flex-1 text-ink-secondary">
+            {task ? (
+              '当前只显示这个任务合并时产生的改动。'
+            ) : pending ? (
+              <>
+                {d.verification.status !== 'passed' && <strong className="text-warn mr-2">未完整验证</strong>}
+                {range.incomplete ? <strong className="text-warn mr-2">部分任务未完成</strong> : null}
+                原项目尚未更新。采纳会应用全部改动。
+              </>
+            ) : d.published ? (
+              '已采纳 · 回滚前会检查项目是否有新改动。'
+            ) : d.outcome === 'reverted' ? (
+              '已回滚 · 此处展示当时的改动。'
+            ) : (
+              '仅供查看，无法直接采纳。'
+            )}
+          </div>
+          {task ? (
+            <Button onClick={() => switchTask()}>返回全部改动</Button>
+          ) : pending ? (
+            <>
+              <Button variant="danger" disabled={busy} onClick={() => void decide('discard')}>
+                <Trash2 size={14} />
+                丢弃
+              </Button>
+              <Button variant="primary" disabled={busy || !list?.files.length} onClick={() => void decide('accept')}>
+                <Check size={15} />
+                {busy ? '处理中…' : '采纳全部改动'}
+              </Button>
+            </>
+          ) : d.published ? (
+            <Button disabled={busy} onClick={() => void decide('undo')}>
+              <RotateCcw size={14} />
+              回滚本次改动
+            </Button>
+          ) : (
+            <Button onClick={close}>关闭</Button>
+          )}
+        </footer>
+      </div>
+    </dialog>,
+    document.body,
+  );
+}

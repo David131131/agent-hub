@@ -116,7 +116,16 @@ describe('desktop background projects', () => {
     await runB;
     expect(sessions.busy).toBe(false);
     expect((await sessions.getRouting(a)).active).toEqual({});
+    expect(wb.state.delivery?.outcome).toBe('pending');
+    expect(wb.state.notice).toBe('待审阅');
+    expect(existsSync(join(b, 'output.txt'))).toBe(false);
+    const accept = sessions.decide(b, wb.state.runId!, wb.state.delivery!.comparison!.head, 'accept');
+    await expect(sessions.decide(b, wb.state.runId!, wb.state.delivery!.comparison!.head, 'accept')).rejects.toThrow(
+      '交付',
+    );
+    await accept;
     expect(wb.state.delivery?.published).toBe(true);
+    expect(wb.state.messages.find((m) => m.delivery)?.delivery?.published).toBe(true);
     expect(wb.state.lastReview).toBe('BETA report');
     expect(readFileSync(join(b, 'output.txt'), 'utf8')).toBe('BETA');
     expect(git(b, 'status', '--porcelain')).toBe('');

@@ -293,7 +293,8 @@ export interface DesktopMeta {
   enrichedPath: string;
 }
 
-export type ProjectNotice = '待确认' | '新回复' | '已完成' | '已取消' | '部分完成' | '需检查' | '失败';
+export type ProjectNotice =
+  '待审阅' | '已回滚' | '已丢弃' | '待确认' | '新回复' | '已完成' | '已取消' | '部分完成' | '需检查' | '失败';
 export interface WorkspaceState extends Omit<PersistedWorkspace, 'lead'> {
   conversationId: string;
   path: string;
@@ -343,6 +344,7 @@ export interface ActionFeedback {
 export type LiveTaskStatus = 'queued' | 'running' | 'merging' | TaskStatus;
 
 export interface LiveTaskRecord {
+  mergedRange?: { base: string; head: string };
   steps?: import('../../../src/core/journal.js').WorkStep[];
   workerId?: string;
   promptChars?: number;

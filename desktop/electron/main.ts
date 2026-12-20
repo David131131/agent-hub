@@ -1,3 +1,5 @@
+import { reviewRecord, type ReviewAction } from '../../src/core/review.js';
+import { changeList, filePatch } from './diff.js';
 import { stopHubCommands } from '../../src/core/exec.js';
 import { stopQuotaServers } from './codexUsage.js';
 import { validateIpc } from './ipcValidation.js';
@@ -348,15 +350,15 @@ function registerIpc() {
     const settings = hub.config.verification;
     const commands = discoverChecks(hub.cwd, settings);
     if ((resumeId || retryPlan) && isolation !== 'worktree') throw new Error('恢复需要干净的 Git 工作区。');
-    const offerSnapshot = !!reason && parallel && (await canSnapshot(hub.cwd));
+    const offerSnapshot = !!reason && (await canSnapshot(hub.cwd));
     if (reason || settings.enabled || resumeId || retryPlan || reviewLimit) {
       const warning = [
         hub.cwd,
         offerSnapshot
-          ? '选择「快照并行」将复制 Git 项目当前文件，跳过未跟踪的忽略项、.env 和常见密钥、数据库文件。每个任务使用独立副本，验收后仅回写差异，保留暂存区。期间检测到改动会暂停回写。选择「原目录串行」则依次执行。'
+          ? '选择快照将复制 Git 项目文件，跳过忽略的未跟踪文件、.env、常见密钥与数据库文件。验收后等待你审阅，采纳时只回写差异并保留暂存区。原目录串行会直接改动文件，不支持采纳前审阅或一键回滚。'
           : reason
-            ? reason + ' 改动会直接写入当前目录，失败或取消不会自动回退。可返回并先自行提交改动。'
-            : '在独立副本中执行。验收失败会保留候选版本，不更新原项目。',
+            ? reason + ' 改动会直接写入当前目录，不支持采纳前审阅或一键回滚。可返回并先自行提交改动。'
+            : '在独立副本中执行。你可以逐文件审阅改动，点击「采纳」后才会更新原项目。验收失败时会保留候选版本。',
         resumeId ? '恢复上一次成功提交并重新执行未完成的任务。' : '',
         retryPlan
           ? `保留原失败现场。已交付任务不会重跑，以下任务将按当前配置在新副本中执行。\n${retryPlan.tasks.map((t) => '• ' + t.id + ' ' + t.title).join('\n')}`
@@ -390,7 +392,7 @@ function registerIpc() {
               : '确认执行与验收',
         detail: warning,
         buttons: offerSnapshot
-          ? ['快照并行', '返回计划', '原目录串行']
+          ? [parallel ? '快照并行' : '快照执行', '返回计划', '原目录串行']
           : [retryPlan ? '重跑任务' : reason ? '在原目录执行' : '执行并验收', retryPlan ? '取消' : '返回计划'],
         defaultId: 1,
         cancelId: 1,
@@ -408,6 +410,48 @@ function registerIpc() {
   });
 
   handle('hub:listRuns', (_e, filterCwd?: string) => listHistoricalRuns(filterCwd));
+  const reviewFor = (id: string) => {
+    const record = reviewRecord(id);
+    if (!known(record.cwd)) throw new Error('请先重新打开这次任务的项目。');
+    return record;
+  };
+  handle('hub:changeList', (_e, id: string, task?: string) => changeList(reviewFor(id), task));
+  handle('hub:filePatch', (_e, id: string, file: string, task?: string) => filePatch(reviewFor(id), file, task));
+  handle('hub:decideReview', async (_e, id: string, head: string, action: ReviewAction) => {
+    if (!mainWindow || mainWindow.isDestroyed() || quitting) throw new Error('应用正在退出。');
+    const { cwd, range, d, run } = reviewFor(id);
+    if (head !== range.head) throw new Error('版本已经变化，请重新打开审阅。');
+    sessions.assertFree(cwd);
+    const label = { accept: '采纳', discard: '丢弃', undo: '回滚' }[action];
+    const detail = [
+      cwd,
+      id + ' · ' + d.verification.files.length + ' 个文件 · ' + range.head.slice(0, 10),
+      action === 'accept'
+        ? [
+            run.results.some((r) => !r.ok) ? '有任务未完成，只会应用候选版本中的成功改动。' : '',
+            d.verification.status !== 'passed' ? '本次改动未通过完整验证，请确认已检查相关文件。' : '',
+            run.mode === 'snapshot' ? '仅写入本次差异，保留原有暂存内容。' : '将当前分支快进到审阅的版本。',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : action === 'discard'
+          ? '丢弃本次候选版本。原项目不变，失败任务的独立目录会保留。'
+          : run.mode === 'snapshot'
+            ? '反向应用本次差异，保留原来的未提交内容和暂存区。'
+            : '新增一条恢复提交，文件将回到这次执行前的状态。已有 Git 历史会保留。',
+    ].join('\n\n');
+    const answer = await dialog.showMessageBox(mainWindow, {
+      type: action === 'accept' && d.verification.status === 'passed' ? 'question' : 'warning',
+      message: '确认' + label + '本次改动？',
+      detail,
+      buttons: [label + '改动', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    if (answer.response !== 0 || quitting) return null;
+    if (reviewFor(id).cwd !== cwd) throw new Error('项目发生变化。');
+    return sessions.decide(cwd, id, head, action);
+  });
   handle('hub:getRunDetail', (_e, runId: string) => getHistoricalRunDetail(runId));
 
   handle('hub:previewFile', (_e, id: string, file: string) => previewFile(id, file));
@@ -480,6 +524,11 @@ else {
   });
 
   app.on('before-quit', (event) => {
+    if (sessions.applyingReview) {
+      event.preventDefault();
+      dialog.showMessageBoxSync({ type: 'info', message: '正在写入审阅结果，请完成后再退出。' });
+      return;
+    }
     if (!sessions.busy) return;
     event.preventDefault();
     if (quitting) {

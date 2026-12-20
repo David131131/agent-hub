@@ -22,6 +22,9 @@ export async function projectHistory(cwd: string): Promise<RoutingSignals['histo
       const run: RunResult = JSON.parse(await readFile(join(root, dir, 'result.json'), 'utf8'));
       if (
         !Array.isArray(run.results) ||
+        run.delivery?.outcome === 'pending' ||
+        run.delivery?.outcome === 'discarded' ||
+        run.delivery?.outcome === 'reverted' ||
         run.delivery?.outcome === 'cancelled' ||
         run.delivery?.outcome === 'interrupted'
       )

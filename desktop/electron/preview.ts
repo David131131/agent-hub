@@ -1,10 +1,11 @@
+import { checkCandidate, reviewRecord } from '../../src/core/review.js';
 import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { hubHome } from '../../src/core/config.js';
 import { previewType, type ProjectPreview } from '../src/shared/previews.js';
 
-async function safeFile(root: string, name: string) {
+export function assertPreviewName(name: string) {
   if (
     !name ||
     name.includes('\\') ||
@@ -20,6 +21,10 @@ async function safeFile(root: string, name: string) {
       )
   )
     throw new Error('仅可预览项目中的普通成果文件。');
+}
+
+async function safeFile(root: string, name: string) {
+  assertPreviewName(name);
   const path = resolve(root, name);
   if (!path.startsWith(root + sep) || (await realpath(path)) !== path) throw new Error('无法预览链接或项目外的文件。');
   const st = await lstat(path);
@@ -47,9 +52,17 @@ export async function deliveryFile(runId: string, name: string) {
   const { cwd } = JSON.parse(await readFile(join(dir, 'plan.json'), 'utf8'));
   const run = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'));
   const files = run.delivery?.verification?.files;
-  if (run.runId !== runId || !run.delivery?.published || !Array.isArray(files) || !files.includes(name))
+  const pending = run.delivery?.outcome === 'pending';
+  if (run.runId !== runId || (!run.delivery?.published && !pending) || !Array.isArray(files) || !files.includes(name))
     throw new Error('只能查看本次已交付的成果。');
-  const root = await realpath(cwd);
+  let source = cwd;
+  if (pending) {
+    const record = reviewRecord(runId);
+    if (record.d.outcome !== 'pending') throw new Error('候选状态已改变。');
+    await checkCandidate(record);
+    source = record.target;
+  }
+  const root = await realpath(source);
   return { root, files: new Set<string>(files), ...(await safeFile(root, name)) };
 }
 
@@ -80,7 +93,7 @@ export async function previewFile(runId: string, name: string): Promise<ProjectP
     try {
       const location = ref.startsWith('/') ? resolve(root, ref.slice(1)) : resolve(dirname(path), ref);
       const local = relative(root, location).split(sep).join('/');
-      if(!files.has(local))continue;
+      if (!files.has(local)) continue;
       const css = /\.css$/i.test(local);
       if (!css && !/\.(?:png|jpe?g|webp|gif)$/i.test(local)) continue;
       const { bytes } = await bounded(root, local, Math.min(budget, css ? 200000 : 1500000));

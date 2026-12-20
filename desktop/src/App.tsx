@@ -80,7 +80,6 @@ export function App() {
     delivery,
     runId,
     runMode,
-    runStartSha,
     runTitle,
     runWarnings,
     lastReview,
@@ -521,7 +520,6 @@ export function App() {
               key={path}
               runId={runId}
               mode={runMode}
-              startSha={runStartSha}
               planTitle={runTitle}
               planReviews={active.planReviews}
               warnings={runWarnings}

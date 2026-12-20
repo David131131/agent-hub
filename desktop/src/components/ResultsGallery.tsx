@@ -143,10 +143,12 @@ export function ResultsGallery({
   runId,
   files,
   expanded = false,
+  pending = false,
 }: {
   runId: string;
   files: string[];
   expanded?: boolean;
+  pending?: boolean;
 }) {
   const [open, setOpen] = useState(expanded);
   const list = [...new Set(files)].sort((a, b) => previewRank(a) - previewRank(b));
@@ -190,7 +192,7 @@ export function ResultsGallery({
       >
         <PanelsTopLeft size={16} className="text-gemini" />
         <b className="text-[13px]">成果预览</b>
-        <span className="text-ink-muted">{list.length} 个文件 · 当前项目版本</span>
+        <span className="text-ink-muted">{list.length} 个文件 · {pending?'候选版本':'当前项目版本'}</span>
         <span className="flex-1" />
         {!open &&
           list.slice(0, 3).map((f) => (

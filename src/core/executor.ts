@@ -1,8 +1,10 @@
+import { workRoot } from './review.js';
+import { realpathSync } from 'node:fs';
 import { prepareSnapshot } from './snapshotRun.js';
 import { rm } from 'node:fs/promises';
 import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { adjustableTasks, reviewNextWave, type PlanReview } from './adaptive.js';
 import type { AdapterMap } from './adapters/index.js';
 import { hubHome, type HubConfig } from './config.js';
@@ -48,6 +50,8 @@ export interface TaskResult {
   retries?: TaskRetry[];
   workerId?: string;
   promptChars?: number;
+  /** Exact change introduced by merging this task, including conflict resolution. */
+  mergedRange?: { base: string; head: string };
 }
 
 export type IsolationMode = 'worktree' | 'snapshot' | 'in-place';
@@ -59,6 +63,9 @@ export interface RunResult {
   startSha?: string;
   ref?: string;
   publishedSha?: string;
+  reviewRoot?: string;
+  snapshotFingerprint?: string;
+  revertedSha?: string;
   retryOf?: string;
   /** The confirmed plan remains in plan.json. Save the effective graph together with its outcomes. */
   effectivePlan?: Plan;
@@ -109,6 +116,7 @@ export interface ExecuteOptions {
   signal?: AbortSignal;
   /** "auto" picks worktrees when cwd is a clean git repo with at least one commit. */
   isolation?: 'auto' | IsolationMode;
+  manualReview?: boolean;
   resumeRunId?: string;
   retryRunId?: string;
   adaptive?: boolean;
@@ -214,8 +222,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     join(logDir, 'plan.json'),
     JSON.stringify({ cwd, plan: recovering?.originalPlan ?? plan, retryOf: opts.retryRunId }, null, 2),
   );
-  const repoKey = `${basename(cwd)}-${createHash('sha1').update(cwd).digest('hex').slice(0, 8)}`;
-  const worktreeRoot = join(hubHome(), 'worktrees', repoKey, runId);
+  const worktreeRoot = workRoot(cwd, runId);
+  const reviewRoot = opts.manualReview && mode !== 'in-place' ? realpathSync(cwd) : undefined;
   const repository = mode === 'snapshot' ? join(worktreeRoot, '_source.git-copy') : cwd;
   let publishSnapshot: Awaited<ReturnType<typeof prepareSnapshot>> | undefined;
   emit({ type: 'run-start', runId, mode, logDir, startSha, planReviews: recovering?.data.planReviews });
@@ -662,7 +670,10 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               }
             }
             if (r.ok) {
+              const prior = resumeSha;
               resumeSha = await G.headSha(target);
+              if (prior && resumeSha && prior !== resumeSha)
+                Object.assign(r, { mergedRange: { base: prior, head: resumeSha } });
               await cleanup(r.worktree, r.branch);
             } else {
               r.keptBranch = r.branch;
@@ -734,21 +745,32 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         logDir,
         progress,
       });
+      const verified = startSha && !signal?.aborted ? await G.headSha(target) : undefined;
+      if (reviewRoot && mode !== 'in-place' && startSha && verified && verified !== startSha && report.files.length) {
+        delivery.comparison = { mode, base: startSha, head: verified, incomplete: tasks.some((t) => !t.ok) };
+      }
       if (report.status === 'failed')
         delivery.error = startSha ? '验收未通过，已停止交付' : '原目录验收未通过，改动仍在原处';
       else if (!signal?.aborted) {
         if (startSha) {
-          progress('更新原项目');
-          const verified = await G.headSha(target);
           if (!verified || !(await G.isClean(target))) throw new Error('候选版本仍有未提交内容，已暂停交付');
-          if (publishSnapshot) await publishSnapshot(target, verified);
-          else {
-            await G.publish(cwd, startSha, ref, verified);
-            publishedSha = verified;
+          if (reviewRoot) {
+            if (!delivery.comparison) throw new Error('没有可供审阅的文件改动。');
+            delivery.outcome = 'pending';
+            progress('候选版本已保存，等待人工审阅');
+          } else {
+            progress('更新原项目');
+            if (publishSnapshot) await publishSnapshot.publish(verified);
+            else {
+              await G.publish(cwd, startSha, ref, verified);
+              publishedSha = verified;
+            }
           }
         }
-        delivery.published = true;
-        delivery.outcome = tasks.every((t) => t.ok) ? 'completed' : 'partial';
+        if (delivery.outcome !== 'pending') {
+          delivery.published = true;
+          delivery.outcome = tasks.every((t) => t.ok) ? 'completed' : 'partial';
+        }
       }
     }
     if (
@@ -775,7 +797,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   }
   const ordered = plan.tasks.map((task): TaskResult => {
     const done = results.get(task.id);
-    if (done?.ok && !delivery.published) {
+    if (done?.ok && !delivery.published && delivery.outcome !== 'pending') {
       return {
         ...done,
         ok: false,
@@ -808,6 +830,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
     startSha: mode === 'snapshot' ? undefined : startSha,
     ref,
     publishedSha,
+    reviewRoot,
+    snapshotFingerprint: reviewRoot ? publishSnapshot?.fingerprint : undefined,
     retryOf: opts.retryRunId,
     ...planState(),
     results: ordered,

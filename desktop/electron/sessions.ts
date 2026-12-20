@@ -1,3 +1,4 @@
+import { decideReview, type ReviewAction } from '../../src/core/review.js';
 import { canSnapshot } from '../../src/core/snapshotRun.js';
 import { realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
@@ -36,6 +37,7 @@ export type Preflight = (
 export class ProjectSessions {
   private readonly routing = new RoutingPool();
   private readonly sessions = new Map<string, Session>();
+  private readonly deciding = new Set<string>();
   private readonly removing = new Set<string>();
 
   constructor(
@@ -46,6 +48,10 @@ export class ProjectSessions {
   get states() {
     return [...this.sessions.values()].map((s) => s.workspace.state);
   }
+  get applyingReview() {
+    return this.deciding.size > 0;
+  }
+
   get busy() {
     return [...this.sessions.values()].some((s) => s.workspace.busy);
   }
@@ -65,12 +71,27 @@ export class ProjectSessions {
       root = path;
     }
     if ([...this.removing].some((p) => overlaps(p, root))) throw new Error('正在移除这个项目。');
+    if ([...this.deciding].some((p) => overlaps(p, root))) throw new Error('正在处理交付，请稍候。');
     for (const s of this.sessions.values()) {
       if (s.workspace.busy && (overlaps(root, s.root) || overlaps(path, s.workspace.state.path))) {
         throw new Error('这个目录或关联目录已有任务运行，请等待完成或先停止。');
       }
     }
     return root;
+  }
+
+  async decide(dir: string, runId: string, head: string, action: ReviewAction) {
+    const root = this.assertFree(dir);
+    this.deciding.add(root);
+    try {
+      const run = await decideReview(dir, runId, head, action);
+      const session = this.sessions.get(dir);
+      if (session?.workspace.state.runId === runId) session.hub?.lead.rememberDelivery(run);
+      session?.workspace.applyReview(run);
+      return run.delivery!;
+    } finally {
+      this.deciding.delete(root);
+    }
   }
 
   async remove<T>(dir: string, remove: () => Promise<T>) {
@@ -164,6 +185,7 @@ export class ProjectSessions {
 
   action(dir: string, action: WorkspaceAction) {
     const { workspace, hub } = this.get(dir);
+    if (this.deciding.has(this.get(dir).root) && action.type !== 'read') throw new Error('正在处理交付，请稍候。');
     workspace.action(action, (lead) => {
       hub?.lead.reset();
       if (lead) hub?.restoreLead(lead);
@@ -271,6 +293,7 @@ export class ProjectSessions {
         signal.throwIfAborted();
         const result = await hub.execute(plan, {
           isolation,
+          manualReview: true,
           resumeRunId: resumeId,
           retryRunId: retryId,
           adaptive,

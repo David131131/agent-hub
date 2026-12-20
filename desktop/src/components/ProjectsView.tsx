@@ -261,7 +261,12 @@ export function ProjectsView({
                   onClick={() => void openRun(run.runId)}
                   className="w-full px-4 py-3.5 flex items-center gap-3 text-left hover:bg-hover transition-colors cursor-pointer"
                 >
-                  {run.verification === 'unverified' && run.ok ? <Clock className="w-4 h-4 text-warn shrink-0" /> : run.ok === true ? (
+                  {run.outcome === 'pending' ||
+                  run.outcome === 'reverted' ||
+                  run.outcome === 'discarded' ||
+                  (run.verification === 'unverified' && run.ok) ? (
+                    <Clock className="w-4 h-4 text-warn shrink-0" />
+                  ) : run.ok === true ? (
                     <CheckCircle2 className="w-4 h-4 text-ok shrink-0" />
                   ) : run.ok === false ? (
                     <XCircle className="w-4 h-4 text-err shrink-0" />
@@ -284,9 +289,25 @@ export function ProjectsView({
                       <span>·</span>
                       <span className="tabular-nums">
                         {run.doneTasks}/{run.totalTasks} 项完成
-                        {run.outcome === 'interrupted' ? ' · 运行中断' : run.outcome === 'cancelled' ? ' · 已取消'
-                          : run.outcome === 'partial' ? ' · 部分完成' : run.verification === 'failed' ? ' · 验收失败'
-                          : run.outcome === 'failed' ? ' · 执行失败' : run.verification === 'unverified' ? ' · 未完整验证' : ''}
+                        {run.outcome === 'pending'
+                          ? ' · 待审阅'
+                          : run.outcome === 'reverted'
+                            ? ' · 已回滚'
+                            : run.outcome === 'discarded'
+                              ? ' · 已丢弃'
+                              : run.outcome === 'interrupted'
+                                ? ' · 运行中断'
+                                : run.outcome === 'cancelled'
+                                  ? ' · 已取消'
+                                  : run.outcome === 'partial'
+                                    ? ' · 部分完成'
+                                    : run.verification === 'failed'
+                                      ? ' · 验收失败'
+                                      : run.outcome === 'failed'
+                                        ? ' · 执行失败'
+                                        : run.verification === 'unverified'
+                                          ? ' · 未完整验证'
+                                          : ''}
                       </span>
                       {run.hasReview ? <span className="text-ok font-sans">含审查总结</span> : null}
                     </div>
@@ -336,7 +357,17 @@ export function ProjectsView({
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-5 space-y-5">
-                  {detail.result?.delivery && <DeliveryReport delivery={detail.result.delivery} runId={detail.meta.runId} />}
+                  {detail.result?.delivery && (
+                    <DeliveryReport
+                      key={detail.meta.runId}
+                      delivery={detail.result.delivery}
+                      runId={detail.meta.runId}
+                      onChanged={() => {
+                        onRefresh();
+                        void openRun(detail.meta.runId);
+                      }}
+                    />
+                  )}
                   <PlanReviews reviews={detail.result?.planReviews} />
                   {detail.result?.retryOf && (
                     <p className="text-[12px] text-ink-muted">本次重跑来自 {detail.result.retryOf}</p>

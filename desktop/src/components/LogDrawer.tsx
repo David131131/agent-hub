@@ -1,17 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, FileCode2, GitBranch, Terminal, X } from 'lucide-react';
 import { TaskActivity } from './TaskActivity';
-import type { LiveTaskRecord } from '../shared/types';
+import { ReviewDialog } from './ReviewDialog';
+import type { LiveTaskRecord, Delivery } from '../shared/types';
 import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
 import { Button } from './ui/Button';
 
 interface LogDrawerProps {
   record: LiveTaskRecord | null;
   waiting?: string;
+  runId?: string;
+  delivery?: Delivery;
   onClose: () => void;
 }
 
-export function LogDrawer({ record, waiting, onClose }: LogDrawerProps) {
+export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDrawerProps) {
+  const [diffFile, setDiffFile] = useState<string>();
+  const canDiff = !!(
+    record?.mergedRange &&
+    delivery?.comparison &&
+    delivery.outcome !== 'discarded' &&
+    window.agentHub?.changeList
+  );
   const [tab, setTab] = useState<'output' | 'detail' | 'steps'>('output');
   const [copied, setCopied] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
@@ -24,12 +34,13 @@ export function LogDrawer({ record, waiting, onClose }: LogDrawerProps) {
   }, [record?.output, autoScroll, tab]);
 
   useEffect(() => {
+    if (!record || diffFile) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, !!record, diffFile]);
 
   if (!record) return null;
 
@@ -42,6 +53,15 @@ export function LogDrawer({ record, waiting, onClose }: LogDrawerProps) {
   return (
     <div className="app-no-drag fixed inset-0 z-50 flex justify-end">
       <div className="app-no-drag flex-1 bg-black/15 backdrop-blur-[1px]" onClick={onClose} />
+      {canDiff && runId && delivery && diffFile && (
+        <ReviewDialog
+          id={runId}
+          delivery={delivery}
+          initialTask={record.task.id}
+          initialFile={diffFile}
+          close={() => setDiffFile(undefined)}
+        />
+      )}
       <aside className="app-no-drag w-[560px] max-w-[90vw] h-full bg-surface border-l border-line flex flex-col animate-slide-in elevated-panel">
         {/* Header */}
         <div className="app-no-drag px-5 py-4 border-b border-line flex items-start gap-3">
@@ -241,7 +261,18 @@ export function LogDrawer({ record, waiting, onClose }: LogDrawerProps) {
                 <ul className="m-0 p-0 list-none space-y-1">
                   {record.filesChanged.map((f) => (
                     <li key={f} className="font-mono text-[12px] text-ink-secondary bg-hover px-2.5 py-1.5 rounded-lg">
-                      {f}
+                      {canDiff ? (
+                        <button
+                          className="w-full flex items-center justify-between text-left gap-2 hover:text-ink cursor-pointer"
+                          title={f}
+                          onClick={() => setDiffFile(f)}
+                        >
+                          <span className="truncate">{f}</span>
+                          <span className="shrink-0 text-[11px]">查看改动</span>
+                        </button>
+                      ) : (
+                        f
+                      )}
                     </li>
                   ))}
                 </ul>

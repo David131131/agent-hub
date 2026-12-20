@@ -118,6 +118,11 @@ export class LeadSession {
   rememberDelivery(run: RunResult) {
     this.lastDelivery = [
       '上次执行 ' + run.runId + ' · ' + run.delivery?.outcome + ' · 验收 ' + run.delivery?.verification.status,
+      ...(run.delivery?.outcome === 'pending'
+        ? ['仅完成候选版本，等待用户采纳，尚未写入原项目。']
+        : run.delivery?.outcome === 'discarded' || run.delivery?.outcome === 'reverted'
+          ? ['用户已丢弃或回滚这些改动，请以原项目现状为准。']
+          : []),
       ...run.results.map((r) =>
         [r.task.id, r.status, r.task.title.slice(0, 80), r.filesChanged.slice(0, 3).join(', '), handoff(r, 200)].join(
           ' ',

@@ -19,6 +19,7 @@ import type {
   WorkspaceAction,
   WorkspaceState,
   WorkspaceUpdate,
+  RunResult,
 } from './types.js';
 
 export interface JobContext<E> {
@@ -351,6 +352,22 @@ export class ProjectWorkspace {
     this.update({ messages });
   }
 
+  applyReview(run: RunResult) {
+    const { delivery, runId } = run;
+    if (!delivery) return;
+    const current = this.current.runId === runId;
+    const messages = this.current.messages.map((m) => (m.runId === runId && m.delivery ? { ...m, delivery } : m));
+    const notice: ProjectNotice =
+      delivery.outcome === 'discarded'
+        ? '已丢弃'
+        : delivery.outcome === 'reverted'
+          ? '已回滚'
+          : run.ok
+            ? '已完成'
+            : '部分完成';
+    this.update(current ? { messages, delivery, notice } : { messages }, true, 'finished');
+  }
+
   async execute(
     messageId: string,
     plan: Plan,
@@ -444,15 +461,17 @@ export class ProjectWorkspace {
       const reviewer = res.reviewer ?? config.reviewer;
       if (res.review) messages.push(message('review', res.review, { runId, reviewer }));
       const notice =
-        delivery?.outcome === 'cancelled'
-          ? '已取消'
-          : delivery?.outcome === 'partial'
-            ? '部分完成'
-            : !res.run.ok
-              ? '失败'
-              : delivery?.verification.status === 'passed'
-                ? '已完成'
-                : '需检查';
+        delivery?.outcome === 'pending'
+          ? '待审阅'
+          : delivery?.outcome === 'cancelled'
+            ? '已取消'
+            : delivery?.outcome === 'partial'
+              ? '部分完成'
+              : !res.run.ok
+                ? '失败'
+                : delivery?.verification.status === 'passed'
+                  ? '已完成'
+                  : '需检查';
       this.finish(notice, {
         messages,
         delivery,

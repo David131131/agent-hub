@@ -35,7 +35,14 @@ export async function headSha(cwd: string): Promise<string | undefined> {
 }
 
 export async function isClean(cwd: string): Promise<boolean> {
-  const r = await git(cwd, ['-c', 'core.fsmonitor=false', 'status', '--porcelain']);
+  const r = await git(cwd, [
+    '-c',
+    'core.fsmonitor=false',
+    'status',
+    '--porcelain',
+    '--untracked-files=normal',
+    '--ignore-submodules=none',
+  ]);
   return r.ok && r.out === '';
 }
 
@@ -79,7 +86,7 @@ export async function commitAll(cwd: string, message: string): Promise<boolean> 
 }
 
 export async function changedFiles(cwd: string, from: string, to = 'HEAD'): Promise<string[]> {
-  const r = await git(cwd, ['diff', '--name-only', '-z', `${from}..${to}`]);
+  const r = await git(cwd, ['diff', '--no-renames', '--name-only', '-z', `${from}..${to}`, '--']);
   if (!r.ok) throw new Error('无法核对改动：' + r.err);
   return r.out.split('\0').filter(Boolean);
 }
@@ -160,7 +167,7 @@ export async function branchRef(cwd: string) {
 
 export async function publish(cwd: string, base: string, ref: string, candidate: string) {
   if ((await headSha(cwd)) !== base || (await branchRef(cwd)) !== ref || !(await isClean(cwd))) {
-    throw new Error('运行期间原项目有改动或已切换分支，保留候选版本供检查。');
+    throw new Error('原项目有新改动、提交或已切换分支，操作已停止。请先核对项目。');
   }
   const r = await git(cwd, ['merge', '--ff-only', '--no-overwrite-ignore', candidate]);
   if (!r.ok || (await headSha(cwd)) !== candidate || !(await isClean(cwd))) {
@@ -169,7 +176,7 @@ export async function publish(cwd: string, base: string, ref: string, candidate:
 }
 
 export async function diffStats(cwd: string, base: string) {
-  const r = await git(cwd, ['diff', '--numstat', base, 'HEAD']);
+  const r = await git(cwd, ['diff', '--no-renames', '--numstat', base, 'HEAD', '--']);
   if (!r.ok) throw new Error('无法读取改动统计：' + r.err);
   let added = 0,
     removed = 0;
@@ -183,4 +190,26 @@ export async function diffStats(cwd: string, base: string) {
 
 export async function isAncestor(cwd: string, base: string, sha: string) {
   return (await git(cwd, ['merge-base', '--is-ancestor', base, sha])).ok;
+}
+
+/** Restore the exact start tree with a forward commit, preserving the run and all earlier history. */
+export async function undoDelivery(cwd: string, base: string, ref: string, head: string, runId: string) {
+  const commit = await git(cwd, [
+    ...(await identity(cwd)),
+    'commit-tree',
+    base + '^{tree}',
+    '-p',
+    head,
+    '-m',
+    'Revert Agent Hub delivery ' + runId,
+  ]);
+  if (!commit.ok) throw new Error('无法创建回滚提交 ' + commit.err);
+  await publish(cwd, head, ref, commit.out);
+  return commit.out;
+}
+
+export async function removeCandidate(repo: string, path: string, branch: string, head: string) {
+  await removeWorktree(repo, path);
+  const removed = await git(repo, ['update-ref', '-d', 'refs/heads/' + branch, head]);
+  if (!removed.ok) throw new Error('候选分支已改变，已保留分支。');
 }

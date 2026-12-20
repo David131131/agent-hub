@@ -1,5 +1,6 @@
-import { copyFile, lstat, mkdir, realpath, stat } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
+import { createHash } from 'node:crypto';
 import * as G from './git.js';
 import { runCommand } from './exec.js';
 
@@ -50,66 +51,103 @@ async function inventory(dir: string) {
   return files;
 }
 
+// The project index may change without changing any file on disk (git add).
+async function stamp(cwd: string, files: Map<string, string>) {
+  const index = await git(cwd, ['ls-files', '--stage', '-z']);
+  return createHash('sha256')
+    .update(JSON.stringify([await G.branchRef(cwd), await G.headSha(cwd), index, [...files]]))
+    .digest('hex');
+}
+
 // Git objects for uncommitted content live ONLY in the private temporary repository.
 export async function prepareSnapshot(cwd: string, dir: string, signal?: AbortSignal) {
   if (!(await canSnapshot(cwd)) || resolve(dir).startsWith(resolve(cwd) + sep))
     throw new Error('当前目录无法使用快照隔离，请检查仓库根目录、冲突和存储位置。');
-  const ref = await G.branchRef(cwd);
-  const head = await G.headSha(cwd);
   const initial = await inventory(cwd);
-  await mkdir(dir, { mode: 0o700 });
-  for (const file of initial.keys()) {
-    signal?.throwIfAborted();
-    const dest = join(dir, file);
-    await mkdir(dirname(dest), { recursive: true });
-    await copyFile(join(cwd, file), dest);
+  const fingerprint = await stamp(cwd, initial);
+  // Keep just the private object database for later comparison and reversal. The
+  // initial checkout duplicates the entire project and isn't needed by linked worktrees.
+  const staging = await mkdtemp(join(dirname(dir), 'snapshot-'));
+  try {
+    for (const file of initial.keys()) {
+      signal?.throwIfAborted();
+      const dest = join(staging, file);
+      await mkdir(dirname(dest), { recursive: true });
+      await copyFile(join(cwd, file), dest);
+    }
+    await G.initRepo(staging);
+    await git(staging, ['add', '-f', '-A']);
+    await G.commitAll(staging, 'Snapshot before Agent Hub run');
+    await git(staging, ['config', 'core.bare', 'true']);
+    await rename(join(staging, '.git'), dir);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
   }
-  await G.initRepo(dir);
-  // Include tracked files ignored by local rules too. No .git or ignored untracked files were copied.
-  await git(dir, ['add', '-f', '-A']);
-  await G.commitAll(dir, 'Snapshot before Agent Hub run');
   const base = await G.headSha(dir);
   if (!base) throw new Error('快照初始化失败');
-  return async (candidate: string, sha: string) => {
-    const files = await G.changedFiles(candidate, base, sha);
-    for (const file of files) {
-      if (!safeName(file) || excluded.test(file)) throw new Error('快照不支持回写此文件 ' + file);
-      const dest = join(cwd, file);
-      const existing = await lstat(dest).catch((e) => {
-        if (e.code !== 'ENOENT') throw e;
-      });
-      if (existing && !initial.has(file)) throw new Error('文件已存在，停止回写 ' + file);
-      const src = await lstat(join(candidate, file)).catch((e) => {
-        if (e.code !== 'ENOENT') throw e;
-      });
-      if (src && !src.isFile()) throw new Error('快照不回写符号链接 ' + file);
-    }
-    const patch = join(dirname(dir), 'delivery.patch');
-    await git(candidate, [
-      'diff',
-      '--binary',
-      '--no-renames',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--output=' + patch,
-      base,
-      sha,
-      '--',
-    ]);
+  return { fingerprint, publish: (sha: string) => applySnapshot(cwd, dir, fingerprint, base, sha, signal) };
+}
+
+// Also used after a restart and in reverse. Always rebuild the patch from the two pinned
+// objects, never from a mutable working directory or a patch supplied by the renderer.
+export async function applySnapshot(
+  cwd: string,
+  dir: string,
+  expected: string,
+  base: string,
+  sha: string,
+  signal?: AbortSignal,
+) {
+  const assertUnchanged = async () => {
+    const files = await inventory(cwd);
+    if ((await stamp(cwd, files)) !== expected)
+      throw new Error('原项目已改变（文件、分支或暂存区），已停止回写并保留现有文件。');
+    return files;
+  };
+  const initial = await assertUnchanged();
+  const args = ['diff', '--no-renames', '--no-ext-diff', '--no-textconv'];
+  const names = (await git(dir, [...args, '--name-only', '-z', base, sha, '--'])).split('\0').filter(Boolean);
+  const modes = await git(dir, [...args, '--raw', '-z', base, sha, '--']);
+  for (const entry of modes.split('\0').filter((_, i) => i % 2 === 0)) {
+    if (entry && !/^:(?:100644|100755|000000) (?:100644|100755|000000) /.test(entry))
+      throw new Error('快照不回写符号链接或子模块。');
+  }
+  for (const file of names) {
+    if (!safeName(file) || excluded.test(file)) throw new Error('快照不支持回写此文件 ' + file);
+    const existing = await lstat(join(cwd, file)).catch((e) => {
+      if (e.code !== 'ENOENT') throw e;
+    });
+    if (existing && !initial.has(file)) throw new Error('文件已存在，停止回写 ' + file);
+  }
+  const temp = await mkdtemp(join(dirname(dir), 'apply-'));
+  try {
+    const patch = join(temp, 'delivery.patch');
+    await git(dir, [...args, '--binary', '--src-prefix=a/', '--dst-prefix=b/', '--output=' + patch, base, sha, '--']);
     if (!(await stat(patch)).size) throw new Error('没有可交付的快照改动');
     const apply = ['apply', '--whitespace=nowarn'];
     await git(cwd, [...apply, '--check', patch]);
-    const current = await inventory(cwd);
-    if (
-      ref !== (await G.branchRef(cwd)) ||
-      head !== (await G.headSha(cwd)) ||
-      current.size !== initial.size ||
-      [...initial].some(([f, v]) => current.get(f) !== v)
-    ) {
-      throw new Error('运行期间原项目已改变，已停止回写并保留候选版本。');
-    }
+    await assertUnchanged();
     signal?.throwIfAborted();
-    // No --index, --3way, --reject or --unsafe-paths. Git checks the complete patch before applying.
+    // No --index, --3way, --reject or --unsafe-paths.
     await git(cwd, [...apply, patch]);
-  };
+  } finally {
+    await rm(temp, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export async function snapshotFingerprint(cwd: string) {
+  return stamp(cwd, await inventory(cwd));
+}
+
+/** Delete a discarded private object store only when no other worktree or task ref relies on it. */
+export async function dropSnapshot(dir: string, base: string) {
+  if (
+    (await git(dir, ['rev-parse', '--is-bare-repository'])).trim() !== 'true' ||
+    (await G.headSha(dir)) !== base ||
+    (await git(dir, ['for-each-ref', '--format=%(refname)'])).trim() !== 'refs/heads/main' ||
+    (await git(dir, ['worktree', 'list', '--porcelain'])).trim() !== 'worktree ' + (await realpath(dir)) + '\nbare'
+  ) {
+    throw new Error('快照仍有关联的任务或分支，已保留副本。');
+  }
+  await rm(dir, { recursive: true, force: true });
 }

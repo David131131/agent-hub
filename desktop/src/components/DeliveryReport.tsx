@@ -1,3 +1,6 @@
+import { ReviewDialog } from './ReviewDialog';
+import { Button } from './ui/Button';
+import { FileDiff, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 import { AlertCircle, CheckCircle2, ChevronDown, FolderOpen } from 'lucide-react';
 import { ResultsGallery } from './ResultsGallery';
@@ -9,6 +12,9 @@ const outcome = {
   failed: '执行失败',
   cancelled: '已取消',
   interrupted: '运行中断',
+  pending: '待审阅',
+  discarded: '已丢弃',
+  reverted: '已回滚',
 };
 const status = { passed: '检查通过', failed: '验收失败', unverified: '未完整验证', cancelled: '验收取消' };
 const states = { passed: '通过', failed: '失败', existing: '已有问题', skipped: '未验证' };
@@ -33,8 +39,33 @@ function Checks({ checks }: { checks: Check[] }) {
   ));
 }
 
-export function DeliveryReport({ delivery: d, runId, expanded }: { delivery: Delivery; runId?: string; expanded?: boolean }) {
-  const [openError,setOpenError]=useState('');
+export function DeliveryReport({
+  delivery: d,
+  runId,
+  expanded,
+  onChanged,
+}: {
+  delivery: Delivery;
+  runId?: string;
+  expanded?: boolean;
+  onChanged?: () => void;
+}) {
+  const [openError, setOpenError] = useState('');
+  const [showDiff, setShowDiff] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const pending = d.outcome === 'pending';
+  const undo = async () => {
+    if (!runId || !d.comparison || busy) return;
+    setBusy(true);
+    setOpenError('');
+    try {
+      if (await window.agentHub!.decideReview!(runId, d.comparison.head, 'undo')) onChanged?.();
+    } catch (e) {
+      setOpenError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const v = d.verification;
   const ok = d.outcome === 'completed' && v.status === 'passed';
   const tone = ok ? 'text-ok' : d.outcome === 'failed' ? 'text-err' : 'text-warn';
@@ -47,7 +78,17 @@ export function DeliveryReport({ delivery: d, runId, expanded }: { delivery: Del
           {outcome[d.outcome]} · {status[v.status]}
         </b>
         <span className="ml-auto text-ink-muted">
-          {d.published ? '已更新项目' : d.candidate ? '候选版本未交付' : '请检查工作目录'}
+          {pending
+            ? '等待你采纳 · 原项目未更新'
+            : d.outcome === 'discarded'
+              ? '原项目未更新'
+              : d.outcome === 'reverted'
+                ? '已恢复至执行前'
+                : d.published
+                  ? '已更新项目'
+                  : d.candidate
+                    ? '候选版本未交付'
+                    : '请检查工作目录'}
         </span>
       </div>
       <div className="flex gap-3 text-ink-muted items-center flex-wrap tabular-nums">
@@ -59,19 +100,65 @@ export function DeliveryReport({ delivery: d, runId, expanded }: { delivery: Del
         )}
         <span>自动修复 {v.repairs.length} 轮</span>
       </div>
-      {runId && d.published && <ResultsGallery key={runId} runId={runId} files={v.files} expanded={expanded}/>}
+      {d.comparison && runId && d.outcome !== 'discarded' && window.agentHub?.changeList && (
+        <>
+          <div className="flex gap-2 items-center flex-wrap pt-1">
+            <Button
+              variant={pending ? 'primary' : 'secondary'}
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setOpenError('');
+                setShowDiff(true);
+              }}
+            >
+              <FileDiff size={14} />
+              {pending ? '审阅改动' : '查看改动'}
+            </Button>
+            {pending && (
+              <span className="text-ink-secondary">
+                {d.comparison.incomplete
+                  ? '部分任务未完成，请检查可交付的改动。'
+                  : '采纳或丢弃前，候选版本会保存在本机。'}
+              </span>
+            )}
+            {d.published && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void undo()}>
+                <RotateCcw size={14} />
+                {busy ? '回滚中…' : '回滚本次改动'}
+              </Button>
+            )}
+          </div>
+          {showDiff && <ReviewDialog id={runId} delivery={d} close={() => setShowDiff(false)} onChanged={onChanged} />}
+        </>
+      )}
+      {d.cleanupWarning && (
+        <div role="alert" className="text-warn break-all select-text">
+          {d.cleanupWarning}
+        </div>
+      )}
+      {runId && (d.published || pending) && (
+        <ResultsGallery pending={pending} key={runId + d.outcome} runId={runId} files={v.files} expanded={expanded} />
+      )}
       {d.error && <div className="text-err break-words select-text">{d.error}</div>}
       {d.candidateDir && (
         <button
           className="flex items-center gap-2 text-ink-secondary hover:text-ink cursor-pointer"
           title={d.candidateDir}
-          onClick={() => {setOpenError('');void window.agentHub?.openPath(d.candidateDir!).catch(e=>setOpenError(e.message));}}
+          onClick={() => {
+            setOpenError('');
+            void window.agentHub?.openPath(d.candidateDir!).catch((e) => setOpenError(e.message));
+          }}
         >
           <FolderOpen className="w-3.5 h-3.5" />
           打开候选目录 · {d.candidate}
         </button>
       )}
-      {openError && <div role="alert" className="text-err">{openError}</div>}
+      {openError && (
+        <div role="alert" className="text-err">
+          {openError}
+        </div>
+      )}
       {!!v.checks.length && (
         <div>
           <Checks checks={v.checks} />

@@ -1,3 +1,4 @@
+import { reviewRecord } from '../../src/core/review.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
@@ -46,13 +47,33 @@ function sanitizeWorkspace(ws: PersistedWorkspace): PersistedWorkspace {
   };
 }
 
+// A decision can be made from project history while a different conversation is active.
+function reconcileReviews(projectDir:string,ws:PersistedWorkspace){
+  const lookup=new Map<string,typeof ws.delivery>();
+  function current(id?: string|null, fallback?:typeof ws.delivery) {
+    if(!id||!fallback?.comparison || !['pending','completed','partial'].includes(fallback.outcome))return fallback;
+    if(!lookup.has(id)){
+      try {
+        const {d,cwd}=reviewRecord(id);
+        if(cwd===projectDir) lookup.set(id,d);
+      }catch{ /* Keep the report visible when the underlying project is offline. */ }
+    }
+    return lookup.get(id)??fallback;
+  }
+  const latest=current(ws.runId,ws.delivery);
+  if(ws.lead && latest && ws.delivery?.outcome!==latest.outcome)ws.lead.lastDelivery='上次执行 '+ws.runId+' · '+latest.outcome;
+  ws.delivery=latest;
+  for(const m of ws.messages??[])if(m.delivery)m.delivery=current(m.runId,m.delivery);
+  return ws;
+}
+
 export function loadWorkspace(projectDir: string): PersistedWorkspace | null {
   const p = fileFor(projectDir);
   if (!existsSync(p)) return null;
   try {
     const parsed = JSON.parse(readFileSync(p, 'utf8')) as PersistedWorkspace;
     if (!parsed || typeof parsed !== 'object') return null;
-    return parsed;
+    return reconcileReviews(projectDir, parsed);
   } catch {
     return null;
   }
@@ -113,7 +134,7 @@ export function conversationArchive(projectDir: string): ConversationArchive {
     read(id) {
       const path = pathFor(id);
       try {
-        return parseConversation(readFileSync(path, 'utf8'), id);
+        return reconcileReviews(projectDir, parseConversation(readFileSync(path, 'utf8'), id));
       } catch {
         throw new Error('无法读取该项目的对话，当前对话已保留。');
       }

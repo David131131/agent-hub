@@ -10,6 +10,7 @@ const id = z.string().min(1).max(256);
 const agent = z.enum(AGENT_IDS);
 const context = z.string().optional();
 const messageId = id;
+const runId = z.string().regex(/^\d{8}-\d{6}-[a-f0-9]{4}$/);
 const action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('adaptive'), messageId, enabled: z.boolean() }),
   z.object({ type: z.literal('toggle-meeting') }),
@@ -55,6 +56,9 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   executePlan: [path, z.string(), id.optional(), id.optional()],
   listRuns: [optionalDir],
   getRunDetail: [id],
+  changeList: [runId, id.optional()],
+  filePatch: [runId, path, id.optional()],
+  decideReview: [runId, z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/), z.enum(['accept', 'discard', 'undo'])],
   previewFile: [id, path],
   revealFile: [id, path],
   saveTeam: [path, z.object({}).passthrough().nullable()],

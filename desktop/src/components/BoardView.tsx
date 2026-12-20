@@ -3,8 +3,6 @@ import { DeliveryReport } from './DeliveryReport';
 import { useState } from 'react';
 import {
   AlertTriangle,
-  Check,
-  Copy,
   FileCode2,
   GitBranch,
   KanbanSquare,
@@ -27,7 +25,6 @@ type GroupMode = 'waves' | 'status' | 'agent';
 interface BoardViewProps {
   runId: string | null;
   mode: IsolationMode | null;
-  startSha?: string;
   delivery?: Delivery;
   phase?: string;
   planTitle?: string;
@@ -118,7 +115,6 @@ function TaskCard({ rec, waiting, onClick }: { rec: LiveTaskRecord; waiting?: st
 export function BoardView({
   runId,
   mode,
-  startSha,
   delivery,
   planTitle,
   warnings,
@@ -132,7 +128,6 @@ export function BoardView({
 }: BoardViewProps) {
   const [groupMode, setGroupMode] = useState<GroupMode>('waves');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [copiedDiff, setCopiedDiff] = useState(false);
 
   const selectedRecord = tasks.find((t) => t.task.id === selectedId) ?? null;
 
@@ -173,13 +168,6 @@ export function BoardView({
   const doneCount = tasks.filter((t) => t.status === 'done').length;
   const failCount = tasks.filter((t) => t.status === 'failed' || t.status === 'held' || t.status === 'merge-failed').length;
   const pct = Math.round(((doneCount + failCount + tasks.filter((t) => (t.status === 'skipped' || t.status === 'cancelled')).length) / tasks.length) * 100);
-
-  const diffCmd = startSha ? `git diff ${startSha.slice(0, 10)} ${delivery?.candidate ?? 'HEAD'}` : '';
-  const copyDiff = () => {
-    void navigator.clipboard.writeText(diffCmd);
-    setCopiedDiff(true);
-    setTimeout(() => setCopiedDiff(false), 1600);
-  };
 
   const maxWave = Math.max(...tasks.map((t) => t.waveIndex), 0);
   const waveGroups = Array.from({ length: maxWave + 1 }, (_, idx) => ({
@@ -241,17 +229,6 @@ export function BoardView({
                 重跑未完成任务（{retryCount}）
               </Button>
             )}
-            {diffCmd ? (
-              <button
-                onClick={copyDiff}
-                className="inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg border border-line bg-surface hover:bg-hover text-[11.5px] font-mono text-ink-secondary cursor-pointer transition-colors"
-                title="复制对比起始版本的 Git 命令"
-              >
-                <GitBranch className="w-3.5 h-3.5 text-ink-muted" />
-                <span>{delivery?.candidate ? '对比候选版本' : diffCmd}</span>
-                {copiedDiff ? <Check className="w-3 h-3 text-ok" /> : <Copy className="w-3 h-3 text-ink-muted" />}
-              </button>
-            ) : null}
 
             <div className="inline-flex items-center rounded-lg bg-hover p-0.5 border border-line">
               {(
@@ -369,6 +346,8 @@ export function BoardView({
 
       <LogDrawer
         record={selectedRecord}
+        runId={runId??undefined}
+        delivery={delivery}
         waiting={selectedRecord ? waitReason(selectedRecord) : undefined}
         onClose={() => setSelectedId(null)}
       />

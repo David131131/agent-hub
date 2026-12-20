@@ -16,7 +16,9 @@ import type { AgentId } from './types.js';
 import { pickNextAgent } from './quota.js';
 
 export interface Delivery {
-  outcome: 'completed' | 'partial' | 'failed' | 'cancelled' | 'interrupted';
+  outcome: 'completed' | 'partial' | 'failed' | 'cancelled' | 'interrupted' | 'pending' | 'discarded' | 'reverted';
+  comparison?: { mode: 'worktree' | 'snapshot'; base: string; head: string; incomplete?: boolean };
+  cleanupWarning?: string;
   published: boolean;
   error?: string;
   candidate?: string;
@@ -31,11 +33,26 @@ export function deliverySummary(d: Delivery) {
     failed: '执行失败',
     cancelled: '已取消',
     interrupted: '运行中断',
+    pending: '待审阅',
+    discarded: '已丢弃',
+    reverted: '已回滚',
   }[d.outcome];
   const check = { passed: '检查通过', failed: '验收失败', unverified: '未完整验证', cancelled: '验收取消' }[
     d.verification.status
   ];
-  return [outcome, check, d.published ? '已更新项目' : d.candidate ? '候选版本未交付' : '请检查工作目录'].join(' · ');
+  return [
+    outcome,
+    check,
+    d.published
+      ? '已更新项目'
+      : d.outcome === 'reverted'
+        ? '已恢复原文件'
+        : d.outcome === 'discarded'
+          ? '未写入项目'
+          : d.candidate
+            ? '候选版本未交付'
+            : '请检查工作目录',
+  ].join(' · ');
 }
 
 export function emptyReport(): Verification {
