@@ -7,18 +7,24 @@ export async function offerMigration(win: BrowserWindow, dir: string) {
   if (!data) return;
   const { response } = await dialog.showMessageBox(win, {
     type: 'question',
-    message: '要找回这个项目的旧版资料吗？',
+    message: data.resuming ? '上次导入没有完成，要继续吗？' : '要找回这个项目的旧版资料吗？',
     detail: [
       dir,
       data.kinds.join('、'),
-      '请核对目录。导入后，团队可在对话中使用这些资料。选择单独开始会保留原文件，但旧预算与仅本地模式不会自动生效。旧版执行配置需要重新确认。',
+      data.resuming
+        ? `原文件已保留，还有 ${data.remaining} 类资料待导入。继续前会检查是否有新内容。选择保留现状会停止导入，请核对预算与仅本地模式。取消可稍后再决定。`
+        : '请核对目录。导入后，团队可在对话中使用这些资料。选择单独开始会保留原文件，但旧预算与仅本地模式不会自动生效。旧版执行配置需要重新确认。',
     ].join('\n\n'),
-    buttons: ['取消', '单独开始', '导入旧资料'],
+    buttons: data.resuming ? ['取消', '保留现状', '继续导入'] : ['取消', '单独开始', '导入旧资料'],
     defaultId: 0,
     cancelId: 0,
   });
   if (win.isDestroyed() || ![1, 2].includes(response)) throw Error('已取消打开项目。');
-  data.decide(response === 2 ? 'import' : 'fresh');
+  try {
+    data.decide(response === 2 ? 'import' : data.resuming ? 'keep' : 'fresh');
+  } catch {
+    throw new Error('旧版资料导入未完成。请核对资料和目录权限后重新打开项目，原文件已保留。');
+  }
 }
 
 export async function openWithRecovery(win: BrowserWindow, sessions: ProjectSessions, dir: string) {
