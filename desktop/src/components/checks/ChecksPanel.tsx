@@ -30,9 +30,10 @@ function change<T>(list: T[], pick: T) {
 function Choice<T extends Device | Scheme>({ labels, icons, value, select, title }: {
   labels: Record<T, string>; icons: Record<T, typeof Monitor>; value: T[]; select: (items: T[]) => void; title: string;
 }) {
-  return <fieldset>
-    <legend className="mb-2 font-medium">{title}<span className="text-ink-muted ml-2 font-normal text-[11px]">可多选</span></legend>
-    <div className="flex gap-1.5">{(Object.keys(labels) as T[]).map(v => {
+  return <fieldset className="min-w-0">
+    <legend className="sr-only">{title}，可多选</legend>
+    <div className="flex items-center gap-1.5">
+      <span className="font-medium mr-1" aria-hidden="true">{title}</span>{(Object.keys(labels) as T[]).map(v => {
       const Icon: typeof Monitor = icons[v];
       const chosen = value.includes(v);
       return <button key={v} type="button" aria-pressed={chosen} onClick={() => select(change(value, v))}
@@ -75,13 +76,14 @@ export function ChecksPanel({ source, token, client, onFeedback, close }: Props)
     if (accepted) configure(false);
   };
   useEffect(() => {
-    if (scroll.current) scroll.current.scrollTop = 0;
+    if (scroll.current && !polling) scroll.current.scrollTop = 0;
   }, [settings, report?.id, polling]);
   return <aside aria-label="网页验收" data-checks-panel=""
     className="flex flex-col min-h-0 min-w-0 shrink-0 w-[min(46%,354px)] bg-surface border-l border-line text-xs text-ink overflow-hidden">
     <div className="flex items-center gap-1.5 py-2 px-3 border-b border-line">
       <ClipboardCheck size={16} className="text-activity"/>
       <h3 className="font-semibold text-[13px] mr-auto">{settings ? '网页验收' : '验收记录'}</h3>
+      {settings && <span className="text-[11px] text-ink-muted">设备、主题可多选</span>}
       {!settings && phase && <span role="status" className={'text-[11px] px-2 py-1 rounded-md ' +
         (phase === 'passed' ? 'text-ok bg-ok-soft' : phase === 'failed' ? 'text-err bg-err-soft' :
           phase === 'running' ? 'text-activity bg-activity-soft' : 'text-warn bg-warn-soft')}>{phases[phase]}</span>}
@@ -90,26 +92,26 @@ export function ChecksPanel({ source, token, client, onFeedback, close }: Props)
     {error && <p role="alert" className="px-3 py-2 text-warn bg-warn-soft max-h-16 overflow-auto break-all">{error}</p>}
     {phase === 'manual' && <p className="px-3 pt-2 text-ink-secondary leading-5">现在可以操作左侧页面。完成后点「继续」交还控制。</p>}
     <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3" ref={scroll}>
-      {settings ? <fieldset disabled={awaiting} className="space-y-4 min-w-0">
+      {settings ? <fieldset disabled={awaiting} className="space-y-3 min-w-0">
         <Choice title="设备" labels={devices} icons={devicesUI} value={screens} select={pickScreens}/>
         <Choice title="主题" labels={schemes} icons={schemesUI} value={themes} select={pickThemes}/>
         <label className="block">
           <span className="font-medium">验收目标</span><span className="text-ink-muted ml-2 text-[11px]">可选</span>
           <textarea value={goal} onChange={e => describe(e.target.value)} maxLength={600} rows={2} aria-label="验收目标"
-            className="block mt-2 w-full rounded-lg bg-canvas border border-line py-2 px-2.5 resize-none leading-5"
+            className="block mt-1.5 w-full rounded-lg bg-canvas border border-line py-1.5 px-2.5 resize-none leading-[18px]"
             placeholder="例如，检查手机端导航是否被遮挡"/>
         </label>
-        <div className="border-t border-line pt-3 space-y-3">
+        <div className="border-t border-line pt-2.5 space-y-2.5">
           <label className="flex gap-2 items-start cursor-pointer">
             <input className="mt-0.5" type="checkbox" checked={interact} onChange={e => setInteract(e.target.checked)}/>
             <span><span className="block font-medium">交互测试</span>
-              <span className="block text-ink-muted text-[11px] leading-4 mt-1">使用演示数据点击或填写页面。请确认不会影响真实数据。</span>
+              <span className="block text-ink-muted text-[11px] leading-4 mt-1">用演示数据点击和填写。仅在测试环境启用。</span>
             </span>
           </label>
           <label className="flex gap-2 items-start cursor-pointer">
             <input className="mt-0.5" type="checkbox" checked={vision} onChange={e => setVision(e.target.checked)}/>
             <span><span className="block font-medium">模型视觉分析</span>
-              <span className="block text-ink-muted text-[11px] leading-4 mt-1">额外确认接收方后才会发送截图，可能消耗模型额度。</span>
+              <span className="block text-ink-muted text-[11px] leading-4 mt-1">确认接收方后发送首张截图和目标，可能消耗额度。</span>
             </span>
           </label>
         </div>

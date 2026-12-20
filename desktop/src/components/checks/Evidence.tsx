@@ -16,8 +16,17 @@ export function Evidence({ check, step, client, onFeedback }: {
   const [sending, busy] = useState(false);
   const [message, notify] = useState('');
   const lock = useRef(false);
+  const editor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (draft) editor.current?.scrollIntoView({ block: 'nearest' });
+  }, [draft]);
   const id = check.id;
-  const shot = step?.shot;
+  // Only a matching device and theme can provide a contextual layout screenshot.
+  // A functional failure need not describe the same state as the initial page.
+  const context = !step?.shot && step?.device && step.scheme && ['visual', 'model'].includes(step.kind)
+    ? check.steps.find(s => s.kind === 'page' && s.device === step.device && s.scheme === step.scheme && s.shot)
+    : undefined;
+  const shot = step?.shot ?? context?.shot;
   const repairable = step ? problem(step) : check.steps.some(problem) || check.phase === 'failed';
   useEffect(() => {
     if (!open || !shot || !client.browserCheckShot) return;
@@ -63,7 +72,7 @@ export function Evidence({ check, step, client, onFeedback }: {
   return <div className="space-y-2 text-xs">
     <div className="flex flex-wrap items-center gap-1.5">
       {shot && client.browserCheckShot && <Button size="sm" disabled={sending} aria-expanded={open}
-        onClick={() => open ? hide() : show(true)}><Camera size={13}/>{open ? '收起截图' : '查看截图'}</Button>}
+        onClick={() => open ? hide() : show(true)}><Camera size={13}/>{open ? '收起截图' : context ? '查看同设备页面' : '查看截图'}</Button>}
       {onFeedback && !draft && <>
         <Button size="sm" variant="ghost" onClick={() => { edit('error'); notify(''); }}>
           <MessageSquarePlus size={13}/>反馈到草稿
@@ -73,12 +82,13 @@ export function Evidence({ check, step, client, onFeedback }: {
         </Button>}
       </>}
     </div>
+    {open && context && <p className="text-ink-muted text-[11px]">对应页面截图 · {context.title}</p>}
     {open && (readError ? <p role="alert" className="text-warn">截图不可用。{readError}</p> :
       image ? <figure className="max-h-64 overflow-auto rounded-lg border border-line bg-hover">
-        <img className="block w-full object-contain" src={image.url} alt={'验收截图 · ' + step?.title}
+        <img className="block w-full object-contain" src={image.url} alt={'验收截图 · ' + (context?.title ?? step?.title)}
           onError={() => { include(false); fail('无法显示这张图片。'); }}/>
       </figure> : <LoaderCircle className="motion-safe:animate-spin" size={15} aria-label="正在读取截图"/>)}
-    {draft && <div className="space-y-2 bg-hover border border-line rounded-lg p-2.5">
+    {draft && <div ref={editor} className="space-y-2 bg-hover border border-line rounded-lg p-2.5">
       <div className="flex justify-between items-center gap-1">
         <b className="font-medium">{draft === 'repair' ? '修复请求草稿' : '反馈草稿'}</b>
         <Button size="sm" variant="ghost" disabled={sending} aria-label="取消草稿" onClick={() => { edit(undefined); include(false); }}>

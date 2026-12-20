@@ -25,6 +25,11 @@ export function problem(step: BrowserStep) {
   return step.state === 'failed' || step.state === 'attention';
 }
 
+export function stepStatus(step: BrowserStep, inProgress: boolean): StepState {
+  if (!inProgress && (step.state === 'running' || step.state === 'pending')) return 'skipped';
+  return step.state;
+}
+
 export function stepLabel(step: BrowserStep) {
   return [kinds[step.kind], step.device && devices[step.device], step.scheme && schemes[step.scheme]].filter(Boolean).join(' · ');
 }
@@ -36,7 +41,7 @@ export function draftText(check: BrowserCheck, item: BrowserStep | undefined, re
     repair ? '请核对并修复以下网页验收问题，完成后复测。' : '请帮我分析这次网页验收的结果。',
     [check.title, phases[check.phase], check.runId && '运行 ' + check.runId].filter(Boolean).join(' · '),
     check.message,
-    ...steps.map(step => [stepLabel(step), labels[step.state], step.title, step.detail?.slice(0, 500)].filter(Boolean).join(' · ')),
+    ...steps.map(step => [stepLabel(step), labels[stepStatus(step, active(check))], step.title, step.detail?.slice(0, 500)].filter(Boolean).join(' · ')),
     !item && issues.length > steps.length && '另有 ' + (issues.length - steps.length) + ' 项，请查看验收报告。',
   ].filter(Boolean).join('\n').slice(0, 5000);
 }
