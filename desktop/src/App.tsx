@@ -68,6 +68,12 @@ function loadDismissedTeamHints(): Record<string, true> {
   }
 }
 
+async function projectOverview(client: ReturnType<typeof getHubClient>) {
+  if (client.projectOverview) return client.projectOverview();
+  const [projects, runs] = await Promise.all([client.listProjects(), client.listRuns()]);
+  return { projects, runs };
+}
+
 export function App() {
   const client = useMemo(() => getHubClient(), []);
   const isElectron = isElectronRuntime();
@@ -297,7 +303,7 @@ export function App() {
 
   const refreshProjectsAndRuns = useCallback(async () => {
     const request = ++listSequence.current;
-    const [p, r] = await Promise.all([client.listProjects(), client.listRuns()]);
+    const { projects: p, runs: r } = await projectOverview(client);
     if (request === listSequence.current) {
       setProjects(p);
       setRuns(r);
@@ -367,10 +373,9 @@ export function App() {
     if (initDone.current) return;
     initDone.current = true;
     void (async () => {
-      const [m, projs, rns, cfg, models, open] = await Promise.all([
+      const [m, { projects: projs, runs: rns }, cfg, models, open] = await Promise.all([
         client.getMeta().then(value => {setMeta(value); return value;}),
-        client.listProjects(),
-        client.listRuns(),
+        projectOverview(client),
         client.getConfig(),
         client.listModels(),
         client.getOpenWorkspaces(),

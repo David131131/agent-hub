@@ -69,6 +69,7 @@ export interface HubClient {
   getMeta(): Promise<DesktopMeta>;
   retryNode?(): Promise<DesktopMeta>;
   listProjects(): Promise<ProjectEntry[]>;
+  projectOverview?(): Promise<{ projects: ProjectEntry[]; runs: HistoricalRun[] }>;
   openProject(dir: string): Promise<OpenProjectResult>;
   pickFolder(): Promise<string | null>;
   gitAvailable?(): Promise<boolean>;

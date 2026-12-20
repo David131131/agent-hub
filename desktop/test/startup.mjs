@@ -63,6 +63,9 @@ try {
     const p = await invoke('createProject', { name: 'sample', initGit: false });
     const result = await invoke('openProject', p.path);
     assert.equal(result.project.path, p.path);
+    const overview = await invoke('projectOverview');
+    assert.deepEqual(overview.runs, []);
+    assert.deepEqual(overview.projects.map(item => item.path), [p.path]);
     assert.equal(result.leadReady, false);
   });
   await check('没有 API 配置时返回未连接状态', async () => {

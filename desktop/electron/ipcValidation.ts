@@ -49,6 +49,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   retryNode: [],
   appUpdate: [z.enum(['status', 'check', 'download', 'cancel', 'install', 'releases'])],
   listProjects: [],
+  projectOverview: [],
   pickFolder: [],
   getOpenWorkspaces: [],
   gitAvailable: [],

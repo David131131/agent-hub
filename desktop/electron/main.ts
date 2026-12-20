@@ -496,6 +496,10 @@ function registerIpc() {
   });
 
   handle('hub:listProjects', () => listProjects());
+  handle('hub:projectOverview', async () => {
+    const runs = listHistoricalRuns();
+    return { projects: await listProjects(runs), runs };
+  });
 
   handle('hub:pickFolder', async (): Promise<string | null> => {
     const res = await dialog.showOpenDialog(mainWindow!, {

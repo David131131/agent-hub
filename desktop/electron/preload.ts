@@ -65,6 +65,7 @@ const api: HubClient = {
   getMeta: () => ipcRenderer.invoke('hub:getMeta'),
   retryNode: () => ipcRenderer.invoke('hub:retryNode'),
   listProjects: () => ipcRenderer.invoke('hub:listProjects'),
+  projectOverview: () => ipcRenderer.invoke('hub:projectOverview'),
   openProject: (dir) => ipcRenderer.invoke('hub:openProject', dir),
   pickFolder: () => ipcRenderer.invoke('hub:pickFolder'),
   gitAvailable: () => ipcRenderer.invoke('hub:gitAvailable'),
