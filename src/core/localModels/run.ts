@@ -1,4 +1,6 @@
 import type { LocalModelInfo, LocalModelRef, LocalRequestOptions, LocalRunOptions, LocalRunResult } from './types.js';
+import type { TurnRequest, TurnResult } from '../engine/protocol.js';
+import { toolInput } from './toolTurn.js';
 import { fail, safeError } from './errors.js';
 import { requireLocal, str, observed } from './capabilities.js';
 import { open, timed } from './http.js';
@@ -40,7 +42,9 @@ function input(prompt: string, opts: LocalRunOptions) {
   return { messages, tools: tools?.length ? tools : undefined };
 }
 
-function requestBody(info: LocalModelInfo, opts: LocalRunOptions, content: ReturnType<typeof input>) {
+type Content = ReturnType<typeof input> | ReturnType<typeof toolInput>;
+
+function requestBody(info: LocalModelInfo, opts: LocalRunOptions, content: Content) {
   requireLocal(info);
   const { capabilities: c } = info;
   const stream = opts.stream ?? c.streaming !== 'unsupported';
@@ -51,7 +55,7 @@ function requestBody(info: LocalModelInfo, opts: LocalRunOptions, content: Retur
     (content.tools && c.toolCalling === 'unsupported')
   )
     fail('UNSUPPORTED_CAPABILITY');
-  const body = { model: info.id, ...content, stream };
+  const body = { model: info.id, messages: content.messages, tools: content.tools, stream };
   const options = { temperature: opts.temperature };
   if (info.provider === 'ollama') {
     return {
@@ -77,11 +81,26 @@ function requestBody(info: LocalModelInfo, opts: LocalRunOptions, content: Retur
 // request counts as a dispatch, even when its response fails or is cancelled.
 type LocalResponse = LocalRunResult & { dispatched: boolean };
 
-export async function runLocalModel(
+export function runLocalModel(
   model: LocalModelRef,
   prompt: string,
   options: LocalRunOptions,
 ): Promise<LocalResponse> {
+  return exchange(model, options, () => input(prompt, options));
+}
+
+// The Hub selects the model and authorizes each turn. This layer only
+// transports a single request, never executing or retrying returned calls.
+export function localToolTurn(ref: LocalModelRef, request: TurnRequest): Promise<TurnResult> {
+  const { signal, timeoutMs } = request;
+  return exchange(ref, { mode: 'readonly', signal, timeoutMs }, (provider) => toolInput(provider, request));
+}
+
+async function exchange(
+  model: LocalModelRef,
+  options: LocalRunOptions,
+  prepare: (provider: LocalModelInfo['provider']) => Content,
+): Promise<LocalResponse & TurnResult> {
   const start = Date.now();
   const { modelId, service } = model;
   const base = { provider: service.provider, modelId, exitCode: null, stdout: '', stderr: '' };
@@ -89,7 +108,8 @@ export async function runLocalModel(
   let dispatched = false;
   try {
     const answer = await timed(service, options, 180000, async (ctx) => {
-      const content = input(prompt, options);
+      const content = prepare(ctx.service.provider);
+      const resolveCalls = 'resolveCalls' in content ? content.resolveCalls : undefined;
       // Never accept a renderer-provided source, availability flag or an earlier
       // listing as authorization to send the prompt.
       const info = await findModel(ctx, modelId);
@@ -107,7 +127,9 @@ export async function runLocalModel(
         (reported) => {
           usage = reported;
         },
+        !!resolveCalls,
       );
+      const result = resolveCalls ? { calls: resolveCalls(toolCalls) } : { toolCalls };
       const parsed = options.schema || options.format === 'json' ? structured(text, options.schema) : undefined;
       observed(info, {
         text: !!text,
@@ -115,7 +137,7 @@ export async function runLocalModel(
         structuredOutput: parsed !== undefined,
         toolCalling: !!toolCalls,
       });
-      return { text, toolCalls, usage, structured: parsed };
+      return { text, ...result, usage, structured: parsed };
     });
     return { ...base, ...answer, dispatched, ok: true, tokens: usage?.totalTokens, durationMs: Date.now() - start };
   } catch (e) {
