@@ -337,8 +337,13 @@ export class ProjectSessions {
   private checkRecipient(dir: string, agent: AgentId, recipient?: RecipientIdentity) {
     const { hub } = this.get(dir);
     const config = applyUsageSettings(loadConfig(dir), usageSettings(dir));
-    if (!recipient || hub?.adapters[agent]?.id !== agent || !config.enabledAgents.includes(agent) ||
-        leadRecipient(config, agent).recipient.fingerprint !== recipient.fingerprint)
+    if (
+      !recipient ||
+      hub?.adapters[agent]?.id !== agent ||
+      !hub.statuses.some((s) => s.id === agent && s.installed && s.auth !== 'missing') ||
+      !config.enabledAgents.includes(agent) ||
+      leadRecipient(config, agent).recipient.fingerprint !== recipient.fingerprint
+    )
       throw new Error('协助接收方或模型已改变，未发送回答。请重新确认项目团队和连接。');
   }
 
