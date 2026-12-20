@@ -1,0 +1,6 @@
+{
+  "name": "runtime-test-project",
+  "version": "1.0.0",
+  "main": "main.cjs",
+  "devDependencies": { "electron": "^36.0.0" }
+}
