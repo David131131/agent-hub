@@ -10,7 +10,7 @@
 
 分配规则、负责总结的 Agent、模型与思考强度都可以在桌面端或配置文件里随时修改。
 
-> 当前版本为 **v0.3.6**，包含 CLI 和 macOS 桌面端。规划见 [docs/PLAN.md](docs/PLAN.md)。
+> 当前版本为 **v0.3.7**，包含 CLI 和 macOS 桌面端。规划见 [docs/PLAN.md](docs/PLAN.md)。
 
 ---
 
@@ -50,7 +50,7 @@ v0.3.4 起，点侧栏底部的版本号打开「软件更新」。有新版时�
 2. 校验成功后，处理完所有项目的任务、未发送的草稿、附件和未保存配置，再点「安装并重启」。选「稍后」会保留下载直到退出应用。
 3. 更新助手在旧进程退出后交换应用包。如果新版本无法启动或启动后立即退出，会尝试恢复原版本。更新只替换桌面 App，保留项目和已保存的会话。独立安装的 CLI 不随 App 更新。
 
-**发布 Mac 版**　构建机需安装 Xcode 命令行工具。首次打包会下载对应芯片的 [Node.js 官方发行包](https://nodejs.org/dist/v24.24.0/)，按 `desktop/node-runtime.json` 校验 SHA-256 后缓存在 `desktop/dist-runtime/`。离线构建可设置 `AGENT_HUB_NODE_ARCHIVE` 指向同一份官方 tar.gz。执行 `npm run desktop:package`，按版本创建正式 Release（如 `v0.3.6`），上传 `dist/Agent-Hub-0.3.6-mac-arm64.zip`。Intel 版本使用 `x64` 后缀。版本号、芯片和附件名需匹配。更新器读取 GitHub 提供的 SHA-256，验证文件大小、应用标识、版本、架构和代码签名，不安装旧版本、预发布版或缺少摘要的包。当前构建使用本地临时签名，尚未公证，发布来源依赖该 GitHub 仓库。安装目录不可写时请手动更新。
+**发布 Mac 版**　构建机需安装 Xcode 命令行工具。首次打包会下载对应芯片的 [Node.js 官方发行包](https://nodejs.org/dist/v24.24.0/)，按 `desktop/node-runtime.json` 校验 SHA-256 后缓存在 `desktop/dist-runtime/`。离线构建可设置 `AGENT_HUB_NODE_ARCHIVE` 指向同一份官方 tar.gz。执行 `npm run desktop:package`，按版本创建正式 Release（如 `v0.3.7`），上传 `dist/Agent-Hub-0.3.7-mac-arm64.zip`。Intel 版本使用 `x64` 后缀。版本号、芯片和附件名需匹配。更新器读取 GitHub 提供的 SHA-256，验证文件大小、应用标识、版本、架构和代码签名，不安装旧版本、预发布版或缺少摘要的包。当前构建使用本地临时签名，尚未公证，发布来源依赖该 GitHub 仓库。安装目录不可写时请手动更新。
 
 > 快捷键：`⌘1` 对话与计划 · `⌘2` 任务看板 · `⌘3` 项目与历史 · `⌘4` 账号与工具 · `⌘5` 路由与配置。
 
