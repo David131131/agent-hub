@@ -163,6 +163,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   cleanStorage: [path, retention, z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).max(500)],
   getUsage: [path, z.enum(['today', 'week', 'month']).optional()],
   saveUsage: [path, settingsSchema],
+  setHubEngine: [path, agent, z.boolean()],
   saveTeam: [path, z.object({}).passthrough().nullable()],
   getConfig: [optionalDir],
   reviewConfig: [path, z.string().regex(/^[0-9a-f]{64}$/)],

@@ -1,10 +1,6 @@
-import { agentMeta, isAgentId, providerId, supportsRole, type AgentId, type TeamSettings } from '../../shared/types.js';
+import { agentMeta, canHostHub, providerId, supportsRole, type AgentId, type TeamSettings, type EngineView } from '../../shared/types.js';
 
-export type EngineInfo = {
-  kind: 'native' | 'reserved' | 'candidate' | 'hub' | 'readonly';
-  model?: string;
-  reason?: string;
-};
+export type EngineInfo = EngineView;
 export type EngineMap = Partial<Record<AgentId, EngineInfo>>;
 export type ChangeEngine = (agent: AgentId, enabled: boolean) => Promise<void>;
 
@@ -12,7 +8,7 @@ export type ChangeEngine = (agent: AgentId, enabled: boolean) => Promise<void>;
 export function memberEngine(id: AgentId, engines?: EngineMap): EngineInfo {
   const provider = providerId(id);
   const entry = engines?.[id];
-  if (isAgentId(id) && (provider === 'ollama' || provider === 'lmstudio' || provider === 'compatible')) {
+  if (canHostHub(id)) {
     if (entry?.kind === 'candidate' || entry?.kind === 'hub' || entry?.kind === 'readonly') return entry;
     return { kind: 'readonly', reason: entry?.reason, model: entry?.model };
   }

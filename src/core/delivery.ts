@@ -20,7 +20,7 @@ import {
 import * as G from './git.js';
 import type { AgentId } from './types.js';
 import { pickNextAgent } from './quota.js';
-import { isLocalAgent, providerId, supportsRole } from './registry.js';
+import { canHostHub, canWork, isLocalAgent, providerId } from './registry.js';
 import { withPriorFiles } from './recovery.js';
 
 export interface Delivery {
@@ -198,7 +198,7 @@ export async function validateCandidate(input: {
   // Filter before choosing a preferred member or a fallback. A read-only lead
   // can still plan and review without taking one of the writable repair rounds.
   const workers = new Set([...available].filter((id) => {
-    if (!config.enabledAgents.includes(id) || !adapters[id] || !supportsRole(id, 'worker')) return false;
+    if (!config.enabledAgents.includes(id) || !adapters[id] || !canWork(config, id)) return false;
     if (config.workMode === 'local-only' && !isLocalAgent(id)) return false;
     const provider = config.agents[providerId(id)];
     return opts.permissions?.mode === 'full' || !('workerSandbox' in provider) || provider.workerSandbox !== 'read-only';
@@ -222,11 +222,14 @@ export async function validateCandidate(input: {
     const owner =
       candidates.find((r) => r.filesChanged.some((f) => failures.some((c) => c.detail?.includes(f)))) ??
       candidates.at(-1)!;
-    const preferred = settings.repairAgent ?? owner.agent;
+    // Old preferences can name a read-only model. Keep the original worker's
+    // execution engine even then, and never send a failed native repair to Hub.
+    const eligible = new Set([...workers].filter(id => canHostHub(id) === canHostHub(owner.agent)));
+    const preferred = settings.repairAgent && eligible.has(settings.repairAgent) ? settings.repairAgent : owner.agent;
     const agent =
-      workers.has(preferred) && !tried.has(preferred)
+      eligible.has(preferred) && !tried.has(preferred)
         ? preferred
-        : (pickNextAgent(tried, config, workers) ?? (workers.has(preferred) ? preferred : undefined));
+        : (pickNextAgent(tried, config, eligible) ?? (eligible.has(preferred) ? preferred : undefined));
     if (!agent) break;
     tried.add(agent);
     const round = report.repairs.length + 1;
@@ -238,7 +241,7 @@ export async function validateCandidate(input: {
       const repair = await runWorker(
         opts.permissions,
         requireAdapter(adapters, agent),
-        { title: '自动修复 · 第 ' + round + ' 轮', detail: attempt.errors.join('、') },
+        { isolatedProject: opts.manualReview ? cwd : undefined, title: '自动修复 · 第 ' + round + ' 轮', detail: attempt.errors.join('、') },
         repairPrompt(candidates, failures, round),
         { usageTag: { kind: 'repair', runId }, cwd: trial.path, signal, timeoutMs: config.taskTimeoutMinutes * 60000 },
       );

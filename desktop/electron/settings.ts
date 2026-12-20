@@ -1,3 +1,4 @@
+import { engineViews } from '../../src/core/engine/grants.js';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigSchema, localTeam, loadConfig, projectConfig, userConfigPath } from '../../src/core/config.js';
@@ -7,8 +8,10 @@ import type { ConfigSnapshot } from '../src/shared/types.js';
 export function getConfigSnapshot(projectDir?: string): ConfigSnapshot {
   const globalPath = userConfigPath();
   const project = projectDir ? projectConfig(projectDir) : undefined;
+  const effective = loadConfig(projectDir);
   return {
-    effective: loadConfig(projectDir),
+    effective,
+    engines: projectDir ? engineViews(effective) : undefined,
     projectEffective: loadConfig(projectDir, false),
     team: projectDir ? localTeam(projectDir) : undefined,
     projectTrust: project?.trust,

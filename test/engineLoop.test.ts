@@ -42,7 +42,7 @@ it('pairs calls and results across turns, aggregates usage and emits only fixed 
   expect(onOutput.mock.calls.map(([chunk, stream, action]) => {
     expect(stream).toBe('stdout');
     return toolActivity(chunk, action);
-  })).toEqual(['查找文件', '读取文件', '编辑文件', '读取文件']);
+  })).toEqual(['查找文件', '读取文件', '编辑文件', '查看文件差异']);
   expect(context.execute.mock.calls.map(([c]) => c)).toEqual([
     call('list', 'list_files', { offset: 0 }), read, edit, call('diff', 'git_diff', { staged: false }),
   ]);

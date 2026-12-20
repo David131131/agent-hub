@@ -1,4 +1,4 @@
-import { isLocalAgent, providerId, type AgentId } from './registry.js';
+import { HUB_TURN_LIMIT, isLocalAgent, providerId, type AgentId } from './registry.js';
 import type { HubConfig } from './config.js';
 import type { PlannedTask, TaskType } from './types.js';
 
@@ -11,6 +11,7 @@ export interface UsageSettings {
 }
 export const DEFAULT_USAGE: UsageSettings = { mode: 'balanced', dailyLimit: 0 };
 export const USAGE_KINDS = [
+  'tool-test',
   'lead',
   'meeting',
   'task',
@@ -147,9 +148,16 @@ export function forecastPlan(
   adaptive: boolean,
 ): Forecast {
   // This is a baseline for the pending work, excluding retries, external checks and human wait time.
-  const calls = waves.flat().length + Number(config.review);
+  // A successful Hub task needs at least a tool request and a final model reply.
+  const hubCount = waves.flat().filter(task => {
+    const member = assigned(task.id);
+    return member && config.hubWorkers?.includes(member);
+  }).length;
+  const calls = waves.flat().length + hubCount + Number(config.review);
   const extra = adaptive ? Math.min(config.adaptivePlanning.maxReviews, Math.max(0, waves.length - 1)) : 0;
-  const result: Forecast = { calls: [calls, calls + extra] };
+  const result: Forecast = { calls: [calls, calls + extra + hubCount * (HUB_TURN_LIMIT - 2)] };
+  // Historical Hub rows measure individual turns. They are not task samples.
+  if (hubCount) return result;
   const cutoff = new Date();
   cutoff.setHours(0, 0, 0, 0);
   cutoff.setDate(cutoff.getDate() - 29);

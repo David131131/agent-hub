@@ -1,4 +1,4 @@
-import { agentMeta, memberOrder, providerId, supportsRole } from './registry.js';
+import { canWork, canHostHub, agentMeta, memberOrder, providerId, supportsRole } from './registry.js';
 import type { HubConfig } from './config.js';
 import type { AgentId, AgentStatus, PlannedTask, TaskType } from './types.js';
 
@@ -66,9 +66,17 @@ export function chooseAgent(
   const history = (id: AgentId) => `同类任务近期成功 ${stats![id]!.ok}/${stats![id]!.total}`;
   // A named member can stand in for its disabled base provider.
   const order = manual ? [manual] : memberOrder([preferred, ...config.fallbackOrder], config.enabledAgents);
-  const installed = order.filter(
-    (id) => available.has(id) && config.enabledAgents.includes(id) && supportsRole(id, 'worker'),
-  );
+  // Do not replace a native assignment with a Hub worker because of a quota,
+  // load or availability signal. Mixed teams opt in via manual/default routing.
+  const nativeTeam = config.enabledAgents.some(id => supportsRole(id, 'worker'));
+  const hubChoice = manual ?? config.routing[task.type];
+  const designated = hubChoice && config.hubWorkers?.includes(hubChoice) ? hubChoice : undefined;
+  const installed = order.filter(id => {
+    if (!available.has(id) || !config.enabledAgents.includes(id) || !canWork(config, id)) return false;
+    if (manual) return true;
+    if (designated) return id === designated;
+    return !nativeTeam || !canHostHub(id);
+  });
   let candidates = installed.filter((id) => quota(id) !== 0);
   if (!candidates.length) {
     const reason = manual
@@ -130,6 +138,7 @@ export function chooseAgent(
   }
 
   const agent = candidates[0];
+  if (canHostHub(agent)) reasons.push('Hub Agent · 隔离执行');
   if (config.parallelWorkers && load(agent) > 0) reasons.push('同模型独立子任务');
   if (agent !== preferred) reasons.push(`改派给 ${agentMeta(agent).shortName}`);
   else

@@ -38,7 +38,7 @@
 | Ollama / LM Studio | 在本机启动服务，进入「账号 → 本地模型」检测连接，选择并测试模型。 |
 | 自定义 API | 在「账号 → 自定义 API」填写兼容 Chat Completions 的 HTTPS 基础地址、模型 ID 和密钥。 |
 
-Kimi Code、本地模型及上述 API 连接可用于文字对话、规划、评审和总结。请在「团队」中勾选成员并指定负责人。执行文件任务时，需要启用 Codex、Claude Code、Gemini 或 DSH。
+在「团队」中勾选成员并指定负责人。Codex、Claude Code、Gemini 和 DSH 继续使用各自的官方工具。Kimi Code 和内置云端 API 保留只读角色。通过 Ollama、LM Studio 或自定义 API 连接没有自家 Agent 的独立模型后，可以在桌面端项目团队里[验证并启用 Hub 工具](docs/MODELS.md#双引擎与项目授权)，让它在隔离副本中修改文件、运行检查，最后由你审阅。
 
 测试模型会发送一次简短请求，可能消耗少量额度。DeepSeek API、云端 API 和自定义接口可能单独计费。请勿把密码、验证码或密钥发到聊天里。
 

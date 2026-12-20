@@ -1,16 +1,17 @@
 import { assistedRun, type Ask, type Interaction } from './assistance.js';
 import type { AgentAdapter } from './adapters/base.js';
+import { canHostHub } from './registry.js';
 import type { AgentId, AgentRunOptions } from './types.js';
 
-export const PERMISSION_MODES = ['ask', 'auto', 'full'] as const;
-export type PermissionMode = (typeof PERMISSION_MODES)[number];
+export { PERMISSION_MODES, type PermissionMode } from './permissionModes.js';
 export type ApprovalRequest =
   | { kind: 'worker'; agent: AgentId; title: string; detail: string; cwd: string }
+  | { kind: 'tool'; agent: AgentId; title: string; detail: string; cwd: string }
   | { kind: 'check'; title: string; detail: string; cwd: string };
 export type Approve = (request: ApprovalRequest, signal?: AbortSignal) => Promise<boolean>;
 
 // A runtime capability, never read from the repository, plan, model or saved chat.
-export type WorkerPolicy = ({ mode: 'auto' | 'full' } | { mode: 'ask'; approve: Approve }) & { assist?: Ask };
+export type WorkerPolicy = ({ mode: 'auto' | 'full'; approve?: Approve } | { mode: 'ask'; approve: Approve }) & { assist?: Ask };
 export class ApprovalDenied extends Error {
   constructor() {
     super('你已拒绝本次操作，未启动执行。');
@@ -24,6 +25,8 @@ export async function runWorker(
     title: string;
     detail: string;
     taskId?: string;
+    /** Set only by the desktop executor for isolated task/repair checkouts. */
+    isolatedProject?: string;
     restored?: Interaction;
     controlled?: boolean;
     beforeDispatch?: () => Promise<void>;
@@ -53,6 +56,12 @@ export async function runWorker(
       if (action.beforeDispatch) {
         await action.beforeDispatch();
         signal?.throwIfAborted();
+      }
+      if (canHostHub(adapter.id)) {
+        if (!action.isolatedProject || !policy)
+          throw Error('Hub 执行需要项目授权和隔离副本。请使用快照或 Git 隔离执行。');
+        const { runHubWorker } = await import('./engine/dispatch.js');
+        return runHubWorker(action.isolatedProject, adapter.id, policy, text, opts);
       }
       return adapter.run(text, opts);
     },

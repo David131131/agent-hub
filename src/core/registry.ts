@@ -190,6 +190,24 @@ export function memberId(provider: ProviderId, label: string): MemberId {
 export function supportsRole(id: AgentId, role: AgentRole) {
   return isAgentId(id) && (PROVIDERS[providerId(id)] as ProviderSpec).roles.includes(role);
 }
+export const HUB_TURN_LIMIT = 12;
+
+// A registered vendor agent never becomes a Hub worker, even if its CLI is offline.
+// These three connection types are only candidates. Dispatch also requires a live grant.
+export function canHostHub(id: AgentId) {
+  return isAgentId(id) && ['ollama', 'lmstudio', 'compatible'].includes(providerId(id));
+}
+
+export interface EngineView {
+  kind: 'native' | 'reserved' | 'candidate' | 'hub' | 'readonly';
+  model?: string;
+  reason?: string;
+}
+
+export function canWork(config: { hubWorkers?: readonly AgentId[] }, id: AgentId) {
+  return supportsRole(id, 'worker') || (canHostHub(id) && !!config.hubWorkers?.includes(id));
+}
+
 export function agentMeta(id: AgentId): ProviderSpec & { id: AgentId } {
   // History can refer to a provider no longer installed. Never use its label to dispatch.
   if (!isAgentId(id))

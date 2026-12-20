@@ -222,6 +222,7 @@ export interface HistoricalRunDetail {
 }
 
 export interface ConfigSnapshot {
+  engines?: Partial<Record<AgentId, import('../../../src/core/registry.js').EngineView>>;
   projectTrust?: import('../../../src/core/configFiles.js').ProjectTrust;
   team?: TeamSettings;
   projectEffective?: HubConfig;

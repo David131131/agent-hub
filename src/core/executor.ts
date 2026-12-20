@@ -1,7 +1,8 @@
 import { assertProject, projectKey } from './projectIdentity.js';
 import { runWorker, type WorkerPolicy } from './permissions.js';
 import { requireAdapter } from './adapters/index.js';
-import { providerId, supportsRole } from './registry.js';
+import { checkBudget } from './usageStore.js';
+import { canHostHub, canWork, providerId, supportsRole } from './registry.js';
 import { canonicalPath } from './windowsPaths.js';
 import { captureDirect } from './directUndo.js';
 import { workRoot } from './review.js';
@@ -299,15 +300,17 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const restoredResults = recovering?.data.results.filter(
     (r) => pausedRun || r.ok || r.status === 'cancelled' || r.status === 'held',
   ) ?? [];
+  let hubCount = 0;
   for (const task of plan.tasks) {
     if (!restoredResults.some((r) => r.task.id === task.id)) {
-      assignAgent(
+      const assignment = assignAgent(
         task,
         config,
         available,
         { ...initial, sameModel: sameModel(initialSchedule.waves.find((w) => w.includes(task)) ?? [], task) },
         overrideFor(overrides, task.id),
       );
+      if (canHostHub(assignment.agent)) hubCount++;
     }
   }
   if (pausedRun && (!opts.permissions?.assist || !opts.manualReview)) throw new Error('请在桌面端恢复协助请求。');
@@ -318,6 +321,9 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
   const mode = await pickMode(cwd, opts.isolation ?? 'auto', (message) => {
     warning = message;
   });
+  if (hubCount && (mode === 'in-place' || !opts.manualReview || !opts.permissions))
+    throw Error('Hub Agent 只能在桌面端隔离副本中执行。请使用 Git 隔离或选择快照。');
+  if (hubCount && !recovering) checkBudget(cwd, plan.tasks.length + hubCount);
   let startSha = mode === 'worktree' ? await G.headSha(cwd) : undefined;
   const ref = await G.branchRef(cwd);
   if (retry) assertRetryBase(retry, mode, startSha, ref);
@@ -390,7 +396,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       const checked = await checkedJob(cwd, task, job, repository);
       if ('waiting' in job) {
         if (job.stamp !== fileStamp(snapshot(checked.dir))) throw new Error('暂停期间任务文件发生变化，请检查保留的文件。');
-        if (!available.has(job.waiting.agent) || !supportsRole(job.waiting.agent, 'worker')) throw new Error('请先启用原执行成员后恢复。');
+        if (!available.has(job.waiting.agent) || !canWork(config, job.waiting.agent)) throw new Error('请先启用原执行成员后恢复。');
       }
     }
   }
@@ -820,7 +826,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               prompt: currentPrompt,
               timeoutMs,
               signal,
-              limit: branch ? config.maxTaskRetries : 0,
+              limit: branch && !canHostHub(currentAgent) ? config.maxTaskRetries : 0,
               pausedMs: () => paused,
               canRetry: () => !answered,
               retries,
@@ -837,6 +843,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                 const title = (retries.length ? '重试 · ' : '') + task.title;
                 const action = {
                   title, detail: task.instructions, taskId: task.id, restored, controlled: rescue?.enabled,
+                  isolatedProject: branch && opts.manualReview ? cwd : undefined,
                   beforeDispatch: async () => {
                     if (redispatched) await checkedTaskTree(cwd, task.id, runId, taskBase!, repository);
                     if (waiting) checkRecipient(waiting);
@@ -952,7 +959,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             } else {
               next = pickNextAgent(tried, config, new Set([...available].filter(id => supportsRole(id, 'worker'))));
             }
-            if (!next) break;
+            if (!next || canHostHub(next) !== canHostHub(currentAgent)) break;
             transfer(next);
 
             const partialFiles = await safeDirty(workDir);

@@ -316,7 +316,7 @@ export class ProjectSessions {
   private policy(workspace: ProjectWorkspace): WorkerPolicy {
     const { permissionMode: mode, path } = workspace.state;
     const assist = this.get(path).assistance.ask;
-    if (mode !== 'ask') return { mode, assist };
+    if (mode !== 'ask') return { mode, assist, approve: (request, signal) => this.confirm(path, request, signal) };
     return { mode, assist, approve: (request, signal) => this.confirm(path, request, signal) };
   }
 

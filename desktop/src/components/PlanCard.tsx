@@ -13,7 +13,7 @@ import {
   Play,
   X,
 } from 'lucide-react';
-import { providerId, roster, supportsRole } from '../shared/types';
+import { canWork, canHostHub, providerId, roster } from '../shared/types';
 import {
   agentMeta,
   previewAssignments,
@@ -83,9 +83,12 @@ export function PlanCard({
     id => preview.get(id)?.noneAvailable ? undefined : preview.get(id)?.agent,
     usage?.report?.records ?? [], runtime, adaptive && !inPlace,
   );
+  const hubCount = [...preview.values()].filter(a => !a.noneAvailable && canHostHub(a.agent)).length;
+  const minimumCalls = plan.tasks.length + hubCount;
   const budgetBlocked =
     usage?.report?.settingsInvalid ||
-    (!!usage?.settings.dailyLimit && usage.settings.dailyLimit - (usage.report?.today ?? 0) < plan.tasks.length);
+    (!!usage?.settings.dailyLimit && usage.settings.dailyLimit - (usage.report?.today ?? 0) < minimumCalls);
+  const hubTask = hubCount > 0;
   const hasUnavailable = [...preview.values()].some((a) => a.noneAvailable);
 
   const submitRevision = () => {
@@ -152,7 +155,11 @@ export function PlanCard({
               snapshotAvailable={signals?.snapshotAvailable}
               fullAccess={fullAccess}
             />
-            {usage && <PlanForecast config={runtime} taskCount={plan.tasks.length} estimate={estimate} />}
+            {hubTask && <p className="px-4 pb-2 text-xs text-ink-secondary">
+              {inPlace ? 'Hub Agent 需要隔离副本，请启用 Git 或快照，或改派原生成员。' :
+                'Hub Agent 使用隔离副本，可能多轮调用模型。每轮单独计入用量，运行检查会再次询问。'}
+            </p>}
+            {usage && <PlanForecast config={runtime} taskCount={minimumCalls} estimate={estimate} />}
           </section>
           <button
             type="button"
@@ -232,7 +239,7 @@ export function PlanCard({
                             onChange={(e) => onAssign(task.id, (e.target.value || undefined) as AgentId | undefined)}
                           >
                             <option value="">自动分配</option>
-                            {roster(runtime.enabledAgents).filter(id=>supportsRole(id,'worker')).map((id) => {
+                            {roster(runtime.enabledAgents).filter(id=>canWork(runtime,id)).map((id) => {
                               const why = !runtime.enabledAgents.includes(id) ? '未启用' : !available.has(id)
                                 ? '不可用'
                                 : config.smartRouting.enabled && (signals?.remaining?.[providerId(id)] ?? signals?.remaining?.[id]) === 0
@@ -240,7 +247,7 @@ export function PlanCard({
                                   : '';
                               return (
                                 <option key={id} value={id} disabled={!!why}>
-                                  {agentMeta(id).shortName}
+                                  {agentMeta(id).shortName}{canHostHub(id) ? ' · Hub' : ''}
                                   {why && `（${why}）`}
                                 </option>
                               );
@@ -334,7 +341,7 @@ export function PlanCard({
                 variant="primary"
                 size="sm"
                 onClick={onExecute}
-                disabled={busy || hasUnavailable || budgetBlocked || usage?.saving}
+                disabled={busy || hasUnavailable || (inPlace && hubTask) || budgetBlocked || usage?.saving}
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 执行计划

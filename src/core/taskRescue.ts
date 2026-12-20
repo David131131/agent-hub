@@ -2,7 +2,7 @@ import { AssistanceDeclined, type Ask, type Interaction } from './assistance.js'
 import { ApprovalDenied } from './permissions.js';
 import { assertProject } from './projectIdentity.js';
 import { leadRecipient } from './leadRecipient.js';
-import { agentMeta, isLocalAgent, providerId, supportsRole } from './registry.js';
+import { agentMeta, isLocalAgent, providerId, canWork } from './registry.js';
 import { BudgetExceeded, checkBudget, usageSettings } from './usageStore.js';
 import { remainingQuota } from './quotaCache.js';
 import { diagnoseTaskFailure } from './retry.js';
@@ -52,7 +52,7 @@ export class TaskRescue {
   private writable(agent: AgentId) {
     const { opts, available } = this.env;
     const { config, adapters } = opts;
-    if (!config.enabledAgents.includes(agent) || !supportsRole(agent, 'worker') || !available().has(agent) ||
+    if (!config.enabledAgents.includes(agent) || !canWork(config, agent) || !available().has(agent) ||
       adapters[agent]?.id !== agent || (config.workMode === 'local-only' && !isLocalAgent(agent))) return false;
     const settings = config.agents[providerId(agent)];
     if ('workerSandbox' in settings && settings.workerSandbox === 'read-only') return false;

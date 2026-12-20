@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BookmarkPlus, AlertCircle, ArrowUp, CheckCircle2, Loader2, Terminal, UsersRound, X } from 'lucide-react';
 import { useUsage } from './UsageControls';
 import { applyUsageSettings, DEFAULT_USAGE } from '../../../src/core/usage';
-import { DEFAULT_LEAD, DEFAULT_REVIEWER, providerId, supportsRole } from '../shared/types';
+import { canWork, DEFAULT_LEAD, DEFAULT_REVIEWER, providerId, supportsRole } from '../shared/types';
 import { agentMeta, availableAgentSet, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, IsolationMode, Plan } from '../shared/types';
 import { AssistanceHistory } from './assistance/AssistanceHistory';
@@ -150,7 +150,7 @@ export function ChatView({
     leadReady = false;
     leadError = '当前为仅本地模式。请在账号页连接本地模型、在团队启用，或到用量中心切换模式。';
   }
-  const workers = localOnly ? [] : config.enabledAgents.filter(id => supportsRole(id, 'worker'));
+  const workers = config.enabledAgents.filter(id => canWork(config, id));
   const canExecute = workers.some(id => ready.has(id) &&
     (!config.smartRouting.enabled || (signals?.remaining?.[providerId(id)] ?? signals?.remaining?.[id]) !== 0));
   const composer = useRef<HTMLTextAreaElement>(null);

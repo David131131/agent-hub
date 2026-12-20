@@ -5,7 +5,11 @@ export interface ToolDefinition {
   description: string;
   parameters: Record<string, unknown>;
 }
-export interface ToolCall { id: string; name: string; arguments: unknown }
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: unknown;
+}
 export type ToolMessage =
   | { role: 'system' | 'user'; content: string }
   | { role: 'assistant'; content: string; calls: ToolCall[] }

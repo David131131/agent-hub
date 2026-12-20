@@ -7,6 +7,7 @@ export const quietAfterMs = 5 * 60_000;
 
 const tools = new Set<string>(['更新文件', '应用改动']);
 const actions: ToolAction[] = [
+  'gitStatus', 'gitDiff', 'runTest', 'typecheck', 'build',
   'read', 'searchCode', 'search', 'find', 'write', 'modify', 'command', 'edit', 'call', 'fetch', 'web', 'plan', 'tool',
 ];
 for (const action of actions) {

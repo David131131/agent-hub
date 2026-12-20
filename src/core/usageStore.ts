@@ -14,6 +14,7 @@ import {
   periodStart,
   usageTotals,
   type UsageSettings,
+  type UsageTag,
   type UsageRecord,
   type UsagePeriod,
   type UsageReport,
@@ -127,6 +128,29 @@ function finishReservation(file: string, entry: UsageRecord, result: AgentRunRes
   }
 }
 
+/** One reservation per actual model turn, including verification. Hub tool
+ * results are local operations, never billable model requests on their own. */
+export async function meterTurn<T extends AgentRunResult>(
+  dir: string,
+  key: AgentId,
+  tag: UsageTag,
+  signal: AbortSignal | undefined,
+  send: () => Promise<T>,
+): Promise<T> {
+  signal?.throwIfAborted();
+  if (usageSettings(dir).mode === 'local-only' && !isLocalAgent(key))
+    throw Error('仅本地模式已阻止云端调用，请选择本机模型或更改工作模式。');
+  const entry: UsageRecord = recordSchema.parse({ ...tag, agent: key, start: Date.now(), result: 'started' });
+  const file = reserve(dir, entry);
+  let result: T | undefined;
+  try {
+    result = await send();
+    return result;
+  } finally {
+    finishReservation(file, entry, result, !!signal?.aborted);
+  }
+}
+
 const original = new WeakMap<AgentAdapter, AgentAdapter>();
 export function meteredAdapters(dir: string, adapters: AdapterMap): AdapterMap {
   const identity = projectKey(dir);
@@ -144,25 +168,10 @@ export function meteredAdapters(dir: string, adapters: AdapterMap): AdapterMap {
       async run(prompt, opts) {
         opts.signal?.throwIfAborted();
         assertProject(dir, identity);
-        // Recheck immediately before dispatch, including resumed jobs, summaries and quota handoffs.
-        if (usageSettings(dir).mode === 'local-only' && !isLocalAgent(key))
-          throw new Error('仅本地模式已阻止云端调用，请选择本机模型或更改工作模式。');
         if (opts.mode === 'worker' && !supportsRole(key, 'worker'))
           throw new Error('当前成员仅支持只读对话、规划和评审。');
-        const entry: UsageRecord = recordSchema.parse({
-          ...(opts.usageTag ?? { kind: opts.isolatedMedia ? 'media' : opts.mode === 'worker' ? 'direct' : 'lead' }),
-          agent: key,
-          start: Date.now(),
-          result: 'started',
-        });
-        const file = reserve(dir, entry);
-        let result: AgentRunResult | undefined;
-        try {
-          result = await base.run(prompt, opts);
-          return result;
-        } finally {
-          finishReservation(file, entry, result, !!opts.signal?.aborted);
-        }
+        const tag = opts.usageTag ?? { kind: opts.isolatedMedia ? 'media' : opts.mode === 'worker' ? 'direct' : 'lead' };
+        return meterTurn(dir, key, tag, opts.signal, () => base.run(prompt, opts));
       },
     };
     original.set(adapter, base);

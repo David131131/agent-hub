@@ -1,5 +1,5 @@
 import { assistedRun, type Ask, type Interaction } from './assistance.js';
-import { DEFAULT_LEAD, agentMeta, isLocalAgent, providerId, supportsRole } from './registry.js';
+import { canWork, DEFAULT_LEAD, agentMeta, isLocalAgent, providerId, supportsRole } from './registry.js';
 import { requireAdapter, type AdapterMap, type AgentAdapter } from './adapters/index.js';
 import { memoryContext } from './memoryStore.js';
 import { leadRecipient } from './leadRecipient.js';
@@ -219,7 +219,7 @@ export class LeadSession {
         cwd: this.cwd,
         mode: 'readonly',
         usageTag,
-        schema: leadReplySchema(this.config?.enabledAgents.filter((id) => supportsRole(id, 'worker')), single),
+        schema: leadReplySchema(this.config?.enabledAgents.filter((id) => canWork(this.config!, id)), single),
         images,
         systemPrompt,
         resumeId,
@@ -395,14 +395,14 @@ export class LeadSession {
           planErrors = ['负责人返回格式异常，请重新生成计划'];
         } else {
           reply = typeof data.reply === 'string' ? data.reply : raw.text;
-          if (data.plan != null && this.config && !this.config.enabledAgents.some(id => supportsRole(id, 'worker'))) {
+          if (data.plan != null && this.config && !this.config.enabledAgents.some(id => canWork(this.config!, id))) {
             reply += '\n\n当前团队仅支持文字分析。要执行任务，请在项目团队中启用可执行成员并选择允许执行的模式。';
           } else if (data.plan != null) {
             const norm = normalizePlan(data.plan);
             plan = norm.plan;
             if (this.config)
               for (const task of plan?.tasks ?? []) {
-                if (task.agent && (!this.config.enabledAgents.includes(task.agent) || !supportsRole(task.agent, 'worker'))) delete task.agent;
+                if (task.agent && (!this.config.enabledAgents.includes(task.agent) || !canWork(this.config, task.agent))) delete task.agent;
               }
             planErrors = norm.errors;
           }

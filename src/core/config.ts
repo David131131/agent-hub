@@ -1,3 +1,4 @@
+import { grantedWorkers } from './engine/grants.js';
 import { projectKey } from './projectIdentity.js';
 import { unlinkSync, existsSync } from 'node:fs';
 import { atomicJson, deepMerge, hubHome, projectConfig, readJson } from './configFiles.js';
@@ -8,6 +9,7 @@ import { z } from 'zod';
 import { AGENT_IDS, DEFAULT_AGENT_IDS, TASK_TYPES } from './types.js';
 
 import {
+  canHostHub,
   DEFAULT_LEAD,
   DEFAULT_REVIEWER,
   PROVIDERS,
@@ -166,7 +168,9 @@ export const TeamSchema = ConfigSchema.pick({
   )
   .refine(
     (t) =>
-      Object.values(t.routing ?? {}).every((id) => id && t.enabledAgents.includes(id) && supportsRole(id, 'worker')),
+      Object.values(t.routing ?? {}).every(
+        (id) => id && t.enabledAgents.includes(id) && (supportsRole(id, 'worker') || canHostHub(id)),
+      ),
     '默认分工只能指定已启用的执行成员',
   );
 export type TeamSettings = z.infer<typeof TeamSchema>;
@@ -188,6 +192,8 @@ export function localTeam(dir: string) {
 }
 
 export type HubConfig = z.infer<typeof ConfigSchema> & {
+  /** Runtime display and routing hints only. Never read from project files. */
+  hubWorkers?: import('./registry.js').AgentId[];
   /** Applied only to the active job from local preferences, never from a project file. */
   workMode?: import('./usage.js').WorkMode;
   lightAgent?: import('./registry.js').AgentId;
@@ -221,13 +227,21 @@ export function loadConfig(projectDir?: string, includeTeam = true): HubConfig {
     const issues = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`配置有误：\n${issues}`);
   }
-  const cfg = parsed.data;
+  const cfg: HubConfig = parsed.data;
   // v0.5.0 wrote its full fallback order into starter files. Preserve custom orders.
   if (
     cfg.fallbackOrder.join() === DEFAULT_AGENT_IDS.join() &&
     cfg.enabledAgents.some((id) => id === 'dsh' || id.startsWith('dsh@'))
   )
     cfg.fallbackOrder.push('dsh');
+  // A cloned project's routing table cannot opt a mixed team into sending
+  // files to a Hub connector. Only a saved personal choice can do that.
+  if (projectDir && includeTeam && cfg.enabledAgents.some((id) => supportsRole(id, 'worker'))) {
+    for (const type of TASK_TYPES) {
+      const id = cfg.routing[type];
+      if (id && canHostHub(id)) delete cfg.routing[type];
+    }
+  }
   if (team && team.routing) Object.assign(cfg.routing, team.routing);
   if (!cfg.enabledAgents.includes(cfg.lead)) {
     const lead = cfg.enabledAgents.find((id) => supportsRole(id, 'lead'));
@@ -238,6 +252,10 @@ export function loadConfig(projectDir?: string, includeTeam = true): HubConfig {
     const reviewer = [cfg.lead, ...cfg.enabledAgents].find((id) => supportsRole(id, 'review'));
     if (!reviewer && cfg.review) throw new Error('请启用一位可以总结的成员，或关闭工作总结。');
     if (reviewer) cfg.reviewer = reviewer;
+  }
+  if (projectDir && includeTeam) {
+    const workers = grantedWorkers(projectDir, cfg);
+    if (workers.length) cfg.hubWorkers = workers;
   }
   return cfg;
 }

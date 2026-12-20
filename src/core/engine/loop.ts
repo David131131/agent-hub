@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HUB_TURN_LIMIT as maxTurns } from '../registry.js';
 import { reportTool, type ToolAction } from '../toolProgress.js';
 import type { AgentRunOptions, AgentRunResult } from '../types.js';
 import { BudgetExceeded } from '../usageStore.js';
@@ -10,7 +11,6 @@ interface Context {
   execute: (call: ToolCall, signal: AbortSignal) => Promise<{ ok: boolean; output: string; denied?: boolean }>;
 }
 
-const maxTurns = 12;
 const maxCalls = 32;
 const maxContext = 128 * 1024;
 const maxArguments = 32 * 1024;
@@ -21,7 +21,7 @@ const instructions = `你是 Agent Hub 的执行成员。只通过提供的工�
 
 // Validate the entire batch before allowing even its first side effect. The tool
 // session still owns path resolution, file identity, unique matches and approval.
-const path = z.string().refine(s => !!s.trim() && !/^(?:[\\/]|[a-z]:)|(?:^|[\\/])\.\.(?:[\\/]|$)|\0/i.test(s));
+const path = z.string().refine((s) => !!s.trim() && !/^(?:[\\/]|[a-z]:)|(?:^|[\\/])\.\.(?:[\\/]|$)|\0/i.test(s));
 const offset = z.number().int().safe().nonnegative();
 const positive = offset.positive();
 const parameters = {
@@ -36,8 +36,14 @@ const parameters = {
 };
 type Name = keyof typeof parameters;
 const activity: Record<Name, ToolAction> = {
-  list_files: 'find', read_file: 'read', search_files: 'searchCode', create_file: 'write',
-  edit_file: 'edit', git_status: 'read', git_diff: 'read', run_check: 'command',
+  list_files: 'find',
+  read_file: 'read',
+  search_files: 'searchCode',
+  create_file: 'write',
+  edit_file: 'edit',
+  git_status: 'gitStatus',
+  git_diff: 'gitDiff',
+  run_check: 'command',
 };
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
@@ -46,16 +52,27 @@ function isWrite(name: Name) {
 }
 
 function parseCall(call: ToolCall, allowed: Set<string>, ids: Set<string>) {
-  if (!call || typeof call.id !== 'string' || !/^[\w.:-]{1,128}$/.test(call.id) || ids.has(call.id)
-    || !allowed.has(call.name) || !Object.hasOwn(parameters, call.name)) return;
+  if (
+    !call ||
+    typeof call.id !== 'string' ||
+    !/^[\w.:-]{1,128}$/.test(call.id) ||
+    ids.has(call.id) ||
+    !allowed.has(call.name) ||
+    !Object.hasOwn(parameters, call.name)
+  )
+    return;
   const name = call.name as Name;
   let args = call.arguments;
   if (typeof args === 'string') {
     if (Buffer.byteLength(args) > maxArguments) return;
-    try { args = JSON.parse(args); } catch { return; }
+    try {
+      args = JSON.parse(args);
+    } catch {
+      return;
+    }
   }
   if (!args || typeof args !== 'object' || Object.getPrototypeOf(args) !== Object.prototype) return;
-  if (Object.values(args).some(v => !['string', 'boolean', 'number'].includes(typeof v))) return;
+  if (Object.values(args).some((v) => !['string', 'boolean', 'number'].includes(typeof v))) return;
   const checked = parameters[name].strict().safeParse(args);
   if (!checked.success || bytes(checked.data) > maxArguments) return;
   const data: Record<string, unknown> = checked.data;
@@ -75,23 +92,40 @@ export async function runHubLoop(prompt: string, opts: AgentRunOptions, context:
   let dispatched = false;
   let tokens: number | undefined;
   const result = (error?: string, text = '', errorKind?: AgentRunResult['errorKind']): AgentRunResult => ({
-    ok: !error, error, errorKind, text, tokens: Number.isSafeInteger(tokens) ? tokens : undefined, dispatched,
-    stdout: '', stderr: '', exitCode: null, durationMs: Math.max(0, Date.now() - start),
+    ok: !error,
+    error,
+    errorKind,
+    text,
+    tokens: Number.isSafeInteger(tokens) ? tokens : undefined,
+    dispatched,
+    stdout: '',
+    stderr: '',
+    exitCode: null,
+    durationMs: Math.max(0, Date.now() - start),
   });
 
   if (
-    opts.mode !== 'worker' || opts.isolatedMedia || opts.images?.length || opts.resumeId !== undefined ||
-    opts.schema || (opts.usageTag && !['task', 'repair'].includes(opts.usageTag.kind))
+    opts.mode !== 'worker' ||
+    opts.isolatedMedia ||
+    opts.images?.length ||
+    opts.resumeId !== undefined ||
+    opts.schema ||
+    (opts.usageTag && !['task', 'repair'].includes(opts.usageTag.kind))
   )
     return result('Hub 工具仅供隔离任务与修复使用，不支持媒体、原生会话或结构化回复。');
   if (opts.signal?.aborted) return result('已取消');
   const timeout = opts.timeoutMs ?? 30 * 60_000;
   if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 2147483647) return result('执行时限无效。');
-  const allowed = new Set(context.tools.map(t => t.name));
-  if (!allowed.size || allowed.size !== context.tools.length || [...allowed].some(n => !Object.hasOwn(parameters, n)))
+  const allowed = new Set(context.tools.map((t) => t.name));
+  if (!allowed.size || allowed.size !== context.tools.length || [...allowed].some((n) => !Object.hasOwn(parameters, n)))
     return result('执行工具列表无效。');
   const external = opts.systemPrompt ?? '';
-  if (typeof prompt !== 'string' || typeof external !== 'string' || prompt.length + external.length > maxContext || !prompt.trim())
+  if (
+    typeof prompt !== 'string' ||
+    typeof external !== 'string' ||
+    prompt.length + external.length > maxContext ||
+    !prompt.trim()
+  )
     return result('任务指令为空或过长。');
   const base: ToolMessage[] = [
     { role: 'system', content: [instructions, external].filter(Boolean).join('\n\n') },
@@ -104,7 +138,9 @@ export async function runHubLoop(prompt: string, opts: AgentRunOptions, context:
   const signal = opts.signal ? AbortSignal.any([opts.signal, timer.signal]) : timer.signal;
   const handle = setTimeout(() => timer.abort(), timeout);
   // A non-cooperative transport must not block cancellation or dispatch a late call.
-  const stopped = new Promise<undefined>(resolve => signal.addEventListener('abort', () => resolve(undefined), { once: true }));
+  const stopped = new Promise<undefined>((resolve) =>
+    signal.addEventListener('abort', () => resolve(undefined), { once: true }),
+  );
   function remaining() {
     const ms = deadline - Date.now();
     if (ms <= 0) timer.abort();
@@ -126,9 +162,7 @@ export async function runHubLoop(prompt: string, opts: AgentRunOptions, context:
       const messages = [...base, ...history.flat()];
       const timeoutMs = remaining();
       dispatched = true; // Uncertain dispatch on an exception or timeout remains counted.
-      const reply = await Promise.race([
-        context.turn({ messages, tools: context.tools, signal, timeoutMs }), stopped,
-      ]);
+      const reply = await Promise.race([context.turn({ messages, tools: context.tools, signal, timeoutMs }), stopped]);
       if (reply?.dispatched === false && round === 1) dispatched = false;
       if (reply?.tokens !== undefined && Number.isSafeInteger(reply.tokens) && reply.tokens >= 0)
         tokens = (tokens ?? 0) + reply.tokens;
@@ -174,7 +208,15 @@ export async function runHubLoop(prompt: string, opts: AgentRunOptions, context:
         if (name === 'edit_file' && (!file || !readPaths.has(file))) {
           value = { ok: false, output: '请先用 read_file 读取目标文件，再提交修改。' };
         } else {
-          reportTool(opts.onOutput, 'Agent Hub', activity[name]);
+          const label =
+            name !== 'run_check'
+              ? activity[name]
+              : args.task === 'test'
+                ? 'runTest'
+                : args.task === 'typecheck'
+                  ? 'typecheck'
+                  : 'build';
+          reportTool(opts.onOutput, 'Agent Hub', label);
           remaining();
           value = await Promise.race([context.execute(call, signal), stopped]);
           remaining();

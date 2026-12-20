@@ -8,11 +8,11 @@ export function LocalModelsPanel(props: LocalModelsPanelProps) {
       <div className="flex flex-wrap gap-2 items-center justify-between">
         <h2 className="text-[17px] font-semibold tracking-tight">本地模型</h2>
         <span className="inline-flex items-center gap-1.5 text-xs text-ink-secondary">
-          <ShieldCheck size={14} className="text-ok" /> 仅本机 · 只读
+          <ShieldCheck size={14} className="text-ok" /> 仅本机 · 默认只读
         </span>
       </div>
       <p className="-mt-2 text-[13px] leading-5 text-ink-secondary">
-        先检测连接，再选择并测试模型。选择后会保存端口与默认模型。面板展示模型自身的能力，Agent Hub 只启用文字对话和评审。
+        先检测连接，再选择并测试模型。选择后会保存端口与默认模型。没有官方 Agent 的独立模型可在项目团队中验证并启用 Hub 工具。
       </p>
       {props.services.map((state) => (
         <LocalServiceCard key={state.service.provider} state={state} controls={props} />

@@ -30,6 +30,7 @@ const kinds: Record<UsageStage, string> = {
   repair: '自动修复',
   conflict: '解决冲突',
   review: '总结',
+  'tool-test': '工具验证',
   direct: '直接执行',
   media: '媒体与附件',
   handoff: '交接',
@@ -220,7 +221,7 @@ function ModePicker() {
 function modeNote(config: HubConfig) {
   const rounds = config.verification.enabled ? config.verification.maxRepairRounds : 0;
   const mode = config.workMode ?? 'balanced';
-  if (mode === 'local-only') return '仅向已核实的本机模型发送对话和评审，不使用云端模型或执行工具。';
+  if (mode === 'local-only') return '仅向已核实的本机模型派发。通过验证的独立模型可用 Hub 工具执行隔离任务，不转交云端。';
   if (mode === 'local-first') return '优先由本机模型对话和总结。不可用时可切换云端，执行与评审也可能调用云端。';
   const label = {
     economy: '不召开评审会，精简交接和总结',
@@ -617,7 +618,7 @@ function UsageDialog({
           )}
           <Budget config={applyUsageSettings(config, settings)} />
           <p className="text-[11px] leading-relaxed text-ink-muted">
-            每次派发给成员计 1 次，到达上限时已启动的任务可继续。连接测试、额度查询和独立媒体 API 不计入。Token
+            每次派发计 1 次。Hub 工具验证和执行按模型请求逐轮计数，达到上限后不再发起下一轮。普通连接测试、额度查询和独立媒体 API 不计入。Token
             仅合计成员返回的数据，* 表示部分有数据，— 表示未报告或无法计算占比。订阅额度见侧栏。
           </p>
         </div>

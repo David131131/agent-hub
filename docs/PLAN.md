@@ -233,3 +233,18 @@ node desktop/test/restart.mjs
 - **CLI 更新**：各家参数/输出格式可能变化，适配器只读取结构化输出并允许配置覆盖。
 - **权限**：worker 默认限制在项目目录（Codex `workspace-write`、Antigravity `--sandbox`、Claude `acceptEdits`）。
 - **合并冲突**：并行任务改同文件会冲突；评审会提示词会提前对齐文件边界，冲突时交由已启用的可用成员解决，否则保留分支。
+
+## v0.8.0 双引擎协作
+
+- [x] 原生 CLI 继续沿用各自的模型、会话和权限。执行、限额交接与自动修复不自动跨到 Hub 引擎。已有厂商 API 和 Kimi 的只读接入保留。
+- [x] 无官方 Agent 的独立模型可通过 Ollama、LM Studio 和自定义兼容接口申请 Hub 工具。项目内逐成员确认，验证工具调用与结果回传，撤销和退出后失效。
+- [x] 在隔离副本中支持列目录、读取、搜索、新建、精确编辑、Git 状态与差异、检查。工具参数受限，输出脱敏，文件修改前核对版本。原目录与任意命令不开放。
+- [x] 逐轮计量、预算上限、重复操作保护、取消、任务进度、权限审批与原有交付审阅。模型验证使用模拟响应，文件、Git 与子进程使用临时项目。
+- [ ] 真实权重和已授权自定义服务兼容性、Windows 安装包实机验证。持续维护厂商保留清单，外部代理的真实模型仍需用户确认。
+
+开发验证沿用 v0.7.4 的类型检查、测试与构建。桌面构建后可在仓库根目录运行以下离线验证。
+
+```sh
+desktop/node_modules/.bin/electron desktop/test/dualEngine.electron.mjs
+desktop/node_modules/.bin/electron desktop/test/engines.electron.cjs coverage/engines-ui
+```

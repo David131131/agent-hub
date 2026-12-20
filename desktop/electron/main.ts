@@ -1,8 +1,11 @@
+import { revokeEngine } from '../../src/core/engine/grants.js';
+import { verifyEngine } from '../../src/core/engine/verification.js';
+import { createTurn } from '../../src/core/engine/dispatch.js';
 import { cancelConnections, changeApi, localAction, useSystemVault } from './connections.js';
 import { connectionSummary } from '../../src/core/connections.js';
 import { gitAvailable, ProjectSetupError } from '../../src/core/projectSetup.js';
 import { KimiAdapter } from '../../src/core/adapters/kimi.js';
-import { isApiProvider, isLocalAgent } from '../../src/core/registry.js';
+import { HUB_TURN_LIMIT, canHostHub, isApiProvider, isLocalAgent } from '../../src/core/registry.js';
 import { CompatibleAdapter } from '../../src/core/adapters/compatible.js';
 import type { ApiForm, LocalAction } from '../src/shared/connections.js';
 import { cleanStorage, projectStorage } from './storage.js';
@@ -200,6 +203,8 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
     const full = request.kind === 'full';
     const message = full
       ? '为这个项目开启完全访问权限？'
+      : request.kind === 'tool'
+        ? '允许 ' + agentMeta(request.agent).name + ' 使用这项 Hub 工具？'
       : request.kind === 'check'
         ? '允许在本机运行这项检查？'
         : '允许 ' + agentMeta(request.agent).name + ' 执行这次任务？';
@@ -212,9 +217,13 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
         ]
       : [
           project,
-          request.kind === 'check'
+          request.kind === 'tool'
+            ? '仅允许这一次。运行检查会以当前用户权限执行项目代码，可能读写本机文件或联网。'
+          : request.kind === 'check'
             ? '检查会在本机执行项目代码。拒绝将跳过这项检查。'
-            : '仅授权本次调用，使用「帮我批准」的工具权限。成员内部的命令不会逐条询问。',
+            : canHostHub(request.agent)
+              ? '本次仅授权启动隔离任务。每项 Hub 工具会再次请求确认。'
+              : '仅授权本次调用，使用「帮我批准」的工具权限。原生 Agent 内部的命令不会逐条询问。',
           '工作目录  ' + request.cwd,
           request.title.slice(0, 150),
           request.detail.length > 600 ? request.detail.slice(0, 600) + '…' : request.detail,
@@ -454,7 +463,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
+        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -805,6 +814,9 @@ function registerIpc() {
         isolation === 'worktree' && hub.config.maxTaskRetries
           ? `网络或服务故障时每项任务最多自动重试 ${hub.config.maxTaskRetries} 次，可能额外消耗额度。`
           : '',
+        hub.config.hubWorkers?.length
+          ? `Hub Agent 仅在隔离副本内执行，每次最多 ${HUB_TURN_LIMIT} 轮模型请求。Git 和工具检查另行确认。`
+          : '',
         settings.enabled
           ? `在本机执行项目检查（含新生成的脚本），仅在隔离副本中自动修复，最多 ${settings.maxRepairRounds} 轮。原目录模式不自动修复。请仅对可信项目继续。`
           : '自动验收已关闭。',
@@ -1070,6 +1082,49 @@ function registerIpc() {
       throw new Error('请先在项目团队中启用 Ollama 或 LM Studio。');
     saveUsageSettings(dir, settings);
     await sessions.open(dir);
+  });
+  const checkingEngines = new Set<string>();
+  handle('hub:setHubEngine', async (_e, dir: string, agent: AgentId, enabled: boolean) => {
+    assertOpenProject(dir);
+    const root = resolve(expandHome(dir));
+    if (checkingEngines.has(root)) throw Error('该项目正在验证工具，请稍等。');
+    const owner = mainWindow;
+    const ready = () => {
+      if (quitting || !owner || owner !== mainWindow || owner.isDestroyed() || !owner.isVisible() || owner.isMinimized())
+        throw Error('请在当前窗口中验证工具。');
+      sessions.previewRoot(root);
+      sessions.assertFree(root);
+    };
+    ready();
+    checkingEngines.add(root);
+    try {
+      const session = await sessions.open(root);
+      ready();
+      if (!enabled) revokeEngine(root, agent);
+      else await verifyEngine(root, agent, async target => {
+        const remote = target.provider === 'compatible';
+        const answer = await dialog.showMessageBox(owner!, {
+          type: 'warning',
+          message: '确认该模型没有自家 Agent，并验证工具调用？',
+          detail: [
+            root, agentMeta(agent).name + ' · ' + target.model,
+            target.endpoint ?? '本机 127.0.0.1:' + target.port,
+            '仅为没有官方 Agent 的独立模型启用。如来源不明、使用别名或自动路由，请取消。',
+            '验证最多调用两次，计入项目用量，不会读写项目文件。',
+            remote ? '执行时，任务、必要文件内容及工具结果会发送到上面的服务。' : '执行时，任务与工具结果交给所选本地模型。',
+            '只允许隔离任务，运行检查前会再次询问。仅本项目、本成员与本次应用会话有效，可随时在团队中撤销。',
+          ].join('\n\n'),
+          buttons: ['取消', '确认无官方 Agent，验证并启用'],
+          defaultId: 0, cancelId: 0,
+        });
+        return answer.response === 1;
+      }, createTurn, ready);
+      const config = loadConfig(root);
+      session.hub?.updateRuntime(config, createAdapters(config));
+      return getConfigSnapshot(root);
+    } finally {
+      checkingEngines.delete(root);
+    }
   });
   handle('hub:saveTeam', async (_e, dir: string, team: unknown) => {
     assertOpenProject(dir);

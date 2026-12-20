@@ -10,7 +10,7 @@ import { useAssistance } from './components/assistance/useAssistance';
 import { byTask, preferred, requestSummary, shortSummary, taskGroups, requestStatus, toneClass } from './components/assistance/displayState';
 import { applyProgress } from './shared/desktop';
 import { DesktopBanner, DesktopProvider, NewTaskDialog } from './components/DesktopPreferences';
-import { DEFAULT_REVIEWER, isProvider, providerId, agentMeta, supportsRole } from './shared/types';
+import { DEFAULT_REVIEWER, isProvider, providerId, agentMeta, canWork } from './shared/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
 import { HubLogo } from './components/ui/Icons';
@@ -741,7 +741,7 @@ export function App() {
     setActiveTab('deliverables');
   };
   const availableAgents = (configSnap?.effective.enabledAgents ?? []).filter(
-    (a) => supportsRole(a, 'worker') && statuses.some((s) => s.id === a && s.installed && s.auth !== 'missing'),
+    (a) => canWork(configSnap!.effective, a) && statuses.some((s) => s.id === a && s.installed && s.auth !== 'missing'),
   );
   const resultTarget = useRef({ draftKey, activeTab, selectedResult, preview, report });
   resultTarget.current = { draftKey, activeTab, selectedResult, preview, report };
@@ -855,6 +855,15 @@ export function App() {
             <><MemoryButton open={() => setMemory({ dir: path })} /><UsageButton /><TeamPicker
               key={path}
               snapshot={configSnap}
+              engines={configSnap.engines}
+              onHubEngine={client.setHubEngine ? async (agent, enabled) => {
+                const updated = await client.setHubEngine!(path, agent, enabled);
+                if (currentPath.current !== path) return;
+                setConfigSnap(updated);
+                const request = ++detection.current;
+                const members = await client.detectAgents(false, path);
+                if (request === detection.current && currentPath.current === path) setStatuses(members);
+              } : undefined}
               statuses={statuses}
               busy={isRunning || isThinking}
               openSignal={teamOpenSignal}

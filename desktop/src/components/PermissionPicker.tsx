@@ -1,22 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronUp, LockKeyholeOpen, ShieldCheck, ShieldQuestion, type LucideIcon } from 'lucide-react';
-import { PERMISSION_MODES } from '../../../src/core/permissions';
+import { PERMISSION_MODES } from '../../../src/core/permissionModes';
 import type { PermissionMode, WorkspaceState } from '../shared/types';
 
 const choices: Record<PermissionMode, { name: string; hint: string; icon: LucideIcon }> = {
   ask: {
     name: '每个都要问',
-    hint: '每次任务、重试、修复和验收命令都由你批准。成员内部命令不会逐条弹窗。',
+    hint: 'Hub 工具逐项询问。原生 Agent 按任务调用询问，内部操作遵循各家规则。',
     icon: ShieldQuestion,
   },
   auto: {
     name: '帮我批准',
-    hint: '确认计划后，成员在各自的工具权限内自动执行。受限操作可能被拒绝。',
+    hint: '确认计划后允许常规操作。Hub 工具在隔离副本内工作，Git 和运行检查仍需批准。',
     icon: ShieldCheck,
   },
   full: {
     name: '完全访问权限',
-    hint: '可在本机运行命令、联网、改动项目外文件。对话中可选「直接执行」。退出应用后失效。',
+    hint: '原生 Agent 可按自身能力操作本机。Hub 工具仍限隔离副本，启动进程需批准。退出应用后失效。',
     icon: LockKeyholeOpen,
   },
 };

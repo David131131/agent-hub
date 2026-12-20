@@ -26,6 +26,7 @@ import {
   agentMeta,
   isLocalAgent,
   memberStatuses,
+  canWork,
   supportsRole,
   providerId,
   type AgentId,
@@ -244,7 +245,7 @@ export class Hub {
     } = {},
   ): Promise<{ run: RunResult; review?: string; reviewer?: AgentId }> {
     const available = this.available();
-    if (!this.config.enabledAgents.some(id => supportsRole(id, 'worker')))
+    if (!this.config.enabledAgents.some(id => canWork(this.config, id)))
       throw new Error('当前团队只支持对话、规划和评审，请添加执行成员后再运行。');
     if (!opts.resumeRunId && !opts.retryRunId) checkBudget(this.cwd, plan.tasks.length);
     const run = await executePlan(plan, {

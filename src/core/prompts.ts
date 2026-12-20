@@ -3,7 +3,7 @@ import type { AdapterMap } from './adapters/index.js';
 import type { HubConfig } from './config.js';
 import { truncate } from './json.js';
 import { excerpt, reportExcerpt } from './promptContext.js';
-import { supportsRole, TASK_TYPES, type AgentId, type AgentStatus, type Plan, type PlannedTask } from './types.js';
+import { canWork, TASK_TYPES, type AgentId, type AgentStatus, type Plan, type PlannedTask } from './types.js';
 
 import { readProjectContext } from './context.js';
 export { readProjectContext };
@@ -21,10 +21,11 @@ export function leadSystemPrompt(opts: {
     .map((s) => {
       const a = requireAdapter(adapters,s.id);
       const state = !s.installed ? '未安装' : s.auth === 'missing' ? '未登录' : '可用';
-      return `- ${s.id}（${a.name}，${state}）：擅长${a.strengths}`;
+      const engine = config.hubWorkers?.includes(s.id) ? '，Hub 隔离执行工具' : '';
+      return `- ${s.id}（${a.name}，${state}${engine}）：擅长${a.strengths}`;
     })
     .join('\n');
-  const workers = config.enabledAgents.filter(id => supportsRole(id, 'worker'));
+  const workers = config.enabledAgents.filter(id => canWork(config, id));
   if (!workers.length) {
     return `你是 Agent Hub 的文字助手。请用用户的语言直接回答问题、分析资料、总结或给出计划步骤。
 你没有命令、文件或联网工具。只能使用对话和下方项目说明，不声称完成任何外部操作。
