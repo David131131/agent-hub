@@ -2,13 +2,15 @@ import { canonicalPath } from './windowsPaths.js';
 import { unlink } from 'node:fs/promises';
 import { restoreDirect } from './directUndo.js';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import { atomicJson, hubHome } from './configFiles.js';
 import type { RunResult } from './executor.js';
-import { applySnapshot, dropSnapshot, snapshotFingerprint } from './snapshotRun.js';
+import { dropSnapshot } from './snapshotRun.js';
+import { applyDecision, finishDecision, hasReviewIntent, inspectIntent, type ReviewRecovery } from './reviewIntent.js';
 import * as G from './git.js';
 
+export type { ReviewRecovery } from './reviewIntent.js';
 export type ReviewAction = 'accept' | 'discard' | 'undo';
 export const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export function workRoot(cwd: string, id: string) {
@@ -20,7 +22,7 @@ export function deliveryRecord(id: string) {
   const dir = join(hubHome(), 'runs', id);
   const { cwd } = JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8')) as { cwd: string };
   const file = join(dir, 'result.json');
-  const run = JSON.parse(readFileSync(file, 'utf8')) as RunResult;
+  const run = JSON.parse(readFileSync(file, 'utf8')) as RunResult & { snapshotBackupKey?: string };
   const d = run.delivery;
   if (
     !d ||
@@ -49,6 +51,7 @@ export function reviewRecord(id: string) {
     typeof run.ref !== 'string'
   )
     throw new Error('项目路径或交付记录已改变，无法核对版本。');
+  assertPrivatePath(run.logDir);
   const root = workRoot(cwd, id);
   const repo = run.mode === 'snapshot' ? join(root, '_source.git-copy') : cwd;
   const target = join(root, '_delivery');
@@ -81,6 +84,16 @@ export async function checkCandidate(record: ReviewRecord) {
     throw new Error('候选目录有改动或版本不符，已保留现场。请先检查候选目录。');
 }
 
+export async function reviewRecovery(id: string): Promise<ReviewRecovery | undefined> {
+  if (!/^\d{8}-\d{6}-[a-f0-9]{4}$/.test(id)) throw new Error('无效运行编号。');
+  try {
+    if (!hasReviewIntent(join(hubHome(), 'runs', id))) return;
+    return (await inspectIntent(reviewRecord(id))).recovery;
+  } catch (error) {
+    return { reason: '项目可能已更新，已保留恢复文件。请检查项目后重试。' + (error as Error).message, actions: [] };
+  }
+}
+
 const active = new Set<string>();
 /** Re-read after confirmation. No path, ref or Git argument comes from the renderer. */
 export async function decideReview(cwd: string, id: string, head: string, action: ReviewAction) {
@@ -101,7 +114,8 @@ export async function decideReview(cwd: string, id: string, head: string, action
       try {
         if (canonicalPath(run.logDir) !== join(canonicalPath(hubHome()), 'runs', id))
           throw new Error('恢复点位置已变化。');
-        await restoreDirect(root, run.logDir, d.verification.files, head);
+        const recovery = (d as { recovery?: { undoFiles: string[] } }).recovery;
+        await restoreDirect(root, run.logDir, recovery?.undoFiles ?? d.verification.files, head);
         d.published = false;
         d.outcome = 'reverted';
         run.ok = false;
@@ -119,13 +133,12 @@ export async function decideReview(cwd: string, id: string, head: string, action
     throw new Error('项目或审阅版本不匹配，或正在处理。');
   const undo = action === 'undo';
   if (
-    undo
-      ? !d.published ||
-        !['completed', 'partial'].includes(d.outcome) ||
+    undo && d.published
+      ? !['completed', 'partial'].includes(d.outcome) ||
         (run.mode === 'worktree' && run.publishedSha !== head)
       : d.published ||
         d.outcome !== 'pending' ||
-        !['accept', 'discard'].includes(action) ||
+        !['accept', 'discard', 'undo'].includes(action) ||
         !['passed', 'unverified'].includes(d.verification.status) ||
         d.error ||
         !run.results.some((r) => r.ok)
@@ -133,25 +146,19 @@ export async function decideReview(cwd: string, id: string, head: string, action
     throw new Error('此记录已处理或不允许该操作，请刷新。');
   active.add(run.reviewRoot!);
   try {
-    if (!undo) await checkCandidate(record);
+    const inspection = await inspectIntent(record);
+    if (inspection.recovery && !inspection.recovery.actions.includes(action))
+      throw new Error(inspection.recovery.reason);
+    if (undo && !d.published && !inspection.recovery)
+      throw new Error('此记录已处理或不允许该操作，请刷新。');
+    const cleanup = d.outcome === 'pending' ? { ...record, d: { ...d } } : undefined;
+    if (!undo && inspection.state !== 'applied') await checkCandidate(record);
+    let intent = inspection.intent;
     if (action !== 'discard') {
+      if (run.mode === 'snapshot') assertPrivatePath(repo);
       if (!(await G.atRepoRoot(cwd)) || !(await G.isAncestor(repo, range.base, head)))
         throw new Error('无法核对项目版本。');
-      if (run.mode === 'snapshot') {
-        assertPrivatePath(repo);
-        if (!run.snapshotFingerprint) throw new Error('缺少快照校验信息。');
-        await applySnapshot(cwd, repo, run.snapshotFingerprint, undo ? head : range.base, undo ? range.base : head);
-        if (!undo) {
-          // Losing access to the project after apply must not invite applying it twice.
-          run.snapshotFingerprint = await snapshotFingerprint(cwd).catch(() => undefined);
-          if (!run.snapshotFingerprint) d.cleanupWarning = '已写入项目，但无法核对写入后的快照，请手动检查。';
-        }
-      } else if (undo) {
-        run.revertedSha = await G.undoDelivery(cwd, range.base, run.ref!, head, id);
-      } else {
-        await G.publish(cwd, range.base, run.ref!, head);
-        run.publishedSha = head;
-      }
+      intent = await applyDecision(record, action, inspection);
     }
     d.published = action === 'accept';
     d.outcome = undo
@@ -162,21 +169,36 @@ export async function decideReview(cwd: string, id: string, head: string, action
           ? 'completed'
           : 'partial';
     run.ok = d.outcome === 'completed';
-    delete d.candidate;
-    delete d.candidateDir;
-    // Persist the decision before any housekeeping. Never remove a dirty worktree forcibly.
-    atomicJson(file, run);
-    if (!undo) {
-      try {
-        if (run.mode === 'snapshot' && d.published) await G.removeWorktree(repo, target);
+    if (cleanup) {
+      delete d.candidate;
+      delete d.candidateDir;
+    }
+    // Never clear recovery data, refs or checkouts before the result is durable.
+    try {
+      atomicJson(file, run);
+    } catch (error) {
+      if (!intent) throw error;
+      throw new Error('项目可能已更新，未能保存结果。已保留恢复文件，请重新打开审阅。' + (error as Error).message);
+    }
+    try {
+      await finishDecision(record, intent);
+      if (cleanup) {
+        // Recheck the checkout after persistence, including files Git would silently delete.
+        await checkCandidate(cleanup);
+        await G.checkCandidateCleanup(target, run.logDir, head);
+        if (run.mode === 'snapshot' && action !== 'discard') await G.removeWorktree(repo, target);
         else {
           await G.removeCandidate(repo, target, branch, head);
           if (run.mode === 'snapshot' && run.results.every((r) => r.ok)) await dropSnapshot(repo, range.base);
         }
-      } catch (error) {
-        d.cleanupWarning = '已记录审阅结果，清理候选目录时遇到问题。' + (error as Error).message;
-        atomicJson(file, run);
       }
+    } catch (error) {
+      if (cleanup && existsSync(target)) {
+        d.candidate = branch;
+        d.candidateDir = target;
+      }
+      d.cleanupWarning = '已记录审阅结果，未清理的文件已保留。' + (error as Error).message;
+      atomicJson(file, run);
     }
     return run;
   } finally {

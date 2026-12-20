@@ -50,7 +50,7 @@ function eligible(name: string) {
   );
 }
 
-async function indexStamp(root: string) {
+export async function indexStamp(root: string) {
   if (!(await git.isGitRepo(root))) return 'plain';
   const index = await runCommand('git', ['ls-files', '--stage', '-z'], {
     cwd: root,
@@ -60,8 +60,8 @@ async function indexStamp(root: string) {
   if (index.exitCode !== 0 || index.stdout.length >= 16 * 1024 * 1024) throw stop();
   return hash(JSON.stringify([await git.branchRef(root), await git.headSha(root), index.stdout]));
 }
-async function image(root: string, name: string, limit = max): Promise<Image | null> {
-  if (!eligible(name) || !isAbsolute(root) || root === dirname(root)) throw stop();
+export async function image(root: string, name: string, limit = max, allowed = eligible): Promise<Image | null> {
+  if (!allowed(name) || !isAbsolute(root) || root === dirname(root)) throw stop();
   const path = join(root, name);
   let parent = dirname(path);
   while (parent !== root) {
@@ -89,7 +89,7 @@ async function image(root: string, name: string, limit = max): Promise<Image | n
     await fd.close();
   }
 }
-const signature = (img: Image | null) => (img ? img.stamp + ':' + img.mode + ':' + hash(img.bytes) : null);
+export const signature = (img: Image | null) => (img ? img.stamp + ':' + img.mode + ':' + hash(img.bytes) : null);
 
 // Keep bounded preimages in memory only. Persist just the delivery's touched files, never a whole working directory.
 export async function captureDirect(root: string, initial: Map<string, string>) {
@@ -153,37 +153,53 @@ export async function restoreDirect(root: string, dir: string, names: string[], 
     new Set(names).size !== names.length
   )
     throw stop();
-  const verify = async (row: Row) => {
-    if (signature(await image(root, row.name)) !== row.after) throw stop();
+  await replaceFiles(root, point.rows.map(({ name, before, after }) => ({
+    name,
+    expected: after,
+    replacement: before ? async () => ({ mode: before.mode, bytes: Buffer.from(before.data, 'base64') }) : null,
+  })));
+}
+
+type Replacement = {
+  name: string;
+  expected: string | null;
+  replacement: (() => Promise<{ bytes: Buffer; mode: number }>) | null;
+};
+
+// Both direct undo and snapshot delivery use the same race checks and rollback.
+export async function replaceFiles(root: string, rows: Replacement[], limit = max, allowed = eligible) {
+  const verify = async (row: Replacement) => {
+    if (signature(await image(root, row.name, limit, allowed)) !== row.expected) throw stop();
   };
-  for (const row of point.rows) await verify(row);
+  for (const row of rows) await verify(row);
   const stage = await mkdtemp(join(root, '.agent-hub-undo-'));
   const moved: { path: string; backup?: string; restored?: string }[] = [];
   let recovery = false;
   try {
-    for (const [i, row] of point.rows.entries()) {
+    for (const [i, row] of rows.entries()) {
       const path = join(root, row.name);
       const temp = join(stage, 'new-' + i);
-      if (row.before) {
-        await writeFile(temp, Buffer.from(row.before.data, 'base64'), { flag: 'wx', mode: 0o600 });
-        await chmod(temp, row.before.mode & 0o777);
+      if (row.replacement) {
+        const { bytes, mode } = await row.replacement();
+        await writeFile(temp, bytes, { flag: 'wx', mode: 0o600, flush: true });
+        await chmod(temp, mode & 0o777);
         await verify(row);
         await mkdir(dirname(path), { recursive: true });
       }
       await verify(row);
       const entry: (typeof moved)[number] = { path };
       moved.push(entry);
-      if (row.after !== null) {
+      if (row.expected !== null) {
         const backup = join(stage, 'old-' + i);
         await rename(path, backup);
         entry.backup = backup;
         // A concurrent writer may have replaced the file between verification and rename.
-        const saved = await image(stage, 'old-' + i);
-        if (!saved || signature(saved)?.split(':').slice(1).join(':') !== row.after.split(':').slice(1).join(':'))
+        const saved = await image(stage, 'old-' + i, limit);
+        if (!saved || signature(saved)?.split(':').slice(1).join(':') !== row.expected.split(':').slice(1).join(':'))
           throw stop();
       }
       // Exclusive linking refuses to replace a file created during the operation.
-      if (row.before) {
+      if (row.replacement) {
         await link(temp, path);
         entry.restored = temp;
       }
@@ -200,7 +216,7 @@ export async function restoreDirect(root: string, dir: string, names: string[], 
         recovery = true;
       }
     }
-    if (recovery) throw new Error('撤销中途遇到其他写入，已保留恢复文件：' + stage);
+    if (recovery) throw new Error('操作中途遇到其他写入，已保留恢复文件：' + stage);
     throw err;
   } finally {
     if (!recovery) await rm(stage, { recursive: true, force: true }).catch(() => {});

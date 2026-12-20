@@ -1,7 +1,9 @@
-import { mkdtemp, rmdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, mkdtemp, realpath, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runCommand } from './exec.js';
+import { atomicJson, readJson } from './configFiles.js';
 
 async function git(cwd: string, args: string[]) {
   const r = await runCommand('git', args, { cwd, timeoutMs: 120_000 });
@@ -72,6 +74,40 @@ export async function addWorktree(repo: string, path: string, branch: string, ba
 export async function removeWorktree(repo: string, path: string): Promise<void> {
   const r = await git(repo, ['worktree', 'remove', path]);
   if (!r.ok) throw new Error(`工作目录已保留 ${path}：${r.err}`);
+}
+
+// git worktree remove silently deletes ignored files even without --force. Remember
+// the cache present at verification, without opening it or logging its filenames.
+async function ignoredStamp(path: string, head: string) {
+  const result = await git(path, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z']);
+  const names = result.out.split('\0').filter(Boolean).sort();
+  if (!result.ok || names.length > 30000) throw new Error('无法核对候选目录中的忽略文件。');
+  if (!names.length) return undefined;
+  const hash = createHash('sha256').update(head);
+  const root = await realpath(path);
+  for (const name of names) {
+    const file = join(root, name);
+    const info = await lstat(file, { bigint: true });
+    if (!info.isFile() || (await realpath(file)) !== file)
+      throw new Error('候选目录包含无法核对的忽略文件。');
+    hash.update(JSON.stringify([name, String(info.ino), String(info.ctimeNs), String(info.size), String(info.mode)]));
+  }
+  return hash.digest('hex');
+}
+
+export async function rememberCandidateIgnored(path: string, logDir: string, head: string) {
+  try {
+    const stamp = await ignoredStamp(path, head);
+    if (stamp) atomicJson(join(logDir, 'candidate-ignored.json'), { stamp });
+  } catch {
+    // Without a matching stamp, cleanup keeps the entire checkout.
+  }
+}
+
+export async function checkCandidateCleanup(path: string, logDir: string, head: string) {
+  const stamp = await ignoredStamp(path, head);
+  if (stamp && readJson(join(logDir, 'candidate-ignored.json')).stamp !== stamp)
+    throw new Error('候选目录中有新增、改动或无法核对的忽略文件。');
 }
 
 export async function deleteBranch(repo: string, branch: string): Promise<void> {
@@ -170,10 +206,14 @@ export async function branchRef(cwd: string) {
   return (await git(cwd, ['symbolic-ref', '-q', 'HEAD'])).out;
 }
 
-export async function publish(cwd: string, base: string, ref: string, candidate: string) {
+export async function assertPublishable(cwd: string, base: string, ref: string) {
   if ((await headSha(cwd)) !== base || (await branchRef(cwd)) !== ref || !(await isClean(cwd))) {
     throw new Error('原项目有新改动、提交或已切换分支，操作已停止。请先核对项目。');
   }
+}
+
+export async function publish(cwd: string, base: string, ref: string, candidate: string) {
+  await assertPublishable(cwd, base, ref);
   const r = await git(cwd, ['merge', '--ff-only', '--no-overwrite-ignore', candidate]);
   if (!r.ok || (await headSha(cwd)) !== candidate || !(await isClean(cwd))) {
     throw new Error('无法确认交付，检查 Git 状态：' + (r.err || r.out));
@@ -198,7 +238,7 @@ export async function isAncestor(cwd: string, base: string, sha: string) {
 }
 
 /** Restore the exact start tree with a forward commit, preserving the run and all earlier history. */
-export async function undoDelivery(cwd: string, base: string, ref: string, head: string, runId: string) {
+export async function prepareUndo(cwd: string, base: string, head: string, runId: string) {
   const commit = await git(cwd, [
     ...(await identity(cwd)),
     'commit-tree',
@@ -209,8 +249,13 @@ export async function undoDelivery(cwd: string, base: string, ref: string, head:
     'Revert Agent Hub delivery ' + runId,
   ]);
   if (!commit.ok) throw new Error('无法创建回滚提交 ' + commit.err);
-  await publish(cwd, head, ref, commit.out);
   return commit.out;
+}
+
+export async function isUndo(cwd: string, base: string, head: string, sha: string) {
+  const commit = await git(cwd, ['show', '-s', '--format=%P %T', sha]);
+  const tree = await git(cwd, ['rev-parse', base + '^{tree}']);
+  return commit.ok && tree.ok && commit.out === head + ' ' + tree.out;
 }
 
 export async function removeCandidate(repo: string, path: string, branch: string, head: string) {
