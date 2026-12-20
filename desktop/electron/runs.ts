@@ -71,6 +71,17 @@ function parseRunDate(runId: string, fallbackDir: string): string {
 // Cache one directory lookup per project per scan. Preserve the global
 // historical row when a project disappears, but disable its actions.
 type Projects = Map<string, ProjectIdentity | null>;
+function currentProject(cwd: string, projects: Projects) {
+  if (!projects.has(cwd)) {
+    try {
+      projects.set(cwd, projectIdentity(cwd));
+    } catch {
+      projects.set(cwd, null);
+    }
+  }
+  return projects.get(cwd);
+}
+
 function readRecord(runId: string, projects: Projects, filterCwd?: string) {
   const dir = join(runsRoot(), runId);
   const planFile = join(dir, 'plan.json');
@@ -81,11 +92,9 @@ function readRecord(runId: string, projects: Projects, filterCwd?: string) {
   let previousProject = false;
   if (cwd) {
     try {
-      if (!projects.has(cwd)) projects.set(cwd, projectIdentity(cwd));
-      const current = projects.get(cwd);
+      const current = currentProject(cwd, projects);
       previousProject = !current || !matchesRunProject(current, planFile, source?.projectKey);
     } catch {
-      if (!projects.has(cwd)) projects.set(cwd, null);
       previousProject = true;
     }
   }
@@ -137,20 +146,64 @@ function readRecord(runId: string, projects: Projects, filterCwd?: string) {
   return { meta, plan, result, recovery };
 }
 
+// Only completed list rows survive between scans. Details, logs, checkpoints,
+// task bodies and oversized summaries are always read on demand.
+type CachedRow = { stamp: string; project: string; meta: HistoryRow };
+const maxCachedRows = 4096;
+let rows = new Map<string, CachedRow>();
+
+function fileStamp(path: string) {
+  const info = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!info?.isFile()) return;
+  return [info.dev, info.ino, info.size, info.birthtimeNs, info.mtimeNs, info.ctimeNs].join('/');
+}
+
+function recordStamp(dir: string) {
+  try {
+    const plan = fileStamp(join(dir, 'plan.json'));
+    const result = fileStamp(join(dir, 'result.json'));
+    if (!plan || !result) return;
+    const review = existsSync(join(dir, 'review.md')) ? fileStamp(join(dir, 'review-meta.json')) : '-';
+    return review && plan + ':' + result + ':' + review;
+  } catch {
+    // Permission changes and disappearing files must invalidate a prior success.
+    return;
+  }
+}
+
 export function listHistoricalRuns(filterCwd?: string): HistoryRow[] {
+  const root = runsRoot();
   let entries;
   try {
-    entries = readdirSync(runsRoot(), { withFileTypes: true });
+    entries = readdirSync(root, { withFileTypes: true });
   } catch {
+    rows.clear();
     return [];
   }
   const runs: HistoryRow[] = [];
   const projects: Projects = new Map();
+  const next = new Map<string, CachedRow>();
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
+    const dir = join(root, entry.name);
+    const stamp = next.size < maxCachedRows ? recordStamp(dir) : undefined;
+    const cached = rows.get(dir);
+    if (cached && stamp === cached.stamp && currentProject(cached.meta.cwd, projects)?.key === cached.project) {
+      next.set(dir, cached);
+      if (!filterCwd || cached.meta.cwd === filterCwd) runs.push({ ...cached.meta });
+      continue;
+    }
     const record = readRecord(entry.name, projects, filterCwd);
-    if (record) runs.push(record.meta);
+    if (!record) continue;
+    const { meta } = record;
+    runs.push(meta);
+    const project = projects.get(meta.cwd);
+    if (stamp && project && !meta.previousProject && !meta.unreadable && meta.ok !== null &&
+        meta.goal.length + meta.summary.length + meta.cwd.length + (meta.startSha?.length ?? 0) <= 2048) {
+      next.set(dir, { stamp, project: project.key, meta: { ...meta } });
+    }
   }
+  rows = next;
   return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
