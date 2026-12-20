@@ -1,14 +1,15 @@
 import {projectStorage} from '../desktop/electron/storage.js';
 import {vi} from 'vitest';
 import { resolvePreviewRoot, projectMedia } from '../desktop/electron/projectPreview.js';
-import { realpathSync } from 'node:fs';
+import * as configFiles from '../src/core/configFiles.js';
+import * as G from '../src/core/git.js';
 import { diffLines } from '../desktop/src/shared/diffLines.js';
 import { validateIpc } from '../desktop/electron/ipcValidation.js';
 import { beforeEach, it, expect } from 'vitest';
-import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { chmodSync, statSync, realpathSync, existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigSchema, executePlan, normalizePlan, type AgentId } from '../src/core/index.js';
-import { decideReview, reviewRecord } from '../src/core/review.js';
+import { decideReview, reviewRecord, reviewRecovery } from '../src/core/review.js';
 import { changeList, filePatch } from '../desktop/electron/diff.js';
 import { previewFile } from '../desktop/electron/preview.js';
 import { git, makeRepo, MockAdapter, tempDir } from './helpers.js';
@@ -268,3 +269,202 @@ it('offers a private snapshot only after undo and protects an extra Git ref', as
   expect(await candidates()).toEqual([]);
   expect(read(cwd)).toBe('# before');
 });
+
+async function failSave(act: () => Promise<unknown>, onlyResult = true) {
+  const write = configFiles.atomicJson;
+  const spy = vi.spyOn(configFiles, 'atomicJson').mockImplementation((path, data) => {
+    if (!onlyResult || path.endsWith('result.json')) throw new Error('EACCES');
+    write(path, data);
+  });
+  try {
+    await expect(act()).rejects.toThrow(/EACCES|恢复/);
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+it('stops before writing the project if the review intent cannot be persisted', async () => {
+  const cwd = makeRepo();
+  const { act, record } = await prepare(cwd, 'snapshot');
+  await failSave(() => act('accept'), false);
+  expect(read(cwd)).toBe('# test\n');
+  expect(existsSync(record.target)).toBe(true);
+  expect((await act('accept')).delivery?.outcome).toBe('completed');
+});
+
+for (const mode of ['worktree', 'snapshot'] as const) {
+  it(`reconciles a ${mode} after failure to save acceptance and undo, without applying twice`, async () => {
+    const cwd = makeRepo();
+    const { act, id, record } = await prepare(cwd, mode);
+    await failSave(() => act('accept'));
+    expect(read(cwd)).toBe('changed\n');
+    expect(reviewRecord(id).d.outcome).toBe('pending');
+    await expect(act('discard')).rejects.toThrow();
+    expect(existsSync(record.target)).toBe(true);
+    vi.resetModules();
+    const restarted = await import('../src/core/review.js');
+    expect((await restarted.reviewRecovery(id))?.actions).toEqual(['accept', 'undo']);
+    const head = record.range.head;
+    const before = statSync(join(cwd, 'README.md')).ino;
+    expect((await restarted.decideReview(cwd, id, head, 'accept')).delivery?.outcome).toBe('completed');
+    expect(statSync(join(cwd, 'README.md')).ino).toBe(before);
+    expect(await restarted.reviewRecovery(id)).toBeUndefined();
+    await expect(act('accept')).rejects.toThrow();
+    await failSave(() => act('undo'));
+    expect(read(cwd)).toBe('# test\n');
+    expect((await restarted.reviewRecovery(id))?.actions).toEqual(['undo']);
+    const reverted = git(cwd, 'rev-parse', 'HEAD');
+    expect((await restarted.decideReview(cwd, id, head, 'undo')).delivery?.outcome).toBe('reverted');
+    expect(git(cwd, 'rev-parse', 'HEAD')).toBe(reverted);
+    expect(await restarted.reviewRecovery(id)).toBeUndefined();
+  }, 30000);
+
+  it(`allows rolling back a ${mode} immediately after failure to record acceptance`, async () => {
+    const cwd = makeRepo();
+    const { act } = await prepare(cwd, mode);
+    await failSave(() => act('accept'));
+    expect((await act('undo')).delivery?.outcome).toBe('reverted');
+    expect(read(cwd)).toBe('# test\n');
+    await expect(act('discard')).rejects.toThrow();
+  }, 20000);
+
+  for (const action of ['accept', 'discard'] as const) {
+    it(`keeps ignored personal files in a ${mode} candidate after ${action}`, async () => {
+      const cwd = makeRepo();
+      const { record, act } = await prepare(cwd, mode, dir => writeFileSync(join(dir, '.gitignore'), 'personal.txt\n'));
+      writeFileSync(join(record.target, 'personal.txt'), 'my extra copy');
+      const result = await act(action);
+      expect(existsSync(join(record.target, 'personal.txt'))).toBe(true);
+      expect(read(record.target, 'personal.txt')).toBe('my extra copy');
+      expect(result.delivery?.candidateDir).toBe(record.target);
+      expect(result.delivery?.cleanupWarning).toContain('保留');
+      expect(existsSync(join(cwd, 'personal.txt'))).toBe(false);
+    }, 20000);
+  }
+}
+
+it('cleans an unchanged ignored cache but protects a file changed after verification', async () => {
+  for (const changed of [false, true]) {
+    const cwd = makeRepo();
+    const { record, act } = await prepare(cwd, 'worktree', dir => writeFileSync(join(dir, '.gitignore'), '*.cache\n'));
+    const cache = join(record.target, 'build.cache');
+    writeFileSync(cache, 'generated');
+    await G.rememberCandidateIgnored(record.target, record.run.logDir, record.range.head);
+    if (changed) writeFileSync(cache, 'user file');
+    await act('discard');
+    expect(existsSync(cache)).toBe(changed);
+    if (changed) expect(readFileSync(cache, 'utf8')).toBe('user file');
+  }
+}, 30000);
+
+it('never discards a failed snapshot write after later edits make recovery ambiguous', async () => {
+  const cwd = makeRepo();
+  const { act, id, record } = await prepare(cwd, 'snapshot');
+  await failSave(() => act('accept'));
+  writeFileSync(join(cwd, 'README.md'), 'later edits');
+  for (const action of ['discard', 'undo', 'accept'] as const) await expect(act(action)).rejects.toThrow();
+  expect((await reviewRecovery(id))?.actions).toEqual([]);
+  expect(read(cwd)).toBe('later edits');
+  expect(existsSync(record.target)).toBe(true);
+  expect(existsSync(record.repo)).toBe(true);
+}, 20000);
+
+it('restores a file made invisible by the delivered ignore rules and detects later edits to it', async () => {
+  for (const later of [false, true]) {
+    const cwd = makeRepo();
+    const file = join(cwd, 'local.json');
+    writeFileSync(file, '{"before":1}');
+    const { act } = await prepare(cwd, 'snapshot', dir => {
+      writeFileSync(join(dir, 'local.json'), '{"after":2}');
+      writeFileSync(join(dir, '.gitignore'), 'local.json\n');
+    });
+    await act('accept');
+    expect(readFileSync(file, 'utf8')).toBe('{"after":2}');
+    if (later) {
+      writeFileSync(file, '{"user":3}');
+      await expect(act('undo')).rejects.toThrow(/变化|改变/);
+      expect(read(cwd)).toBe('changed\n');
+      expect(readFileSync(file, 'utf8')).toBe('{"user":3}');
+      expect(existsSync(join(cwd, '.gitignore'))).toBe(true);
+    } else {
+      expect((await act('undo')).delivery?.outcome).toBe('reverted');
+      expect(readFileSync(file, 'utf8')).toBe('{"before":1}');
+      expect(existsSync(join(cwd, '.gitignore'))).toBe(false);
+    }
+  }
+}, 30000);
+
+it('restores exact original bytes despite Git normalization, and preserves private permissions', async () => {
+  const cwd = makeRepo();
+  writeFileSync(join(cwd, '.gitattributes'), '*.txt text eol=lf\n');
+  const file = join(cwd, 'local.txt');
+  const original = Buffer.from('original\r\nhello\r\n');
+  writeFileSync(file, original);
+  chmodSync(file, 0o600);
+  const { act } = await prepare(cwd, 'snapshot', dir => writeFileSync(join(dir, 'local.txt'), 'changed\nhello\n'));
+  await act('accept');
+  if (process.platform !== 'win32') expect.soft(statSync(file).mode & 0o777).toBe(0o600);
+  await act('undo');
+  expect(readFileSync(file)).toEqual(original);
+  if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
+}, 20000);
+
+it('offers retry or discard if publishing stopped before any project write', async () => {
+  const cwd = makeRepo();
+  const { act, id } = await prepare(cwd);
+  const publish = vi.spyOn(G, 'publish').mockRejectedValueOnce(new Error('interrupted'));
+  try {
+    await expect(act('accept')).rejects.toThrow('interrupted');
+  } finally {
+    publish.mockRestore();
+  }
+  expect(read(cwd)).toBe('# test\n');
+  expect((await reviewRecovery(id))?.actions).toEqual(['accept', 'discard']);
+  await expect(act('undo')).rejects.toThrow();
+  expect((await act('discard')).delivery?.outcome).toBe('discarded');
+  expect(await reviewRecovery(id)).toBeUndefined();
+}, 20000);
+
+it('preserves both copies when the interrupted acceptance record is corrupt', async () => {
+  const cwd = makeRepo();
+  const { act, id, record } = await prepare(cwd, 'snapshot');
+  await failSave(() => act('accept'));
+  const journal = join(record.run.logDir, 'review-intent.json');
+  const original = readFileSync(journal);
+  unlinkSync(journal);
+  expect((await reviewRecovery(id))?.actions).toEqual([]);
+  await expect(act('discard')).rejects.toThrow();
+  writeFileSync(journal, '{');
+  expect((await reviewRecovery(id))?.actions).toEqual([]);
+  for (const action of ['discard', 'undo', 'accept'] as const) await expect(act(action)).rejects.toThrow();
+  expect(read(cwd)).toBe('changed\n');
+  expect(existsSync(record.target)).toBe(true);
+  writeFileSync(journal, original);
+  await act('undo');
+  expect(read(cwd)).toBe('# test\n');
+}, 20000);
+
+it('backs up only touched files privately, rejects corrupt bytes and preserves unrelated later files', async () => {
+  const cwd = makeRepo();
+  writeFileSync(join(cwd, 'private.txt'), 'untouched');
+  const { act, record } = await prepare(cwd, 'snapshot');
+  await act('accept');
+  const { intent } = JSON.parse(read(record.run.logDir, 'review-intent.json'));
+  expect(intent.snapshot.files.map((f: { name: string }) => f.name)).toEqual(['README.md']);
+  const folder = join(record.run.logDir, intent.snapshot.folder);
+  const copy = join(folder, 'before0');
+  if (process.platform !== 'win32') {
+    expect(statSync(folder).mode & 0o777).toBe(0o700);
+    expect(statSync(copy).mode & 0o777).toBe(0o600);
+  }
+  expect(existsSync(join(folder, 'after0'))).toBe(false);
+  expect(readFileSync(copy, 'utf8')).toBe('# test\n');
+  writeFileSync(join(cwd, 'new.txt'), 'later');
+  writeFileSync(copy, 'tampered');
+  await expect(act('undo')).rejects.toThrow('改变');
+  expect(read(cwd)).toBe('changed\n');
+  writeFileSync(copy, '# test\n');
+  await act('undo');
+  expect(read(cwd, 'new.txt')).toBe('later');
+  expect(existsSync(folder)).toBe(false);
+}, 20000);

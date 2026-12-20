@@ -90,8 +90,32 @@ export async function prepareSnapshot(cwd: string, dir: string, signal?: AbortSi
   return { fingerprint, publish: (sha: string) => applySnapshot(cwd, dir, fingerprint, base, sha, signal) };
 }
 
-// Also used after a restart and in reverse. Always rebuild the patch from the two pinned
-// objects, never from a mutable working directory or a patch supplied by the renderer.
+const diffArgs = ['diff', '--no-renames', '--no-ext-diff', '--no-textconv'];
+export const snapshotName = (name: string) => !!safeName(name) && !excluded.test(name);
+
+export async function snapshotChanges(cwd: string, dir: string, expected: string, base: string, sha: string) {
+  const initial = await inventory(cwd);
+  if ((await stamp(cwd, initial)) !== expected)
+    throw new Error('原项目已改变（文件、分支或暂存区），已停止回写并保留现有文件。');
+  const modes = (await git(dir, [...diffArgs, '--raw', '-z', base, sha, '--'])).split('\0');
+  const changes = [];
+  for (let i = 0; i < modes.length - 1; i += 2) {
+    const match = /^:(100644|100755|000000) (100644|100755|000000) /.exec(modes[i]);
+    if (!match) throw new Error('快照不回写符号链接或子模块。');
+    const file = modes[i + 1];
+    if (!snapshotName(file)) throw new Error('快照不支持回写此文件 ' + file);
+    const existing = await lstat(join(cwd, file)).catch((e) => {
+      if (e.code !== 'ENOENT') throw e;
+    });
+    if (existing && !initial.has(file)) throw new Error('文件已存在，停止回写 ' + file);
+    changes.push({ file, before: match[1], after: match[2] });
+  }
+  if (!changes.length) throw new Error('没有可交付的快照改动');
+  return changes;
+}
+
+// The CLI can apply the reviewed patch directly. Manual review additionally saves
+// byte-exact originals and a durable intent before writing anything to the project.
 export async function applySnapshot(
   cwd: string,
   dir: string,
@@ -100,35 +124,15 @@ export async function applySnapshot(
   sha: string,
   signal?: AbortSignal,
 ) {
-  const assertUnchanged = async () => {
-    const files = await inventory(cwd);
-    if ((await stamp(cwd, files)) !== expected)
-      throw new Error('原项目已改变（文件、分支或暂存区），已停止回写并保留现有文件。');
-    return files;
-  };
-  const initial = await assertUnchanged();
-  const args = ['diff', '--no-renames', '--no-ext-diff', '--no-textconv'];
-  const names = (await git(dir, [...args, '--name-only', '-z', base, sha, '--'])).split('\0').filter(Boolean);
-  const modes = await git(dir, [...args, '--raw', '-z', base, sha, '--']);
-  for (const entry of modes.split('\0').filter((_, i) => i % 2 === 0)) {
-    if (entry && !/^:(?:100644|100755|000000) (?:100644|100755|000000) /.test(entry))
-      throw new Error('快照不回写符号链接或子模块。');
-  }
-  for (const file of names) {
-    if (!safeName(file) || excluded.test(file)) throw new Error('快照不支持回写此文件 ' + file);
-    const existing = await lstat(join(cwd, file)).catch((e) => {
-      if (e.code !== 'ENOENT') throw e;
-    });
-    if (existing && !initial.has(file)) throw new Error('文件已存在，停止回写 ' + file);
-  }
+  await snapshotChanges(cwd, dir, expected, base, sha);
   const temp = await mkdtemp(join(dirname(dir), 'apply-'));
   try {
     const patch = join(temp, 'delivery.patch');
-    await git(dir, [...args, '--binary', '--src-prefix=a/', '--dst-prefix=b/', '--output=' + patch, base, sha, '--']);
+    await git(dir, [...diffArgs, '--binary', '--src-prefix=a/', '--dst-prefix=b/', '--output=' + patch, base, sha, '--']);
     if (!(await stat(patch)).size) throw new Error('没有可交付的快照改动');
     const apply = ['apply', '--whitespace=nowarn'];
     await git(cwd, [...apply, '--check', patch]);
-    await assertUnchanged();
+    if ((await snapshotFingerprint(cwd)) !== expected) throw new Error('原项目已改变，已停止回写。');
     signal?.throwIfAborted();
     // No --index, --3way, --reject or --unsafe-paths.
     await git(cwd, [...apply, patch]);
