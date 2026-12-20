@@ -252,6 +252,10 @@ const api: HubClient = {
     }
   },
 };
+if (location.search === '?setup=1') {
+  api.getMeta = async () => ({ ...(await client.getMeta()), mode: 'electron' });
+  api.testAgent = async (id) => (await client.detectAgents()).find((s) => s.id === id)!;
+}
 window.agentHub = api;
 Object.assign(window, {
   demo: {

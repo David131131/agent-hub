@@ -18,7 +18,7 @@ interface Props {
   refresh: (ping: boolean) => Promise<void>;
   connections: () => void;
   dismiss: () => void;
-  finish: () => void;
+  finish: (agent: AgentId) => void;
 }
 export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, refresh, connections: openConnections, dismiss, finish }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -76,7 +76,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
   const next = () => {
     if (!selected) return;
     if (step === 3) {
-      finish();
+      finish(selected);
       return;
     }
     void run(['正在打开终端…', '正在打开终端…', '正在测试连接…'][step]!, async () => {
@@ -100,7 +100,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
       onCancel={(e) => {
         e.preventDefault();
         if (!busy) {
-          if (step === 3) finish();
+          if (step === 3 && selected) finish(selected);
           else dismiss();
         }
       }}

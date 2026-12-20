@@ -1,6 +1,6 @@
 import { shortcut } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
-import { AGENT_IDS, providerId } from '../shared/types';
+import { providerId } from '../shared/types';
 import { preferred, requestSummary, requestStatus, shortSummary, statusColor, toneClass } from './assistance/displayState';
 import { agentMeta } from '../shared/routing';
 import {
@@ -23,7 +23,7 @@ import { PermissionPicker } from './PermissionPicker';
 import { AppUpdate } from './AppUpdate';
 import { MASCOT_MODE_LABELS, type MascotMode } from './pixel/registry';
 import { formatUsd } from '../shared/routing';
-import type { AgentQuota, AgentSnapshot, NavTab, ProjectActivity, ProjectEntry, WorkspaceState } from '../shared/types';
+import type { AgentQuota, NavTab, ProjectActivity, ProjectEntry, WorkspaceState } from '../shared/types';
 import { ProjectActionsMenu } from './ProjectActionsMenu';
 import { AgentDot, HubLogo } from './ui/Icons';
 
@@ -52,7 +52,6 @@ interface SidebarProps {
   onOpenProjectConfig: (project: ProjectEntry) => void;
   onOpenProjectFinder: (project: ProjectEntry) => void;
   onRemoveProjectRequest: (project: ProjectEntry, mode: 'remove' | 'trash') => void;
-  statuses: AgentSnapshot[];
   quotas: AgentQuota[];
   quotasLoading: boolean;
   onRefreshQuotas: () => void;
@@ -95,15 +94,13 @@ function QuotaBlock({
   name,
   quota,
   loading,
-  state,
   onAccounts,
   count,
 }: {
   agent: AgentQuota['id'];
   name: string;
-  quota: AgentQuota | undefined;
+  quota: AgentQuota;
   loading: boolean;
-  state?: AgentSnapshot;
   onAccounts: () => void;
   count: number;
 }) {
@@ -117,30 +114,16 @@ function QuotaBlock({
       >
         {count ? <Signal agent={agent} /> : <AgentDot agent={agent} size="sm" />}
         <strong className="font-medium">{name}</strong>
-        <span
-          className={
-            'ml-auto text-[11px] ' + (count ? 'text-activity' : state?.auth === 'ok' ? 'text-ok' : 'text-ink-muted')
-          }
-        >
-          {count
-            ? '工作中 × ' + count
-            : !state
-              ? '检测中'
-              : !state.installed
-                ? '未安装'
-                : state.auth === 'ok'
-                  ? '就绪'
-                  : state.auth === 'missing'
-                    ? '未登录'
-                    : '待验证'}
+        <span className={'ml-auto text-[11px] ' + (count ? 'text-activity' : 'text-ok')}>
+          {count ? '工作中 × ' + count : '就绪'}
         </span>
       </button>
-      {(!quota?.available || quota.note) && (
+      {(!quota.available || quota.note) && (
         <p className="text-[11px] text-ink-muted break-words pl-4">
-          {agent === 'dsh' ? '按 DeepSeek API 用量计费，无订阅额度数据' : quota?.note || (loading ? '读取中…' : '暂无额度数据')}
+          {quota.note || (loading ? '读取中…' : '暂无额度数据')}
         </p>
       )}
-      {quota?.available ? (
+      {quota.available ? (
         <div className="space-y-2 pl-4">
           {quota.buckets.map((b) => {
             const pct = quotaPercent(b.remainingFraction);
@@ -178,12 +161,11 @@ function TeamSummary({
   quotas,
   quotasLoading,
   onRefreshQuotas,
-  statuses,
   totalCostUsd,
   onSelectTab,
 }: Pick<
   SidebarProps,
-  'sessions' | 'quotas' | 'quotasLoading' | 'onRefreshQuotas' | 'statuses' | 'totalCostUsd' | 'onSelectTab'
+  'sessions' | 'quotas' | 'quotasLoading' | 'onRefreshQuotas' | 'totalCostUsd' | 'onSelectTab'
 >) {
   const [mode, show] = useState<'hover' | 'pinned'>();
   const panel = useRef<HTMLDivElement>(null);
@@ -216,15 +198,14 @@ function TeamSummary({
       window.removeEventListener('blur', close);
     };
   }, [mode]);
-  const members = AGENT_IDS.filter(id => !statuses.length || statuses.some(s=>s.id===id)).map((id) => {
-    const quota = quotas.find((q) => q.id === id);
+  const members = quotas.map((quota) => {
+    const id = quota.id;
     return {
       id,
       quota,
       pct: lowestQuota(quota),
       count: workingCount(sessions, id),
       help: shortSummary(Object.values(sessions).flatMap(ws=>ws.requests?.filter(c=>c.participants.some(p=>providerId(p.agent)===id)) ?? [])),
-      state: statuses.find((s) => s.id === id),
     };
   });
   const local = Object.values(sessions).some(
@@ -276,7 +257,7 @@ function TeamSummary({
           Number(!!b.help || !!b.count) - Number(!!a.help || !!a.count)).slice(0,3)).map(({ id, pct, count, help }) => (
           <span key={id} className="flex gap-1 items-center">
             <span className="relative font-semibold" style={{ color: 'var(--agent-' + id + ')' }}>
-              {agentMeta(id).initial}
+              {members.length === 1 ? agentMeta(id).shortName : agentMeta(id).initial}
               {help ? <span title={help} className="absolute -top-0.5 -right-1 size-1.5 rounded-full bg-warn"/> : !!count && (
                 <span
                   aria-hidden
@@ -334,14 +315,13 @@ function TeamSummary({
             <p className="text-[11px] text-ink-muted">摘要显示各家最低剩余额度 · 所有项目</p>
             {local && <p className="text-xs text-activity my-1">本机正在处理任务</p>}
             <div className="divide-y divide-line/70">
-              {members.map(({ id, quota, state, count, help }) => (
+              {members.map(({ id, quota, count, help }) => (
                 <div key={id} className="py-3 last:pb-0">
                   {help && <p className="text-warn text-[11px] mb-1">{agentMeta(id).shortName} · {help}</p>}
                   <QuotaBlock
                     agent={id}
                     name={agentMeta(id).shortName}
                     quota={quota}
-                    state={state}
                     count={count}
                     loading={quotasLoading}
                     onAccounts={() => {
@@ -378,7 +358,6 @@ export function Sidebar({
   onOpenProjectConfig,
   onOpenProjectFinder,
   onRemoveProjectRequest,
-  statuses,
   quotas,
   quotasLoading,
   onRefreshQuotas,
@@ -588,15 +567,16 @@ export function Sidebar({
           opening={!!opening}
           onChange={onPermissionChange}
         />
-        <TeamSummary
-          sessions={sessions}
-          quotas={quotas}
-          quotasLoading={quotasLoading}
-          statuses={statuses}
-          totalCostUsd={totalCostUsd}
-          onSelectTab={onSelectTab}
-          onRefreshQuotas={onRefreshQuotas}
-        />
+        {quotas.length > 0 && (
+          <TeamSummary
+            sessions={sessions}
+            quotas={quotas}
+            quotasLoading={quotasLoading}
+            totalCostUsd={totalCostUsd}
+            onSelectTab={onSelectTab}
+            onRefreshQuotas={onRefreshQuotas}
+          />
+        )}
         <div className="flex items-center justify-between gap-1.5">
           <AppUpdate blocker={updateBlocker} />
           <div className="ml-auto flex items-center gap-0.5 shrink-0">

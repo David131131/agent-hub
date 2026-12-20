@@ -1,5 +1,5 @@
-import { isProvider, providerId } from './types.js';
-import type { AgentId, AgentQuota, WorkspaceState } from './types.js';
+import { AGENT_IDS, isProvider, providerId } from './types.js';
+import type { AgentId, AgentQuota, AgentStatus, ProviderId, WorkspaceState } from './types.js';
 
 export function workingCount(sessions: Record<string, WorkspaceState>, agent: AgentId) {
   const matches = (id?: AgentId) => id === agent || (!!id && isProvider(agent) && providerId(id) === agent);
@@ -22,6 +22,23 @@ export function workingCount(sessions: Record<string, WorkspaceState>, agent: Ag
     return n + Number(!s.requests?.length && matches(s.activeAgent));
   }, 0);
 }
+
+/** A subscription belongs to a signed-in provider, not each project or named member. */
+export function connectedQuotas(
+  statuses: readonly Pick<AgentStatus, 'id' | 'installed' | 'auth'>[],
+  quotas: readonly AgentQuota[],
+  bound?: readonly ProviderId[],
+): AgentQuota[] {
+  return AGENT_IDS.flatMap((id) => {
+    if (bound && !bound.includes(id)) return [];
+    const account = statuses.find((s) => s.id === id) ?? statuses.find((s) => providerId(s.id) === id);
+    if (!account?.installed || account.auth !== 'ok') return [];
+    // Keep temporary errors and consent notices for connected accounts, never unsupported placeholders.
+    const quota = quotas.find((q) => q.id === id && q.supported);
+    return quota ? [quota] : [];
+  });
+}
+
 export function quotaPercent(fraction: number) {
   return Number.isFinite(fraction) ? Math.round(Math.max(0, Math.min(1, fraction)) * 100) : undefined;
 }

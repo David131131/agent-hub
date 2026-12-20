@@ -19,7 +19,7 @@ interface AccountsViewProps {
   onGuide?: () => void;
   statuses: AgentSnapshot[];
   meta: DesktopMeta | null;
-  onDetect: (ping: boolean) => Promise<void>;
+  onDetect: (ping: boolean, login?: AgentId) => Promise<void>;
   onRetryNode: () => Promise<void>;
   onInstall: (agent: AgentId) => Promise<ActionFeedback>;
   onLogin: (agent: AgentId) => Promise<ActionFeedback>;
@@ -41,7 +41,7 @@ export function AccountsView({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Record<string, ActionFeedback>>({});
   const lastAutoCheckRef = useRef(0);
-  const pendingRefreshRef = useRef(false);
+  const pendingRefreshRef = useRef<AgentId | undefined>(undefined);
 
   // Automatically re-check agent auth status (free, no ping) when returning from Terminal.
   useEffect(() => {
@@ -49,9 +49,10 @@ export function AccountsView({
       const now = Date.now();
       if (!pendingRefreshRef.current && now - lastAutoCheckRef.current < 5_000) return;
       if (checking !== null) return;
-      pendingRefreshRef.current = false;
+      const pending = pendingRefreshRef.current;
+      pendingRefreshRef.current = undefined;
       lastAutoCheckRef.current = now;
-      void onDetect(false);
+      void onDetect(false, pending);
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
@@ -59,8 +60,10 @@ export function AccountsView({
 
   const runCheck = async (ping: boolean) => {
     setChecking(ping ? 'ping' : 'detect');
+    const pending = pendingRefreshRef.current;
+    pendingRefreshRef.current = undefined;
     try {
-      await onDetect(ping);
+      await onDetect(ping, pending);
     } finally {
       setChecking(null);
     }
@@ -73,10 +76,10 @@ export function AccountsView({
   };
 
   const handleInstall = async (id: AgentId) => {
-    pendingRefreshRef.current = true;
     setStarting(true);
     try {
       const res = await onInstall(id);
+      if (res.ok) pendingRefreshRef.current = id;
       setFeedback((prev) => ({ ...prev, [id]: res }));
     } catch (e) {
       setFeedback((prev) => ({ ...prev, [id]: { ok: false, message: String(e) } }));
@@ -86,9 +89,9 @@ export function AccountsView({
   };
 
   const handleLogin = async (id: AgentId) => {
-    pendingRefreshRef.current = true;
     try {
       const res = await onLogin(id);
+      if (res.ok) pendingRefreshRef.current = id;
       setFeedback((prev) => ({ ...prev, [id]: res }));
     } catch (error) {
       setFeedback((prev) => ({ ...prev, [id]: { ok: false, message: String(error) } }));

@@ -12,7 +12,8 @@ import {
   chooseAgent,
   type AgentId,
 } from '../src/core/index.js';
-import { workingCount, quotaPercent, lowestQuota } from '../desktop/src/shared/activity.js';
+import { readQuotaProviders } from '../desktop/src/shared/setup.js';
+import { connectedQuotas, workingCount, quotaPercent, lowestQuota } from '../desktop/src/shared/activity.js';
 import { emptyWorkspace } from '../desktop/src/shared/workspace.js';
 import { MockAdapter, tempDir } from './helpers.js';
 
@@ -91,6 +92,36 @@ it('counts live and merging workers across projects and renders true zero', () =
   expect(quotaPercent(0)).toBe(0);
   expect(quotaPercent(NaN)).toBeUndefined();
 });
+it('shows only verified, installed quota providers even if cached readings or named members remain', () => {
+  const account = { id: 'codex', installed: true, auth: 'ok' } as const;
+  const member = { ...account, id: 'codex@review' } as const;
+  const quota = { id: account.id, supported: true, available: true, buckets: [] };
+  expect(connectedQuotas([], [quota])).toEqual([]);
+  expect(connectedQuotas([account], [])).toEqual([]);
+  for (const state of [
+    { ...account, installed: false },
+    { ...account, auth: 'missing' as const },
+    { ...account, auth: 'unknown' as const },
+  ]) {
+    expect(connectedQuotas([state, member], [quota], ['codex'])).toEqual([]);
+  }
+  expect(connectedQuotas([account, member], [quota, quota])).toEqual([quota]);
+  expect(connectedQuotas([member], [quota])).toEqual([quota]);
+  expect(connectedQuotas([account], [{ ...quota, supported: false }])).toEqual([]);
+});
+
+it('distinguishes existing users from a first connection with no subscription and keeps consent notices', () => {
+  const account = { id: 'claude', installed: true, auth: 'ok' } as const;
+  const quota = { id: account.id, supported: true, available: false, buckets: [], note: '查询已关闭' };
+  const visible = (saved: string | null) => connectedQuotas([account], [quota], readQuotaProviders(saved));
+  expect(visible(null)).toEqual([quota]);
+  expect(visible('[]')).toEqual([]);
+  expect(visible('["codex"]')).toEqual([]);
+  expect(visible('["claude","codex"]')).toEqual([quota]);
+  expect(visible('malformed')).toEqual([]);
+  expect(readQuotaProviders('["codex@review","unknown","codex",true]')).toEqual(['codex']);
+});
+
 it('summarizes the most restrictive known quota without mistaking missing data for exhaustion', () => {
   const quota: import('../desktop/src/shared/types.js').AgentQuota = {
     id: 'codex', supported: true, available: true,

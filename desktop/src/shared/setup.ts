@@ -1,4 +1,18 @@
-import type { AgentId, AgentSnapshot } from './types.js';
+import { isProvider, type AgentId, type AgentSnapshot, type ProviderId } from './types.js';
+
+export const QUOTA_PROVIDERS_KEY = 'agent-hub-quota-providers';
+
+// Older installations only recorded setup completion. Use confirmed logins for those users.
+// An explicit empty list means the user connected only a local model or custom API.
+export function readQuotaProviders(saved: string | null): ProviderId[] | undefined {
+  if (saved === null) return undefined;
+  try {
+    const ids: unknown = JSON.parse(saved);
+    return Array.isArray(ids) ? ids.filter(isProvider) : [];
+  } catch {
+    return [];
+  }
+}
 
 export function needsSetup(saved: string | null, hasProjects: boolean) {
   return saved === 'pending' || (!hasProjects && saved !== 'done');

@@ -7,7 +7,7 @@ import { DEFAULT_REVIEWER, memberStatuses, providerId, agentMeta } from './share
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
 import { HubLogo } from './components/ui/Icons';
-import { workingCount } from './shared/activity';
+import { connectedQuotas } from './shared/activity';
 import { MemoryButton, MemoryDialog } from './components/MemoryCenter';
 import { UsageButton, UsageProvider } from './components/UsageControls';
 import { getHubClient, isElectronRuntime } from './services';
@@ -30,7 +30,7 @@ import type {
 } from './shared/types';
 import { OpenResultPage } from './components/ResultsGallery';
 import { SetupGuide } from './components/SetupGuide';
-import { needsSetup } from './shared/setup';
+import { needsSetup, QUOTA_PROVIDERS_KEY, readQuotaProviders } from './shared/setup';
 import { AccountsView } from './components/AccountsView';
 import { BoardView } from './components/BoardView';
 import type { RoutingSignals } from './shared/routing';
@@ -95,6 +95,10 @@ export function App() {
   const [currentProject, setCurrentProject] = useState<ProjectEntry | null>(null);
   const [statuses, setStatuses] = useState<AgentSnapshot[]>([]);
   const [catalogs, setCatalogs] = useState<AgentModelCatalog[]>([]);
+  const [quotaProviders, setQuotaProviders] = useState(() => readQuotaProviders(localStorage.getItem(QUOTA_PROVIDERS_KEY)));
+  useEffect(() => {
+    if (quotaProviders) localStorage.setItem(QUOTA_PROVIDERS_KEY, JSON.stringify(quotaProviders));
+  }, [quotaProviders]);
   const [quotas, setQuotas] = useState<AgentQuota[]>([]);
   const [quotasLoading, setQuotasLoading] = useState(false);
   const [configSnap, setConfigSnap] = useState<ConfigSnapshot | null>(null);
@@ -534,11 +538,22 @@ export function App() {
     try {await saveTeam(settings);} catch (err) {reportError(err);}
   };
 
+  const finishSetup = (agent?: AgentId) => {
+    if (setupRequired) setQuotaProviders(agent ? [providerId(agent)] : []);
+    else if (agent) setQuotaProviders((ids) => ids && [...new Set([...ids, providerId(agent)])]);
+    localStorage.setItem('agent-hub-setup', 'done');
+    setSetupRequired(false);
+  };
+
   const handleDetectAgents = useCallback(
-    async (ping: boolean) => {
+    async (ping: boolean, login?: AgentId) => {
       const dir = currentPath.current;
       const next = await client.detectAgents(ping, dir);
       if (currentPath.current !== dir) return;
+      // Refreshing all accounts must not bind an unrelated CLI already logged in on this machine.
+      if (login && !setupRequired && next.some((s) => s.id === providerId(login) && s.installed && s.auth === 'ok')) {
+        setQuotaProviders((ids) => ids && [...new Set([...ids, providerId(login)])]);
+      }
       setStatuses(next);
       void client.listModels(dir).then(models=>{if(currentPath.current===dir)setCatalogs(models)}).catch(()=>{});
       const lead = next.find(s => s.id === configSnap?.effective.lead);
@@ -546,7 +561,7 @@ export function App() {
       setLeadError(!lead?.installed?'请先安装所选负责人，或切换项目团队。':lead.auth==='missing'?'负责人尚未登录，请前往账号页登录或切换项目团队。':undefined);
       void refreshQuotas();
     },
-    [client, refreshQuotas, configSnap],
+    [client, refreshQuotas, configSnap, setupRequired],
   );
 
   const handleSaveConfig = useCallback(
@@ -642,8 +657,7 @@ export function App() {
         onOpenProjectConfig={(p) => void handleOpenProjectConfig(p)}
         onOpenProjectFinder={(p) => void client.openPath(p.path).catch(reportError)}
         onRemoveProjectRequest={(project, mode) => setDeleteTarget({ project, mode })}
-        statuses={statuses.filter(s=>!path||!configSnap||configSnap.effective.enabledAgents.some(id=>providerId(id)===s.id)||workingCount(sessions,s.id)>0)}
-        quotas={quotas}
+        quotas={setupRequired ? [] : connectedQuotas(statuses, quotas, quotaProviders)}
         quotasLoading={quotasLoading}
         onRefreshQuotas={() => void refreshQuotas(true)}
         runningCount={runningCount}
@@ -875,7 +889,7 @@ export function App() {
             <AccountsView
               client={client}
               initialLocal={showLocal}
-              onVerified={()=>{localStorage.setItem('agent-hub-setup','done');setSetupRequired(false)}}
+              onVerified={() => finishSetup()}
               key={path+String(showLocal)}
               statuses={statuses}
               meta={meta}
@@ -914,9 +928,8 @@ export function App() {
         preferred={configSnap.effective.lead} statuses={statuses}
         refresh={handleDetectAgents}
         dismiss={()=>{setGuide(false);if(setupRequired)setActiveTab('accounts')}}
-        finish={()=>{
-          localStorage.setItem('agent-hub-setup','done');
-          setSetupRequired(false);
+        finish={(agent) => {
+          finishSetup(agent);
           setGuide(false);
           if(path)setActiveTab('chat');
           else{setActiveTab('projects');setNewProjectOpen(true)}
