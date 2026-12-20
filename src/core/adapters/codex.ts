@@ -58,7 +58,7 @@ export class CodexAdapter extends CliAdapter {
   readonly id = 'codex' as const;
   readonly name = 'Codex';
   readonly strengths = '后端、API、数据库、脚本与自动化、测试、数据处理、部署配置';
-  readonly installCommand = process.platform === 'win32' ? 'npm.cmd install -g @openai/codex' : 'npm install -g @openai/codex';
+  readonly installCommand = process.platform === 'win32' ? "npm.cmd install -g '@openai/codex'" : 'npm install -g @openai/codex';
 
   constructor(private readonly cfg: CodexConfig) {
     super(cfg.bin);

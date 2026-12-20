@@ -1,3 +1,4 @@
+import { trash } from '../shared/platform';
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Loader2, Pencil, Trash2, X } from 'lucide-react';
 import type { ProjectEntry, UpdateProjectInput } from '../shared/types';
@@ -183,7 +184,7 @@ export function DeleteProjectModal({
               {isTrash ? <Trash2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
             </div>
             <h3 className="text-[15px] font-semibold text-ink">
-              {isTrash ? '将项目移至废纸篓' : '从列表中移除项目'}
+              {isTrash ? `将项目移至${trash}` : '从列表中移除项目'}
             </h3>
           </div>
           <button
@@ -199,7 +200,7 @@ export function DeleteProjectModal({
         <div className="p-5 space-y-3 text-[13px] text-ink-secondary leading-relaxed">
           <p className="m-0">
             {isTrash
-              ? `确定要将「${target.project.name}」的本地文件夹和对话记录移至废纸篓吗？如需恢复，请在废纸篓中分别还原。`
+              ? `确定要将「${target.project.name}」的本地文件夹和对话记录移至${trash}吗？如需恢复，请在${trash}中分别还原。`
               : `确定将「${target.project.name}」从 Agent Hub 列表中移除吗？本地文件夹、Git 历史和对话记录都会保留。`}
           </p>
           <div className="font-mono text-[11.5px] px-3 py-2 rounded-lg bg-canvas border border-line text-ink-muted break-all">
@@ -225,7 +226,7 @@ export function DeleteProjectModal({
             onClick={() => void confirm()}
           >
             {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-            {isTrash ? '确认移至废纸篓' : '确认移除'}
+            {isTrash ? `确认移至${trash}` : '确认移除'}
           </Button>
         </div>
       </div>

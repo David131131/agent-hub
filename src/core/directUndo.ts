@@ -64,6 +64,7 @@ async function image(root: string, name: string, limit = max): Promise<Image | n
   const path = join(root, name);
   let parent = dirname(path);
   while (parent !== root) {
+    if (parent === dirname(parent)) throw stop();
     const st = await lstat(parent).catch((e: NodeJS.ErrnoException) => {
       if (e.code !== 'ENOENT') throw e;
     });

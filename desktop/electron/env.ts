@@ -1,4 +1,4 @@
-import { powerShellQuote, system32, windows } from '../../src/core/commands.js';
+import { powerShellQuote, resolveCommand, system32, windows } from '../../src/core/commands.js';
 export { powerShellQuote };
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
@@ -18,7 +18,7 @@ export function enrichProcessPath(): string {
     const dirs = [
       system32, join(system32, 'WindowsPowerShell', 'v1.0'),
       ...(env.PATH || '').split(delimiter),
-      join(home, '.local', 'bin'), join(home, '.antigravity', 'bin'),
+      join(home, '.local', 'bin'), join(local, 'agy', 'bin'),
       join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'npm'),
       join(local, 'Microsoft', 'WindowsApps'), join(local, 'Programs', 'Git', 'cmd'),
       join(programs, 'Git', 'cmd'), join(programs, 'nodejs'), join(local, 'Volta', 'bin'),
@@ -72,8 +72,13 @@ export function loginCommandText(login: { cmd: string; args: string[] }) {
   const words = [login.cmd, ...login.args];
   if (!login.cmd || words.some((w) => /[\x00-\x1f\x7f]/.test(w))) throw new Error('登录命令包含无效字符。');
   if (windows) {
-    const cmd = login.cmd === 'codex' ? 'codex.cmd' : login.cmd;
-    return '& ' + [cmd, ...login.args].map(powerShellQuote).join(' ');
+    try {
+      const { cmd, args } = resolveCommand(login.cmd, login.args);
+      return '& ' + [cmd, ...args].map(powerShellQuote).join(' ');
+    } catch {
+      // The user can still copy the login command before the CLI is installed.
+      return '& ' + words.map(powerShellQuote).join(' ');
+    }
   }
   return words.map(shellQuote).join(' ');
 }

@@ -41,6 +41,7 @@ const api: HubClient = {
   },
   revealFile: (id, file) => ipcRenderer.invoke('hub:revealFile', id, file),
   saveTeam: (dir, team) => ipcRenderer.invoke('hub:saveTeam', dir, team),
+  windowsGit: (action) => ipcRenderer.invoke('hub:windowsGit', action),
   getMeta: () => ipcRenderer.invoke('hub:getMeta'),
   retryNode: () => ipcRenderer.invoke('hub:retryNode'),
   listProjects: () => ipcRenderer.invoke('hub:listProjects'),

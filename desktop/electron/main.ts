@@ -22,7 +22,8 @@ import { basename, join, resolve } from 'node:path';
 import { readFile, writeFile, lstat } from 'node:fs/promises';
 import { MODES, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
 import { taskNotice, type NotificationTarget } from '../src/shared/notifications.js';
-import { app, Notification, BrowserWindow, dialog, ipcMain, shell, protocol } from 'electron';
+import { resolveCommand, system32, windows } from '../../src/core/commands.js';
+import { app, Menu, Tray, Notification, BrowserWindow, dialog, ipcMain, shell, protocol } from 'electron';
 import {
   AGENT_IDS,
   createAdapters,
@@ -63,6 +64,8 @@ import { ProjectSessions, type Preflight } from './sessions.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme, privileges: { standard: true, secure: true, corsEnabled: true } }]);
 const pageView = new PageView();
+if (windows) app.setAppUserModelId('com.agenthub.desktop');
+let tray: Tray | undefined;
 
 const runtime = runtimeSetup({
   path: enrichProcessPath(),
@@ -135,7 +138,17 @@ function notifyTask(update: import('../src/shared/types.js').WorkspaceUpdate) {
   });
   notification.show();
 }
+function taskbarProgress() {
+  if (!windows || !mainWindow || mainWindow.isDestroyed()) return;
+  const active = sessions.states.filter(s => s.activity !== 'idle');
+  const tasks = active.flatMap(s => s.activity === 'running' ? s.liveTasks : []);
+  const done = tasks.filter(t => !['queued', 'running', 'merging'].includes(t.status)).length;
+  mainWindow.setProgressBar(!active.length ? -1 : tasks.length ? done / tasks.length : 2);
+  tray?.setToolTip(active.length ? 'Agent Hub · ' + active.length + ' 个项目工作中' : 'Agent Hub');
+}
+
 const sessions = new ProjectSessions((update) => {
+  taskbarProgress();
   if (!quitting)
     try {
       notifyTask(update);
@@ -238,6 +251,30 @@ function createWindow() {
   }
 
   const win = mainWindow;
+  if (windows) {
+    win.setMenuBarVisibility(false);
+    if (!tray && hasIcon) {
+      try {
+        tray = new Tray(iconPath);
+        tray.on('click', focusWindow);
+        tray.setContextMenu(Menu.buildFromTemplate([
+          { label: '打开 Agent Hub', click: focusWindow },
+          { label: '退出', click: () => app.quit() },
+        ]));
+      } catch {
+        // A missing notification area must not leave an inaccessible background window.
+        tray = undefined;
+      }
+    }
+    taskbarProgress();
+    win.on('close', event => {
+      if (!quitting && sessions.busy && !updates.installing) {
+        event.preventDefault();
+        if (tray) win.hide();
+        else win.minimize();
+      }
+    });
+  }
   const syncFullscreen = () => win.webContents.send('hub:fullscreen', win.isFullScreen());
   win.on('enter-full-screen', syncFullscreen);
   win.on('leave-full-screen', syncFullscreen);
@@ -351,6 +388,22 @@ function registerIpc() {
     };
   };
   handle('hub:getMeta', getMeta);
+  handle('hub:windowsGit', async (_event, action: 'status' | 'install') => {
+    if (!windows) throw new Error('仅 Windows 需要此安装步骤。');
+    try {
+      resolveCommand('git', []);
+      return { available: true };
+    } catch {
+      if (action === 'status') return { available: false };
+      const alias = join(process.env.LOCALAPPDATA ?? '', 'Microsoft', 'WindowsApps', 'winget.exe');
+      if (!process.env.LOCALAPPDATA || !existsSync(alias)) {
+        await shell.openExternal('https://git-scm.com/downloads/win');
+        return { available: false, message: '请从 Git 官网安装 Git for Windows，再回来重新检测。' };
+      }
+      const result = await openInTerminal('winget.exe install --id Git.Git --exact --source winget');
+      return { available: false, message: result.message };
+    }
+  });
   handle('hub:retryNode', async () => {
     await runtime.ensure(true);
     return getMeta();
@@ -657,11 +710,19 @@ function registerIpc() {
   handle('hub:previewFile', (_e, id: string, file: string) => previewFile(id, file));
   handle('hub:editResult', async (_e, id: string, file: string) => {
     const { cwd, d } = deliveryRecord(id);
-    if (process.platform !== 'darwin' || !previewType(file)?.startsWith('text/') || !known(cwd))
-      throw new Error('请在 Finder 中选择编辑器。');
+    if ((!windows && process.platform !== 'darwin') || !previewType(file)?.startsWith('text/') || !known(cwd))
+      throw new Error('请在文件夹中选择编辑器。');
     if (!d.published) throw new Error('采纳后才能在编辑器中打开。');
     const { path } = await deliveryFile(id, file);
-    await promisify(execFile)('/usr/bin/open', ['-a', 'TextEdit', path], { timeout: 10000 });
+    if (windows) {
+      // Passing scripts to shell.openPath could execute them. Always open them as text.
+      const { spawn } = await import('node:child_process');
+      await new Promise<void>((ok, fail) => {
+        const editor = spawn(join(system32, 'notepad.exe'), [path], { detached: true, stdio: 'ignore' });
+        editor.once('error', fail);
+        editor.once('spawn', () => { editor.unref(); ok(); });
+      });
+    } else await promisify(execFile)('/usr/bin/open', ['-a', 'TextEdit', path], { timeout: 10000 });
   });
   handle('hub:resultFolder', async (_e, id: string) => {
     const { cwd, d } = deliveryRecord(id);
@@ -715,6 +776,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', focusWindow);
   app.once('will-quit', () => {
+    tray?.destroy();
     for (const path of alerts.keys()) clearAlert(path);
     updates.dispose();
     stopQuotaServers();

@@ -122,7 +122,7 @@ function relativeFiles(dir: string, base = dir): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     if (skippedDirs.has(e.name)) return [];
     const path = join(dir, e.name);
-    return e.isDirectory() ? relativeFiles(path, base) : e.isFile() || e.isSymbolicLink() ? [relative(base, path)] : [];
+    return e.isDirectory() ? relativeFiles(path, base) : e.isFile() || e.isSymbolicLink() ? [relative(base, path).split(sep).join('/')] : [];
   });
 }
 

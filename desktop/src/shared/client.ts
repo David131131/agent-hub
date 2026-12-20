@@ -47,6 +47,7 @@ export interface HubClient {
   onNotification?(fn:()=>void):()=>void;
   revealFile(runId: string, file: string): Promise<void>;
   saveTeam(dir: string, settings: import('./types.js').TeamSettings | null): Promise<ConfigSnapshot>;
+  windowsGit?(action: 'status' | 'install'): Promise<{ available: boolean; message?: string }>;
   getMeta(): Promise<DesktopMeta>;
   retryNode?(): Promise<DesktopMeta>;
   listProjects(): Promise<ProjectEntry[]>;

@@ -15,6 +15,7 @@ export function git(cwd: string, ...args: string[]): string {
 export function makeRepo(): string {
   const dir = tempDir('agent-hub-repo-');
   git(dir, 'init', '-b', 'main');
+  git(dir, 'config', 'core.autocrlf', 'false');
   writeFileSync(join(dir, 'README.md'), '# test\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-m', 'init');
@@ -23,7 +24,7 @@ export function makeRepo(): string {
 
 /** Write an executable Node script that stands in for a real CLI. */
 export function fakeBin(dir: string, name: string, body: string): string {
-  const p = join(dir, name);
+  const p = join(dir, process.platform === 'win32' ? name + '.cjs' : name);
   writeFileSync(p, `#!/usr/bin/env node\n${body}\n`);
   chmodSync(p, 0o755);
   return p;

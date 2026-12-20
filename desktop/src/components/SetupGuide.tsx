@@ -1,3 +1,4 @@
+import { WindowsGit } from './WindowsGit';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, RefreshCw } from 'lucide-react';
 import { setupAgent, setupStep } from '../shared/setup';
@@ -111,6 +112,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
             </p>
           </div>
         </header>
+        <WindowsGit />
         <div className="flex gap-2">
           {enabled.map((id) => (
             <button

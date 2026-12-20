@@ -1,3 +1,5 @@
+import { WindowsGit } from './WindowsGit';
+import { isWindows } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Check, Copy, Download, Loader2, LogIn, RefreshCw, ShieldCheck, Terminal } from 'lucide-react';
 import { AGENT_META } from '../shared/routing';
@@ -111,6 +113,7 @@ export function AccountsView({ onGuide, statuses, meta, onDetect, onRetryNode, o
           </div>
         </div>
 
+        <WindowsGit />
         {runtime && (
           <section aria-label="Node.js 和 npm" className="surface-card rounded-2xl px-5 py-4 flex gap-3 items-center">
             {runtime.source === 'unavailable' ? (
@@ -270,8 +273,9 @@ export function AccountsView({ onGuide, statuses, meta, onDetect, onRetryNode, o
           </div>
           <p className="m-0 leading-relaxed">
             注意：Claude Code 的脚本化调用（<code className="font-mono">claude -p</code>
-            ）可能消耗账号额度，实际计量和费用请以账号页面为准。桌面端启动时会自动补充 macOS 常见 CLI 目录（如{' '}
-            <code className="font-mono">~/.local/bin</code>、<code className="font-mono">/opt/homebrew/bin</code>）。
+            ）可能消耗账号额度，实际计量和费用请以账号页面为准。{isWindows
+              ? '启动时会检测 Windows 常用安装目录。安装和登录在 PowerShell 中完成。Claude 的 Windows 原生环境不提供 Bash 沙盒，请只执行可信项目。'
+              : '启动时会自动检测 ~/.local/bin 和 /opt/homebrew/bin 等常用目录。'}
           </p>
           {meta ? (
             <div className="font-mono text-[11px] pt-1 space-y-0.5 opacity-80 break-all">

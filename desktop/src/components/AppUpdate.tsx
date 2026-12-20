@@ -1,3 +1,4 @@
+import { isWindows } from '../shared/platform';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpCircle, CheckCircle2, Download, ExternalLink, Loader2, RefreshCw, RotateCw, X } from 'lucide-react';
@@ -159,7 +160,7 @@ export function AppUpdate({ blocker }: { blocker: string }) {
                   </div>
                   <p className="mt-1 text-xs text-ink-muted">
                     Agent Hub v{current}
-                    {size ? ' · ' + mb(size) : ' · macOS'}
+                    {size ? ' · ' + mb(size) : isWindows ? ' · Windows' : ' · macOS'}
                   </p>
                 </div>
               </div>

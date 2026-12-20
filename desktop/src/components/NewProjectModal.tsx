@@ -1,3 +1,5 @@
+import { WindowsGit } from './WindowsGit';
+import { isWindows } from '../shared/platform';
 import { useEffect, useState } from 'react';
 import { FolderOpen, FolderPlus, Loader2, X } from 'lucide-react';
 import type { CreateProjectInput } from '../shared/types';
@@ -21,6 +23,7 @@ export function NewProjectModal({
   const [name, setName] = useState('');
   const [existingDir, setExistingDir] = useState('');
   const [context, setContext] = useState('');
+  const [gitAvailable, setGitAvailable] = useState(true);
   const [initGit, setInitGit] = useState(true);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -61,7 +64,7 @@ export function NewProjectModal({
         name: trimmedName,
         existingDir: existingDir.trim() || undefined,
         context: context.trim() || undefined,
-        initGit,
+        initGit: gitAvailable && initGit,
       });
       setName('');
       setExistingDir('');
@@ -77,7 +80,7 @@ export function NewProjectModal({
 
   const previewPath = existingDir.trim()
     ? existingDir.trim()
-    : `${defaultProjectsDir ?? '~/AgentHub/projects'}/${name.trim() || '<项目名>'}`;
+    : `${defaultProjectsDir ?? '~/AgentHub/projects'}${isWindows ? '\\' : '/'}${name.trim() || '<项目名>'}`;
 
   return (
     <div className="app-no-drag fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -161,11 +164,12 @@ export function NewProjectModal({
             />
           </label>
 
-          {/* Init git checkbox */}
+          <WindowsGit onStatus={setGitAvailable} />
           <label className="flex items-center gap-2.5 text-[12.5px] text-ink-secondary cursor-pointer select-none">
             <input
               type="checkbox"
-              checked={initGit}
+              checked={gitAvailable && initGit}
+              disabled={!gitAvailable}
               onChange={(e) => setInitGit(e.target.checked)}
               className="w-4 h-4 accent-current"
             />

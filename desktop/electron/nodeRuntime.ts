@@ -27,10 +27,28 @@ export interface Runtime {
 
 async function versions(path: string) {
   // Avoid executing a project's local wrapper or loading NODE_OPTIONS during discovery.
-  const env = { ...(windows ? { SystemRoot: process.env.SystemRoot, USERPROFILE: process.env.USERPROFILE, TEMP: process.env.TEMP, APPDATA: process.env.APPDATA } : {}), PATH: path, HOME: process.env.HOME, npm_config_update_notifier: 'false' };
+  const env = {
+    ...(windows
+      ? {
+          SystemRoot: process.env.SystemRoot,
+          USERPROFILE: process.env.USERPROFILE,
+          TEMP: process.env.TEMP,
+          APPDATA: process.env.APPDATA,
+        }
+      : {}),
+    PATH: path,
+    HOME: process.env.HOME,
+    npm_config_update_notifier: 'false',
+  };
   const version = async (name: string) => {
     const command = resolveCommand(name, ['--version'], env);
-    const result = await exec(command.cmd, command.args, { cwd: windows ? system32 : '/', env, timeout: 5000, maxBuffer: 8192, windowsHide: true });
+    const result = await exec(command.cmd, command.args, {
+      cwd: windows ? system32 : '/',
+      env,
+      timeout: 5000,
+      maxBuffer: 8192,
+      windowsHide: true,
+    });
     return result.stdout.trim();
   };
   try {
@@ -39,8 +57,8 @@ async function versions(path: string) {
     const npm = await version('npm');
     if (!/^\d+\.\d+\.\d+$/.test(npm)) return;
     return { node: node.slice(1), npm };
-  } catch {
-    /* missing or unusable */
+  } catch (e) {
+    if (process.env.VITEST && path) console.warn('Node discovery:', e);
   }
 }
 
@@ -59,15 +77,17 @@ async function privateVersions(dir: string) {
     if (!(await lstat(dir)).isDirectory()) return;
     const root = await realpath(dir);
     const bin = windows ? dir : join(dir, 'bin');
-    for (const name of windows ? ['node.exe', 'npm.cmd', 'npx.cmd', 'node_modules/npm/bin/npm-cli.js'] : ['node', 'npm', 'npx']) {
+    for (const name of windows
+      ? ['node.exe', 'npm.cmd', 'npx.cmd', 'node_modules/npm/bin/npm-cli.js']
+      : ['node', 'npm', 'npx']) {
       const file = join(bin, name);
       if (!(await realpath(file)).startsWith(root + sep)) return;
       await access(file, constants.X_OK);
     }
     const found = await versions(bin + delimiter + (windows ? system32 : '/usr/bin:/bin'));
     if (found?.node === distribution.version) return found;
-  } catch {
-    /* incomplete installation */
+  } catch (e) {
+    if (process.env.VITEST && (e as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('Runtime check:', e);
   }
 }
 
@@ -78,13 +98,39 @@ async function install(archive: string, root: string, destination: string, arch:
   const stage = await mkdtemp(join(root, '.install-'));
   let previous: string | undefined;
   try {
-    await exec(windows ? join(system32, 'tar.exe') : '/usr/bin/tar', [windows ? '-xf' : '-xzf', archive, '-C', stage, '--strip-components=1'], {
-      env: windows ? { SystemRoot: process.env.SystemRoot, PATH: system32 } : { PATH: '/usr/bin:/bin' },
-      windowsHide: true,
-      timeout: 90000,
-      maxBuffer: 65536,
-    });
-    const found = await privateVersions(stage);
+    let extracted = stage;
+    if (windows) {
+      // Inbox tar on some Windows versions mishandles non-ASCII profile paths.
+      // Pass the paths as Unicode environment values, never as PowerShell source.
+      await exec(
+        join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($env:HUB_ARCHIVE, $env:HUB_DEST)",
+        ],
+        {
+          env: {
+            SystemRoot: process.env.SystemRoot,
+            PATH: system32,
+            TEMP: process.env.TEMP,
+            HUB_ARCHIVE: archive,
+            HUB_DEST: stage,
+          },
+          windowsHide: true,
+          timeout: 90000,
+        },
+      );
+      extracted = join(stage, 'node-v' + distribution.version + '-win-' + arch);
+    } else {
+      await exec('/usr/bin/tar', ['-xzf', archive, '-C', stage, '--strip-components=1'], {
+        env: { PATH: '/usr/bin:/bin' },
+        timeout: 90000,
+        maxBuffer: 65536,
+      });
+    }
+    const found = await privateVersions(extracted);
     if (!found) throw new Error('runtime validation');
     const old = await lstat(destination).catch((e: NodeJS.ErrnoException) => {
       if (e.code !== 'ENOENT') throw e;
@@ -96,7 +142,7 @@ async function install(archive: string, root: string, destination: string, arch:
       await rename(destination, previous);
     }
     try {
-      await rename(stage, destination);
+      await rename(extracted, destination);
     } catch (e) {
       if (previous) await rename(previous, destination);
       throw e;
@@ -131,6 +177,7 @@ export async function prepareNode(opts: RuntimeOptions): Promise<Runtime> {
     const bin = windows ? dir : join(dir, 'bin');
     return { info: { source: 'managed', ...managed }, path: bin + delimiter + path, tools, bin };
   } catch (e) {
+    if (process.env.VITEST) console.warn('Node installation:', e);
     const message =
       (e as NodeJS.ErrnoException).code === 'ENOSPC'
         ? '磁盘空间不足，请腾出空间后重试。'
@@ -140,7 +187,7 @@ export async function prepareNode(opts: RuntimeOptions): Promise<Runtime> {
 }
 
 export function codexInstall(runtime: Runtime) {
-  if (windows) return 'npm.cmd install -g --prefix ' + powerShellQuote(runtime.tools) + ' @openai/codex';
+  if (windows) return 'npm.cmd install -g --prefix ' + powerShellQuote(runtime.tools) + " '@openai/codex'";
   return 'npm install -g --prefix ' + shellQuote(runtime.tools) + ' @openai/codex';
 }
 

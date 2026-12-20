@@ -1,3 +1,4 @@
+import { shortcut } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronRight, History, MessageSquare, Pencil, Search, SquarePen, X } from 'lucide-react';
 import type { ConversationSummary } from '../shared/types';
@@ -272,10 +273,10 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
             size="sm"
             disabled={busy}
             onClick={() => setOpen(true)}
-            title={busy ? '当前任务结束后可切换对话' : '搜索和切换对话 (⌘K)'}
+            title={busy ? '当前任务结束后可切换对话' : `搜索和切换对话 (${shortcut}K)`}
           >
             <History className="w-3.5 h-3.5" />
-            <span className="sr-only">对话历史</span><kbd className="text-[10px] text-ink-muted">⌘K</kbd>
+            <span className="sr-only">对话历史</span><kbd className="text-[10px] text-ink-muted">{shortcut}K</kbd>
           </Button>
           <Button
             variant="ghost"

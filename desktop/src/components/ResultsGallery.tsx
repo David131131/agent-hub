@@ -1,3 +1,4 @@
+import { fileManager } from '../shared/platform';
 import { createPortal } from 'react-dom';
 import { Button } from './ui/Button';
 import type { Delivery } from '../shared/types';
@@ -249,7 +250,7 @@ export function ResultsGallery({
                   onClick={() =>
                     void window.agentHub
                       ?.editResult?.(runId, selected)
-                      .catch(() => setActionError('无法用文本编辑打开。请在 Finder 中选择其他应用。'))
+                      .catch(() => setActionError(`无法打开文本文件，请在${fileManager}中选择编辑器。`))
                   }
                 >
                   用编辑器打开
@@ -270,7 +271,7 @@ export function ResultsGallery({
                     .catch(() => setActionError('无法定位，文件可能已移动。'))
                 }
               >
-                <FolderOpen size={14} />在 Finder 中显示
+                <FolderOpen size={14} />在{fileManager}中显示
               </button>
               <button aria-label="收起预览" className="cursor-pointer hover:text-gemini" onClick={() => setOpen(false)}>
                 <X size={14} />

@@ -1,3 +1,4 @@
+import { shortcut } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
 import { AGENT_IDS } from '../shared/types';
 import { AGENT_META } from '../shared/routing';
@@ -58,11 +59,11 @@ interface SidebarProps {
 }
 
 const NAV_ITEMS: { id: NavTab; label: string; shortcut: string; icon: typeof MessageSquare }[] = [
-  { id: 'chat', label: '对话', shortcut: '⌘1', icon: MessageSquare },
-  { id: 'board', label: '看板', shortcut: '⌘2', icon: KanbanSquare },
-  { id: 'projects', label: '项目', shortcut: '⌘3', icon: FolderKanban },
-  { id: 'accounts', label: '账号', shortcut: '⌘4', icon: ShieldCheck },
-  { id: 'config', label: '配置', shortcut: '⌘5', icon: SlidersHorizontal },
+  { id: 'chat', label: '对话', shortcut: shortcut + '1', icon: MessageSquare },
+  { id: 'board', label: '看板', shortcut: shortcut + '2', icon: KanbanSquare },
+  { id: 'projects', label: '项目', shortcut: shortcut + '3', icon: FolderKanban },
+  { id: 'accounts', label: '账号', shortcut: shortcut + '4', icon: ShieldCheck },
+  { id: 'config', label: '配置', shortcut: shortcut + '5', icon: SlidersHorizontal },
 ];
 
 function formatResetShort(iso?: string): string {
@@ -165,7 +166,7 @@ function QuotaBlock({
   );
 }
 
-const shortcut = { claude: 'C', codex: 'X', gemini: 'G' };
+const quotaInitial = { claude: 'C', codex: 'X', gemini: 'G' };
 function TeamSummary({
   sessions,
   quotas,
@@ -259,7 +260,7 @@ function TeamSummary({
         {members.map(({ id, pct, count }) => (
           <span key={id} className="flex gap-1 items-center">
             <span className="relative font-semibold" style={{ color: 'var(--agent-' + id + ')' }}>
-              {shortcut[id]}
+              {quotaInitial[id]}
               {!!count && (
                 <span
                   aria-hidden

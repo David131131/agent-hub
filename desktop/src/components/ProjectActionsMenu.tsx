@@ -1,3 +1,4 @@
+import { fileManager, trash } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -141,7 +142,7 @@ export function ProjectActionsMenu({
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-hover text-left cursor-pointer"
                 >
                   <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                  <span>在 Finder 中打开</span>
+                  <span>在{fileManager}中打开</span>
                 </button>
               ) : null}
 
@@ -171,7 +172,7 @@ export function ProjectActionsMenu({
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-err hover:bg-err-soft text-left cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                <span>删除（移至废纸篓）</span>
+                <span>删除（移至{trash}）</span>
               </button>
             </div>,
             document.body,

@@ -17,10 +17,21 @@ const entrypoints: Record<string, string> = {
 // Don't let CreateProcess search the active (potentially untrusted) project for an executable.
 // Run npm shims through Node, keeping prompts and filenames out of cmd.exe.
 export function windowsCommand(
-  file: string, args: string[], path: string,
-  exists: (p: string) => boolean = (p) => !!statSync(p, { throwIfNoEntry: false })?.isFile(),
+  file: string,
+  args: string[],
+  path: string,
+  exists: (p: string) => boolean = (p) => {
+    try {
+      return !!statSync(p, { throwIfNoEntry: false })?.isFile();
+    } catch {
+      return false;
+    }
+  },
 ): Command {
-  const dirs = path.split(';').map(p => p.replace(/^"|"$/g, '')).filter(p => win32.isAbsolute(p));
+  const dirs = path
+    .split(';')
+    .map((p) => p.replace(/^"|"$/g, ''))
+    .filter((p) => win32.isAbsolute(p));
   const explicit = win32.isAbsolute(file);
   const locations = explicit ? [win32.dirname(file)] : dirs;
   const name = win32.basename(file);
@@ -35,13 +46,17 @@ export function windowsCommand(
     const script = /\.(cjs|mjs|js)$/i.test(name) && explicit ? target : undefined;
     const shim = /\.cmd$/i.test(name) ? target : target + '.cmd';
     if (!script && !exists(shim)) continue;
-    const entries = script ? [script] : [
-      ...(Object.hasOwn(entrypoints, base) ? [win32.join(dir, 'node_modules', entrypoints[base])] : []),
-      ...(['pnpm', 'yarn', 'npm', 'npx'].includes(base) ? [win32.join(dir, 'node_modules/corepack/dist', base + '.js')] : []),
-    ];
+    const entries = script
+      ? [script]
+      : [
+          ...(Object.hasOwn(entrypoints, base) ? [win32.join(dir, 'node_modules', entrypoints[base])] : []),
+          ...(['pnpm', 'yarn', 'npm', 'npx'].includes(base)
+            ? [win32.join(dir, 'node_modules/corepack/dist', base + '.js')]
+            : []),
+        ];
     const entry = entries.find(exists);
     if (!entry) continue;
-    const node = [dir, ...dirs].map(d => win32.join(d, 'node.exe')).find(exists);
+    const node = [dir, ...dirs].map((d) => win32.join(d, 'node.exe')).find(exists);
     if (node) return { cmd: node, args: [entry, ...args] };
   }
   throw new Error(file + ': command not found (请检查 PATH，或指定 .exe 或 Node.js 入口文件)');
