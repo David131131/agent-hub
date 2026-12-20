@@ -180,6 +180,9 @@ export function NewProjectModal({
         </div>
 
         <div className="px-5 py-3.5 border-t border-line bg-canvas flex items-center justify-end gap-2">
+          <span className="mr-auto text-[11.5px] text-ink-muted truncate">
+            创建后可在右上角「团队」选成员、Lead 与总结
+          </span>
           <Button type="button" variant="ghost" size="sm" onClick={onClose}>
             取消
           </Button>

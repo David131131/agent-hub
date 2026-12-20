@@ -51,6 +51,20 @@ import {
   type MascotMode,
 } from './components/pixel/registry';
 
+const TEAM_HINT_STORAGE_KEY = 'agent-hub-team-hint-dismissed-v1';
+
+function loadDismissedTeamHints(): Record<string, true> {
+  try {
+    const raw = localStorage.getItem(TEAM_HINT_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, true>;
+  } catch {
+    return {};
+  }
+}
+
 export function App() {
   const client = useMemo(() => getHubClient(), []);
   const isElectron = isElectronRuntime();
@@ -64,6 +78,10 @@ export function App() {
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
   const [mascotMode, setMascotMode] = useState<MascotMode>(() => loadMascotMode());
+  const [dismissedTeamHints, setDismissedTeamHints] = useState<Record<string, true>>(loadDismissedTeamHints);
+  const [teamOpenSignal, setTeamOpenSignal] = useState(0);
+  const [teamHighlighted, setTeamHighlighted] = useState(false);
+  const [teamFreshProjectPath, setTeamFreshProjectPath] = useState<string | null>(null);
 
   const [preview,setPreview]=useState<{key:string;first?:string;pendingId?:string}>();
   const [configScope,setConfigScope]=useState<'project'|'global'>('global');
@@ -166,6 +184,40 @@ export function App() {
       // Ignore storage access errors.
     }
   }, [mascotMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TEAM_HINT_STORAGE_KEY, JSON.stringify(dismissedTeamHints));
+    } catch {
+      // Ignore storage access errors.
+    }
+  }, [dismissedTeamHints]);
+
+  useEffect(() => {
+    setTeamHighlighted(false);
+  }, [path, activeTab]);
+
+  useEffect(() => {
+    if (!teamFreshProjectPath) return;
+    const timer = window.setTimeout(() => setTeamFreshProjectPath(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [teamFreshProjectPath]);
+
+  const dismissTeamHint = useCallback((projectPath: string) => {
+    setDismissedTeamHints((prev) => (prev[projectPath] ? prev : { ...prev, [projectPath]: true }));
+    setTeamHighlighted(false);
+    setTeamFreshProjectPath((prev) => (prev === projectPath ? null : prev));
+  }, []);
+
+  const resetTeamHint = useCallback((projectPath: string) => {
+    setDismissedTeamHints((prev) => {
+      if (!prev[projectPath]) return prev;
+      const next = { ...prev };
+      delete next[projectPath];
+      return next;
+    });
+    setTeamFreshProjectPath(projectPath);
+  }, []);
 
   // Keyboard shortcuts Cmd+1..5
   useEffect(() => {
@@ -562,7 +614,22 @@ export function App() {
         <TitleBar
           onPreview={path && openPreview && (activeTab==='chat'||activeTab==='board')?()=>openPreview():undefined}
           team={configSnap && path && (activeTab==='board'||activeTab==='chat') ?
-            <TeamPicker key={path} snapshot={configSnap} statuses={statuses} busy={isRunning || isThinking} save={saveTeam}/> : undefined}
+            <TeamPicker
+              key={path}
+              snapshot={configSnap}
+              statuses={statuses}
+              busy={isRunning || isThinking}
+              openSignal={teamOpenSignal}
+              highlighted={teamHighlighted || teamFreshProjectPath === path}
+              onOpen={() => {
+                setTeamHighlighted(false);
+                setTeamFreshProjectPath(null);
+              }}
+              save={async (team) => {
+                await saveTeam(team);
+                dismissTeamHint(path);
+              }}
+            /> : undefined}
           activeTab={activeTab}
           project={currentProject}
           helpLabel={shortSummary(assistance.cards)}
@@ -672,6 +739,14 @@ export function App() {
               onCancelPlan={(id) => act({ type: 'cancel-plan', messageId: id })}
               onOpenBoard={() => setActiveTab('board')}
               onOpenAccounts={() => client.testAgent ? setGuide(true) : setActiveTab('accounts')}
+              onOpenTeam={() => {
+                setTeamHighlighted(false);
+                setTeamFreshProjectPath(null);
+                setTeamOpenSignal((n) => n + 1);
+              }}
+              showTeamHint={!dismissedTeamHints[path]}
+              onDismissTeamHint={() => dismissTeamHint(path)}
+              onHighlightTeam={setTeamHighlighted}
             />
           ) : null}
 
@@ -779,6 +854,7 @@ export function App() {
         onPickFolder={() => client.pickFolder()}
         onSubmit={async (input) => {
           const created = await client.createProject(input);
+          resetTeamHint(created.path);
           await openProjectDir(created.path);
         }}
       />
