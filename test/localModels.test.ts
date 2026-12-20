@@ -3,7 +3,11 @@ import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tempDir } from './helpers.js';
+import { tempDir, MockAdapter } from './helpers.js';
+import { LocalAdapter } from '../src/core/adapters/local.js';
+import { saveLocalChoice } from '../src/core/connections.js';
+import { ConfigSchema, Hub } from '../src/core/index.js';
+import { saveUsageSettings } from '../src/core/usageStore.js';
 import {
   detectLocalService,
   listLocalModels,
@@ -168,7 +172,7 @@ describe('local model transport', () => {
       'READONLY_REQUIRED',
     );
     const signal = AbortSignal.abort(new Error('sensitive'));
-    expect(await testLocalModel(model, { signal })).toMatchObject({ errorCode: 'CANCELLED' });
+    expect(await testLocalModel(model, { signal })).toMatchObject({ errorCode: 'CANCELLED', dispatched: false });
     expect(requests).toHaveLength(0);
   });
   it('cancels on the first output and does not process later frames', async () => {
@@ -178,14 +182,14 @@ describe('local model transport', () => {
       res.end(JSON.stringify({ ...reply, done: false }) + '\n' + JSON.stringify(reply) + '\n');
     const send = vi.fn(() => controller.abort());
     const result = await runLocalModel(model, 'Hi', { ...opts, signal: controller.signal, onOutput: send });
-    expect(result.errorCode).toBe('CANCELLED');
+    expect(result).toMatchObject({ errorCode: 'CANCELLED', dispatched: true });
     expect(send).toHaveBeenCalledTimes(1);
   });
   it('sets a total deadline even after headers and partial output, without retrying', async () => {
     const { model, requests, handlers } = await fixture();
     handlers['/api/chat'] = (r) => r.write('{"message":{"content":"x"},"done":false}\n');
     const result = await runLocalModel(model, 'Hi', { ...opts, timeoutMs: 500 });
-    expect(result.errorCode).toBe('TIMEOUT');
+    expect(result).toMatchObject({ errorCode: 'TIMEOUT', dispatched: true });
     expect(requests.filter((q) => q.path === '/api/chat')).toHaveLength(1);
   });
   it('handles HTTP failures and invalid or truncated frames without logging private payloads', async () => {
@@ -472,5 +476,128 @@ describe('LM Studio', () => {
     expect((await call()).errorCode).toBe('HTTP_ERROR');
     handlers['/v1/chat/completions'] = (r) => r.end('data: {"choices":[{"delta":{"content":"text"}}]}\n\n');
     expect((await call()).errorCode).toBe('STREAM_INTERRUPTED');
+  });
+});
+
+describe('selected local model', () => {
+  async function selection(provider: LocalProviderId = 'ollama') {
+    const home = tempDir('agent-hub-local-');
+    cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+    vi.stubEnv('AGENT_HUB_HOME', home);
+    const local = await fixture(provider);
+    saveLocalChoice({ ...local.service, model: id });
+    return { ...local, adapter: new LocalAdapter(provider), home };
+  }
+
+  it('checks only the selected Ollama model and keeps a working local lead when another model fails', async () => {
+    const { home, adapter, responses, handlers, requests } = await selection();
+    responses['/api/tags'] = { models: [{ ...tag, name: 'broken' }, tag] };
+    handlers['/api/show'] = (res, body) =>
+      body.model === id ? res.end(JSON.stringify(meta)) : res.writeHead(503).end();
+    responses['/api/chat'] = { ...reply, message: { content: '{"reply":"local","plan":null}' } };
+    const claude = new MockAdapter('claude', () => ({ structured: { reply: 'cloud', plan: null } }));
+    const config = ConfigSchema.parse({ enabledAgents: ['claude', 'ollama'], lead: 'claude', reviewer: 'claude' });
+    saveUsageSettings(home, { mode: 'local-first', dailyLimit: 0 });
+    const hub = await Hub.open(home, { config, adapters: { ollama: adapter, claude } });
+    expect((await hub.chat('hello')).agent).toBe('ollama');
+    expect(claude.calls).toHaveLength(0);
+    expect((await adapter.detect({ ping: true })).auth).toBe('ok');
+    expect(requests.filter(r => r.path === '/api/show').every(r => r.body.model === id)).toBe(true);
+    expect(requests.filter(r => r.path === '/api/chat')).toHaveLength(2);
+  });
+
+  it('keeps healthy choices visible but never selects one in place of an unavailable choice', async () => {
+    const { service, responses, handlers, requests } = await selection();
+    responses['/api/tags'] = { models: [tag, { ...tag, name: 'broken' }] };
+    handlers['/api/show'] = (res, body) =>
+      body.model === id ? res.end(JSON.stringify(meta)) : res.writeHead(503).end();
+    expect(await listLocalModels(service)).toMatchObject([
+      { id, dispatchAllowed: true },
+      { id: 'broken', source: 'unknown', availability: 'unavailable', dispatchAllowed: false },
+    ]);
+    const bad = new LocalAdapter('ollama', 'broken');
+    expect((await bad.detect({ ping: true })).auth).toBe('missing');
+    expect(await bad.run('private', { mode: 'readonly', cwd: '' })).toMatchObject({
+      ok: false, errorCode: 'MODEL_UNAVAILABLE', dispatched: false,
+    });
+    expect(requests.some(r => r.path === '/api/chat')).toBe(false);
+    expect(JSON.stringify(requests)).not.toContain('private');
+  });
+
+  it.each(['ollama', 'lmstudio'] as const)('uses the same non-streaming request policy for %s ping and chat', async provider => {
+    const { adapter, model, responses, requests } = await selection(provider);
+    responses['/api/show'] = { ...meta, streaming: false };
+    responses['/api/v1/models'] = { models: [{ ...native, capabilities: { streaming: false } }] };
+    const path = provider === 'ollama' ? '/api/chat' : '/v1/chat/completions';
+    expect((await adapter.detect({ ping: true })).auth).toBe('ok');
+    const onOutput = vi.fn();
+    const answer = await adapter.run('question', { cwd: '', mode: 'readonly', onOutput });
+    expect(answer).toMatchObject({ ok: true, text: provider === 'ollama' ? '你好' : 'OK' });
+    expect(onOutput).toHaveBeenCalledWith(answer.text, 'stdout');
+    expect(onOutput).toHaveBeenCalledTimes(1);
+    expect(await runLocalModel(model, 'stream required', { ...opts, stream: true })).toMatchObject({
+      errorCode: 'UNSUPPORTED_CAPABILITY', dispatched: false,
+    });
+    const calls = requests.filter(r => r.path === path);
+    expect(calls.map(r => r.body.stream)).toEqual([false, false]);
+    expect(calls.every(r => !('stream_options' in r.body))).toBe(true);
+  });
+
+  it('tests streaming when supported and rechecks capabilities before chat', async () => {
+    const { adapter, responses, requests } = await selection();
+    responses['/api/show'] = { ...meta, streaming: true };
+    expect((await adapter.detect({ ping: true })).auth).toBe('ok');
+    expect((await adapter.run('stream', { cwd: '', mode: 'readonly' })).ok).toBe(true);
+    responses['/api/show'] = { ...meta, streaming: false };
+    expect((await adapter.run('no stream', { cwd: '', mode: 'readonly' })).ok).toBe(true);
+    expect(requests.filter(r => r.path === '/api/chat').map(r => r.body.stream)).toEqual([true, true, false]);
+  });
+
+  it('revalidates the source after detection and never hands off local-only content', async () => {
+    const { adapter, responses, requests, home } = await selection();
+    const claude = new MockAdapter('claude', () => ({ text: 'unexpected' }));
+    const config = ConfigSchema.parse({ enabledAgents: ['claude', 'ollama'], lead: 'claude', reviewer: 'claude' });
+    saveUsageSettings(home, { mode: 'local-only', dailyLimit: 0 });
+    const hub = await Hub.open(home, { config, adapters: { claude, ollama: adapter } });
+    responses['/api/show'] = {};
+    await expect(hub.chat('private')).rejects.toThrow();
+    expect((await adapter.detect({ ping: true })).auth).toBe('missing');
+    expect(await adapter.run('private', { cwd: '', mode: 'readonly' })).toMatchObject({
+      errorCode: 'SOURCE_UNVERIFIED', dispatched: false,
+    });
+    responses['/api/show'] = { ...meta, remote_host: 'https://example.invalid' };
+    expect(await adapter.run('private', { cwd: '', mode: 'readonly' })).toMatchObject({
+      errorCode: 'REMOTE_MODEL_BLOCKED', dispatched: false,
+    });
+    expect(claude.calls).toHaveLength(0);
+    expect(requests.some(r => r.path === '/api/chat')).toBe(false);
+    expect(JSON.stringify(requests)).not.toContain('private');
+  });
+
+  it('does not count a rejected request as dispatched, even with a broken connection file', async () => {
+    const { adapter, requests, home } = await selection();
+    expect(await adapter.run('private', { cwd: '', mode: 'worker' })).toMatchObject({ ok: false, dispatched: false });
+    writeFileSync(join(home, 'connections.json'), '{');
+    expect(await adapter.run('private', { cwd: '', mode: 'readonly' })).toMatchObject({ ok: false, dispatched: false });
+    expect(requests).toHaveLength(0);
+  });
+
+  it('reports dispatch when a reply, rather than the metadata, signals a remote model', async () => {
+    const { adapter, responses, requests } = await selection();
+    responses['/api/chat'] = { ...reply, source: 'remote' };
+    const result = await adapter.run('sample', { cwd: '', mode: 'readonly' });
+    expect(result).toMatchObject({ ok: false, errorCode: 'REMOTE_MODEL_BLOCKED', dispatched: true });
+    expect(requests.filter(r => r.path === '/api/chat')).toHaveLength(1);
+  });
+
+  it('distinguishes a dispatch failure from an identical status during metadata lookup', async () => {
+    const { adapter, handlers, requests } = await selection();
+    handlers['/api/show'] = res => res.writeHead(503).end();
+    const run = () => adapter.run('sample', { cwd: '', mode: 'readonly' });
+    expect(await run()).toMatchObject({ errorCode: 'MODEL_UNAVAILABLE', dispatched: false });
+    delete handlers['/api/show'];
+    handlers['/api/chat'] = res => res.writeHead(503).end();
+    expect(await run()).toMatchObject({ errorCode: 'MODEL_UNAVAILABLE', dispatched: true });
+    expect(requests.filter(r => r.path === '/api/chat')).toHaveLength(1);
   });
 });

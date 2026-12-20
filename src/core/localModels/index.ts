@@ -64,9 +64,18 @@ export function listLocalModels(
   );
 }
 
-export function getLocalModelCapabilities(
+// Inspect only the selected model. A catalog refresh may involve unrelated,
+// slow or broken models and must not decide whether this one is ready.
+export function getLocalModelInfo(
+  model: LocalModelRef,
+  options: LocalRequestOptions = {},
+): Promise<LocalModelInfo> {
+  return timed(model.service, options, 10000, (ctx) => findModel(ctx, model.modelId));
+}
+
+export async function getLocalModelCapabilities(
   model: LocalModelRef,
   options: LocalRequestOptions = {},
 ): Promise<LocalModelCapabilities> {
-  return timed(model.service, options, 10000, async (ctx) => (await findModel(ctx, model.modelId)).capabilities);
+  return (await getLocalModelInfo(model, options)).capabilities;
 }

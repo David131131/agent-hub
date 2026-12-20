@@ -22,7 +22,12 @@ export async function ollamaModels(ctx: Context, selected?: string) {
       try {
         info = await json(ctx, '/api/show', { model: id });
       } catch (e) {
-        if (!(e instanceof LocalModelError) || e.code !== 'MODEL_NOT_FOUND') throw e;
+        // A bad /show response can disable this entry in the picker without
+        // hiding the rest. Preserve selected-model and service-wide failures.
+        if (!(e instanceof LocalModelError)) throw e;
+        const badEntry =
+          selected === undefined && ['MODEL_UNAVAILABLE', 'HTTP_ERROR', 'INVALID_RESPONSE'].includes(e.code);
+        if (!badEntry && e.code !== 'MODEL_NOT_FOUND') throw e;
         missing = true;
       }
     }
