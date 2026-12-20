@@ -12,6 +12,8 @@ export interface LocalServiceViewState {
   service: LocalServiceConfig;
   status?: LocalServiceStatus;
   models: LocalModelInfo[];
+  /** Per-service selection takes precedence over the legacy panel-wide selection. */
+  selectedModelId?: string;
   busy?: 'detect' | 'refresh' | 'test';
   testingModelId?: string;
   feedback?: { ok: boolean; message: string };
