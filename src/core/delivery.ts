@@ -11,6 +11,7 @@ import {
   verify,
   type Check,
   type CheckCommand,
+  type FileChecks,
   type Verification,
   type snapshot,
 } from './verification.js';
@@ -97,6 +98,7 @@ export async function validateCandidate(input: {
   reviewTaskIds?: string[];
   report: Verification;
   commands: CheckCommand[];
+  fileChecks?: FileChecks;
   tasks: TaskResult[];
   logDir: string;
   progress: (s: string, agent?: AgentId) => void;
@@ -123,6 +125,7 @@ export async function validateCandidate(input: {
       signal,
       progress,
       files: report.files,
+      fileChecks: input.fileChecks,
       permissions: opts.permissions,
       baseline: report.baseline,
     });

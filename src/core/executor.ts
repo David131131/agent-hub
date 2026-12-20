@@ -31,7 +31,7 @@ import {
 } from './recovery.js';
 import { runWithRetries, type TaskRetry } from './retry.js';
 import { baseline, emptyReport, validateCandidate, type Delivery } from './delivery.js';
-import { changes, snapshot, taskCheck, electronGuiScripts, type Check } from './verification.js';
+import { changes, snapshot, FileChecks, taskCheck, electronGuiScripts, type Check } from './verification.js';
 import { schedule } from './scheduling.js';
 import { normalizePlan } from './plan.js';
 import { projectContextReader } from './context.js';
@@ -492,6 +492,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       }
     }
     progress('检查执行环境');
+    const fileChecks = new FileChecks();
     const commands = await baseline(opts, recovering ? cwd : target, report, progress);
     const prepared = new Map<string, PreparedTask>();
     const completed = (id: string) => results.get(id) ?? prepared.get(id);
@@ -892,7 +893,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
           } else {
             filesChanged = before ? withPriorFiles(priorTaskFiles, changes(cwd, before)) : await safeDirty(workDir);
           }
-          const check = !error ? taskCheck(workDir, filesChanged) : undefined;
+          const check = !error ? taskCheck(workDir, filesChanged, fileChecks) : undefined;
           if (check?.state === 'failed' && (!filesChanged.length || !config.verification.enabled)) error = check.detail;
           step(error ? '执行未通过' : branch ? '等待合并' : '已写入项目', filesChanged);
           const r = {
@@ -1132,6 +1133,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
         base: startSha,
         report,
         commands,
+        fileChecks,
         tasks,
         logDir,
         progress,

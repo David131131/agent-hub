@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { WorkerPolicy } from './permissions.js';
 import { checkEnvironment } from './checkEnvironment.js';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -141,14 +142,36 @@ export function changes(dir: string, before: Map<string, string>) {
   return [...new Set([...before.keys(), ...after.keys()])].filter((f) => before.get(f) !== after.get(f));
 }
 
-function inspectFiles(dir: string, files: string[]): Check {
+// Per run, shared by worktrees and repairs. Only pure checks of identical bytes
+// at the same relative path qualify. Never cache project commands or HTML assets.
+export class FileChecks {
+  private readonly passed = new Map<string, string>();
+  hits = 0;
+
+  alreadyPassed(file: string, digest: string) {
+    if (this.passed.get(file) !== digest) return false;
+    this.hits++;
+    return true;
+  }
+
+  remember(file: string, digest: string) {
+    if (this.passed.size < 512) this.passed.set(file, digest);
+  }
+}
+
+function inspectFiles(dir: string, files: string[], cache?: FileChecks): Check {
   const problems: string[] = [];
   for (const file of files) {
     const path = join(dir, file);
     if (!existsSync(path) || !lstatSync(path).isFile()) continue; // valid deletions
     if (!/\.(?:md|txt|html?|json|[cm]?[jt]sx?|py|rs|swift|css)$/i.test(file)) continue;
     if (statSync(path).size > 4_000_000) continue;
-    const text = readFileSync(path, 'utf8');
+    const bytes = readFileSync(path);
+    const digest = cache && !/\.html?$/i.test(file) && file.length <= 512
+      ? createHash('sha256').update(bytes).digest('hex') : undefined;
+    if (digest && cache?.alreadyPassed(file, digest)) continue;
+    const before = problems.length;
+    const text = bytes.toString('utf8');
     if (/^<<<<<<< .*\r?\n[\s\S]*^=======\r?\n[\s\S]*^>>>>>>> /m.test(text)) problems.push(file + ' 存在冲突标记');
     if (/\.(?:md|txt|html?)$/i.test(file) && !text.trim()) problems.push(file + ' 内容为空');
     if (file.endsWith('.json') && !/(?:tsconfig|jsconfig|\.vscode)/.test(file)) {
@@ -158,6 +181,7 @@ function inspectFiles(dir: string, files: string[]): Check {
         problems.push(file + ' JSON 格式无效');
       }
     }
+    if (digest && problems.length === before) cache?.remember(file, digest);
     if (/\.html?$/i.test(file) && !existsSync(join(dir, 'package.json'))) {
       for (const m of text.matchAll(/<(?:script|img|link)\b[^>]*?\b(?:src|href)=["']([^"'?#]+)/gi)) {
         const url = m[1];
@@ -174,9 +198,9 @@ function inspectFiles(dir: string, files: string[]): Check {
   };
 }
 
-export function taskCheck(dir: string, files: string[]): Check {
+export function taskCheck(dir: string, files: string[], cache?: FileChecks): Check {
   if (!files.length) return { name: '任务产物', state: 'failed', detail: '未检测到文件改动，无法确认任务已保存' };
-  return inspectFiles(dir, files);
+  return inspectFiles(dir, files, cache);
 }
 
 // Run trusted project tools in a disposable copy. Never stage their build output.
@@ -243,6 +267,7 @@ export async function verify(opts: {
   settings: Settings;
   baseline?: Check[];
   files?: string[];
+  fileChecks?: FileChecks;
   signal?: AbortSignal;
   progress: (message: string) => void;
 }): Promise<Check[]> {
@@ -250,7 +275,7 @@ export async function verify(opts: {
   if (!settings.enabled) return [{ name: '自动验收', state: 'skipped', detail: '已关闭' }];
   const checks: Check[] = [];
   if (files) {
-    checks.push(inspectFiles(dir, files));
+    checks.push(inspectFiles(dir, files, opts.fileChecks));
   }
   if (existsSync(join(dir, 'index.html')) && !existsSync(join(dir, 'package.json'))) {
     const entry = { ...inspectFiles(dir, ['index.html']), name: '静态入口与本地资源' };
