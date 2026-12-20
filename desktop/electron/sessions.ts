@@ -31,7 +31,12 @@ import { inputKind, mediaAgent, provider, type MediaRequest } from '../../src/co
 import type { WorkspaceAction, WorkspaceUpdate, PersistedWorkspace, HelpCard } from '../src/shared/types.js';
 import { ProjectWorkspace } from '../src/shared/workspace.js';
 import { CorruptWorkspaceError, conversationArchive, loadWorkspace, saveWorkspace, storeAsset, findAsset } from './workspaces.js';
-import { failedRetry, interrupted, dismissInterrupted } from '../../src/core/recovery.js';
+import { failedRetry, interrupted, dismissInterrupted, reconcileInterrupted } from '../../src/core/recovery.js';
+
+function reconcileDecisions(path: string, runId: string, saved: PersistedWorkspace) {
+  const history = saved.messages.flatMap((message) => message.assistance ? [message.assistance] : []);
+  reconcileInterrupted(runId, path, history);
+}
 
 function recoveryReason(path: string, saved: PersistedWorkspace, card: HelpCard) {
   if (!card.participants.length || !questionSchema.safeParse(card.query).success)
@@ -202,6 +207,7 @@ export class ProjectSessions {
       }
     }
     if (!session) {
+      if (saved?.runId) reconcileDecisions(path, saved.runId, saved);
       const workspace = new ProjectWorkspace(
         path,
         saved,
@@ -548,6 +554,7 @@ export class ProjectSessions {
     if (retryId && (resumeId || messageId)) throw new Error('重跑时无法同时执行其他计划。');
     const retry = retryId ? failedRetry(retryId, hub.cwd) : undefined;
     if (retryId && !retry) throw new Error('该记录没有可重跑的任务，请核对项目和交付记录。');
+    if (resumeId) reconcileDecisions(hub.cwd, resumeId, workspace.state);
     const recovery = resumeId ? interrupted(resumeId, hub.cwd) : undefined;
     const plan: Plan | undefined = retry?.plan ?? (resumeId ? recovery?.plan : workspace.pendingPlan(messageId));
     if (!plan) throw new Error('检查点不存在或不属于这个项目。');
