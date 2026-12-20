@@ -6,7 +6,7 @@ import type { PreviewSource } from '../../shared/previews';
 import { Button } from '../ui/Button';
 import { failureMessage } from '../deliverables/model';
 import { Evidence } from './Evidence';
-import { active, labels, phases, problem, stepLabel, type Feedback } from './report';
+import { active, labels, phases, problem, stepLabel, stepStatus, type Feedback } from './report';
 
 export interface BrowserReportProps {
   source?: PreviewSource;
@@ -25,7 +25,7 @@ const status = {
 } as const;
 
 function Count({ name, steps }: { name: string; steps: BrowserStep[] }) {
-  const judged = steps.filter(s => s.state === 'passed' || s.state === 'failed');
+  const judged = steps.filter(s => s.state === 'passed' || problem(s));
   return <div className="min-w-0">
     <div className="text-[11px] text-ink-muted">{name}</div>
     <div className="mt-1 font-medium tabular-nums">{judged.length
@@ -49,7 +49,7 @@ export function CheckResult({ report, client, onFeedback }: Required<Pick<Browse
       focus.current?.scrollIntoView({ block: 'nearest' });
   }, [inProgress, current, selected]);
   const expanded = selected === undefined ? (inProgress ? current : steps.findIndex(problem)) : selected;
-  const skipped = steps.filter(s => s.state === 'skipped' || (!inProgress && ['running','pending'].includes(s.state))).length;
+  const skipped = steps.filter(s => stepStatus(s, inProgress) === 'skipped').length;
   return <div className="space-y-3 text-xs text-ink [overflow-wrap:anywhere]">
     {!inProgress && <>
       <div className="grid grid-cols-3 gap-x-1 gap-y-2 rounded-xl border border-line p-3">
@@ -75,8 +75,9 @@ export function CheckResult({ report, client, onFeedback }: Required<Pick<Browse
     <ol aria-label="验收步骤" className="space-y-1.5">
       {steps.map((s, i) => {
         if (issueOnly && !problem(s)) return null;
-        const state = !inProgress && ['running','pending'].includes(s.state) ? 'skipped' : s.state;
-        const [Icon, tone] = status[state];
+        const state = stepStatus(s, inProgress);
+        const waiting = state === 'running' && (report.phase === 'paused' || report.phase === 'manual');
+        const [Icon, tone] = status[waiting ? 'pending' : state];
         const open = expanded === i;
         return <li key={i} className={'rounded-xl border ' +
           (open ? 'border-line bg-surface' : 'border-transparent hover:bg-hover')}>
@@ -84,12 +85,12 @@ export function CheckResult({ report, client, onFeedback }: Required<Pick<Browse
             onClick={() => select(open ? null : i)}
             className="flex items-start text-left gap-2 w-full cursor-pointer p-2 rounded-xl">
             <span className={'inline-flex items-center justify-center rounded-full shrink-0 size-6 ' + tone}>
-              <Icon size={14} className={state === 'running' ? 'motion-safe:animate-spin' : ''}/>
+              <Icon size={14} className={state === 'running' && !waiting ? 'motion-safe:animate-spin' : ''}/>
             </span>
             <span className="min-w-0 flex-1">
               <span className="block font-medium leading-5">{s.title}</span>
               <span className="flex items-center flex-wrap gap-1.5 text-[11px] text-ink-muted mt-0.5">
-                <span>{stepLabel(s)}</span><span>{labels[state]}</span>{s.shot && <Camera size={12} aria-label="有截图"/>}
+                <span>{stepLabel(s)}</span><span>{waiting ? phases[report.phase] : labels[state]}</span>{s.shot && <Camera size={12} aria-label="有截图"/>}
               </span>
             </span>
             <ChevronDown size={14} className={'shrink-0 mt-1 text-ink-muted ' + (open ? 'rotate-180' : '')}/>
@@ -135,9 +136,12 @@ function StoredReport({ client, source, onFeedback }: { client: CheckClient; sou
 
 export function BrowserReport({ source, report, client, onFeedback }: BrowserReportProps) {
   const [open, toggle] = useState(false);
-  const api = client ?? window.agentHub as CheckClient | undefined;
+  const api = client ?? (typeof window !== 'undefined' ? window.agentHub as CheckClient | undefined : undefined);
   if (report && (!source || source.runId === report.runId))
-    return <CheckResult key={report.id} report={report} client={api ?? {}} onFeedback={onFeedback}/>;
+    return <section className="min-w-0 space-y-2 text-xs" aria-label="网页验收报告">
+      <h3 className="font-medium break-all">{report.title} · {phases[report.phase]}</h3>
+      <CheckResult key={report.id} report={report} client={api ?? {}} onFeedback={onFeedback}/>
+    </section>;
   if (!source || !api?.latestBrowserCheck) return null;
   return <section aria-label="网页验收报告" className="min-w-0 rounded-xl bg-surface border border-line text-xs">
     <button type="button" aria-expanded={open} onClick={() => toggle(!open)}
