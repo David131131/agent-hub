@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { prepareDshKeyFile } from '../core/adapters/dsh.js';
 import { printProgress } from './progress.js';
 import { Command } from 'commander';
 import { createRequire } from 'node:module';
@@ -197,10 +198,11 @@ program
 
 program
   .command('login')
-  .description('登录某个 agent 的账号（打开它自己的官方登录流程）')
+  .description('登录官方 CLI 账号或配置 DSH 的 API Key')
   .argument('<agent>', AGENT_IDS.join(' | '))
   .action(async (name: string) => {
     const adapter = createAdapters(loadConfig())[asAgent(name)];
+    if (adapter.id === 'dsh') prepareDshKeyFile();
     const { cmd, args, hint } = adapter.loginCommand();
     ui.info(hint);
     const code = await runInteractive(cmd, args);

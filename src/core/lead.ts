@@ -1,5 +1,5 @@
 import { DEFAULT_LEAD, agentMeta, providerId, supportsRole } from './registry.js';
-import type { AdapterMap, AgentAdapter } from './adapters/index.js';
+import { requireAdapter, type AdapterMap, type AgentAdapter } from './adapters/index.js';
 import type { HubConfig } from './config.js';
 import type { RunResult } from './executor.js';
 import { handoff } from './journal.js';
@@ -136,7 +136,7 @@ export class LeadSession {
   }
 
   private adapterFor(id: AgentId): AgentAdapter {
-    return this.adapters?.[id] ?? this.adapter;
+    return this.adapters ? requireAdapter(this.adapters, id) : this.adapter;
   }
 
   private async callAgent(

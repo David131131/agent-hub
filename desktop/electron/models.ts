@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { AGENT_IDS, effortOptions, type ProviderId, loadConfig } from '../../src/core/index.js';
+import { AGENT_IDS, DSH_MODELS, effortOptions, type ProviderId, loadConfig } from '../../src/core/index.js';
 import { runCommand } from '../../src/core/exec.js';
 import type { AgentModelCatalog, ModelOption } from '../src/shared/types.js';
 
@@ -57,6 +57,7 @@ async function readGemini(bin: string): Promise<ModelOption[]> {
 export async function listModelCatalogs(projectDir?: string): Promise<AgentModelCatalog[]> {
   const cfg = loadConfig(projectDir);
   const readers: Record<ProviderId, () => ModelOption[] | Promise<ModelOption[]>> = {
+    dsh: () => DSH_MODELS,
     claude: () => [
       { id: 'opus', label: 'Opus（最强推理）' },
       { id: 'sonnet', label: 'Sonnet（均衡主力）' },

@@ -656,7 +656,9 @@ export function App() {
         </OpenResultPage.Provider>
       </div>
       {guide && meta && configSnap && <SetupGuide key={path} client={client} meta={meta} dir={path}
-        enabled={configSnap.effective.enabledAgents} preferred={configSnap.effective.lead} statuses={statuses}
+        enabled={path || configSnap.effective.enabledAgents.some(id=>providerId(id)==='dsh')
+          ? configSnap.effective.enabledAgents : [...configSnap.effective.enabledAgents, 'dsh']}
+        preferred={configSnap.effective.lead} statuses={statuses}
         refresh={handleDetectAgents}
         dismiss={()=>{setGuide(false);if(setupRequired)setActiveTab('accounts')}}
         finish={()=>{

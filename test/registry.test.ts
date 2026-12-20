@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AGENT_IDS,
+  DEFAULT_AGENT_IDS,
   PROVIDERS,
   ConfigSchema,
   TeamSchema,
@@ -59,7 +60,8 @@ it('shares the provider directory across the desktop, defaults, adapters and leg
   expect(AGENT_IDS).toEqual(Object.keys(PROVIDERS));
   expect(desktopProviders).toEqual(AGENT_IDS);
   expect(Object.keys(createAdapters(cfg))).toEqual(AGENT_IDS);
-  expect(cfg.enabledAgents).toEqual(AGENT_IDS);
+  expect(cfg.enabledAgents).toEqual(DEFAULT_AGENT_IDS);
+  expect(cfg.enabledAgents).not.toContain('dsh');
   expect(cfg).toMatchObject({ lead: 'claude', reviewer: 'gemini' });
   expect(memberId('codex', '  测试-01 ')).toBe(qa);
   expect(agentMeta(qa)).toMatchObject({ shortName: '测试-01', color: 'codex' });
@@ -105,7 +107,7 @@ it('persists named members locally, inherits base choices and never edits the pr
   expect(modelSettings(config.agents, api)).toEqual({ model: 'default', effort: 'low' });
   expect(modelSettings(config.agents, qa)).toEqual({ model: 'custom', effort: 'low' });
   expect(git(dir, 'status', '--short')).toBe('');
-  expect(loadConfig(tempDir()).enabledAgents).toEqual(AGENT_IDS);
+  expect(loadConfig(tempDir()).enabledAgents).toEqual(DEFAULT_AGENT_IDS);
   saveTeam(dir, null);
   expect(loadConfig(dir).lead).toBe('claude');
 });
@@ -138,7 +140,7 @@ it('prints actionable login and installation instructions only for the CLI accou
   try {
     printStatuses(
       statuses.map((s) => ({ ...s, installed: false })),
-      { claude: '', codex: '', gemini: '' },
+      { claude: '', codex: '', gemini: '', dsh: '' },
     );
     const text = out.mock.calls.flat().join('\n');
     expect(text).toContain(api);

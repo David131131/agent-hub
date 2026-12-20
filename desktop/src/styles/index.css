@@ -22,6 +22,8 @@
   --color-claude-soft: var(--agent-claude-soft);
   --color-codex: var(--agent-codex);
   --color-codex-soft: var(--agent-codex-soft);
+  --color-dsh: var(--agent-dsh);
+  --color-dsh-soft: var(--agent-dsh-soft);
   --color-gemini: var(--agent-gemini);
   --color-gemini-soft: var(--agent-gemini-soft);
 
@@ -63,6 +65,8 @@
   --agent-claude-soft: rgba(180, 83, 9, 0.09);
   --agent-codex: #15803d;
   --agent-codex-soft: rgba(21, 128, 61, 0.09);
+  --agent-dsh: #7048ae;
+  --agent-dsh-soft: rgba(112,72,174,.09);
   --agent-gemini: #0369a1;
   --agent-gemini-soft: rgba(3, 105, 161, 0.09);
 
@@ -104,6 +108,8 @@
   --agent-claude-soft: rgba(245, 158, 11, 0.14);
   --agent-codex: #34d399;
   --agent-codex-soft: rgba(52, 211, 153, 0.13);
+  --agent-dsh: #c4a4ff;
+  --agent-dsh-soft: rgba(196,164,255,.14);
   --agent-gemini: #38bdf8;
   --agent-gemini-soft: rgba(56, 189, 248, 0.14);
 

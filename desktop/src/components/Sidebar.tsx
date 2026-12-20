@@ -130,7 +130,7 @@ function QuotaBlock({
       </button>
       {(!quota?.available || quota.note) && (
         <p className="text-[11px] text-ink-muted break-words pl-4">
-          {quota?.note || (loading ? '读取中…' : '暂无额度数据')}
+          {agent === 'dsh' ? '按 DeepSeek API 用量计费，无订阅额度数据' : quota?.note || (loading ? '读取中…' : '暂无额度数据')}
         </p>
       )}
       {quota?.available ? (

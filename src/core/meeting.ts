@@ -1,3 +1,4 @@
+import { requireAdapter } from './adapters/index.js';
 import type { AdapterMap } from './adapters/index.js';
 import type { LeadSession, LeadTurn } from './lead.js';
 import { meetingPrompt, meetingSynthesisPrompt, readProjectContext } from './prompts.js';
@@ -91,7 +92,7 @@ export async function runKickoffMeeting(opts: RunMeetingOptions): Promise<{ turn
         draftPlan,
         projectContext,
       });
-      const r = await adapters[agent].run(prompt, {
+      const r = await requireAdapter(adapters,agent).run(prompt, {
         cwd,
         mode: 'readonly',
         timeoutMs,

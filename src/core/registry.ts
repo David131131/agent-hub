@@ -14,15 +14,16 @@ export interface ProviderSpec {
   roles: readonly AgentRole[];
   session: 'native' | 'transcript';
   color: string;
-  terminalColor: 'yellow' | 'green' | 'cyan';
+  terminalColor: 'yellow' | 'green' | 'cyan' | 'magenta';
   supportsImages: boolean;
   efforts: readonly (keyof typeof EFFORT_LABELS)[];
   setting: { label: string; field: string; options?: readonly string[] };
   modelEffortSuffix?: boolean;
   needsNode?: boolean;
+  optIn?: boolean;
 }
 
-export const EFFORT_LABELS = { none: '关', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最大' };
+export const EFFORT_LABELS = { off: '关', none: '关', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最大' };
 export const PROVIDERS = {
   claude: {
     name: 'Claude Code',
@@ -82,12 +83,38 @@ export const PROVIDERS = {
     color: 'gemini',
     terminalColor: 'cyan',
   },
+  dsh: {
+    name: 'DeepSeek Harness',
+    shortName: 'DSH',
+    provider: 'DeepSeek',
+    cli: 'dsh',
+    initial: 'D',
+    role: '开发 / 推理与评审',
+    strengths: '代码实现、问题定位、测试设计、方案评审和总结',
+    roles: ['lead', 'review', 'worker'],
+    session: 'native',
+    supportsImages: false,
+    needsNode: true,
+    optIn: true,
+    efforts: ['off', 'low', 'high', 'max'],
+    setting: { field: 'workerSandbox', label: '执行沙盒', options: ['workspace-write', 'read-only'] },
+    color: 'dsh',
+    terminalColor: 'magenta',
+  },
 } as const satisfies Record<string, ProviderSpec>;
+
+export const DSH_MODELS = [
+  { id: 'deepseek-flash', label: 'DeepSeek V4.1 Flash' },
+  { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro' },
+];
+export const DSH_PACKAGE = '@deepseek-ai/dsh@0.3.0-rc.4';
 
 export type ProviderId = keyof typeof PROVIDERS;
 export type MemberId = `${ProviderId}@${string}`;
 export type AgentId = ProviderId | MemberId;
 export const AGENT_IDS = Object.freeze(Object.keys(PROVIDERS) as ProviderId[]);
+// Metered providers must be selected before any project content is sent to them.
+export const DEFAULT_AGENT_IDS = Object.freeze(AGENT_IDS.filter((id) => !(PROVIDERS[id] as ProviderSpec).optIn));
 export const DEFAULT_LEAD: ProviderId = 'claude';
 export const DEFAULT_REVIEWER: ProviderId = 'gemini';
 

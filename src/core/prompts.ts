@@ -1,3 +1,4 @@
+import { requireAdapter } from './adapters/index.js';
 import type { AdapterMap } from './adapters/index.js';
 import type { HubConfig } from './config.js';
 import { truncate } from './json.js';
@@ -16,7 +17,7 @@ export function leadSystemPrompt(opts: {
   const team = statuses
     .filter((s) => config.enabledAgents.includes(s.id))
     .map((s) => {
-      const a = adapters[s.id];
+      const a = requireAdapter(adapters,s.id);
       const state = !s.installed ? '未安装' : s.auth === 'missing' ? '未登录' : '可用';
       return `- ${s.id}（${a.name}，${state}）：擅长${a.strengths}`;
     })

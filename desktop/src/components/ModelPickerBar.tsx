@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronUp, Users } from 'lucide-react';
-import { EFFORT_LABELS, modelSettings, providerId } from '../shared/types';
+import { DSH_MODELS, EFFORT_LABELS, modelSettings, providerId } from '../shared/types';
 import { agentMeta } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, HubConfig } from '../shared/types';
 import { AgentDot } from './ui/Icons';
@@ -9,6 +9,10 @@ const EFFORT_SHORT: Record<string, string> = EFFORT_LABELS;
 
 function shortModelLabel(agent: AgentId, model?: string): string {
   if (!model) return '默认';
+  if (providerId(agent)==='dsh') {
+    const option=DSH_MODELS.find(item=>item.id===model);
+    if (option) return option.label.replace('DeepSeek ', '');
+  }
   if (agentMeta(agent).modelEffortSuffix) {
     return model
       .replace(/^gemini-4-/, '')

@@ -6,7 +6,7 @@ import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig,
 import { ConversationBar, type ConversationControls } from './ConversationBar';
 import {previewCommand} from '../shared/previews';
 import { MediaControls, AssetCard, type MediaDraft } from './MediaControls';
-import { MODES, validateSelection, type MediaRequest } from '../../../src/core/mediaTypes';
+import { MODES, selectableAgent, validateSelection, type MediaRequest } from '../../../src/core/mediaTypes';
 import { isElectronRuntime } from '../services';
 import { DeliveryReport } from './DeliveryReport';
 import { MeetingCard } from './MeetingCard';
@@ -172,6 +172,9 @@ export function ChatView({
     setError('');
     try {
       validateSelection(files, mode);
+      if (files.some(file=>file.type.startsWith('image/')) &&
+        (mode==='chat' ? !agentMeta(config.lead).supportsImages : selectableAgent(mode) && !agentMeta(agent).supportsImages))
+        throw new Error('当前成员不支持图片，请切换到支持图片的成员，或移除图片。');
       if (!trimmed && mode !== 'chat') throw new Error('请描述想创作的内容。');
       const uploads = await Promise.all(
         files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })),

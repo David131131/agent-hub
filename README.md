@@ -10,13 +10,23 @@
 
 分配规则、负责总结的 Agent、模型与思考强度都可以在桌面端或配置文件里随时修改。
 
-> **v0.5.0 开发版** 支持为同一个 CLI 账号创建多个项目成员，Windows x64 仍在测试中。[查看所有发布包](https://github.com/David131131/agent-hub/releases)。规划见 [docs/PLAN.md](docs/PLAN.md)。
+> **v0.5.1 开发版** 新增可选成员 DeepSeek Harness（DSH）。已有项目默认不启用，Windows x64 仍在测试中。[查看所有发布包](https://github.com/David131131/agent-hub/releases)。规划见 [docs/PLAN.md](docs/PLAN.md)。
 
 ---
 
 ## 桌面端（Windows / macOS）
 
 桌面端位于 [desktop/](desktop/) 目录，通过 Electron IPC 直接复用 `src/core`（无需另起后端），内置浅/深色双主题与浏览器 Demo Mock 模式。
+
+### 启用 DeepSeek Harness（DSH）
+
+1. 在「账号」找到 DeepSeek Harness，点「一键安装」或「升级 DSH」。桌面版安装到应用的用户工具目录，保留系统中已有的全局版本。当前适配并验证的是 `@deepseek-ai/dsh@0.3.0-rc.4`。打包版可以为 DSH 单独使用内置 Node，命令行用户请使用符合该包要求的 Node.js 版本（24 系列至少 24.22.3，或 26.13.1 及以上）。
+2. 点「配置 API Key」，在 DSH 用户目录的 `.env` 中填写 `DEEPSEEK_API_KEY`，保存后回到应用刷新。默认路径是 `~/.dsh/.env`，也支持启动环境中的 `DSH_HOME` 和 `DEEPSEEK_API_KEY`。密钥文件是本机明文文件，请妥善保管。不要把密钥放进项目、聊天或 Agent Hub 配置。DSH 网页端的登录状态不会自动用于 [headless 模式](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/README.md#credentials)。
+3. 进入项目，在「团队」勾选 DSH，可设为负责人、执行成员或总结人。也可以添加 `dsh@评审` 等独立成员。在对话框下方选 Flash 或 Pro 并设置思考强度。模型和强度都用默认值时沿用 DSH 配置，只选思考强度时用 Flash。如需验证密钥，可在账号页测试连接。
+
+**启用后按 DeepSeek API 实际用量单独计费。** 测试、规划、评审、交接和执行均可能产生费用。未启用时，常规检测不向模型发送请求。侧栏不估算 DSH 的订阅剩余百分比。工作目录里的 `.agent-hub.json` 想启用 DSH 时，需要本机确认配置或在团队里主动选择。
+
+DSH 通过标准输入接收文本，支持原生会话续聊。规划与评审使用 `read-only`，执行默认使用 `workspace-write`，需要人工授权的操作会被拒绝。当前适配不直接传入图片。处理 PDF、Office 或音视频时仍需要启用对应的解析成员。Agent Hub 只显示工具活动和最终结果，DSH 自身仍会在本机保存会话。
 
 ### 在一个项目里设置多个成员
 
@@ -219,7 +229,7 @@ v0.3.2 起，桌面端在 Git 工作树和快照模式下先保存候选版本�
 - **任务看板与实时日志**：按批次 / 状态 / Agent 三种视图切换，可查看验收报告、自动修复记录和文件清单，在应用内按文件或任务对比改动；点击任务弹出实时日志抽屉查看输出、改动文件、保留分支与额度接力记录。
 - **左下角实时剩余额度**：展示三家订阅的 `5h` 与 `周` 剩余百分比与重置时间（带 45s 缓存，每分钟可见时与窗口聚焦时自动刷新，支持手动刷新。Claude 限流期间会等待服务端指定的重试时间，至少等待 60 秒，显示缓存时会注明）。
 - **聊天记忆持久化**：每个项目的聊天记录、评审纪要、计划/看板状态及 Lead 会话记忆（`sessionId`、`activeAgent`、`history`）均保存在 `~/.agent-hub/workspaces/`，重启 App 后自动恢复。
-- **账号与配置页**：检测三家 CLI 安装/登录状态，提供一键唤起 Terminal 安装/登录、Ping 测试与 `PATH` 诊断；配置页支持全局 `~/.agent-hub/config.json` 与项目 `.agent-hub.json` 覆盖切换、9 类任务路由矩阵、降级顺序、总结 Agent、模型/思考强度/沙盒参数及 JSON 编辑。
+- **账号与配置页**：检测各家 CLI 安装与凭证状态，提供一键唤起 Terminal 安装/登录、Ping 测试与 `PATH` 诊断；配置页支持全局 `~/.agent-hub/config.json` 与项目 `.agent-hub.json` 覆盖切换、9 类任务路由矩阵、降级顺序、总结 Agent、模型/思考强度/沙盒参数及 JSON 编辑。
 
 ---
 
@@ -229,6 +239,7 @@ Agent Hub **不保存账号密码**：
 
 - **Claude Code** → `claude`（Claude 账号，`claude auth status` 检测登录、`claude auth login` 登录；脚本化调用 `claude -p` 消耗订阅额度，界面展示的折算值仅为 CLI 返回的 API 等价参考）
 - **Codex** → `codex`（ChatGPT 账号，`codex login status` 检测、`codex login` 登录；实时额度通过 `codex app-server` 查询）
+- **DeepSeek Harness** 通过 `dsh --profile headless` 调用，需单独配置 API Key，详见上方的 DSH 使用说明。
 - **Antigravity CLI** → `agy`（Google 账号，`agy usage --json` 免费检测登录并读取实时额度）
 
 > 桌面端读取 Claude 实时额度时，会只读访问 Claude Code 已存储在系统钥匙串（`Claude Code-credentials`）或 `~/.claude/.credentials.json` 中的 OAuth 令牌以查询 `api.anthropic.com/api/oauth/usage`，**不会刷新或回写令牌**。首次打开重新签名的 App 时若 macOS 弹出钥匙串授权提示，点「允许 / 始终允许」即可。
@@ -245,7 +256,9 @@ npm link                      # 之后在任何目录都能直接用 agent-hub �
 常用命令：
 
 ```bash
-agent-hub doctor              # 检查三个 agent 安装与登录状态
+agent-hub doctor              # 检查已注册的 CLI 安装与凭证状态
+agent-hub install dsh         # 可选，安装经过验证的 DSH 版本
+agent-hub login dsh           # 打开 DSH 用户目录的密钥文件
 agent-hub doctor --ping       # 发一个极小测试请求确认真实可用（消耗少量额度）
 agent-hub install codex       # 安装缺失的 CLI（会先提示将执行的命令）
 agent-hub login codex         # 打开官方登录流程
@@ -364,7 +377,7 @@ agent-hub config --init       # 生成 ~/.agent-hub/config.json（包含全部�
 }
 ```
 
-自定义成员只允许设置 `model` 和 `effort`。登录方式、可执行文件、权限和沙盒沿用所属 CLI。新建成员不会安装新的模型服务。当前内置 Claude Code、Codex 和 Gemini（Antigravity）。
+自定义成员只允许设置 `model` 和 `effort`。登录方式、可执行文件、权限和沙盒沿用所属 CLI。新建成员不会安装新的模型服务。当前内置 Claude Code、Codex、Gemini（Antigravity）和可选的 DeepSeek Harness。
 
 ## 开发与目录结构
 
@@ -400,7 +413,7 @@ desktop/
   electron/                   Electron 主进程、preload 与本地服务
     claudeUsage.ts            Claude 实时额度读取
     codexUsage.ts             Codex app-server 实时额度读取
-    quota.ts                  三家额度汇总与缓存
+    quota.ts                  各账号的额度汇总与缓存
     models.ts                 动态模型与思考强度列表
     projects.ts               项目管理、标签、隐藏与安全移至废纸篓
     workspaces.ts             按项目和对话持久化聊天记忆与看板状态

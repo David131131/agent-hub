@@ -10,7 +10,7 @@ import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
 
 interface AccountsViewProps {
-  onGuide?:()=>void;
+  onGuide?: () => void;
   statuses: AgentSnapshot[];
   meta: DesktopMeta | null;
   onDetect: (ping: boolean) => Promise<void>;
@@ -19,7 +19,15 @@ interface AccountsViewProps {
   onLogin: (agent: AgentId) => Promise<ActionFeedback>;
 }
 
-export function AccountsView({ onGuide, statuses, meta, onDetect, onRetryNode, onInstall, onLogin }: AccountsViewProps) {
+export function AccountsView({
+  onGuide,
+  statuses,
+  meta,
+  onDetect,
+  onRetryNode,
+  onInstall,
+  onLogin,
+}: AccountsViewProps) {
   const [checking, setChecking] = useState<'detect' | 'ping' | 'runtime' | null>(null);
   const runtime = meta?.nodeRuntime;
   const [starting, setStarting] = useState(false);
@@ -72,8 +80,12 @@ export function AccountsView({ onGuide, statuses, meta, onDetect, onRetryNode, o
 
   const handleLogin = async (id: AgentId) => {
     pendingRefreshRef.current = true;
-    const res = await onLogin(id);
-    setFeedback((prev) => ({ ...prev, [id]: res }));
+    try {
+      const res = await onLogin(id);
+      setFeedback((prev) => ({ ...prev, [id]: res }));
+    } catch (error) {
+      setFeedback((prev) => ({ ...prev, [id]: { ok: false, message: String(error) } }));
+    }
   };
 
   return (
@@ -88,7 +100,11 @@ export function AccountsView({ onGuide, statuses, meta, onDetect, onRetryNode, o
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {onGuide&&<Button size="sm" onClick={onGuide}>连接向导</Button>}
+            {onGuide && (
+              <Button size="sm" onClick={onGuide}>
+                连接向导
+              </Button>
+            )}
             <Button variant="secondary" size="sm" onClick={() => void runCheck(false)} disabled={checking !== null}>
               {checking === 'detect' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -165,105 +181,111 @@ export function AccountsView({ onGuide, statuses, meta, onDetect, onRetryNode, o
           </section>
         )}
         <div className="space-y-3.5">
-          {statuses.filter(s=>isProvider(s.id)).map((s) => {
-            const info = agentMeta(s.id);
-            const fb = feedback[s.id];
-            const display = s.installed ? s.loginCommandText : s.installCommand;
-            const command = (s.commandPrefix ?? '') + display;
-            return (
-              <div key={s.id} className="surface-card rounded-2xl p-5 space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2.5">
-                      <AgentDot agent={s.id} size="md" />
-                      <h3 className="text-[15px] font-semibold text-ink">{s.name}</h3>
-                      <span className="text-[11px] text-ink-muted bg-hover px-1.5 py-0.5 rounded font-mono">
-                        {info.cli}
-                      </span>
-                      <span className="text-[11px] text-ink-muted">{info.provider}</span>
-                      <AuthStatusPill installed={s.installed} auth={s.auth} />
-                    </div>
-                    <p className="m-0 text-[12.5px] text-ink-secondary pl-5">擅长：{s.strengths}</p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {!s.installed ? (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={starting || (info.needsNode && runtime?.source === 'unavailable')}
-                        onClick={() => void handleInstall(s.id)}
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        一键安装
-                      </Button>
-                    ) : (
-                      <Button
-                        variant={s.auth === 'ok' ? 'secondary' : 'primary'}
-                        size="sm"
-                        onClick={() => void handleLogin(s.id)}
-                      >
-                        <LogIn className="w-3.5 h-3.5" />
-                        {s.auth === 'ok' ? '重新登录' : '一键登录'}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Version & detail readout */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                  <div className="rounded-xl bg-canvas border border-line px-3.5 py-2.5">
-                    <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
-                      版本与状态
-                    </div>
-                    <div className="font-mono text-[12px] text-ink truncate">
-                      {s.installed ? s.version || '已安装' : '未检测到命令行工具'}
-                    </div>
-                    {s.detail ? (
-                      <div className="text-[11.5px] text-ink-muted mt-0.5 break-words">{s.detail}</div>
-                    ) : null}
-                  </div>
-
-                  <div className="rounded-xl bg-canvas border border-line px-3.5 py-2.5 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
-                        {s.installed ? '登录命令' : '安装命令'}
+          {statuses
+            .filter((s) => isProvider(s.id))
+            .map((s) => {
+              const info = agentMeta(s.id);
+              const fb = feedback[s.id];
+              const display = s.installed ? s.loginCommandText : s.installCommand;
+              const command = (s.commandPrefix ?? '') + display;
+              return (
+                <div key={s.id} className="surface-card rounded-2xl p-5 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2.5">
+                        <AgentDot agent={s.id} size="md" />
+                        <h3 className="text-[15px] font-semibold text-ink">{s.name}</h3>
+                        <span className="text-[11px] text-ink-muted bg-hover px-1.5 py-0.5 rounded font-mono">
+                          {info.cli}
+                        </span>
+                        <span className="text-[11px] text-ink-muted">{info.provider}</span>
+                        <AuthStatusPill installed={s.installed} auth={s.auth} />
                       </div>
-                      <code title={command} className="font-mono text-[11.5px] text-ink-secondary block truncate">
-                        {display}
-                      </code>
+                      <p className="m-0 text-[12.5px] text-ink-secondary pl-5">
+                        {s.id === 'dsh'
+                          ? '按 DeepSeek API 用量单独计费。配置后在项目「团队」里启用。'
+                          : '擅长 ' + s.strengths}
+                      </p>
                     </div>
-                    <button
-                      onClick={() => copyCmd(s.id, command)}
-                      className="p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-hover cursor-pointer shrink-0"
-                      title="复制命令"
-                    >
-                      {copiedKey === s.id ? (
-                        <Check className="w-3.5 h-3.5 text-ok" />
+
+                    <div className="flex items-center gap-2">
+                      {!s.installed ? (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={starting || (info.needsNode && runtime?.source === 'unavailable')}
+                          onClick={() => void handleInstall(s.id)}
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          {s.id === 'dsh' && s.version ? '升级 DSH' : '一键安装'}
+                        </Button>
                       ) : (
-                        <Copy className="w-3.5 h-3.5" />
+                        <Button
+                          variant={s.auth === 'ok' ? 'secondary' : 'primary'}
+                          size="sm"
+                          onClick={() => void handleLogin(s.id)}
+                        >
+                          <LogIn className="w-3.5 h-3.5" />
+                          {s.id === 'dsh' ? '配置 API Key' : s.auth === 'ok' ? '重新登录' : '一键登录'}
+                        </Button>
                       )}
-                    </button>
+                    </div>
                   </div>
+
+                  {/* Version & detail readout */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                    <div className="rounded-xl bg-canvas border border-line px-3.5 py-2.5">
+                      <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
+                        版本与状态
+                      </div>
+                      <div className="font-mono text-[12px] text-ink truncate">
+                        {s.installed ? s.version || '已安装' : '未检测到命令行工具'}
+                      </div>
+                      {s.detail ? (
+                        <div className="text-[11.5px] text-ink-muted mt-0.5 break-words">{s.detail}</div>
+                      ) : null}
+                    </div>
+
+                    <div className="rounded-xl bg-canvas border border-line px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
+                          {s.installed ? (s.id === 'dsh' ? '编辑密钥文件' : '登录命令') : '安装命令'}
+                        </div>
+                        <code title={command} className="font-mono text-[11.5px] text-ink-secondary block truncate">
+                          {display}
+                        </code>
+                      </div>
+                      <button
+                        onClick={() => copyCmd(s.id, command)}
+                        className="p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-hover cursor-pointer shrink-0"
+                        title="复制命令"
+                      >
+                        {copiedKey === s.id ? (
+                          <Check className="w-3.5 h-3.5 text-ok" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="m-0 text-[12px] text-ink-muted flex items-start gap-2">
+                    <Terminal className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{s.loginHint}</span>
+                  </p>
+
+                  {fb ? (
+                    <div
+                      className={`rounded-lg px-3 py-2 text-[12px] ${
+                        fb.ok ? 'text-ok bg-ok-soft' : 'text-warn bg-warn-soft'
+                      }`}
+                    >
+                      {fb.message}
+                    </div>
+                  ) : null}
                 </div>
-
-                <p className="m-0 text-[12px] text-ink-muted flex items-start gap-2">
-                  <Terminal className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  <span>{s.loginHint}</span>
-                </p>
-
-                {fb ? (
-                  <div
-                    className={`rounded-lg px-3 py-2 text-[12px] ${
-                      fb.ok ? 'text-ok bg-ok-soft' : 'text-warn bg-warn-soft'
-                    }`}
-                  >
-                    {fb.message}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
+              );
+            })}
         </div>
 
         {/* Security & path note */}
@@ -274,7 +296,8 @@ export function AccountsView({ onGuide, statuses, meta, onDetect, onRetryNode, o
           </div>
           <p className="m-0 leading-relaxed">
             注意：Claude Code 的脚本化调用（<code className="font-mono">claude -p</code>
-            ）可能消耗账号额度，实际计量和费用请以账号页面为准。{isWindows
+            ）可能消耗账号额度，实际计量和费用请以账号页面为准。
+            {isWindows
               ? '启动时会检测 Windows 常用安装目录。安装和登录在 PowerShell 中完成。Claude 的 Windows 原生环境不提供 Bash 沙盒，请只执行可信项目。'
               : '启动时会自动检测 ~/.local/bin 和 /opt/homebrew/bin 等常用目录。'}
           </p>

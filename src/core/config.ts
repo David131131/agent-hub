@@ -5,7 +5,7 @@ export { hubHome, projectConfig, decideProjectConfig } from './configFiles.js';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
-import { AGENT_IDS, TASK_TYPES } from './types.js';
+import { AGENT_IDS, DEFAULT_AGENT_IDS, TASK_TYPES } from './types.js';
 
 import {
   DEFAULT_LEAD,
@@ -60,6 +60,12 @@ const providerSchemas = {
   claude: ClaudeConfig.default({}),
   codex: CodexConfig.default({}),
   gemini: GeminiConfig.default({}),
+  dsh: model
+    .extend({
+      bin: z.string().min(1).default(PROVIDERS.dsh.cli),
+      workerSandbox: z.enum(PROVIDERS.dsh.setting.options).default('workspace-write'),
+    })
+    .default({}),
 } satisfies Record<ProviderId, z.ZodTypeAny>;
 const baseAgents = z.object(providerSchemas);
 type AgentConfigs = z.infer<typeof baseAgents> & Partial<Record<MemberId, z.infer<typeof model>>>;
@@ -70,7 +76,7 @@ const agents = baseAgents
 
 export const ConfigSchema = z.object({
   lead: agentId.refine((id) => supportsRole(id, 'lead')).default(DEFAULT_LEAD),
-  enabledAgents: enabledAgentsSchema.default(() => [...AGENT_IDS] as [ProviderId, ...ProviderId[]]),
+  enabledAgents: enabledAgentsSchema.default(() => [...DEFAULT_AGENT_IDS] as [ProviderId, ...ProviderId[]]),
   parallelWorkers: z.boolean().default(true),
   compactContext: z.boolean().default(true),
   /** Which agent summarizes completed runs (what was done, what remains, next steps). */
@@ -201,6 +207,12 @@ export function loadConfig(projectDir?: string, includeTeam = true): HubConfig {
     throw new Error(`配置有误：\n${issues}`);
   }
   const cfg = parsed.data;
+  // v0.5.0 wrote its full fallback order into starter files. Preserve custom orders.
+  if (
+    cfg.fallbackOrder.join() === DEFAULT_AGENT_IDS.join() &&
+    cfg.enabledAgents.some((id) => id === 'dsh' || id.startsWith('dsh@'))
+  )
+    cfg.fallbackOrder.push('dsh');
   if (team && team.routing) Object.assign(cfg.routing, team.routing);
   if (!cfg.enabledAgents.includes(cfg.lead)) {
     const lead = cfg.enabledAgents.find((id) => supportsRole(id, 'lead'));

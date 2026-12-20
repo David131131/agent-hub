@@ -1,7 +1,8 @@
+import { DSH_PACKAGE } from '../../src/core/registry.js';
 import { resolveCommand } from '../../src/core/commands.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants, createReadStream } from 'node:fs';
+import { constants, createReadStream, existsSync } from 'node:fs';
 import { access, lstat, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises';
 import { delimiter, isAbsolute, join, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -197,10 +198,61 @@ export function runtimeCommandPrefix(runtime: Runtime) {
   return 'PATH=' + shellQuote(paths) + ':"$PATH" ';
 }
 
+/** Development builds may reuse the validated archive left by the packaging script. */
+export function cachedNodeArchive() {
+  const name =
+    'node-v' + distribution.version + (windows ? '-win-' : '-darwin-') + process.arch + (windows ? '.zip' : '.tar.gz');
+  const file = join(import.meta.dirname, '../dist-runtime', name);
+  return existsSync(file) ? file : undefined;
+}
+
+export function supportsDshNode(version: string) {
+  const [major, minor, patch] = version.replace(/^v/, '').split('.').map(Number);
+  return (
+    major > 26 ||
+    (major === 26 && (minor > 13 || (minor === 13 && patch >= 1))) ||
+    (major === 24 && (minor > 22 || (minor === 22 && patch >= 3)))
+  );
+}
+
+export function dshInstall(runtime: Runtime) {
+  return windows
+    ? 'npm.cmd install -g --prefix ' + powerShellQuote(runtime.tools) + ' ' + powerShellQuote(DSH_PACKAGE)
+    : 'npm install -g --prefix ' + shellQuote(runtime.tools) + ' ' + DSH_PACKAGE;
+}
+
+// A system Node that supports Codex can be too old for DSH. Prefer the bundled
+// runtime only for DSH in that case. Never replace the user's global CLI or Node.
 export function runtimeSetup(options: RuntimeOptions) {
+  let dedicated: Promise<Runtime> | undefined;
+  let dsh: Runtime | undefined;
   let pending: Promise<Runtime> | undefined;
   let active: Runtime | undefined;
   return {
+    get dsh() {
+      return dsh ?? active;
+    },
+    async forDsh(install = false): Promise<Runtime> {
+      const current = await this.ensure();
+      const tools = windows ? current.tools : join(current.tools, 'bin');
+      if (current.info.source === 'unavailable') return current;
+      let bin = current.bin;
+      if (
+        !supportsDshNode(current.info.node) &&
+        options.archive &&
+        (install || current.path.split(delimiter).some((dir) => existsSync(join(dir, windows ? 'dsh.cmd' : 'dsh'))))
+      ) {
+        dedicated ??= prepareNode({ ...options, path: '' });
+        const managed = await dedicated;
+        if (managed.info.source === 'unavailable') {
+          dedicated = undefined;
+          return managed;
+        }
+        bin = managed.bin;
+        dsh = { ...managed, path: [bin, tools, current.path].filter(Boolean).join(delimiter) };
+      } else dsh = { ...current, path: [bin, tools, current.path].filter(Boolean).join(delimiter) };
+      return dsh;
+    },
     get current() {
       return active;
     },

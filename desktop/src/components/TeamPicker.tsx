@@ -134,6 +134,11 @@ export function TeamPicker({
           </button>
         </div>
         <p className="text-ink-muted text-xs mb-4">只在本机为当前项目保存。切换负责人会保留对话记录。</p>
+        {draft.enabledAgents.some((id) => providerId(id) === 'dsh') && (
+          <p className="mb-3 bg-hover rounded-lg p-2.5 text-xs text-ink-secondary">
+            DSH 按 DeepSeek API 用量单独计费，包括自动分配与全员评审。
+          </p>
+        )}
         <fieldset disabled={busy || saving} className="space-y-4 disabled:opacity-65">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium">已启用 {draft.enabledAgents.length} 位成员</span>
@@ -186,7 +191,7 @@ export function TeamPicker({
               </p>
             </div>
           )}
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {members.map((id) => {
               const selected = draft.enabledAgents.includes(id);
               const s = statuses.find((a) => a.id === providerId(id));
@@ -213,7 +218,9 @@ export function TeamPicker({
                     <div className="text-[11px] text-ink-muted truncate">
                       {custom && agentMeta(providerId(id)).shortName + ' · '}
                       {!selected
-                        ? '未启用'
+                        ? agentMeta(id).optIn
+                          ? '未启用 · API 单独计费'
+                          : '未启用'
                         : !s?.installed
                           ? '未安装'
                           : s.auth === 'missing'

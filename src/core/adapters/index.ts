@@ -11,14 +11,22 @@ import {
 import type { AgentAdapter } from './base.js';
 import { ClaudeAdapter } from './claude.js';
 import { CodexAdapter } from './codex.js';
+import { DshAdapter } from './dsh.js';
 import { GeminiAdapter } from './gemini.js';
 
-export type AdapterMap = Record<AgentId, AgentAdapter>;
+// Injected adapter sets (including offline clients) may only implement part of the directory.
+export type AdapterMap = Partial<Record<AgentId, AgentAdapter>>;
+export function requireAdapter(adapters: AdapterMap, id: AgentId): AgentAdapter {
+  const adapter = adapters[id];
+  if (!adapter) throw new Error('当前运行环境未接入 ' + agentMeta(id).name);
+  return adapter;
+}
 
 // Node-only implementations are separate from the renderer-safe directory.
 const factories = {
   claude: (config, choice) => new ClaudeAdapter({ ...config.agents.claude, ...choice }),
   codex: (config, choice) => new CodexAdapter({ ...config.agents.codex, ...choice }),
+  dsh: (config, choice) => new DshAdapter({ ...config.agents.dsh, ...choice }),
   gemini: (config, choice) => new GeminiAdapter({ ...config.agents.gemini, ...choice }),
 } satisfies Record<ProviderId, (config: HubConfig, choice: { model?: string; effort?: string }) => AgentAdapter>;
 
@@ -38,9 +46,12 @@ function createAdapter(config: HubConfig, id: AgentId): AgentAdapter {
   };
 }
 
-export function createAdapters(config: HubConfig): AdapterMap {
-  return Object.fromEntries(roster(config.enabledAgents).map((id) => [id, createAdapter(config, id)])) as AdapterMap;
+export function createAdapters(config: HubConfig): Record<AgentId, AgentAdapter> {
+  return Object.fromEntries(roster(config.enabledAgents).map((id) => [id, createAdapter(config, id)])) as Record<
+    AgentId,
+    AgentAdapter
+  >;
 }
 
 export type { AgentAdapter } from './base.js';
-export { ClaudeAdapter, CodexAdapter, GeminiAdapter };
+export { ClaudeAdapter, CodexAdapter, GeminiAdapter, DshAdapter };

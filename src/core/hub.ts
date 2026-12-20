@@ -1,7 +1,7 @@
 import { invalidWindowsName } from './windowsPaths.js';
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { createAdapters, type AdapterMap } from './adapters/index.js';
+import { createAdapters, requireAdapter, type AdapterMap } from './adapters/index.js';
 import { expandHome, loadConfig, type HubConfig } from './config.js';
 import { deliverySummary } from './delivery.js';
 import { executePlan, type ExecuteOptions, type RunResult } from './executor.js';
@@ -17,6 +17,7 @@ import { pickNextAgent } from './quota.js';
 import { availableAgents } from './router.js';
 import {
   AGENT_IDS,
+  DEFAULT_AGENT_IDS,
   memberStatuses,
   supportsRole,
   providerId,
@@ -50,7 +51,7 @@ export class Hub {
   }
 
   private createLeadSession(): LeadSession {
-    return new LeadSession(this.adapters[this.config.lead], this.cwd, this.systemPrompt(), {
+    return new LeadSession(requireAdapter(this.adapters, this.config.lead), this.cwd, this.systemPrompt(), {
       adapters: this.adapters,
       config: this.config,
       getAvailable: () => new Set([...this.available()].filter((id) => supportsRole(id, 'lead'))),
@@ -84,12 +85,16 @@ export class Hub {
     return new Hub(cwd, config, adapters, statuses);
   }
 
-  static detect(adapters: AdapterMap, ping = false, enabled: readonly AgentId[] = AGENT_IDS): Promise<AgentStatus[]> {
+  static detect(
+    adapters: AdapterMap,
+    ping = false,
+    enabled: readonly AgentId[] = DEFAULT_AGENT_IDS,
+  ): Promise<AgentStatus[]> {
     // One account probe per CLI even if a project has several named members.
     const owners = new Set(enabled.map(providerId));
-    return Promise.all(AGENT_IDS.map((id) => adapters[id].detect({ ping: ping && owners.has(id) }))).then((statuses) =>
-      memberStatuses(statuses, enabled),
-    );
+    return Promise.all(
+      AGENT_IDS.flatMap((id) => (adapters[id] ? [adapters[id].detect({ ping: ping && owners.has(id) })] : [])),
+    ).then((statuses) => memberStatuses(statuses, enabled));
   }
 
   private systemPrompt(): string {
@@ -205,7 +210,7 @@ export class Hub {
         const handoffNote = lastError ? '上一位总结人额度不足或不可用，请接手。\n' : '';
         // A standalone read-only call avoids re-sending the entire lead conversation
         // and prevents a reviewer from accidentally producing a second plan.
-        const res = await this.adapters[candidate].run(handoffNote + basePrompt, {
+        const res = await requireAdapter(this.adapters, candidate).run(handoffNote + basePrompt, {
           cwd: run.delivery?.outcome === 'pending' ? run.delivery.candidateDir! : this.cwd,
           mode: 'readonly',
           timeoutMs: 3 * 60_000,

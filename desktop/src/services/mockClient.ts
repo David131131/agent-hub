@@ -1,6 +1,6 @@
 import { ProjectWorkspace } from '../shared/workspace';
 import type { HubClient } from '../shared/client';
-import { AGENT_IDS, memberStatuses, providerId } from '../shared/types';
+import { AGENT_IDS, DEFAULT_AGENT_IDS, DSH_MODELS, DSH_PACKAGE, agentMeta, effortOptions, memberStatuses, providerId } from '../shared/types';
 import { availableAgentSet, previewAssignments, groupPlanWaves, type RoutingSignals } from '../shared/routing';
 import type {
   ActionFeedback,
@@ -31,7 +31,7 @@ import type {
 
 const DEFAULT_CONFIG: HubConfig = {
   lead: 'claude',
-  enabledAgents: [...AGENT_IDS] as HubConfig['enabledAgents'], parallelWorkers: true, compactContext: true,
+  enabledAgents: [...DEFAULT_AGENT_IDS] as HubConfig['enabledAgents'], parallelWorkers: true, compactContext: true,
   reviewer: 'gemini',
   routing: {
     backend: 'codex',
@@ -47,7 +47,7 @@ const DEFAULT_CONFIG: HubConfig = {
   trustLeadAgentChoice: false,
   adaptivePlanning: {enabled: false, maxReviews: 2},
   smartRouting: { enabled: true, reservePercent: 10, balanceLoad: true, useHistory: true },
-  fallbackOrder: ['claude', 'codex', 'gemini'],
+  fallbackOrder: [...AGENT_IDS],
   concurrency: 3,
   taskTimeoutMinutes: 30,
   maxTaskRetries: 1,
@@ -55,6 +55,7 @@ const DEFAULT_CONFIG: HubConfig = {
   verification: { enabled: true, maxRepairRounds: 2, timeoutSeconds: 180, commands: [] },
   projectsDir: '~/AgentHub/projects',
   agents: {
+    dsh: {bin:'dsh',workerSandbox:'workspace-write'},
     claude: {
       bin: 'claude',
       workerPermissionMode: 'acceptEdits',
@@ -476,6 +477,11 @@ export function createMockClient(): HubClient {
       loginHint: '会打开 Antigravity CLI。第一次运行会让你用 Google 账号登录，登录后输入 /quit 回来。',
       loginCommandText: 'agy',
     },
+    {
+      id:'dsh', name:agentMeta('dsh').name, installed:true,auth:'ok',version:'0.3.0-rc.4',
+      detail:'演示账号，实际使用需单独配置 DeepSeek API Key。', strengths:agentMeta('dsh').strengths,
+      installCommand:'npm install -g '+DSH_PACKAGE,loginCommandText:'~/.dsh/.env',loginHint:'使用 DeepSeek API 单独计费。',
+    },
   ];
 
   const teams = new Map<string, import('../shared/types').TeamSettings>();
@@ -691,6 +697,7 @@ export function createMockClient(): HubClient {
 
     async listModels(): Promise<AgentModelCatalog[]> {
       return [
+        {id:'dsh',models:DSH_MODELS,efforts:effortOptions('dsh'),allowCustomModel:true},
         {
           id: 'claude',
           models: [

@@ -1,3 +1,4 @@
+import { requireAdapter } from './adapters/index.js';
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ExecuteOptions, TaskResult } from './executor.js';
@@ -167,7 +168,7 @@ export async function validateCandidate(input: {
     progress(`${agent} 自动修复 · 第 ${round}/${settings.maxRepairRounds} 轮`, agent);
     const trial = await G.repairTree(dir);
     try {
-      const repair = await adapters[agent].run(repairPrompt(candidates, failures, round), {
+      const repair = await requireAdapter(adapters,agent).run(repairPrompt(candidates, failures, round), {
         cwd: trial.path,
         mode: 'worker',
         signal,

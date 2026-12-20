@@ -8,6 +8,8 @@ import {
   verifyArchive,
   runtimeSetup,
   codexInstall,
+  dshInstall,
+  supportsDshNode,
   runtimeCommandPrefix,
 } from '../desktop/electron/nodeRuntime.js';
 import { validateIpc } from '../desktop/electron/ipcValidation.js';
@@ -52,6 +54,30 @@ it('reuses a working system Node and npm without opening or creating a runtime',
   expect(r.path.split(':')[0]).toEqual(opts.path);
   expect(process.env.PATH).toEqual(original);
 });
+it('chooses private Node for DSH without changing the runtime used by existing agents', async () => {
+  const { opts, cache } = sandbox();
+  program(opts.path, 'node', 'v24.19.0');
+  program(opts.path, 'npm', '11.1.0');
+  cached(join(cache, 'bin'));
+  const runtime = runtimeSetup(opts);
+  const base = await runtime.ensure();
+  const dsh = await runtime.forDsh(true);
+  expect(dsh.info.source).toBe('managed');
+  expect(dsh.path.split(':')[0]).toBe(join(cache, 'bin'));
+  expect(dshInstall(dsh)).toContain('@deepseek-ai/dsh@');
+  expect(process.env.PATH).toBe(base.path);
+  expect(runtime.current?.info.source).toBe('system');
+  expect(['24.22.2', '24.22.3', '24.24.0', '25.9.1', '26.13.0', '26.13.1', '27.0.0'].map(supportsDshNode)).toEqual([
+    false,
+    true,
+    true,
+    false,
+    false,
+    true,
+    true,
+  ]);
+});
+
 it.each(['missing node', 'old node', 'no npm', 'unusable npm'])(
   'uses a private cached installation when there is %s',
   async (problem) => {
