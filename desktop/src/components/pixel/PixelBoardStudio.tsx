@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Sparkles } from 'lucide-react';
 import type { AgentId, LiveTaskRecord, LiveTaskStatus } from '../../shared/types';
+import { requestSummary, type Card } from '../assistance/displayState';
 import { pickDialogue } from './dialogue';
 import { PixelDesk } from './PixelDesk';
 import { PixelHandoffCue } from './PixelStage';
@@ -32,10 +33,12 @@ function loadCollapsed(): boolean {
 
 export function PixelBoardStudio({
   tasks,
+  requests,
   waitReason,
   onSelectTask,
 }: {
   tasks: LiveTaskRecord[];
+  requests?: Map<string,Card>;
   waitReason?: (task: LiveTaskRecord) => string | undefined;
   onSelectTask: (taskId: string) => void;
 }) {
@@ -52,12 +55,13 @@ export function PixelBoardStudio({
   const slotsRef = useRef<ReturnType<typeof studioSlotsForTasks>>([]);
   const bubblesRef = useRef<Record<string, BubbleEntry>>({});
 
-  const slots = useMemo(() => studioSlotsForTasks(tasks, now, waitReason), [tasks, now, waitReason]);
+  const slots = useMemo(() => studioSlotsForTasks(tasks, now, waitReason,requests), [tasks, now, waitReason,requests]);
   slotsRef.current = slots;
   bubblesRef.current = bubbles;
 
   const anyRunning = slots.some((s) => s.status === 'running' || s.status === 'merging');
-  const activeWorkersCount = slots.filter((s) => s.status === 'running' || s.status === 'merging').length;
+  const activeWorkersCount = slots.filter(s => s.activeCount>0).length;
+  const attention = requestSummary([...new Set(requests?.values())]);
   const doneWorkersCount = slots.filter((s) => s.status === 'done').length;
 
   useEffect(() => {
@@ -141,7 +145,7 @@ export function PixelBoardStudio({
       first = false;
       timer = window.setTimeout(() => {
         if (cancelled) return;
-        const currentSlots = slotsRef.current;
+        const currentSlots = slotsRef.current.filter(s=>!s.request);
         const ts = Date.now();
         const activeBubbles = Object.values(bubblesRef.current).filter((b) => b.expiresAt > ts);
         // Only emit an ambient whisper when at most 1 bubble is currently on screen and none is priority >= 2.
@@ -254,7 +258,7 @@ export function PixelBoardStudio({
           <Sparkles className="w-3.5 h-3.5 text-ink-muted" />
           <span>像素工位</span>
         </button>
-        <span className="text-ink-muted">{headerSummary}</span>
+        <span className="text-ink-muted truncate">{attention ? [attention, activeWorkersCount ? headerSummary : ''].filter(Boolean).join(' · ') : headerSummary}</span>
         {latestHandoff && !collapsed ? (
           <div className="ml-2 hidden sm:flex items-center">
             <PixelHandoffCue fromAgent={latestHandoff.fromAgent} toAgent={latestHandoff.toAgent} size={24} />
@@ -264,7 +268,7 @@ export function PixelBoardStudio({
       </div>
 
       {!collapsed && (
-        <div className="px-4 pt-3 pb-3 border-t border-line/70 flex items-end justify-center gap-4 sm:gap-6 overflow-x-auto">
+        <div className="px-4 pt-3 pb-3 border-t border-line/70 flex items-end [justify-content:safe_center] gap-4 sm:gap-6 overflow-x-auto">
           {slots.map((slot, idx) => {
             const align: 'left' | 'center' | 'right' =
               slots.length > 1 && idx === 0
@@ -283,7 +287,7 @@ export function PixelBoardStudio({
                 pokeKind={activePoke?.kind}
                 pokeNonce={activePoke?.nonce ?? 0}
                 now={now}
-                onPoke={() => handlePoke(slot.agent, slot.status)}
+                onPoke={() => slot.request ? onSelectTask(slot.task.task.id) : handlePoke(slot.agent, slot.status)}
                 onOpenTask={() => onSelectTask(slot.task.task.id)}
               />
             );

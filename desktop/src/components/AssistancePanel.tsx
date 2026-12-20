@@ -1,76 +1,70 @@
-import { useEffect, useState } from 'react';
-import {
-  ArrowRight,
-  Check,
-  Clock3,
-  ExternalLink,
-  GitBranch,
-  Hand,
-  Loader2,
-  Paperclip,
-  ShieldAlert,
-  X,
-} from 'lucide-react';
-import type { HelpCard, HelpResponse } from '../shared/types';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { ArrowRight, Clock3, ExternalLink, GitBranch, Hand, Loader2, RotateCcw, ShieldAlert } from 'lucide-react';
 import { agentMeta } from '../shared/routing';
+import { shortcut } from '../shared/platform';
+import { AgentSprite } from './pixel/AgentSprite';
+import { useMascotMode } from './pixel/registry';
+import { Button } from './ui/Button';
+import { AnswerEditor, optionsFor, readAttachment, toggleChoice } from './assistance/AnswerEditor';
+import { labels, recoveryScope, requestStatus, toneClass, type Action, type Card } from './assistance/displayState';
+import { RequestQueue } from './assistance/RequestQueue';
+import { hasInput, type Assistance } from './assistance/useAssistance';
 
-const solid =
-  'inline-flex items-center justify-center gap-1.5 rounded-lg px-3 h-8 bg-accent text-accent-ink text-xs font-medium cursor-pointer hover:opacity-90 disabled:opacity-50 disabled:cursor-default';
-const subtle =
-  'inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 h-8 text-ink-secondary text-xs cursor-pointer hover:bg-hover hover:text-ink disabled:opacity-50 disabled:cursor-default';
-const labels = {
-  github: 'GitHub 登录',
-  login: '账号登录',
-  permission: '申请操作权限',
-  manual: '手动操作',
-  choice: '需要你决定',
-  input: '补充资料',
-};
+type Props = { ui: Assistance; full: boolean; recoverable: boolean };
 
-interface Props {
-  cards: HelpCard[];
-  respond: (answer: HelpResponse) => Promise<void>;
-  full: boolean;
-  recoverable: boolean;
-}
-
-function Request({ card, respond, full, recoverable }: { card: HelpCard } & Omit<Props, 'cards'>) {
-  const { query: q, phase } = card;
-  const [selection, select] = useState<number[]>([]);
-  const [text, write] = useState('');
-  const [file, attach] = useState<HelpResponse['file']>();
-  const [sending, send] = useState(false);
-  const [error, setError] = useState('');
+function Elapsed({ created }: { created: number }) {
   const [time, tick] = useState(Date.now);
   useEffect(() => {
-    const id = setInterval(() => tick(Date.now()), 1000);
-    return () => clearInterval(id);
+    const timer = setInterval(() => tick(Date.now()), 1000);
+    return () => clearInterval(timer);
   }, []);
-  const seconds = Math.max(0, Math.floor((time - card.created) / 1000));
-  const busy = phase === 'checking' || phase === 'resuming' || sending;
-  const github = q.kind === 'github';
+  const seconds = Math.max(0, Math.floor((time - created) / 1000));
+  return (
+    <span className="inline-flex items-center gap-1 text-ink-muted tabular-nums text-[11px]">
+      <Clock3 size={12} />
+      {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+    </span>
+  );
+}
+
+function Request({ card, ui, full, recoverable }: Props & { card: Card }) {
+  const { query: q, phase, verification, participants } = card;
+  const { draft, edit, send, pending } = ui;
+  const [fileError, setFileError] = useState('');
+  const [reading, setReading] = useState(false);
+  const [confirm, setConfirm] = useState<Action>();
+  const region = useRef<HTMLElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const readToken = useRef(0);
+  const mode = useMascotMode();
+  const status = requestStatus(card);
   const interrupted = phase === 'interrupted';
-  const canResume = card.planning || (card.direct ? full : recoverable);
-  const active = q.kind === 'input' || q.kind === 'manual' || q.kind === 'choice';
-  const Icon = github ? GitBranch : q.kind === 'permission' ? ShieldAlert : Hand;
-  const act = async (action: HelpResponse['action']) => {
-    if (busy) return;
-    setError('');
-    send(true);
-    try {
-      await respond({ id: card.id, action, ...(action === 'answer' && active ? { selection, text, file } : {}) });
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      send(false);
-    }
-  };
-  const confirm = interrupted
+  const github = q.kind === 'github';
+  const busy =
+    !!pending || phase === 'checking' || phase === 'resuming' || (!interrupted && verification?.status === 'checking');
+  const verified = card.verified || verification?.status === 'verified';
+  const failed = !interrupted && verification?.status === 'failed';
+  const scope = recoveryScope(card, ui.cards, full, recoverable);
+  // A repository check may still need manual branch verification. Only an
+  // account-only check accepts "answer". retryable controls automatic retries.
+  const confirmAccount = verified && !card.repo;
+  const mainAction = interrupted ? 'resume' : github && !confirmAccount ? 'verify' : 'answer';
+  const blocked =
+    busy ||
+    reading ||
+    (interrupted
+      ? !scope.canResume
+      : (q.kind === 'choice' || q.kind === 'input') && (!hasInput(draft) || (draft.custom && !draft.text.trim())));
+  const mainLabel = interrupted
     ? '恢复任务'
     : github
-      ? card.verified
-        ? '已核对，继续'
-        : '验证并继续'
+      ? confirmAccount
+        ? '确认继续'
+        : verified || (failed && !verification.retryable)
+          ? '手动验证并继续'
+          : failed
+            ? '重新验证'
+            : '验证并继续'
       : q.kind === 'permission'
         ? '查看授权范围'
         : q.kind === 'login'
@@ -78,182 +72,363 @@ function Request({ card, respond, full, recoverable }: { card: HelpCard } & Omit
           : q.kind === 'manual'
             ? '已处理，继续'
             : '确认并继续';
-  const selected = selection.length > 0 || !!text.trim() || !!file;
+  const dismissLabel = scope.dismissCount > 1 ? '放弃全部 ' + scope.dismissCount + ' 项恢复' : '放弃本项恢复';
+  const stopLabel = participants.length > 1 ? '停止这 ' + participants.length + ' 项任务' : '停止此项';
+  const agent = participants[0]?.agent;
+  const Icon = interrupted ? RotateCcw : github ? GitBranch : q.kind === 'permission' ? ShieldAlert : Hand;
+  const options = optionsFor(card);
+  const text = ui.error || fileError || (!interrupted && (verification?.message || card.info));
+  const hasDetails = q.reason || q.completed || q.nextStep;
+  const autoSupported = card.autoVerify !== undefined || !!verification || !!card.stableId;
+  useLayoutEffect(() => {
+    if (!ui.focus) return;
+    scroll.current?.scrollTo(0, 0);
+    region.current?.focus({ preventScroll: true });
+  }, [ui.focus]);
+  useEffect(
+    () => () => {
+      readToken.current++;
+    },
+    [],
+  );
+  useEffect(() => {
+    setConfirm(undefined);
+  }, [phase, scope.allCount, scope.resumeCount, scope.dismissCount, participants.length]);
+
+  async function attach(files: FileList) {
+    if (q.kind !== 'input' || busy) return;
+    const token = ++readToken.current;
+    setReading(true);
+    setFileError('');
+    try {
+      if (files.length !== 1) throw new Error('一次只能添加一份文本资料。');
+      const file = await readAttachment(files[0]);
+      if (token === readToken.current) edit({ file });
+    } catch (error) {
+      if (token === readToken.current) setFileError((error as Error).message);
+    } finally {
+      if (token === readToken.current) setReading(false);
+    }
+  }
+  const submit = () => {
+    if (blocked || confirm) return;
+    if (interrupted) setConfirm('resume');
+    else void send(mainAction);
+  };
+  useEffect(() => {
+    // A passive request must not steal focus from another input or dialog.
+    function bodyKeys(event: KeyboardEvent) {
+      if (event.target === document.body && !document.querySelector('dialog[open]')) keyboard(event);
+    }
+    window.addEventListener('keydown', bodyKeys);
+    return () => window.removeEventListener('keydown', bodyKeys);
+  });
+  function keyboard(e: KeyboardEvent | ReactKeyboardEvent<HTMLElement>) {
+    if (('nativeEvent' in e ? e.nativeEvent.isComposing : e.isComposing) || e.repeat || e.altKey) return;
+    if (e.key === 'Escape') {
+      if (!confirm && e.target === document.body) return;
+      e.preventDefault();
+      setConfirm(undefined);
+      region.current?.focus();
+      return;
+    }
+    if (confirm || busy || reading) return;
+    if (e.metaKey || e.ctrlKey) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submit();
+      }
+      return;
+    }
+    const target = e.target as HTMLElement;
+    if (!options.length || target.closest('textarea, [contenteditable], input:not([data-choice])')) return;
+    if (/^[1-7]$/.test(e.key) && +e.key <= options.length + 1) {
+      e.preventDefault();
+      edit(toggleChoice(card, draft, +e.key - 1));
+      if (+e.key === options.length + 1 && !draft.custom) region.current?.querySelector('textarea')?.focus();
+      else region.current?.querySelector<HTMLInputElement>('[data-choice="' + (+e.key - 1) + '"]')?.focus();
+    } else if (
+      ['ArrowUp', 'ArrowDown'].includes(e.key) &&
+      (target === document.body || target === region.current || target.hasAttribute('data-choice'))
+    ) {
+      e.preventDefault();
+      const from = target.dataset.choice;
+      const next =
+        from === undefined ? 0 : (+from + (e.key === 'ArrowDown' ? 1 : -1) + options.length + 1) % (options.length + 1);
+      region.current?.querySelector<HTMLInputElement>('[data-choice="' + next + '"]')?.focus();
+    }
+  }
+  const confirmation =
+    confirm === 'resume'
+      ? '恢复' +
+        (scope.resumeCount > 1 ? '这 ' + scope.resumeCount + ' 项请求' : '此任务') +
+        '？将先核对现场，之前的临时授权不会恢复。'
+      : confirm === 'decline'
+        ? stopLabel + '？相关任务将停止，其他独立任务可以继续。'
+        : (confirm === 'dismissAll' ? '放弃本次运行全部 ' + scope.allCount + ' 项恢复' : dismissLabel) +
+          '？确认后将关闭相应的恢复入口。';
   return (
-    <article className="surface-card rounded-2xl p-4 space-y-3" aria-label={labels[q.kind]}>
-      <div className="flex items-center flex-wrap gap-2 text-xs">
-        <span className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-warn bg-warn-soft font-medium">
-          <Icon size={14} />
-          {labels[q.kind]}
-        </span>
-        <span
-          className="text-ink-secondary truncate max-w-[60%]"
-          title={card.participants.map((p) => p.title).join(' · ')}
-        >
-          {[...new Set(card.participants.map((p) => agentMeta(p.agent).shortName))].join('、')} ·{' '}
-          {card.participants.length === 1 ? card.participants[0].title : card.participants.length + ' 项任务'}
-        </span>
-        <span className="ml-auto text-ink-muted inline-flex items-center gap-1.5 tabular-nums">
-          <Clock3 size={12} />
-          {interrupted
-            ? '上次等待时已中断'
-            : phase === 'checking'
-              ? '正在验证'
-              : phase === 'resuming'
-                ? '继续执行'
-                : '等待 ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')}
-        </span>
-      </div>
-      <div className="space-y-1 break-words">
-        <h3 className="font-medium text-[14px]">{q.question}</h3>
-        {q.summary && <p className="text-xs text-ink-secondary leading-relaxed">{q.summary}</p>}
-        {card.repo && <p className="text-xs text-ink-muted font-mono">github.com/{card.repo}</p>}
-      </div>
-      {interrupted ? (
-        <p className="text-xs text-ink-secondary">
-          {canResume
-            ? '核对原任务和工作目录后，重新显示待处理的问题。不会自动恢复授权。'
-            : card.direct
-              ? '请先在左下角重新开启完全访问权限，再恢复直接执行。'
-              : '该现场无法自动恢复。请先检查原目录或保留的副本，再根据已有成果安排续做。'}
-        </p>
-      ) : (
-        <>
-          {github && (
-            <div className="flex gap-1.5 flex-wrap">
-              <button disabled={busy} className={subtle + ' bg-hover'} onClick={() => act('login')}>
-                <ExternalLink size={13} />
-                打开 GitHub 登录
-              </button>
-              <button disabled={busy} className={subtle} onClick={() => act('switch')}>
-                切换账号
-              </button>
+    <article
+      tabIndex={-1}
+      ref={region}
+      aria-label={labels[q.kind]}
+      aria-busy={busy}
+      className="min-h-0 flex flex-col focus:outline-none"
+      onKeyDown={keyboard}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer.files.length) void attach(e.dataTransfer.files);
+      }}
+    >
+      <div ref={scroll} className="min-h-0 overflow-y-auto px-5 py-3 space-y-2.5 [overflow-wrap:anywhere]">
+        <header className="flex gap-2.5 items-center">
+          {agent && mode !== 'off' ? (
+            <AgentSprite agent={agent} state={failed ? 'error' : 'thinking'} size={38} />
+          ) : (
+            <Icon className="text-ink-muted shrink-0" size={18} />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="text-[13px] font-semibold truncate">
+                {[...new Set(participants.map((p) => agentMeta(p.agent).shortName))].join('、')}
+              </span>
+              <span className="text-xs text-ink-muted shrink-0">{labels[q.kind]}</span>
             </div>
-          )}
-          {q.kind === 'choice' && (
-            <fieldset disabled={busy} className="flex flex-col gap-1.5">
-              <legend className="text-xs text-ink-muted mb-1">
-                {q.multiple ? '可多选' : '请选择一项，也可以直接输入其他要求'}
-              </legend>
-              {q.options?.map((value, index) => (
-                <label
-                  key={index}
-                  className={
-                    'flex items-center gap-2 text-[13px] px-3 py-2 rounded-lg cursor-pointer break-words ' +
-                    (selection.includes(index) ? 'bg-activity-soft text-activity' : 'bg-hover')
-                  }
-                >
-                  <input
-                    className="shrink-0"
-                    name={card.id}
-                    type={q.multiple ? 'checkbox' : 'radio'}
-                    checked={selection.includes(index)}
-                    onChange={() =>
-                      select(
-                        q.multiple
-                          ? selection.includes(index)
-                            ? selection.filter((i) => i !== index)
-                            : [...selection, index]
-                          : [index],
-                      )
-                    }
-                  />
-                  {value}
-                </label>
-              ))}
-            </fieldset>
-          )}
-          {active && (
-            <div className="space-y-2">
-              <textarea
-                rows={2}
-                maxLength={1800}
-                disabled={busy}
-                aria-label="回复协助请求"
-                value={text}
-                onChange={(e) => write(e.target.value)}
-                className="w-full px-3 py-2 text-[13px] bg-canvas border border-line rounded-lg outline-none focus:border-line-strong resize-y"
-                placeholder={q.kind === 'input' ? '补充必要信息，勿填写密码、密钥或验证码' : '补充要求（可选）'}
-              />
-              {q.kind === 'input' &&
-                (file ? (
-                  <button className={subtle} onClick={() => attach(undefined)}>
-                    {file.name}
-                    <X size={12} />
-                  </button>
-                ) : (
-                  <label className={subtle}>
-                    <Paperclip size={13} />
-                    添加文本资料
-                    <input
-                      type="file"
-                      className="sr-only"
-                      disabled={busy}
-                      accept=".txt,.md,.json,.csv"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = '';
-                        if (!f) return;
-                        try {
-                          if (f.size > 8000) throw new Error('请选择 8 KB 以内的文本文件。');
-                          attach({ name: f.name, text: await f.text() });
-                          setError('');
-                        } catch (e) {
-                          setError((e as Error).message);
-                        }
-                      }}
-                    />
-                  </label>
-                ))}
-            </div>
-          )}
-          <p className="text-[11.5px] text-ink-muted leading-relaxed">
-            {github
-              ? '请在官方登录流程中操作。验证通过后只继续已授权的工作。'
-              : q.kind === 'permission'
-                ? '需要系统二次确认。仅对下一次调用生效，可能访问项目外的文件。'
-                : q.kind === 'login'
-                  ? '请在对应的官方客户端登录，再回来继续。'
-                  : '回复和所选资料会发给当前成员。请勿提供密码、密钥或验证码。'}
-          </p>
-        </>
-      )}
-      {(card.info || error) && (
-        <p className={'text-xs break-words ' + (error ? 'text-err' : 'text-ink-secondary')} role="status">
-          {error || card.info}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-1">
-        <button className={subtle} disabled={busy} onClick={() => act(interrupted ? 'dismiss' : 'decline')}>
-          {interrupted ? '放弃本次恢复' : card.participants.length > 1 ? '停止这些任务' : '停止此项'}
-        </button>
-        {github && !interrupted && (
-          <button className={subtle} disabled={busy} onClick={() => act('skip')}>
-            仅保留本地成果
-          </button>
+            {participants.length === 1 && <p className="text-xs text-ink-secondary mt-0.5">{participants[0].title}</p>}
+          </div>
+          <span
+            role="status"
+            className={
+              'shrink-0 inline-flex gap-1.5 items-center text-[11.5px] font-medium px-2 py-1 rounded-md ' +
+              toneClass[status.tone]
+            }
+          >
+            {busy && <Loader2 size={12} className="animate-spin" />}
+            {status.label}
+          </span>
+          {!interrupted && <Elapsed created={card.created} />}
+        </header>
+        {participants.length > 1 && (
+          <details className="text-xs text-ink-secondary">
+            <summary className="cursor-pointer">涉及 {participants.length} 项任务，共用一次处理</summary>
+            {participants.map((p, i) => (
+              <p className="mt-1" key={i}>
+                {agentMeta(p.agent).shortName} · {p.title}
+              </p>
+            ))}
+          </details>
         )}
-        <button
-          className={solid + ' ml-auto'}
-          disabled={busy || (interrupted ? !canResume : (q.kind === 'input' || q.kind === 'choice') && !selected)}
-          onClick={() => act(interrupted ? 'resume' : github && !card.verified ? 'verify' : 'answer')}
-        >
-          {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-          {confirm}
-          <ArrowRight size={13} />
-        </button>
+        <h3 className="text-[15px] leading-snug font-semibold whitespace-pre-wrap">{q.question}</h3>
+        {hasDetails ? (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs leading-relaxed whitespace-pre-wrap text-ink-secondary">
+            {q.reason && (
+              <>
+                <dt className="text-ink-muted">需要确认</dt>
+                <dd>{q.reason}</dd>
+              </>
+            )}
+            {q.completed && (
+              <>
+                <dt className="text-ink-muted">已完成</dt>
+                <dd>{q.completed}</dd>
+              </>
+            )}
+            {q.nextStep && (
+              <>
+                <dt className="text-ink-muted">下一步</dt>
+                <dd>{q.nextStep}</dd>
+              </>
+            )}
+          </dl>
+        ) : (
+          q.summary && <p className="whitespace-pre-wrap text-xs text-ink-secondary leading-relaxed">{q.summary}</p>
+        )}
+        {card.repo && (
+          <div className="flex gap-1.5 text-xs text-ink-secondary font-mono">
+            <GitBranch className="shrink-0" size={14} />
+            github.com/{card.repo}
+          </div>
+        )}
+        {interrupted ? (
+          <div className="rounded-xl bg-hover p-3 text-xs text-ink-secondary leading-relaxed">
+            <p className="font-medium text-ink">
+              上次任务已中断 · {scope.taskCount} 项任务 · {scope.resumeCount} 项请求
+            </p>
+            <p>
+              {scope.reason ||
+                (scope.canResume
+                  ? '恢复时将核对工作目录和原任务，再重新显示待处理的问题。'
+                  : '暂时无法自动恢复，请在项目历史中检查保留的现场。')}
+            </p>
+            {card.recovery?.taskIds.length ? (
+              <p className="font-mono mt-1">{card.recovery.taskIds.join(' · ')}</p>
+            ) : null}
+          </div>
+        ) : (
+          <>
+            {github && (
+              <div className="space-y-3">
+                <div className="flex gap-2 flex-wrap">
+                  <Button size="sm" disabled={busy} onClick={() => send('login')}>
+                    <ExternalLink size={13} />
+                    打开 GitHub 登录
+                  </Button>
+                  <Button size="sm" disabled={busy} onClick={() => send('switch')}>
+                    切换账号
+                  </Button>
+                </div>
+                {autoSupported && (
+                  <label className="flex items-center gap-2 text-[13px] cursor-pointer">
+                    <input
+                      className="accent-accent"
+                      type="checkbox"
+                      checked={!!card.autoVerify}
+                      disabled={!!pending || phase === 'resuming' || (busy && !card.autoVerify)}
+                      onChange={(e) => send(e.target.checked ? 'watch' : 'unwatch')}
+                    />
+                    验证通过后自动继续
+                    {!card.repo && <span className="text-xs text-ink-muted">未识别目标仓库，仍需手动确认</span>}
+                  </label>
+                )}
+              </div>
+            )}
+            <AnswerEditor
+              {...{ card, draft, edit, reading, attach }}
+              disabled={busy}
+              remove={() => {
+                ++readToken.current;
+                setReading(false);
+                setFileError('');
+                edit({ file: undefined });
+              }}
+            />
+            {q.kind !== 'choice' && (
+              <p className="text-[11.5px] text-ink-muted leading-relaxed">
+                {github
+                  ? '请在官方登录流程中操作。登录仅验证身份，不会增加推送授权。'
+                  : q.kind === 'permission'
+                    ? '需要系统二次确认，仅对下一次调用生效，可能访问项目外的文件。'
+                    : q.kind === 'login'
+                      ? '请在对应的官方客户端登录，再回来继续。'
+                      : '回答和资料将发给当前成员。请勿提供密码、密钥或验证码。'}
+              </p>
+            )}
+          </>
+        )}
       </div>
+      {text && (
+        <p
+          role={failed || ui.error || fileError ? 'alert' : 'status'}
+          className={
+            'mx-4 mb-2 rounded-lg px-3 py-2 text-xs max-h-[12vh] overflow-auto [overflow-wrap:anywhere] ' +
+            (failed || ui.error || fileError ? toneClass.err : verified ? toneClass.ok : 'bg-hover text-ink-secondary')
+          }
+        >
+          {text}
+        </p>
+      )}
+      <footer className="flex items-center flex-wrap gap-1 border-t border-line px-4 py-2.5 shrink-0">
+        {confirm ? (
+          <>
+            <p role="alert" className="flex-1 min-w-[180px] text-xs text-ink-secondary">
+              {confirmation}
+            </p>
+            <Button
+              size="sm"
+              autoFocus
+              variant="ghost"
+              onClick={() => {
+                setConfirm(undefined);
+                region.current?.focus();
+              }}
+            >
+              取消
+            </Button>
+            <Button
+              size="sm"
+              variant={confirm === 'resume' ? 'primary' : 'danger'}
+              disabled={busy || (confirm === 'resume' && blocked)}
+              onClick={() => {
+                setConfirm(undefined);
+                void send(confirm);
+              }}
+            >
+              {confirm === 'resume' ? '确认恢复' : confirm === 'decline' ? '确认停止' : '确认放弃'}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => setConfirm(interrupted ? 'dismiss' : 'decline')}
+            >
+              {interrupted ? dismissLabel : stopLabel}
+            </Button>
+            {interrupted && scope.allCount > 1 && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm('dismissAll')}>
+                放弃全部 {scope.allCount} 项恢复
+              </Button>
+            )}
+            {github && !interrupted && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => send('skip')}>
+                仅保留本地成果
+              </Button>
+            )}
+            <Button
+              variant="primary"
+              className="ml-auto"
+              disabled={blocked}
+              onClick={submit}
+              aria-keyshortcuts="Meta+Enter Control+Enter"
+            >
+              {busy && <Loader2 size={14} className="animate-spin" />}
+              {busy
+                ? pending === 'resume'
+                  ? '正在核对现场'
+                  : phase === 'resuming'
+                    ? '恢复执行中'
+                    : phase === 'checking'
+                      ? status.label
+                      : '处理中…'
+                : mainLabel}
+              {!busy && (
+                <>
+                  <kbd className="font-sans text-[10px] opacity-70">{shortcut}Enter</kbd>
+                  <ArrowRight size={13} />
+                </>
+              )}
+            </Button>
+          </>
+        )}
+      </footer>
     </article>
   );
 }
 
-export function AssistancePanel({ cards, ...props }: Props) {
+export function AssistancePanel(props: Props) {
+  const { ui } = props;
+  if (!ui.card) return null;
   return (
-    <section aria-label="待处理请求" className="shrink-0 px-5 pb-3 pt-2 bg-canvas max-h-[60vh] overflow-auto">
-      <div className="max-w-[780px] mx-auto space-y-2.5">
-        {cards.length > 1 && <p className="text-xs text-warn font-medium">有 {cards.length} 项请求等待你处理</p>}
-        {cards.map((card) => (
-          <Request key={card.id} card={card} {...props} />
-        ))}
+    <section
+      aria-label="待处理请求"
+      className="help-panel min-h-0 px-5 pb-3 pt-2"
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
+      <div className="surface-card rounded-2xl overflow-hidden mx-auto max-w-[780px] flex flex-col max-h-full">
+        <div className="shrink-0">
+          <RequestQueue ui={ui} selected={ui.card} />
+        </div>
+        <Request key={ui.card.id} card={ui.card} {...props} />
       </div>
     </section>
   );
