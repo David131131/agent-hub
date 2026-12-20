@@ -5,7 +5,7 @@ import { useUsage } from './UsageControls';
 import { applyUsageSettings } from '../../../src/core/usage';
 import { DEFAULT_LEAD, DEFAULT_REVIEWER, providerId, supportsRole } from '../shared/types';
 import { agentMeta, availableAgentSet, formatUsd } from '../shared/routing';
-import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
+import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, IsolationMode, Plan } from '../shared/types';
 import { AssistanceHistory } from './assistance/AssistanceHistory';
 import { historyEntry } from './assistance/displayState';
 import { ConversationBar, type ConversationControls } from './ConversationBar';
@@ -50,6 +50,7 @@ interface ChatViewProps {
   onDirect?: (text: string) => Promise<void>;
   onSend: (text: string, media?: MediaRequest) => Promise<void>;
   signals?: RoutingSignals;
+  planIsolation?: IsolationMode;
   liveTasks: LiveTaskRecord[];
   onAdaptive?: (messageId: string, enabled: boolean) => void;
   onAssign: (messageId: string, taskId: string, agent?: AgentId) => void;
@@ -120,6 +121,7 @@ export function ChatView({
   onDirect,
   onPreview,
   signals,
+  planIsolation,
   liveTasks,
   onAdaptive,
   onAssign,
@@ -150,6 +152,7 @@ export function ChatView({
   const composer = useRef<HTMLTextAreaElement>(null);
   const mascotMode = useMascotMode();
   const busy = isThinking || isRunning || !leadReady;
+  const pendingPlan = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const [page, setPage] = useState<number>();
@@ -162,7 +165,8 @@ export function ChatView({
   const paging = useRef<'up'|'down' | undefined>(undefined);
   // A search jump wins over following the latest reply on mount.
   useLayoutEffect(() => {
-    if (!target && page === undefined) bottomRef.current?.scrollIntoView({ behavior: 'instant' });
+    if (target || page !== undefined) return;
+    (pendingPlan.current ?? bottomRef.current)?.scrollIntoView({ behavior: 'instant', block: 'start' });
   }, [messages.length, isThinking]);
 
   useLayoutEffect(() => {
@@ -534,25 +538,29 @@ export function ChatView({
                     ) : null}
 
                     {msg.plan ? (
-                      <PlanCard
-                        busy={busy}
-                        plan={msg.plan}
-                        decision={msg.planDecision ?? 'pending'}
-                        config={config}
-                        statuses={statuses}
-                        signals={signals}
-                        adaptive={msg.adaptive ?? config.adaptivePlanning.enabled}
-                        onAdaptive={onAdaptive ? enabled => onAdaptive(msg.id, enabled) : undefined}
-                        overrides={msg.overrides}
-                        assignments={msg.planDecision === 'running'
-                          ? Object.fromEntries(liveTasks.map(t => [t.task.id, {agent: t.agent, reason: t.reason}]))
-                          : msg.assignments}
-                        onAssign={(taskId, agent) => onAssign(msg.id, taskId, agent)}
-                        onExecute={() => onExecutePlan(msg.id, msg.plan!)}
-                        onRevise={(fb) => onRevisePlan(msg.id, fb)}
-                        onCancel={() => onCancelPlan(msg.id)}
-                        onOpenBoard={onOpenBoard}
-                      />
+                      <div ref={msg === messages.at(-1) && (!msg.planDecision || msg.planDecision === 'pending') ? pendingPlan : undefined}>
+                        <PlanCard
+                          busy={busy}
+                          plan={msg.plan}
+                          decision={msg.planDecision ?? 'pending'}
+                          config={config}
+                          statuses={statuses}
+                          signals={signals}
+                          planIsolation={planIsolation}
+                          fullAccess={!!onDirect}
+                          adaptive={msg.adaptive ?? config.adaptivePlanning.enabled}
+                          onAdaptive={onAdaptive ? enabled => onAdaptive(msg.id, enabled) : undefined}
+                          overrides={msg.overrides}
+                          assignments={msg.planDecision === 'running'
+                            ? Object.fromEntries(liveTasks.map(t => [t.task.id, {agent: t.agent, reason: t.reason}]))
+                            : msg.assignments}
+                          onAssign={(taskId, agent) => onAssign(msg.id, taskId, agent)}
+                          onExecute={() => onExecutePlan(msg.id, msg.plan!)}
+                          onRevise={(fb) => onRevisePlan(msg.id, fb)}
+                          onCancel={() => onCancelPlan(msg.id)}
+                          onOpenBoard={onOpenBoard}
+                        />
+                      </div>
                     ) : null}
                   </div>
                 </div>

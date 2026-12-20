@@ -77,6 +77,34 @@ app.whenReady().then(async () => {
         await check("calls.length === 0 && el('[aria-label=消息]').value.includes('大纲')");
       }
     });
+    await test(theme + ' / summary follows assignment and keeps details accessible', async () => {
+      await step("showCase({plan:true, team:['codex','claude'], isolation:'worktree'})");
+      const preview = "el('[aria-label=执行前摘要]')";
+      const info = await run(preview + '.innerText');
+      for (const expected of ['Claude', '预计 2 次调用', 'index.html', 'styles/site.css', '隔离副本', '采纳后']) {
+        assert(info.includes(expected), info);
+      }
+      assert(!info.includes('example.org') && info.split('index.html').length === 2);
+      await check(preview + '.getBoundingClientRect().top >= 0 && ' + preview + '.getBoundingClientRect().bottom < innerHeight');
+      await shot('plan-' + theme);
+      await step("btn('任务明细与分工').click()");
+      await step("var select = el('select[aria-label=搭建首页的负责人]');select.value='codex';select.dispatchEvent(new Event('change',{bubbles:true}))");
+      await check(preview + ".innerText.includes('Codex') && calls.length === 0");
+      await step("el('button[aria-expanded=false]').click()");
+      await check("document.body.innerText.includes('执行说明') && calls.length === 0");
+    });
+    await test(theme + ' / uncertain, snapshot, full access and unavailable assignments', async () => {
+      const preview = "el('[aria-label=执行前摘要]').innerText";
+      await step("showCase({plan:true, team:['qwen'], blank:true})");
+      await check(preview + ".includes('待分配') && !" + preview + ".includes('Claude') && btn('执行计划').disabled");
+      await check(preview + ".includes('未列出具体文件') && " + preview + ".includes('位置待确认')");
+      await step("showCase({plan:true, full:true, signals:{snapshotAvailable:true}})");
+      await check(preview + ".includes('可选快照') && " + preview + ".includes('完全访问') && " + preview + ".includes('项目外')");
+      await step("showCase({plan:true, isolation:'snapshot'})");
+      await check(preview + ".includes('先写入快照')");
+      await step("showCase({plan:true, signals:{snapshotAvailable:false}})");
+      await check(preview + ".includes('直接写入原目录') && " + preview + ".includes('无法撤销') && calls.length === 0");
+    });
   }
   assert.deepEqual(failures, []);
   app.quit();
