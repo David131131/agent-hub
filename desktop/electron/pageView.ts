@@ -13,6 +13,8 @@ type OpenPage = {
   parent: BrowserWindow;
   view?: WebContentsView;
   server?: DevServer;
+  runtime?: boolean;
+  unwatch?: () => void;
   ready?: boolean;
 };
 type Page = { url: string; port: number } | (Awaited<ReturnType<typeof pageResources>> & { host: string });
@@ -34,6 +36,8 @@ export class PageView {
   }
 
   private detach(current: OpenPage) {
+    current.unwatch?.();
+    current.unwatch = undefined;
     const { view, parent } = current;
     current.view = undefined;
     if (!view) return;
@@ -42,10 +46,10 @@ export class PageView {
     const wc = view.webContents;
     if (wc.isDestroyed()) return;
     const ses = wc.session;
-    if (!current.server) ses.protocol.unhandle(scheme);
+    if (!current.server && !current.runtime) ses.protocol.unhandle(scheme);
     ses.webRequest.onBeforeRequest((_details, reply) => reply({ cancel: true }));
     wc.close({ waitForBeforeUnload: false });
-    if (current.server) {
+    if (current.server || current.runtime) {
       void ses.closeAllConnections().catch(() => {});
       void ses.clearStorageData().catch(() => {});
     }
@@ -127,6 +131,34 @@ export class PageView {
       if (this.active !== current) return;
       server.stop();
       this.detach(current);
+      throw error;
+    }
+  }
+
+  async showRuntime(
+    parent: BrowserWindow,
+    token: string,
+    bounds: PreviewBounds,
+    endpoint: { url: string; port: number; signal?: AbortSignal },
+  ) {
+    if (
+      !Number.isInteger(endpoint.port) ||
+      endpoint.port < 1 ||
+      endpoint.port > 65535 ||
+      !devResource(endpoint.url, endpoint.port, false) ||
+      endpoint.signal?.aborted
+    )
+      throw Error('本地服务地址无效或已经停止。');
+    this.close(this.active?.token);
+    const current: OpenPage = (this.active = { parent, token, bounds, runtime: true });
+    const stopped = () => this.failed(current, '运行服务已停止。');
+    endpoint.signal?.addEventListener('abort', stopped, { once: true });
+    current.unwatch = () => endpoint.signal?.removeEventListener('abort', stopped);
+    try {
+      await this.show(current, endpoint, true);
+      if (endpoint.signal?.aborted) throw Error('运行服务已停止。');
+    } catch (error) {
+      if (this.active === current) this.close(token);
       throw error;
     }
   }
