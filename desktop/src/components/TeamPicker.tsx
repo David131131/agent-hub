@@ -154,6 +154,9 @@ export function TeamPicker({
           </button>
         </div>
         <p className="text-ink-muted text-xs mb-4">只在本机为当前项目保存。切换负责人会保留对话记录。</p>
+        {draft.enabledAgents.some(id=>providerId(id)==='compatible') && (
+          <p className="text-xs text-warn leading-5">自定义 API 会将对话和项目上下文发送到已配置的服务，可能单独计费。</p>
+        )}
         {draft.enabledAgents.some((id) => providerId(id) === 'dsh') && (
           <p className="mb-3 bg-hover rounded-lg p-2.5 text-xs text-ink-secondary">
             DSH 按 DeepSeek API 用量单独计费，包括自动分配与全员评审。
@@ -238,15 +241,16 @@ export function TeamPicker({
                     <div className="text-[11px] text-ink-muted truncate">
                       {custom && agentMeta(providerId(id)).shortName + ' · '}
                       {!selected
-                        ? agentMeta(id).optIn
+                        ? (providerId(id) === 'dsh' || providerId(id) === 'compatible')
                           ? '未启用 · API 单独计费'
                           : '未启用'
                         : !s?.installed
-                          ? '未安装'
+                          ? agentMeta(id).connection ? '请先连接' : '未安装'
                           : s.auth === 'missing'
-                            ? '未登录'
-                            : modelSettings(config.agents, id).model || 'CLI 默认模型'}
+                            ? agentMeta(id).connection ? '尚未连接' : '未登录'
+                            : modelSettings(config.agents, id).model || (agentMeta(id).connection ? '连接默认模型' : 'CLI 默认模型')}
                     </div>
+                    {!supportsRole(id,'worker') && <div className="text-[11px] text-ink-secondary mt-0.5">只读 · 规划与评审</div>}
                   </button>
                   {custom && (
                     <button

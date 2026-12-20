@@ -1,3 +1,8 @@
+import { cancelConnections, changeApi, localAction, useSystemVault } from './connections.js';
+import { connectionSummary } from '../../src/core/connections.js';
+import { KimiAdapter } from '../../src/core/adapters/kimi.js';
+import { isLocalAgent } from '../../src/core/registry.js';
+import type { ApiForm, LocalAction } from '../src/shared/connections.js';
 import { cleanStorage, projectStorage } from './storage.js';
 import { readMemory, updateMemory } from '../../src/core/memoryStore.js';
 import type { MemoryChange } from '../../src/core/memory.js';
@@ -5,7 +10,7 @@ import { fileSize, type Retention } from '../src/shared/storage.js';
 import { DesktopShell, type DesktopTarget } from './desktopShell.js';
 import { onScreen } from './windowPlacement.js';
 import { prepareDshKeyFile } from '../../src/core/adapters/dsh.js';
-import { cachedNodeArchive, codexInstall, dshInstall, supportsDshNode, runtimeSetup, runtimeCommandPrefix } from './nodeRuntime.js';
+import { cachedNodeArchive, codexInstall, dshInstall, kimiInstall, supportsDshNode, runtimeSetup, runtimeCommandPrefix } from './nodeRuntime.js';
 import { AppUpdates } from './updates.js';
 import { releases } from './release.js';
 import type { UpdateAction } from '../src/shared/updates.js';
@@ -86,6 +91,8 @@ const runtime = runtimeSetup({
 });
 
 DshAdapter.runtimePath = async () => (await runtime.forDsh()).path;
+KimiAdapter.runtimePath = DshAdapter.runtimePath;
+useSystemVault();
 
 let mainWindow: BrowserWindow | null = null;
 let desktop: DesktopShell | undefined;
@@ -281,14 +288,15 @@ function buildAgentSnapshots(statuses: Awaited<ReturnType<typeof Hub.detect>>, d
     const adapter = adapters[s.id] ?? adapters[providerId(s.id)];
     const login = adapter.loginCommand();
     const dsh = providerId(s.id) === 'dsh';
-    const current = dsh ? runtime.dsh : runtime.current;
+    const kimi = providerId(s.id) === 'kimi';
+    const current = dsh || kimi ? runtime.dsh : runtime.current;
     const node = agentMeta(s.id).needsNode && current?.info.source !== 'unavailable' ? current : undefined;
     const loginCommandText = formatLogin(login);
     return {
       ...s,
       strengths: adapter.strengths,
       commandPrefix: node && (!dsh || !s.installed) ? runtimeCommandPrefix(node) : undefined,
-      installCommand: node ? (dsh ? dshInstall(node) : codexInstall(node)) : adapter.installCommand,
+      installCommand: node ? (kimi ? kimiInstall(node) : dsh ? dshInstall(node) : codexInstall(node)) : adapter.installCommand,
       loginHint: login.hint,
       loginCommandText,
     };
@@ -441,7 +449,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(chat|respond|direct|setPermissionMode|executePlan|decideReview|saveConfig|saveTeam|changeMemory|cleanStorage|saveUsage|saveAsset|createProject|updateProject|deleteProject|savePage)$/.test(
+        /^hub:(chat|respond|direct|setPermissionMode|executePlan|decideReview|saveConfig|saveTeam|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|savePage)$/.test(
           channel,
         )
       ) {
@@ -609,7 +617,9 @@ function registerIpc() {
     const config = loadConfig(dir);
     // The initial connection guide has no project yet. Its explicit test sends
     // only the fixed greeting from a new temporary directory.
-    if (!config.enabledAgents.includes(id) && (dir || id !== 'dsh')) throw new Error('请先在团队设置中启用该 Agent。');
+    if (dir && usageSettings(dir).mode === 'local-only' && !isLocalAgent(id))
+      throw new Error('仅本地模式下不能测试云端成员。');
+    if (!config.enabledAgents.includes(id) && (dir || !agentMeta(id).optIn)) throw new Error('请先在团队设置中启用该 Agent。');
     const status = await createAdapters(config)[id].detect({ ping: true });
     return buildAgentSnapshots([status], dir)[0];
   });
@@ -623,6 +633,15 @@ function registerIpc() {
   handle('hub:launchInstall', async (_e, rawId: string, dir?: string): Promise<ActionFeedback> => {
     const id = assertAgentId(rawId);
     const adapter = createAdapters(loadConfig(dir))[providerId(id)];
+    if (agentMeta(id).connection) throw new Error('请在「模型与连接」管理此服务。');
+    if (providerId(id) === 'kimi') {
+      const node = await runtime.forDsh(true);
+      if (node.info.source === 'unavailable') return {ok:false,message:node.info.message};
+      const [major,minor] = node.info.node.replace(/^v/, '').split('.').map(Number);
+      if (major < 24 || (major === 24 && minor < 15))
+        return { ok:false, message:'Kimi Code 需要 Node.js 24.15+，请升级或使用应用内置环境的安装包。' };
+      return openInTerminal(runtimeCommandPrefix(node) + kimiInstall(node));
+    }
     if (providerId(id) === 'dsh') {
       const node = await runtime.forDsh(true);
       if (node.info.source === 'unavailable') return { ok: false, message: node.info.message };
@@ -646,7 +665,8 @@ function registerIpc() {
     const adapter = createAdapters(loadConfig(dir))[providerId(id)];
     if (providerId(id) === 'dsh') prepareDshKeyFile();
     const login = adapter.loginCommand();
-    const cmd = formatLogin(login);
+    if (agentMeta(id).connection) throw new Error('请在「模型与连接」管理此服务。');
+    const cmd = (providerId(id)==='kimi' ? runtimeCommandPrefix(await runtime.forDsh()) : '') + formatLogin(login);
     return openInTerminal(cmd);
   });
 
@@ -891,6 +911,13 @@ function registerIpc() {
     sessions.previewRoot(dir);
     return dir;
   }
+  function guardConnections() {
+    if (quitting || sessions.busy || sessions.applyingReview)
+      throw new Error('请等待任务结束后再更改本机连接。');
+  }
+  handle('hub:getConnections', () => connectionSummary());
+  handle('hub:localAction', (_e, action: LocalAction) => localAction(action, guardConnections));
+  handle('hub:saveApi', (_e, form: ApiForm | null) => changeApi(mainWindow!, form, guardConnections));
   handle('hub:getMemory', (_e, path: string) => readMemory(localProject(path)));
   handle('hub:changeMemory', (_e, path: string, change: MemoryChange) => {
     const dir = localProject(path);
@@ -932,6 +959,8 @@ function registerIpc() {
     }
     if (settings.lightAgent && !loadConfig(dir).enabledAgents.includes(settings.lightAgent))
       throw new Error('请重新选择已启用的节省模式成员。');
+    if (settings.mode.startsWith('local-') && !loadConfig(dir).enabledAgents.some(isLocalAgent))
+      throw new Error('请先在项目团队中启用 Ollama 或 LM Studio。');
     saveUsageSettings(dir, settings);
     await sessions.open(dir);
   });
@@ -983,6 +1012,7 @@ else {
     tray?.destroy();
     for (const key of alerts.keys()) removeAlert(key);
     updates.dispose();
+    cancelConnections();
     stopQuotaServers();
     stopHubCommands();
   });

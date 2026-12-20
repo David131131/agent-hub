@@ -161,6 +161,7 @@ app
     await step("el('dialog[open]').close()");
     console.log('PASS team hint, failed save, retry, project switch and reopened team picker');
     await require('./memory.electron.cjs')({ win, step, check, button, click, capture, layout });
+    await require('./connections.electron.cjs')({ win, step, check, button, click, capture, layout });
     await require('./usage.electron.cjs')({ win, step, check, button, click, capture });
     await button('我的网站', 300);
     await button('用量');

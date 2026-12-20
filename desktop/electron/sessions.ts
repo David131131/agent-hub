@@ -1,4 +1,5 @@
-import { checkBudget, meteredAdapters } from '../../src/core/usageStore.js';
+import { applyUsageSettings } from '../../src/core/usage.js';
+import { checkBudget, meteredAdapters, usageSettings } from '../../src/core/usageStore.js';
 import { AssistanceQueue, type HelpTools } from './assistance.js';
 import { questionSchema, type HelpResponse, type Interaction } from '../../src/core/assistance.js';
 import {
@@ -374,6 +375,8 @@ export class ProjectSessions {
       if (this.assertFree(dir) !== session.root) throw new Error('项目路径已改变。');
     }
     const creation = media && media.mode !== 'chat';
+    if (creation && usageSettings(dir).mode === 'local-only')
+      throw new Error('仅本地模式不调用媒体创作服务。');
     const creator = creation ? mediaAgent(media.mode, media.agent, loadConfig(dir).enabledAgents) : undefined;
     if (creation && !provider(media.mode) && !creator) throw new Error('请先在团队中启用相应的创作成员。');
     const hub = creation ? session.hub : this.forJob(dir).hub;
@@ -515,7 +518,8 @@ export class ProjectSessions {
   async detect(dir?: string, ping = false) {
     const session = dir ? this.sessions.get(pathFor(dir)) : undefined;
     const config = loadConfig(dir);
-    const statuses = await Hub.detect(createAdapters(config), ping, config.enabledAgents);
+    const enabled = dir && ping ? applyUsageSettings(config, usageSettings(dir)).enabledAgents : config.enabledAgents;
+    const statuses = await Hub.detect(createAdapters(config), ping, enabled);
     if (session && !session.workspace.busy && this.sessions.get(pathFor(dir!)) === session) {
       if (
         !session.hub &&

@@ -54,11 +54,13 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
     const group = !windows;
     const launch = () => {
       const command = resolveCommand(cmd, args, opts.env);
+      const env = { ...(opts.env ?? process.env) };
+      delete env.AGENT_HUB_API_KEY;
       return spawn(command.cmd, command.args, {
         detached: group,
         windowsHide: true,
         cwd: opts.cwd,
-        env: opts.env ?? process.env,
+        env,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
     };

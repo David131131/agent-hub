@@ -3,7 +3,7 @@ import { useAssistance } from './components/assistance/useAssistance';
 import { byTask, preferred, requestSummary, shortSummary, taskGroups, requestStatus, toneClass } from './components/assistance/displayState';
 import { applyProgress } from './shared/desktop';
 import { DesktopBanner, DesktopProvider, NewTaskDialog } from './components/DesktopPreferences';
-import { DEFAULT_REVIEWER, memberStatuses, providerId } from './shared/types';
+import { DEFAULT_REVIEWER, memberStatuses, providerId, agentMeta } from './shared/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
 import { HubLogo } from './components/ui/Icons';
@@ -73,6 +73,7 @@ export function App() {
   const isElectron = isElectronRuntime();
 
   const [initialized,setInitialized]=useState(false);
+  const [showLocal,setShowLocal]=useState(false);
   const [guide,setGuide]=useState(false);
   const [setupRequired,setSetupRequired]=useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -537,6 +538,7 @@ export function App() {
       const next = await client.detectAgents(ping, dir);
       if (currentPath.current !== dir) return;
       setStatuses(next);
+      void client.listModels(dir).then(models=>{if(currentPath.current===dir)setCatalogs(models)}).catch(()=>{});
       const lead = next.find(s => s.id === configSnap?.effective.lead);
       setLeadReady(next.some(s=>configSnap?.effective.enabledAgents.includes(s.id) && s.installed && s.auth!=='missing'));
       setLeadError(!lead?.installed?'请先安装所选负责人，或切换项目团队。':lead.auth==='missing'?'负责人尚未登录，请前往账号页登录或切换项目团队。':undefined);
@@ -869,7 +871,10 @@ export function App() {
 
           {activeTab === 'accounts' ? (
             <AccountsView
-              key={path}
+              client={client}
+              initialLocal={showLocal}
+              onVerified={()=>{localStorage.setItem('agent-hub-setup','done');setSetupRequired(false)}}
+              key={path+String(showLocal)}
               statuses={statuses}
               meta={meta}
               onGuide={client.testAgent?()=>setGuide(true):undefined}
@@ -901,8 +906,9 @@ export function App() {
       </div>
       </UsageProvider>
       {guide && meta && configSnap && <SetupGuide key={path} client={client} meta={meta} dir={path}
-        enabled={path || configSnap.effective.enabledAgents.some(id=>providerId(id)==='dsh')
-          ? configSnap.effective.enabledAgents : [...configSnap.effective.enabledAgents, 'dsh']}
+        connections={()=>{setShowLocal(true);setGuide(false);setActiveTab('accounts')}}
+        enabled={path ? configSnap.effective.enabledAgents.filter(id=>!agentMeta(id).connection) :
+          [...new Set<AgentId>([...configSnap.effective.enabledAgents.filter(id=>!agentMeta(id).connection),'dsh','kimi'])]}
         preferred={configSnap.effective.lead} statuses={statuses}
         refresh={handleDetectAgents}
         dismiss={()=>{setGuide(false);if(setupRequired)setActiveTab('accounts')}}

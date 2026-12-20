@@ -19,7 +19,7 @@ import { agentMeta, supportsRole, type AgentId, type HubConfig } from '../shared
 import { TASK_TYPE_LABELS } from '../shared/routing';
 import { Button } from './ui/Button';
 
-const modes = { economy: '节省', balanced: '均衡', quality: '高质量' };
+const modes = { economy: '节省', balanced: '均衡', quality: '高质量', 'local-first': '本地优先', 'local-only': '仅本地' };
 const periods = { today: '今天', week: '近 7 天', month: '本月' };
 const kinds: Record<UsageKind, string> = {
   lead: '对话与规划',
@@ -195,7 +195,7 @@ export function UsageButton() {
 function ModePicker() {
   const { settings, save, busy, saving, report } = useUsage()!;
   return (
-    <div aria-label="项目工作模式" role="group" className="inline-flex gap-0.5 rounded-lg bg-hover p-0.5 text-xs">
+    <div aria-label="项目工作模式" role="group" className="inline-flex flex-wrap gap-0.5 rounded-lg bg-hover p-0.5 text-xs">
       {WORK_MODES.map((mode) => (
         <button
           key={mode}
@@ -217,6 +217,8 @@ function ModePicker() {
 function modeNote(config: HubConfig) {
   const rounds = config.verification.enabled ? config.verification.maxRepairRounds : 0;
   const mode = config.workMode ?? 'balanced';
+  if (mode === 'local-only') return '仅向已核实的本机模型发送对话和评审，不使用云端模型或执行工具。';
+  if (mode === 'local-first') return '优先由本机模型对话和总结。不可用时可切换云端，执行与评审也可能调用云端。';
   const label = {
     economy: '不召开评审会，精简交接和总结',
     balanced: '按需全员评审，沿用项目设置',

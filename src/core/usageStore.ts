@@ -1,3 +1,4 @@
+import { isLocalAgent, supportsRole } from './registry.js';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
@@ -117,6 +118,11 @@ export function meteredAdapters(dir: string, adapters: AdapterMap): AdapterMap {
       detect: (opts) => base.detect(opts),
       async run(prompt, opts) {
         opts.signal?.throwIfAborted();
+        // Recheck immediately before dispatch, including resumed jobs, summaries and quota handoffs.
+        if (usageSettings(dir).mode === 'local-only' && !isLocalAgent(key))
+          throw new Error('仅本地模式已阻止云端调用，请选择本机模型或更改工作模式。');
+        if (opts.mode === 'worker' && !supportsRole(key, 'worker'))
+          throw new Error('当前成员仅支持只读对话、规划和评审。');
         const entry: UsageRecord = recordSchema.parse({
           ...(opts.usageTag ?? { kind: opts.isolatedMedia ? 'media' : opts.mode === 'worker' ? 'direct' : 'lead' }),
           agent: key,

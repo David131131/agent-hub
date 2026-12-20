@@ -1,8 +1,8 @@
-import { providerId, type AgentId } from './registry.js';
+import { isLocalAgent, providerId, type AgentId } from './registry.js';
 import type { HubConfig } from './config.js';
 import type { PlannedTask, TaskType } from './types.js';
 
-export const WORK_MODES = ['economy', 'balanced', 'quality'] as const;
+export const WORK_MODES = ['economy', 'balanced', 'quality', 'local-first', 'local-only'] as const;
 export type WorkMode = (typeof WORK_MODES)[number];
 export interface UsageSettings {
   mode: WorkMode;
@@ -79,9 +79,22 @@ export function repeatedTasks(rows: UsageRecord[]) {
 }
 
 // Presets are applied to one runtime only. Never overwrite the user's project config.
-export function applyUsageSettings(config: HubConfig, settings: UsageSettings): HubConfig {
+export function applyUsageSettings(config: HubConfig, settings: UsageSettings, ready?: Set<AgentId>): HubConfig {
   const { mode, lightAgent } = settings;
   if (mode === 'balanced') return config;
+  if (mode === 'local-only' || mode === 'local-first') {
+    const strict = mode === 'local-only';
+    const local = config.enabledAgents.filter(isLocalAgent);
+    const preferred = [config.lead, ...local].find(id => local.includes(id) && (!ready || ready.has(id)));
+    const first = preferred ?? (strict ? local[0] : undefined);
+    return {
+      ...config, workMode: mode,
+      enabledAgents: strict ? local as HubConfig['enabledAgents'] : config.enabledAgents,
+      lead: first ?? config.lead,
+      reviewer: first ?? config.reviewer,
+      fallbackOrder: [...new Set([...local, ...config.fallbackOrder.filter(id => !strict || isLocalAgent(id))])],
+    };
+  }
   const economy = mode === 'economy';
   const rounds = config.verification.maxRepairRounds;
   return {

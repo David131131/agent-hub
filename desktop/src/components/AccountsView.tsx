@@ -1,3 +1,5 @@
+import type { HubClient } from '../shared/client';
+import { ConnectionsPanel } from './ConnectionsPanel';
 import { DesktopPreferences } from './DesktopPreferences';
 import { isProvider } from '../shared/types';
 import { WindowsGit } from './WindowsGit';
@@ -11,6 +13,9 @@ import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
 
 interface AccountsViewProps {
+  client: HubClient;
+  onVerified: () => void;
+  initialLocal: boolean;
   onGuide?: () => void;
   statuses: AgentSnapshot[];
   meta: DesktopMeta | null;
@@ -21,7 +26,7 @@ interface AccountsViewProps {
 }
 
 export function AccountsView({
-  onGuide,
+  client, onVerified, initialLocal, onGuide,
   statuses,
   meta,
   onDetect,
@@ -29,6 +34,7 @@ export function AccountsView({
   onInstall,
   onLogin,
 }: AccountsViewProps) {
+  const [tab,choose] = useState<'cli'|'local'|'api'>(initialLocal?'local':'cli');
   const [checking, setChecking] = useState<'detect' | 'ping' | 'runtime' | null>(null);
   const runtime = meta?.nodeRuntime;
   const [starting, setStarting] = useState(false);
@@ -94,10 +100,9 @@ export function AccountsView({
       <div className="max-w-[920px] mx-auto space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-ink">账号与官方 CLI</h2>
+            <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-ink">模型与连接</h2>
             <p className="text-[13px] text-ink-muted mt-1 max-w-2xl leading-relaxed">
-              Agent Hub <strong className="text-ink-secondary font-medium">不保存任何账号密码或令牌</strong>
-              ，通过官方命令行工具登录。同一账号的多个项目成员共享登录状态和额度。
+              在这里连接服务，再到「项目团队」选择成员、负责人和总结人。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -106,7 +111,7 @@ export function AccountsView({
                 连接向导
               </Button>
             )}
-            <Button variant="secondary" size="sm" onClick={() => void runCheck(false)} disabled={checking !== null}>
+            {tab==='cli' && <><Button variant="secondary" size="sm" onClick={() => void runCheck(false)} disabled={checking !== null}>
               {checking === 'detect' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
@@ -127,10 +132,16 @@ export function AccountsView({
                 <Activity className="w-3.5 h-3.5" />
               )}
               测试连接 (Ping)
-            </Button>
+            </Button></>}
           </div>
         </div>
 
+        <nav aria-label="连接类型" className="inline-flex gap-1 bg-hover p-1 rounded-xl">
+          {([['cli','官方 CLI'],['local','本地模型'],['api','自定义 API']] as const).map(([id,label])=>
+            <button key={id} aria-pressed={tab===id} onClick={()=>choose(id)}
+              className={'text-[13px] font-medium rounded-lg px-4 py-1.5 cursor-pointer '+(tab===id?'text-ink bg-surface shadow-sm':'text-ink-muted hover:text-ink')}>{label}</button>)}
+        </nav>
+        {tab !== 'cli' ? <ConnectionsPanel key={tab} kind={tab} client={client} onVerified={onVerified} onRefresh={()=>onDetect(false)} /> : <>
         <DesktopPreferences accountOnly />
         <WindowsGit />
         {runtime && (
@@ -184,7 +195,7 @@ export function AccountsView({
         )}
         <div className="space-y-3.5">
           {statuses
-            .filter((s) => isProvider(s.id))
+            .filter((s) => isProvider(s.id) && !agentMeta(s.id).connection)
             .map((s) => {
               const info = agentMeta(s.id);
               const fb = feedback[s.id];
@@ -219,7 +230,7 @@ export function AccountsView({
                           onClick={() => void handleInstall(s.id)}
                         >
                           <Download className="w-3.5 h-3.5" />
-                          {s.id === 'dsh' && s.version ? '升级 DSH' : '一键安装'}
+                          {(s.id === 'dsh' || s.id === 'kimi') && s.version ? '升级 '+agentMeta(s.id).shortName : '一键安装'}
                         </Button>
                       ) : (
                         <Button
@@ -311,6 +322,7 @@ export function AccountsView({
             </div>
           ) : null}
         </div>
+        </>}
       </div>
     </div>
   );

@@ -2,6 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { AGENT_IDS, DSH_MODELS, effortOptions, type ProviderId, loadConfig } from '../../src/core/index.js';
+import { localChoice, connectionSummary } from '../../src/core/connections.js';
+import { listLocalModels } from '../../src/core/localModels/index.js';
+import { KimiAdapter } from '../../src/core/adapters/kimi.js';
+import { isLocalAgent } from '../../src/core/registry.js';
 import { runCommand } from '../../src/core/exec.js';
 import type { AgentModelCatalog, ModelOption } from '../src/shared/types.js';
 
@@ -56,7 +60,20 @@ async function readGemini(bin: string): Promise<ModelOption[]> {
 
 export async function listModelCatalogs(projectDir?: string): Promise<AgentModelCatalog[]> {
   const cfg = loadConfig(projectDir);
+  async function local(provider: 'ollama' | 'lmstudio') {
+    const { port, model } = localChoice(provider);
+    if (!model) return [];
+    const models = await listLocalModels({ provider, port }, { timeoutMs: 4000 });
+    return models.filter(m => m.dispatchAllowed && m.source === 'local').map(m => ({ id: m.id, label: m.name || m.id }));
+  }
   const readers: Record<ProviderId, () => ModelOption[] | Promise<ModelOption[]>> = {
+    kimi: async () => (await new KimiAdapter(cfg.agents.kimi).models()).map(id => ({ id, label: id })),
+    ollama: () => local('ollama'),
+    lmstudio: () => local('lmstudio'),
+    compatible: () => {
+      const api = connectionSummary().api;
+      return api ? [{id: api.model, label: api.model}] : [];
+    },
     dsh: () => DSH_MODELS,
     claude: () => [
       { id: 'opus', label: 'Opus（最强推理）' },
@@ -75,7 +92,7 @@ export async function listModelCatalogs(projectDir?: string): Promise<AgentModel
       const models = await Promise.resolve()
         .then(readers[id])
         .catch(() => []);
-      return { id, models, efforts: effortOptions(id), allowCustomModel: true };
+      return { id, models, efforts: effortOptions(id), allowCustomModel: !isLocalAgent(id) };
     }),
   );
 }

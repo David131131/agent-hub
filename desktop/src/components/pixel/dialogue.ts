@@ -17,7 +17,7 @@ export type DialogueMood =
 
 type LineBank = Record<DialogueMood, readonly string[]>;
 
-const DIALOGUE_BY_PROVIDER: Record<ProviderId, LineBank> = {
+const DIALOGUE_BY_PROVIDER: Partial<Record<ProviderId, LineBank>> = {
   claude: {
     working: ['开工啦～', '认真梳理中…', '我来接这一步啦'],
     done: ['任务已完成～请过目', '整理妥当啦', '这一页写完咯 ✓'],
@@ -213,7 +213,7 @@ const FALLBACK_BANK: LineBank = {
 };
 
 export function pickDialogue(agent: AgentId, mood: DialogueMood, previous?: string): string {
-  const bank = isAgentId(agent) ? DIALOGUE_BY_PROVIDER[providerId(agent)] : FALLBACK_BANK;
+  const bank = (isAgentId(agent) && DIALOGUE_BY_PROVIDER[providerId(agent)]) || FALLBACK_BANK;
   const options = bank[mood];
   if (options.length <= 1) return options[0] ?? '';
   const candidates = previous ? options.filter((line) => line !== previous) : options;

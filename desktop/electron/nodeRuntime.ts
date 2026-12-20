@@ -1,4 +1,4 @@
-import { DSH_PACKAGE } from '../../src/core/registry.js';
+import { DSH_PACKAGE, KIMI_PACKAGE } from '../../src/core/registry.js';
 import { resolveCommand } from '../../src/core/commands.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -215,14 +215,19 @@ export function supportsDshNode(version: string) {
   );
 }
 
+export function kimiInstall(runtime: Runtime) {
+  return windows
+    ? 'npm.cmd install -g --prefix ' + powerShellQuote(runtime.tools) + ' ' + powerShellQuote(KIMI_PACKAGE)
+    : 'npm install -g --prefix ' + shellQuote(runtime.tools) + ' ' + KIMI_PACKAGE;
+}
+
 export function dshInstall(runtime: Runtime) {
   return windows
     ? 'npm.cmd install -g --prefix ' + powerShellQuote(runtime.tools) + ' ' + powerShellQuote(DSH_PACKAGE)
     : 'npm install -g --prefix ' + shellQuote(runtime.tools) + ' ' + DSH_PACKAGE;
 }
 
-// A system Node that supports Codex can be too old for DSH. Prefer the bundled
-// runtime only for DSH in that case. Never replace the user's global CLI or Node.
+// Kimi and DSH may need a newer runtime than Codex. Never replace system Node.
 export function runtimeSetup(options: RuntimeOptions) {
   let dedicated: Promise<Runtime> | undefined;
   let dsh: Runtime | undefined;
@@ -240,7 +245,8 @@ export function runtimeSetup(options: RuntimeOptions) {
       if (
         !supportsDshNode(current.info.node) &&
         options.archive &&
-        (install || current.path.split(delimiter).some((dir) => existsSync(join(dir, windows ? 'dsh.cmd' : 'dsh'))))
+        (install || current.path.split(delimiter).some((dir) =>
+          ['dsh','kimi'].some(name => existsSync(join(dir, windows ? name + '.cmd' : name)))))
       ) {
         dedicated ??= prepareNode({ ...options, path: '' });
         const managed = await dedicated;

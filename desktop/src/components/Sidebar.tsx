@@ -272,7 +272,8 @@ function TeamSummary({
         title={mode === 'pinned' ? '收起团队与额度' : '点击固定团队与额度'}
         onClick={() => show(mode === 'pinned' ? undefined : 'pinned')}
       >
-        {members.map(({ id, pct, count, help }) => (
+        {(members.length <= 4 ? members : [...members].sort((a,b) =>
+          Number(!!b.help || !!b.count) - Number(!!a.help || !!a.count)).slice(0,3)).map(({ id, pct, count, help }) => (
           <span key={id} className="flex gap-1 items-center">
             <span className="relative font-semibold" style={{ color: 'var(--agent-' + id + ')' }}>
               {agentMeta(id).initial}
@@ -298,6 +299,7 @@ function TeamSummary({
             </span>
           </span>
         ))}
+        {members.length > 4 && <span className="text-ink-muted">+{members.length - 3}</span>}
         <ChevronUp size={12} className={'text-ink-muted ' + (mode ? 'rotate-180' : '')} />
       </button>
       {mode && (

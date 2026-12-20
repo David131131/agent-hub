@@ -57,6 +57,10 @@ const GeminiConfig = z.object({
 // Only built-in provider definitions may control executables and permissions.
 const model = z.object({ model: z.string().max(200).optional(), effort: z.string().max(32).optional() }).strict();
 const providerSchemas = {
+  kimi: model.extend({ bin: z.string().min(1).default('kimi') }).default({}),
+  ollama: model.default({}),
+  lmstudio: model.default({}),
+  compatible: model.default({}),
   claude: ClaudeConfig.default({}),
   codex: CodexConfig.default({}),
   gemini: GeminiConfig.default({}),

@@ -2,7 +2,7 @@ import { requireAdapter } from './adapters/index.js';
 import type { AdapterMap } from './adapters/index.js';
 import type { HubConfig } from './config.js';
 import { truncate } from './json.js';
-import { TASK_TYPES, type AgentId, type AgentStatus, type Plan, type PlannedTask } from './types.js';
+import { supportsRole, TASK_TYPES, type AgentId, type AgentStatus, type Plan, type PlannedTask } from './types.js';
 
 import { readProjectContext } from './context.js';
 export { readProjectContext };
@@ -23,8 +23,17 @@ export function leadSystemPrompt(opts: {
       return `- ${s.id}（${a.name}，${state}）：擅长${a.strengths}`;
     })
     .join('\n');
+  const workers = config.enabledAgents.filter(id => supportsRole(id, 'worker'));
+  if (!workers.length) {
+    return `你是 Agent Hub 的文字助手。请用用户的语言直接回答问题、分析资料、总结或给出计划步骤。
+你没有命令、文件或联网工具。只能使用对话和下方项目说明，不声称完成任何外部操作。
+回复格式为 JSON 对象 {"reply":"给用户的完整答复","plan":null}。
+
+## 项目说明
+${readProjectContext(cwd, config.compactContext ? 3600 : undefined, opts.query)}`;
+  }
   const routing = Object.entries(config.routing)
-    .filter(([, id]) => config.enabledAgents.includes(id!))
+    .filter(([, id]) => workers.includes(id!))
     .map(([type, agent]) => `${type}→${agent}`)
     .join('，');
 
@@ -36,11 +45,12 @@ ${team}
 ## 分配规则
 任务类型只能是：${TASK_TYPES.join(' / ')}。
 程序会按类型自动派活：${routing}。
-只分配给以上成员。多个独立任务可以交给同一模型的不同子代理。给它们划清文件边界，不承诺具体并行度。仅按需安排测试或文档，避免重复检查。
+可以执行文件任务的成员仅有 ${workers.join('、')}。
+只分配给以上执行成员。多个独立任务可以交给同一模型的不同子代理。给它们划清文件边界，不承诺具体并行度。仅按需安排测试或文档，避免重复检查。
 
 ## 工作目录
 ${cwd}
-所有 agent 都在这个目录（或它的副本）里工作。你在这里是只读的，可以读文件了解项目，不要自己改文件或尝试执行命令。需要测试或构建时交给执行任务。
+仅当你具备文件读取工具时可以只读了解项目。没有工具时只使用已提供的材料。文件修改、测试或构建交给执行成员。
 
 ## 项目说明
 ${readProjectContext(cwd, config.workMode === 'economy' ? 2200 : config.compactContext ? 3600 : undefined, opts.query)}

@@ -1,7 +1,9 @@
 import { pageSize, transcriptPage } from '../shared/desktop';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BookmarkPlus, AlertCircle, ArrowUp, CheckCircle2, Loader2, Terminal, UsersRound, X } from 'lucide-react';
-import { DEFAULT_LEAD, DEFAULT_REVIEWER } from '../shared/types';
+import { useUsage } from './UsageControls';
+import { applyUsageSettings } from '../../../src/core/usage';
+import { DEFAULT_LEAD, DEFAULT_REVIEWER, supportsRole } from '../shared/types';
 import { agentMeta, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, Plan } from '../shared/types';
 import { AssistanceHistory } from './assistance/AssistanceHistory';
@@ -128,6 +130,15 @@ export function ChatView({
   onDismissTeamHint,
   onHighlightTeam,
 }: ChatViewProps) {
+  const usage = useUsage();
+  const ready = new Set(statuses.filter(s=>s.installed && s.auth !== 'missing').map(s=>s.id));
+  if (usage) config = applyUsageSettings(config, usage.settings, ready);
+  const localOnly = config.workMode === 'local-only';
+  if (localOnly && !config.enabledAgents.some(id=>ready.has(id))) {
+    leadReady = false;
+    leadError = '当前为仅本地模式。请在账号页连接本地模型、在团队启用，或到用量中心切换模式。';
+  }
+  const canExecute = config.enabledAgents.some(id=>supportsRole(id,'worker'));
   const mascotMode = useMascotMode();
   const busy = isThinking || isRunning || !leadReady;
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -170,12 +181,13 @@ export function ChatView({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const enabled = isElectronRuntime();
+  if (localOnly && draft.mode !== 'chat') draft = {...draft, mode:'chat'};
   const { mode, files } = draft;
   const agent = config.enabledAgents.includes(draft.agent) ? draft.agent : config.lead;
   const localPreview=!!onPreview && mode==='chat' && !files.length && previewCommand(input);
   const disabled = sending || (!localPreview && (isThinking || isRunning || (mode === 'chat' && !leadReady)));
   const submitted = messages.at(-1)?.mediaMode;
-  const showDirect = onDirect && !localPreview && mode === 'chat' && !files.length;
+  const showDirect = onDirect && supportsRole(config.lead, 'worker') && !localPreview && mode === 'chat' && !files.length;
   const update = (next: MediaDraft) => {
     setError('');
     setMedia(next);
@@ -367,9 +379,10 @@ export function ChatView({
               ) : null}
               <h2 className="text-[24px] font-semibold tracking-[-0.025em] text-ink mb-2">直接说你想做什么</h2>
               <p className="text-[14px] text-ink-muted max-w-[460px] mx-auto leading-relaxed mb-8">
-                {agentMeta(config.lead).shortName} 会先读项目说明，按依赖拆分任务。
+                {canExecute ? <>{agentMeta(config.lead).shortName} 会先读项目说明，按依赖拆分任务。
                 <br />
-                确认后按依赖执行，交付前检查项目改动。
+                确认后按依赖执行，交付前检查项目改动。</> :
+                  <>可以分析资料、规划步骤和总结。<br />当前团队只读，不会执行命令或修改文件。</>}
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left max-w-[700px] mx-auto">
@@ -571,6 +584,7 @@ export function ChatView({
           <div className="relative surface-card rounded-2xl p-2 flex flex-wrap items-end gap-1.5 focus-within:ring-1 focus-within:ring-line-strong transition-shadow">
             {enabled && (
               <MediaControls
+                localOnly={localOnly}
                 enabledAgents={config.enabledAgents}
                 draft={{ ...draft, agent }}
                 setDraft={update}

@@ -19,7 +19,10 @@ interface Snapshot {
 
 function quotaPath(config: HubConfig) {
   const key = createHash('sha256')
-    .update(JSON.stringify(AGENT_IDS.map((id) => config.agents[id].bin)))
+    .update(JSON.stringify(AGENT_IDS.flatMap((id) => {
+      const agent = config.agents[id];
+      return 'bin' in agent ? [agent.bin] : [];
+    })))
     .digest('hex')
     .slice(0, 16);
   return join(hubHome(), `routing-quota-${key}.json`);

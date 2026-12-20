@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { categories } from '../core/memory.js';
 import { readMemory } from '../core/memoryStore.js';
-import { meteredAdapters, usageReport } from '../core/usageStore.js';
+import { applyUsageSettings } from '../core/usage.js';
+import { meteredAdapters, usageReport, usageSettings } from '../core/usageStore.js';
 import { periodStart, usageTotals, type UsagePeriod } from '../core/usage.js';
 import { prepareDshKeyFile } from '../core/adapters/dsh.js';
 import { printProgress } from './progress.js';
@@ -199,6 +200,7 @@ attach(program.command('create'))
       const files = await loadUploads(f.file, mode);
       const config = loadConfig(process.cwd());
       if (!isAgentId(f.agent)) throw new Error('未知的项目成员。');
+      if (usageSettings(process.cwd()).mode === 'local-only') throw new Error('仅本地模式不调用媒体创作服务。');
       const agent = mediaAgent(mode, f.agent, config.enabledAgents);
       if (!provider(mode) && !agent) throw new Error('请先在团队中启用相应的创作成员。');
       const adapters = meteredAdapters(process.cwd(), createAdapters(config));
@@ -229,7 +231,7 @@ program
     const config = loadConfig(process.cwd());
     const adapters = createAdapters(config);
     if (f.ping) ui.info('每个已启用的 CLI 账号只发一次测试请求，可能要几十秒…');
-    const statuses = await Hub.detect(adapters, !!f.ping, config.enabledAgents);
+    const statuses = await Hub.detect(adapters, !!f.ping, applyUsageSettings(config,usageSettings(process.cwd())).enabledAgents);
     const hints = Object.fromEntries(AGENT_IDS.map(id => [id, adapters[id].installCommand])) as Record<AgentId, string>;
     ui.printStatuses(statuses, hints);
     ui.info(`\n配置文件：${userConfigPath()}（agent-hub config --init 生成）`);
@@ -247,6 +249,7 @@ program
   .argument('<agent>', AGENT_IDS.join(' | '))
   .action(async (name: string) => {
     const adapter = createAdapters(loadConfig())[asAgent(name)];
+    if (!adapter.installCommand) throw new Error('请在 Agent Hub 的「模型与连接」中配置此服务。');
     if (adapter.id === 'dsh') prepareDshKeyFile();
     const { cmd, args, hint } = adapter.loginCommand();
     ui.info(hint);
@@ -260,6 +263,7 @@ program
   .argument('<agent>', AGENT_IDS.join(' | '))
   .action(async (name: string) => {
     const adapter = createAdapters(loadConfig())[asAgent(name)];
+    if (!adapter.installCommand) throw new Error('请在 Agent Hub 的「模型与连接」中配置此服务。');
     console.log(`将运行：${pc.bold(adapter.installCommand)}`);
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     const answer = (await rl.question('继续吗？[y/N] ')).trim();

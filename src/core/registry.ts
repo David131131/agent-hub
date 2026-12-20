@@ -8,6 +8,7 @@ export interface ProviderSpec {
   shortName: string;
   provider: string;
   cli: string;
+  connection?: 'local' | 'api';
   initial: string;
   role: string;
   strengths: string;
@@ -24,6 +25,17 @@ export interface ProviderSpec {
 }
 
 export const EFFORT_LABELS = { off: '关', none: '关', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最大' };
+function textProvider(name: string, provider: string, color: string, initial: string, connection?: 'local' | 'api'): ProviderSpec {
+  return {
+    name, provider, color, initial, connection, shortName: name === 'Kimi Code' ? 'Kimi' : name,
+    cli: connection ? '' : 'kimi', needsNode: !connection,
+    role: '对话 / 规划与评审',
+    strengths: '文字对话、制定计划、资料分析、评审和总结，不直接执行命令或修改项目文件',
+    roles: ['lead', 'review'], session: 'transcript', supportsImages: false,
+    optIn: true, efforts: [], terminalColor: 'cyan', setting: { field: '', label: '' },
+  };
+}
+
 export const PROVIDERS = {
   claude: {
     name: 'Claude Code',
@@ -101,12 +113,17 @@ export const PROVIDERS = {
     color: 'dsh',
     terminalColor: 'magenta',
   },
+  kimi: textProvider('Kimi Code', 'Moonshot AI', 'kimi', 'K'),
+  ollama: textProvider('Ollama', '本地模型', 'ollama', 'O', 'local'),
+  lmstudio: textProvider('LM Studio', '本地模型', 'lmstudio', 'L', 'local'),
+  compatible: textProvider('自定义 API', 'OpenAI 兼容接口', 'compatible', 'A', 'api'),
 } as const satisfies Record<string, ProviderSpec>;
 
 export const DSH_MODELS = [
   { id: 'deepseek-flash', label: 'DeepSeek V4.1 Flash' },
   { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro' },
 ];
+export const KIMI_PACKAGE = '@moonshot-ai/kimi-code@2.10.1';
 export const DSH_PACKAGE = '@deepseek-ai/dsh@0.3.0-rc.4';
 
 export type ProviderId = keyof typeof PROVIDERS;
@@ -131,6 +148,9 @@ export function isAgentId(id: unknown): id is AgentId {
 }
 export function providerId(id: AgentId): ProviderId {
   return id.split('@', 1)[0] as ProviderId;
+}
+export function isLocalAgent(id: AgentId) {
+  return agentMeta(id).connection === 'local';
 }
 export function memberId(provider: ProviderId, label: string): MemberId {
   const id: MemberId = `${provider}@${label.trim()}`;

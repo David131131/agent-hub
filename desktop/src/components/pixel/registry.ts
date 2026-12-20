@@ -19,7 +19,7 @@ export interface MascotProfile {
  * Future slots (grok 黑曜血姬 / kimi 月光书姬 / glm 黑狐娘) can be added here
  * directly once their adapters land.
  */
-export const MASCOT_REGISTRY: Record<ProviderId, MascotProfile> = {
+export const MASCOT_REGISTRY: Partial<Record<ProviderId, MascotProfile>> = {
   claude: {
     id: 'claude',
     persona: '花火学者',

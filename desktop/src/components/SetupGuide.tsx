@@ -16,10 +16,11 @@ interface Props {
   statuses: AgentSnapshot[];
   meta: DesktopMeta;
   refresh: (ping: boolean) => Promise<void>;
+  connections: () => void;
   dismiss: () => void;
   finish: () => void;
 }
-export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, refresh, dismiss, finish }: Props) {
+export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, refresh, connections: openConnections, dismiss, finish }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const [selected, select] = useState(() => setupAgent(enabled, statuses, preferred));
   const [busy, setBusy] = useState('');
@@ -200,8 +201,8 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
                   : '仅向所选 Agent 发送一次简短的只读请求，可能消耗少量额度。',
                 dir
                   ? '现在可以回到项目开始对话。'
-                  : isDsh
-                    ? '新建或导入项目后，在顶部「团队」勾选 DSH，按需指定为负责人。'
+                  : selected && agentMeta(selected).optIn
+                    ? '新建或导入项目后，在顶部「团队」勾选 '+name+'，按需指定为负责人。'
                     : '接下来新建项目或导入已有文件夹，即可开始对话。',
               ][step]
             }
@@ -261,6 +262,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
               稍后设置
             </Button>
           )}
+          {step !== 3 && <Button variant="ghost" size="sm" disabled={!!busy} onClick={openConnections}>本地模型或 API</Button>}
           <span className="flex-1" />
           {step !== 3 && (
             <Button disabled={!!busy} onClick={() => void check()}>

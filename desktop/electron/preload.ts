@@ -51,6 +51,9 @@ const api: HubClient = {
     return ()=>ipcRenderer.removeListener('hub:notification',listener);
   },
   revealFile: (id, file) => ipcRenderer.invoke('hub:revealFile', id, file),
+  getConnections: () => ipcRenderer.invoke('hub:getConnections'),
+  saveApi: (form) => ipcRenderer.invoke('hub:saveApi', form),
+  localAction: (action) => ipcRenderer.invoke('hub:localAction', action),
   getMemory: (dir) => ipcRenderer.invoke('hub:getMemory', dir),
   changeMemory: (dir, change) => ipcRenderer.invoke('hub:changeMemory', dir, change),
   getStorage: (dir, days) => ipcRenderer.invoke('hub:getStorage', dir, days),

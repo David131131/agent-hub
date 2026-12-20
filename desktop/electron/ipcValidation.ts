@@ -1,3 +1,4 @@
+import { apiSelection, localProvider, localSelection } from '../../src/core/connections.js';
 import { desktopCommands } from '../src/shared/desktop.js';
 import {responseSchema} from '../../src/core/assistance.js';
 import { PERMISSION_MODES } from '../../src/core/permissions.js';
@@ -89,6 +90,13 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   editResult: [runId,path],
   resultFolder: [runId],
   revealFile: [id, path],
+  getConnections: [],
+  saveApi: [apiSelection.nullable()],
+  localAction: [z.union([
+    z.object({ type: z.literal('cancel'), provider: localProvider }).strict(),
+    localSelection.omit({ model: true }).extend({ type: z.literal('scan') }).strict(),
+    localSelection.required().extend({ type: z.enum(['test', 'select']) }).strict(),
+  ])],
   getMemory: [path],
   changeMemory: [path, changeSchema],
   getStorage: [path, retention],

@@ -11,10 +11,11 @@ export const warn = (s: string) => console.log(pc.yellow(`⚠ ${s}`));
 export const error = (s: string) => console.error(pc.red(`✖ ${s}`));
 export const ok = (s: string) => console.log(pc.green(`✔ ${s}`));
 
-export function printStatuses(statuses: AgentStatus[], installHints: Record<AgentId, string>) {
+export function printStatuses(statuses: AgentStatus[], installHints: Partial<Record<AgentId, string>>) {
   for (const s of statuses) {
     if (!isProvider(s.id)) continue;
-    const state = !s.installed
+    const connection = agentMeta(s.id).connection;
+    const state = connection ? (s.auth === 'missing' ? pc.yellow('未连接') : s.auth === 'ok' ? pc.green('可用') : pc.yellow('已配置，未测试')) : !s.installed
       ? pc.red('未安装')
       : s.auth === 'ok'
         ? pc.green('可用')
@@ -25,6 +26,7 @@ export function printStatuses(statuses: AgentStatus[], installHints: Record<Agen
     const members = statuses.filter(member => member.id !== s.id && providerId(member.id) === s.id);
     if (members.length) info('    项目成员 ' + members.map(member => member.id).join('、'));
     if (s.detail) info(`    ${s.detail}`);
+    if (connection) continue;
     if (!s.installed) info(`    安装：agent-hub install ${s.id}   （${installHints[s.id]}）`);
     else if (s.auth !== 'ok') info(`    登录：agent-hub login ${s.id}   确认能用：agent-hub doctor --ping`);
   }

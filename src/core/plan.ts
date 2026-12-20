@@ -4,6 +4,11 @@ import { AGENT_IDS, TASK_TYPES, type Plan, type PlannedTask, type TaskType } fro
 
 /** Shared lead output schema. Codex strict mode requires every object to list every property in required. */
 export function leadReplySchema(enabled: readonly string[] = AGENT_IDS): Record<string, unknown> {
+  if (!enabled.length) return {
+    type: 'object', additionalProperties: false,
+    properties: { reply: { type: 'string' }, plan: { type: 'null' } },
+    required: ['reply', 'plan'],
+  };
   return {
     type: 'object',
     additionalProperties: false,

@@ -51,7 +51,7 @@ export function ModelPickerBar({
   onUpdateAgent,
 }: ModelPickerBarProps) {
   const usage = useUsage();
-  const preset = usage && usage.settings.mode !== 'balanced';
+  const preset = usage && (usage.settings.mode === 'economy' || usage.settings.mode === 'quality');
   if (preset) meetingEnabled = usage.settings.mode === 'quality';
   const [alignRight, setAlignRight] = useState(false);
   const [openAgent, setOpenAgent] = useState<AgentId | null>(null);
@@ -171,7 +171,7 @@ export function ModelPickerBar({
                             : 'text-ink-secondary hover:bg-hover hover:text-ink'
                         }`}
                       >
-                        <span>默认（跟随 CLI 最新）</span>
+                        <span>默认（跟随{agentMeta(id).connection ? '连接设置' : 'CLI 最新'}）</span>
                         {!agentCfg.model ? <Check className="w-3.5 h-3.5 text-ink shrink-0" /> : null}
                       </button>
 
@@ -202,7 +202,7 @@ export function ModelPickerBar({
                       })}
                     </div>
 
-                    <form
+                    {catalog?.allowCustomModel !== false && agentMeta(id).connection !== 'local' && <form
                       onSubmit={(e) => {
                         e.preventDefault();
                         const val = customModel.trim();
@@ -224,10 +224,10 @@ export function ModelPickerBar({
                       >
                         应用
                       </button>
-                    </form>
+                    </form>}
                   </div>
 
-                  {/* Reasoning effort picker */}
+                  {agentMeta(id).efforts.length > 0 && (
                   <div className="space-y-1.5 pt-2 border-t border-line">
                     <div className="text-[10.5px] font-medium text-ink-muted">思考强度（推理等级）</div>
                     <div className="flex flex-wrap gap-1">
@@ -274,7 +274,7 @@ export function ModelPickerBar({
                         );
                       })}
                     </div>
-                  </div>
+                  </div>)}
                 </div>
               ) : null}
             </div>

@@ -22,6 +22,7 @@ import { availableAgents } from './router.js';
 import {
   AGENT_IDS,
   DEFAULT_AGENT_IDS,
+  isLocalAgent,
   memberStatuses,
   supportsRole,
   providerId,
@@ -52,7 +53,7 @@ export class Hub {
     readonly adapters: AdapterMap,
     public statuses: AgentStatus[],
   ) {
-    this.config = applyUsageSettings(inputConfig, usageSettings(cwd));
+    this.config = applyUsageSettings(inputConfig, usageSettings(cwd), availableAgents(statuses));
     this.lead = this.createLeadSession();
   }
 
@@ -84,7 +85,11 @@ export class Hub {
     if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new Error(`目录不存在：${cwd}`);
     const config = opts.config ?? loadConfig(cwd);
     const adapters = opts.adapters ?? createAdapters(config);
-    const statuses = await Hub.detect(adapters, opts.ping, config.enabledAgents);
+    const mode = usageSettings(cwd);
+    const selected = applyUsageSettings(config, mode);
+    const statuses = await Hub.detect(adapters, opts.ping, selected.enabledAgents);
+    if (mode.mode === 'local-only' && !statuses.some(s => selected.enabledAgents.includes(s.id) && isLocalAgent(s.id) && s.installed && s.auth !== 'missing'))
+      throw new Error('仅本地模式需要可用的本机模型。请先连接并在项目团队中启用。');
     if (!statuses.some((s) => s.installed && s.auth !== 'missing' && config.enabledAgents.includes(s.id))) {
       throw new Error('没有已就绪的团队成员，请在「项目团队」切换成员，或在账号页完成安装和登录。');
     }
@@ -179,7 +184,7 @@ export class Hub {
   updateRuntime(config: HubConfig, adapters?: AdapterMap): void {
     const prev = this.lead.serialize();
     const changed = JSON.stringify(config) !== JSON.stringify(this.inputConfig);
-    (this as { config: HubConfig }).config = applyUsageSettings(config, usageSettings(this.cwd));
+    (this as { config: HubConfig }).config = applyUsageSettings(config, usageSettings(this.cwd), availableAgents(this.statuses));
     this.inputConfig = config;
     if (adapters || changed) {
       (this as { adapters: AdapterMap }).adapters = meteredAdapters(this.cwd, adapters ?? createAdapters(config));
@@ -197,6 +202,8 @@ export class Hub {
     } = {},
   ): Promise<{ run: RunResult; review?: string; reviewer?: AgentId }> {
     const available = this.available();
+    if (!this.config.enabledAgents.some(id => supportsRole(id, 'worker')))
+      throw new Error('当前团队只支持对话、规划和评审，请添加执行成员后再运行。');
     if (!opts.resumeRunId && !opts.retryRunId) checkBudget(this.cwd, plan.tasks.length);
     const run = await executePlan(plan, {
       cwd: this.cwd,

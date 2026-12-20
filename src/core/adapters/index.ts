@@ -1,3 +1,6 @@
+import { LocalAdapter } from './local.js';
+import { CompatibleAdapter } from './compatible.js';
+import { KimiAdapter } from './kimi.js';
 import type { HubConfig } from '../config.js';
 import {
   agentMeta,
@@ -24,6 +27,10 @@ export function requireAdapter(adapters: AdapterMap, id: AgentId): AgentAdapter 
 
 // Node-only implementations are separate from the renderer-safe directory.
 const factories = {
+  kimi: (config, choice) => new KimiAdapter({ ...config.agents.kimi, ...choice }),
+  ollama: (_config, choice) => new LocalAdapter('ollama', choice.model),
+  lmstudio: (_config, choice) => new LocalAdapter('lmstudio', choice.model),
+  compatible: (_config, choice) => new CompatibleAdapter(choice.model),
   claude: (config, choice) => new ClaudeAdapter({ ...config.agents.claude, ...choice }),
   codex: (config, choice) => new CodexAdapter({ ...config.agents.codex, ...choice }),
   dsh: (config, choice) => new DshAdapter({ ...config.agents.dsh, ...choice }),
@@ -54,4 +61,4 @@ export function createAdapters(config: HubConfig): Record<AgentId, AgentAdapter>
 }
 
 export type { AgentAdapter } from './base.js';
-export { ClaudeAdapter, CodexAdapter, GeminiAdapter, DshAdapter };
+export { KimiAdapter, CompatibleAdapter, LocalAdapter, ClaudeAdapter, CodexAdapter, GeminiAdapter, DshAdapter };

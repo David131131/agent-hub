@@ -1,8 +1,9 @@
+import type { ConnectionSettings } from '../shared/connections.js';
 import { changeBook, emptyBook, type MemoryBook } from '../../../src/core/memory.js';
 import { DEFAULT_USAGE, type UsageSettings } from '../../../src/core/usage.js';
 import { ProjectWorkspace } from '../shared/workspace.js';
 import type { HubClient } from '../shared/client.js';
-import { AGENT_IDS, DEFAULT_AGENT_IDS, DSH_MODELS, DSH_PACKAGE, agentMeta, effortOptions, memberStatuses, providerId } from '../shared/types.js';
+import { AGENT_IDS, DEFAULT_AGENT_IDS, DSH_MODELS, DSH_PACKAGE, KIMI_PACKAGE, agentMeta, effortOptions, memberStatuses, providerId } from '../shared/types.js';
 import { availableAgentSet, previewAssignments, groupPlanWaves, type RoutingSignals } from '../shared/routing.js';
 import type {
   ActionFeedback,
@@ -57,6 +58,7 @@ const DEFAULT_CONFIG: HubConfig = {
   verification: { enabled: true, maxRepairRounds: 2, timeoutSeconds: 180, commands: [] },
   projectsDir: '~/AgentHub/projects',
   agents: {
+    kimi: {bin:'kimi'}, ollama: {}, lmstudio: {}, compatible: {},
     dsh: {bin:'dsh',workerSandbox:'workspace-write'},
     claude: {
       bin: 'claude',
@@ -484,8 +486,14 @@ export function createMockClient(): HubClient {
       detail:'演示账号，实际使用需单独配置 DeepSeek API Key。', strengths:agentMeta('dsh').strengths,
       installCommand:'npm install -g '+DSH_PACKAGE,loginCommandText:'~/.dsh/.env',loginHint:'使用 DeepSeek API 单独计费。',
     },
+    {
+      id:'kimi',name:agentMeta('kimi').name,installed:true,auth:'unknown',version:'2.10.1',
+      detail:'演示状态 · 文字规划与评审',strengths:agentMeta('kimi').strengths,
+      installCommand:'npm install -g '+KIMI_PACKAGE,loginCommandText:'kimi login',loginHint:'使用官方 Kimi Code 登录。',
+    },
   ];
 
+  const connections: ConnectionSettings = {ollama:{port:11434},lmstudio:{port:1234}};
   const books = new Map<string, MemoryBook>();
   const usage = new Map<string, UsageSettings>();
   const teams = new Map<string, import('../shared/types.js').TeamSettings>();
@@ -1093,6 +1101,11 @@ export function createMockClient(): HubClient {
 
     async previewFile(){throw new Error('请使用桌面版查看项目文件。');},
     async revealFile(){},
+    async getConnections(){return clone(connections)},
+    async saveApi(){throw new Error('请在桌面版配置自定义 API，演示页面不接收密钥。')},
+    async localAction(action){
+      return {models:[],status:{provider:action.provider,status:'offline',message:'请在桌面版连接本机服务。'}};
+    },
     async getMemory(dir) { return clone(books.get(dir) ?? emptyBook()); },
     async changeMemory(dir, change) {
       const next = changeBook(books.get(dir) ?? emptyBook(), change, () => crypto.randomUUID());

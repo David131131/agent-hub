@@ -195,6 +195,7 @@ export class LeadSession {
     restored?: Interaction,
   ) {
     const agent = this.activeAgent;
+    if (!supportsRole(agent, 'worker')) throw new Error('当前负责人仅支持只读工作，请切换到可执行成员。');
     if (this.getAvailable && !this.getAvailable().has(agent))
       throw new Error('当前负责人不可用，请先在项目团队中更换负责人。');
     const context = this.history.slice(-6).map(({ role, text }) => ({ role, text: text.slice(-1000) }));
@@ -329,12 +330,14 @@ export class LeadSession {
           planErrors = ['负责人返回格式异常，请重新生成计划'];
         } else {
           reply = typeof data.reply === 'string' ? data.reply : raw.text;
-          if (data.plan != null) {
+          if (data.plan != null && this.config && !this.config.enabledAgents.some(id => supportsRole(id, 'worker'))) {
+            reply += '\n\n当前团队仅支持文字分析。要执行任务，请在项目团队中启用可执行成员并选择允许执行的模式。';
+          } else if (data.plan != null) {
             const norm = normalizePlan(data.plan);
             plan = norm.plan;
             if (this.config)
               for (const task of plan?.tasks ?? []) {
-                if (task.agent && !this.config.enabledAgents.includes(task.agent)) delete task.agent;
+                if (task.agent && (!this.config.enabledAgents.includes(task.agent) || !supportsRole(task.agent, 'worker'))) delete task.agent;
               }
             planErrors = norm.errors;
           }

@@ -1,6 +1,6 @@
 import { runWorker, type WorkerPolicy } from './permissions.js';
 import { requireAdapter } from './adapters/index.js';
-import { providerId } from './registry.js';
+import { providerId, supportsRole } from './registry.js';
 import { canonicalPath } from './windowsPaths.js';
 import { captureDirect } from './directUndo.js';
 import { workRoot } from './review.js';
@@ -347,7 +347,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
       const checked = await checkedJob(cwd, task, job, repository);
       if ('waiting' in job) {
         if (job.stamp !== fileStamp(checked.dir)) throw new Error('暂停期间任务文件发生变化，请检查保留的文件。');
-        if (!available.has(job.waiting.agent)) throw new Error('请先启用原执行成员后恢复。');
+        if (!available.has(job.waiting.agent) || !supportsRole(job.waiting.agent, 'worker')) throw new Error('请先启用原执行成员后恢复。');
       }
     }
   }
@@ -804,7 +804,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
               const fallback = chooseAgent(task, config, untried, routing.signals(config, history));
               if (!fallback.noneAvailable) next = fallback.agent;
             } else {
-              next = pickNextAgent(tried, config, available);
+              next = pickNextAgent(tried, config, new Set([...available].filter(id => supportsRole(id, 'worker'))));
             }
             if (!next) break;
             transfer(next);
@@ -1191,7 +1191,7 @@ async function mergeBranch(
     await G.abortMerge(cwd);
     return { ok: false, detail: `合并失败：${m.error}` };
   }
-  const resolver = available.has(lead) ? lead : available.values().next().value;
+  const resolver = [lead, ...available].find(id => available.has(id) && supportsRole(id, 'worker'));
   if (resolver && !signal?.aborted) {
     const resolution = await runWorker(
       permissions,

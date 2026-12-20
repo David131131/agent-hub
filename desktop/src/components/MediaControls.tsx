@@ -27,6 +27,7 @@ const icons = { image: ImageIcon, text: FileText, audio: FileAudio, video: FileV
 
 export function MediaControls({
   draft,
+  localOnly,
   setDraft,
   disabled,
   enabledAgents,
@@ -35,6 +36,7 @@ export function MediaControls({
   setToken,
   error,
 }: {
+  localOnly?: boolean;
   draft: MediaDraft;
   setDraft: (m: MediaDraft) => void;
   disabled: boolean;
@@ -193,6 +195,7 @@ export function MediaControls({
             添加附件
           </button>
           <div className="px-2.5 pb-2 text-[11px] text-ink-muted">也可拖入文件或粘贴图片</div>
+          {localOnly ? <p className="px-2 text-[11px] text-ink-muted">仅本地模式支持文字对话和文本附件。</p> : <>
           <label className="px-2 pb-1 block text-[11px] text-ink-muted">对话与创作</label>
           <select
             aria-label="对话或媒体创作"
@@ -218,7 +221,7 @@ export function MediaControls({
                   ))}
               </optgroup>
             ))}
-          </select>
+          </select></>}
           {selectableAgent(mode) && (
             <label className="block text-[11px] text-ink-muted px-0 pt-1">
               <span className="block px-2 mb-1">创作 Agent</span>

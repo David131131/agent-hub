@@ -8,6 +8,7 @@ type Command = { cmd: string; args: string[] };
 const entrypoints: Record<string, string> = {
   npm: 'npm/bin/npm-cli.js',
   npx: 'npm/bin/npx-cli.js',
+  kimi: '@moonshot-ai/kimi-code/dist/main.mjs',
   dsh: '@deepseek-ai/dsh/lib/bin.js',
   codex: '@openai/codex/bin/codex.js',
   claude: '@anthropic-ai/claude-code/cli.js',

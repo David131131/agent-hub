@@ -562,7 +562,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                   </p>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line">
-                  {AGENT_IDS.map(id => {
+                  {AGENT_IDS.filter(id=>!agentMeta(id).connection).map(id => {
                     const {name,setting}=agentMeta(id);
                     const settings=draft.agents[id];
                     const update=(field:string,value:string | undefined)=>{
@@ -580,21 +580,21 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                         <input className={input} placeholder="使用默认模型" value={settings.model ?? ''}
                           onChange={e=>update('model',e.target.value||undefined)}/>
                       </label>
-                      <label className="block space-y-1">
+                      {effortOptions(id).length > 0 && <label className="block space-y-1">
                         <span className="text-[11px] text-ink-muted">思考强度</span>
                         <select className={input} value={settings.effort ?? ''} onChange={e=>update('effort',e.target.value||undefined)}>
                           <option value="">默认</option>
                           {effortOptions(id).map(o=><option key={o.id} value={o.id}>{o.id}（{o.label}）</option>)}
                         </select>
-                      </label>
-                      <label className="block space-y-1">
+                      </label>}
+                      {setting.field && <label className="block space-y-1">
                         <span className="text-[11px] text-ink-muted">{setting.label}</span>
                         {setting.options ? (
                           <select className={input} value={value} onChange={e=>update(setting.field,e.target.value)}>
                             {setting.options.map(choice=><option key={choice} value={choice}>{choice}</option>)}
                           </select>
                         ) : <input className={input} value={value} onChange={e=>update(setting.field,e.target.value)}/>}
-                      </label>
+                      </label>}
                     </div>;
                   })}
                 </div>
