@@ -2,7 +2,7 @@ import { pageSize, transcriptPage } from '../shared/desktop';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BookmarkPlus, AlertCircle, ArrowUp, CheckCircle2, Loader2, Terminal, UsersRound, X } from 'lucide-react';
 import { useUsage } from './UsageControls';
-import { applyUsageSettings } from '../../../src/core/usage';
+import { applyUsageSettings, DEFAULT_USAGE } from '../../../src/core/usage';
 import { DEFAULT_LEAD, DEFAULT_REVIEWER, providerId, supportsRole } from '../shared/types';
 import { agentMeta, availableAgentSet, formatUsd } from '../shared/routing';
 import type { AgentId, AgentModelCatalog, AgentSnapshot, ChatMessage, HubConfig, IsolationMode, Plan } from '../shared/types';
@@ -141,6 +141,10 @@ export function ChatView({
   const usage = useUsage();
   const ready = availableAgentSet(statuses);
   if (usage) config = applyUsageSettings(config, usage.settings, ready);
+  else if (config.workMode === 'local-only') {
+    // A restored plan can render before the usage provider is available.
+    config = applyUsageSettings(config, { ...DEFAULT_USAGE, mode: 'local-only' }, ready);
+  }
   const localOnly = config.workMode === 'local-only';
   if (localOnly && !config.enabledAgents.some(id=>ready.has(id))) {
     leadReady = false;
@@ -200,7 +204,7 @@ export function ChatView({
   const localPreview=!!onPreview && mode==='chat' && !files.length && previewCommand(input);
   const disabled = sending || (!localPreview && (isThinking || isRunning || (mode === 'chat' && !leadReady)));
   const submitted = messages.at(-1)?.mediaMode;
-  const showDirect = onDirect && supportsRole(config.lead, 'worker') && !localPreview && mode === 'chat' && !files.length;
+  const showDirect = !localOnly && onDirect && supportsRole(config.lead, 'worker') && !localPreview && mode === 'chat' && !files.length;
   const update = (next: MediaDraft) => {
     setError('');
     setMedia(next);

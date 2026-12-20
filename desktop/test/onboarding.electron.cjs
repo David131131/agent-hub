@@ -105,6 +105,11 @@ app.whenReady().then(async () => {
       await step("showCase({plan:true, signals:{snapshotAvailable:false}})");
       await check(preview + ".includes('直接写入原目录') && " + preview + ".includes('无法撤销') && calls.length === 0");
     });
+    await test(theme + ' / an existing plan cannot advertise CLI execution in local-only mode', async () => {
+      await step("showCase({plan:true, full:true, workMode:'local-only', team:['codex','ollama']})");
+      await check("el('[aria-label=执行前摘要]').innerText.includes('待分配') && btn('执行计划').disabled");
+      await check("!btn('直接执行') && calls.length === 0");
+    });
     await test(theme + ' / only a verified member can be recommended', async () => {
       await step("showCase({modal:true})");
       await check("!el('input[value=verified]') && !document.body.innerText.includes('Claude')");
