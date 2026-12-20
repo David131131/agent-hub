@@ -4,6 +4,7 @@ export interface Control {
   role: string;
   name: string;
   type?: string;
+  focused?: boolean;
   disabled?: boolean;
   sensitive?: boolean;
   checked?: boolean;
@@ -18,6 +19,7 @@ export interface Observation {
   controls: Control[];
   width: number;
   height: number;
+  scrollTop?: number;
   scrollWidth: number;
   scrollHeight: number;
   brokenImages: number;
@@ -40,6 +42,7 @@ export interface BrowserProbe {
   observe(): Promise<Observation>;
   perform(action: BrowserAction): Promise<void>;
   capture(full?: boolean): Promise<Uint8Array>;
-  issues(): {kind: 'console' | 'network'; detail: string}[];
+  issues(): { kind: 'console' | 'network'; detail: string }[];
+  takeover?(manual: boolean): Promise<void>;
   dispose(): Promise<void>;
 }

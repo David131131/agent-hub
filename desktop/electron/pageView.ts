@@ -2,9 +2,17 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { dialog, session, WebContentsView, type BrowserWindow } from 'electron';
-import type { DevPageRequest, DevPageStatus, PageRequest, PreviewBounds } from '../src/shared/previews.js';
+import type {
+  PreviewSource,
+  DevPageRequest,
+  DevPageStatus,
+  PageRequest,
+  PreviewBounds,
+} from '../src/shared/previews.js';
 import { scheme, isPageOrigin, pageResources } from './projectPreview.js';
 import type { RuntimeKind } from '../src/shared/runtime.js';
+import { createBrowserProbe, watchIssues } from './checks/browser.js';
+import type { BrowserProbe } from './checks/contract.js';
 import { docsFallback } from './runtime/docs.js';
 import { devPolicy, devResource } from './devPreviewConfig.js';
 import { DevServer, type DevAccess } from './devServer.js';
@@ -18,7 +26,14 @@ type OpenPage = {
   runtime?: boolean;
   unwatch?: () => void;
   ready?: boolean;
+  loaded?: boolean;
+  interactive?: boolean;
+  source?: PreviewSource;
+  probe?: BrowserProbe;
 };
+function pageSource({ dir, runId }: PreviewSource): PreviewSource {
+  return runId === undefined ? { dir } : { dir, runId };
+}
 type LocalPage = { url: string; port: number; signal?: AbortSignal; kind?: RuntimeKind; docs?: boolean };
 type Page = LocalPage | (Awaited<ReturnType<typeof pageResources>> & { host: string });
 
@@ -40,6 +55,9 @@ export class PageView {
   }
 
   private detach(current: OpenPage) {
+    void current.probe?.dispose();
+    current.probe = undefined;
+    current.loaded = false;
     current.unwatch?.();
     current.unwatch = undefined;
     const { view, parent } = current;
@@ -50,13 +68,8 @@ export class PageView {
     const wc = view.webContents;
     if (wc.isDestroyed()) return;
     const ses = wc.session;
-    if (!current.server && !current.runtime) ses.protocol.unhandle(scheme);
     ses.webRequest.onBeforeRequest((_details, reply) => reply({ cancel: true }));
     wc.close({ waitForBeforeUnload: false });
-    if (current.server || current.runtime) {
-      void ses.closeAllConnections().catch(() => {});
-      void ses.clearStorageData().catch(() => {});
-    }
   }
 
   private failed(current: OpenPage, error: string) {
@@ -88,7 +101,7 @@ export class PageView {
   async open(parent: BrowserWindow, request: PageRequest, root: () => Promise<string>) {
     this.close(this.active?.token);
     const { token, interactive, name } = request;
-    const current = (this.active = { token, bounds: request.bounds, parent });
+    const current = (this.active = { token, bounds: request.bounds, parent, source: pageSource(request) });
     try {
       const host = randomUUID();
       const page = await pageResources(await root(), name, host, interactive);
@@ -107,7 +120,12 @@ export class PageView {
     permission: DevAccess['permission'],
   ) {
     this.close(this.active?.token);
-    const current: OpenPage = (this.active = { token: request.token, bounds: request.bounds, parent });
+    const current: OpenPage = (this.active = {
+      token: request.token,
+      bounds: request.bounds,
+      parent,
+      source: pageSource(request),
+    });
     const server = (current.server = new DevServer((error) => this.failed(current, error)));
     try {
       const page = await server.start({
@@ -141,7 +159,13 @@ export class PageView {
     }
   }
 
-  async showRuntime(parent: BrowserWindow, token: string, bounds: PreviewBounds, endpoint: LocalPage) {
+  async showRuntime(
+    parent: BrowserWindow,
+    token: string,
+    bounds: PreviewBounds,
+    endpoint: LocalPage,
+    source?: PreviewSource,
+  ) {
     // A hidden window cannot produce the frame Next needs for hydration.
     // Reopen from the visible console instead of reporting a blank preview as ready.
     if (parent.isDestroyed() || !parent.isVisible() || parent.isMinimized())
@@ -155,7 +179,13 @@ export class PageView {
     )
       throw Error('本地服务地址无效或已经停止。');
     this.close(this.active?.token);
-    const current: OpenPage = (this.active = { parent, token, bounds, runtime: true });
+    const current: OpenPage = (this.active = {
+      parent,
+      token,
+      bounds,
+      runtime: true,
+      source: source && pageSource(source),
+    });
     const stopped = () => this.failed(current, '运行服务已停止。');
     endpoint.signal?.addEventListener('abort', stopped, { once: true });
     current.unwatch = () => endpoint.signal?.removeEventListener('abort', stopped);
@@ -166,6 +196,34 @@ export class PageView {
       if (this.active === current) this.close(token);
       throw error;
     }
+  }
+
+  private readyPage(token: string) {
+    const p = this.active;
+    if (
+      !p ||
+      p.token !== token ||
+      !p.ready ||
+      !p.loaded ||
+      !p.view ||
+      p.parent.isDestroyed() ||
+      p.view.webContents.isDestroyed() ||
+      p.view.webContents.isLoadingMainFrame()
+    )
+      return;
+    return p;
+  }
+
+  source(token: string): PreviewSource | undefined {
+    const source = this.readyPage(token)?.source;
+    return source && pageSource(source);
+  }
+
+  probe(token: string): BrowserProbe {
+    const page = this.readyPage(token);
+    if (!page?.interactive || !page.view) throw Error('请先打开可交互的本地预览。');
+    if (page.probe && !page.probe.signal.aborted) throw Error('当前页面已有验收任务。');
+    return (page.probe = createBrowserProbe(page.view.webContents));
   }
 
   status(token: string): DevPageStatus {
@@ -180,15 +238,18 @@ export class PageView {
     const { parent, token, server } = current;
     if (this.active !== current || parent.isDestroyed()) return;
     const dynamic = 'port' in page;
-    const ses = session.fromPartition('agent-hub-page-' + (dynamic ? randomUUID() : 'static'), { cache: false });
+    const ses = session.fromPartition('agent-hub-page-' + randomUUID(), { cache: false });
+    if (dynamic) {
+      await ses.setProxy({ mode: 'direct' });
+      if (this.active !== current || parent.isDestroyed()) return;
+    }
     ses.setPermissionCheckHandler(() => false);
     ses.setPermissionRequestHandler((_wc, _permission, reply) => reply(false));
     ses.setDevicePermissionHandler(() => false);
     ses.setDisplayMediaRequestHandler((_req, reply) => reply({}));
-    if (!ses.listenerCount('will-download')) ses.on('will-download', (e) => e.preventDefault());
+    const denyDownload = (e: { preventDefault(): void }) => e.preventDefault();
+    ses.on('will-download', denyDownload);
     if (dynamic) {
-      await ses.setProxy({ mode: 'direct' });
-      if (this.active !== current || parent.isDestroyed()) return;
       const policy = devPolicy(page.port, page.kind === 'next');
       ses.webRequest.onBeforeRequest(({ url, resourceType, method }, reply) => {
         const allow = ['GET', 'HEAD'].includes(method) && devResource(url, page.port, resourceType === 'webSocket');
@@ -227,6 +288,20 @@ export class PageView {
     }));
     if (!dynamic) ses.protocol.handle(scheme, page.respond);
     const wc = view.webContents;
+    wc.once('destroyed', () => {
+      if (!dynamic) ses.protocol.unhandle(scheme);
+      ses.webRequest.onBeforeRequest(null);
+      ses.webRequest.onHeadersReceived(null);
+      ses.off('will-download', denyDownload);
+      ses.setPermissionCheckHandler(null);
+      ses.setPermissionRequestHandler(null);
+      ses.setDevicePermissionHandler(null);
+      ses.setDisplayMediaRequestHandler(null);
+      void ses.closeAllConnections().catch(() => {});
+      void ses.clearStorageData().catch(() => {});
+    });
+    current.interactive = javascript;
+    if (javascript) watchIssues(wc);
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
     wc.on('will-navigate', (e) => {
@@ -263,9 +338,11 @@ export class PageView {
       wc.invalidate();
       // A responding HTTP port or an HMR connection alone does not mean a
       // Next page is visible. Check for a frame without touching project JS.
-      const frame = wc.executeJavaScriptInIsolatedWorld(1001, [
-        { code: 'new Promise(done => requestAnimationFrame(() => done(true)))' },
-      ]).catch(() => false);
+      const frame = wc
+        .executeJavaScriptInIsolatedWorld(1001, [
+          { code: 'new Promise(done => requestAnimationFrame(() => done(true)))' },
+        ])
+        .catch(() => false);
       const drawn = await Promise.race([frame, delay(4000, false, { ref: false })]);
       if (this.active !== current || parent.isDestroyed() || current.view !== view) return;
       if (!drawn) throw Error('页面尚未显示。请将 Agent Hub 窗口移到前台，点击「返回页面」重试。');
@@ -276,6 +353,7 @@ export class PageView {
       parent.contentView.addChildView(view);
       current.ready = true;
     }
+    current.loaded = true;
   }
 
   async capture(token: string): Promise<Uint8Array> {
