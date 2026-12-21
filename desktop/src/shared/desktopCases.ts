@@ -5,11 +5,11 @@ export const MAX_CASE_NAME = 48;
 export function validCaseName(name: string) {
   // Reject invisible names, directional overrides and non-canonical aliases.
   return (
+    name.length <= MAX_CASE_NAME &&
     name === name.trim() &&
     name === name.normalize('NFC') &&
-    name.length <= MAX_CASE_NAME &&
     /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) &&
-    !/[\p{C}\p{Zl}\p{Zp}\u115f\u1160\u2800\u3164\uffa0]/u.test(name)
+    !/[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u.test(name)
   );
 }
 

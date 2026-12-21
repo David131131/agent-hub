@@ -74,12 +74,22 @@ it('requires confirmation of the exact revision on overwrite and deletion, inclu
   expect(() => desktopCases(dir, { ...first, expectedUpdatedAt: next.updatedAt })).toThrow(/变更/);
 });
 
+it('blocks stale confirmation after removal and recreation if the machine clock has not advanced', () => {
+  vi.spyOn(Date, 'now').mockReturnValue(7777);
+  const [{ updatedAt }] = desktopCases(dir, first);
+  const remove = { name: first.name, remove: true as const, expectedUpdatedAt: updatedAt };
+  desktopCases(dir, remove);
+  desktopCases(dir, first);
+  expect(() => desktopCases(dir, remove)).toThrow(/变更/);
+});
+
 it('accepts only named steps, rejecting invisible aliases, runtime fields, arbitrary actions and unconfirmed removal', () => {
   expect(changeSchema.safeParse(first).success).toBe(true);
   for (const name of [
     '',
     '  ',
     '\u200b',
+    '隐藏\u034f',
     '\u2800',
     '\u3164',
     '\u0301',
