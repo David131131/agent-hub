@@ -1,3 +1,4 @@
+import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
 import { reviewRecord } from '../../src/core/review.js';
 import { distribution, trackedPaths, type Distribution } from './desktopChecks/distribution.js';
 import { randomUUID } from 'node:crypto';
@@ -103,7 +104,10 @@ export class TrialSessions {
           cancelId: 0,
           defaultId: 0,
         });
-        if (answer.response === 1 && !signal.aborted) await trial.validate?.();
+        if (answer.response === 1 && !signal.aborted) {
+          await trial.validate?.();
+          await trial.copy?.verify?.();
+        }
         return (
           answer.response === 1 &&
           !signal.aborted &&
@@ -143,7 +147,7 @@ export class TrialSessions {
               '仅复制该候选提交中的项目文件和原项目已安装的 Electron ' +
                 replay.installation.version +
                 ' 标准运行文件。',
-              '来源：' + replay.installation.project + ' / node_modules/electron',
+              '来源目录 ' + replay.installation.project + '/node_modules/electron',
               '不会安装或复制其他依赖，不会写入候选或原项目。总计最多 1 GB，结束后移除副本。',
             ].join('\n')
           : '会复制必要的项目文件和本地依赖，最多 1 GB。排除 Git 目录、普通链接、常用凭证和数据库文件，部分项目可能无法运行。停止后移除副本。',
@@ -218,15 +222,14 @@ export class TrialSessions {
   // Issue the public ID before even the copy prompt. The renderer can cancel
   // preparation exactly as it would cancel a running process.
   start(request: RuntimeRequest): RuntimeStatus {
-    return this.launch(request, request);
+    return this.launch({ ...request });
   }
   startDesktopReplay(source: { dir: string; runId: string }, validate: () => Promise<void>): RuntimeStatus {
     if (!source.runId || typeof validate !== 'function') throw cancelled();
-    return this.launch({ ...source, desktop: true, kind: 'electron' }, undefined, validate);
+    return this.launch({ dir: source.dir, runId: source.runId, desktop: true, kind: 'electron' }, validate);
   }
   private launch(
-    request: Omit<RuntimeRequest, 'fingerprint'>,
-    normal?: RuntimeRequest,
+    request: RuntimeRequest | { dir: string; runId: string; kind: 'electron'; desktop: true },
     validate?: () => Promise<void>,
   ): RuntimeStatus {
     this.visible();
@@ -244,7 +247,7 @@ export class TrialSessions {
       manager: this.manager,
     };
     this.trials.set(id, t);
-    t.preparation = this.prepare(t, normal).catch((error) => {
+    t.preparation = this.prepare(t, 'fingerprint' in request ? request : undefined).catch((error) => {
       if (t.controller.signal.aborted) return;
       t.initial = {
         ...initial,
@@ -263,6 +266,7 @@ export class TrialSessions {
     await verify();
     const candidate = await this.resolve(t.source);
     const project = this.sessions.previewRoot(dir);
+    const identity = projectKey(candidate);
     const record = reviewRecord(runId);
     if (record.run.mode !== 'worktree' || record.d.outcome !== 'pending' || record.run.reviewRoot !== project)
       throw Error('只能对待审阅的 Git 工作树复验。');
@@ -272,6 +276,8 @@ export class TrialSessions {
     const validate = (t.validate = async () => {
       signal.throwIfAborted();
       await verify();
+      assertProject(project, record.identity);
+      assertProject(candidate, identity);
       const current = reviewRecord(runId);
       if (
         !mode ||

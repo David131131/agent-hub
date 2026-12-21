@@ -38,6 +38,34 @@ async function restoreFrameworkLinks(source: string, copy: string, signal: Abort
   }
 }
 
+// An approval can stay open indefinitely. Pin every file (including HTML,
+// assets, libraries and framework links) and directory before displaying it.
+// Read paths parent-first so a replaced ancestor fails before visiting children.
+async function sealCopy(target: string, signal: AbortSignal) {
+  const stamp = async (path: string) => {
+    signal.throwIfAborted();
+    const info = await lstat(path, { bigint: true });
+    return [info.dev, info.ino, info.ctimeNs, info.mtimeNs, info.size, info.nlink, info.mode].join(':');
+  };
+  const stamps = new Map<string, string>();
+  async function inspect(path: string, depth: number) {
+    if (depth > 45 || stamps.size > 60100 || (await realpath(path)) !== path) throw Error('试运行副本目录已变化。');
+    stamps.set(path, await stamp(path));
+    for await (const entry of await opendir(path)) {
+      const file = join(path, entry.name);
+      if (entry.isDirectory()) await inspect(file, depth + 1);
+      else stamps.set(file, await stamp(file));
+    }
+  }
+  await inspect(target, 0);
+  return async () => {
+    for (const [path, before] of stamps) {
+      if ((await stamp(path).catch(() => undefined)) !== before)
+        throw Error('试运行副本在确认期间发生变化，请重新发起复验。');
+    }
+  };
+}
+
 // A preview server may generate configuration files, caches or databases even before
 // it serves the first request. Never point it at a pending review checkout.
 export async function trialCopy(
@@ -126,7 +154,13 @@ export async function trialCopy(
       await restoreFrameworkLinks(replay?.installation.project ?? source, target, signal);
     assertProject(source, key);
     signal.throwIfAborted();
-    return { target, release };
+    if (!replay) return { target, release };
+    const checkFiles = await sealCopy(target, signal);
+    const verify = async () => {
+      await replay.installation.validate();
+      await checkFiles();
+    };
+    return { target, release, verify };
   } catch (err) {
     await release().catch(() => {});
     throw err;

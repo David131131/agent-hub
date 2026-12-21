@@ -40,6 +40,13 @@ export interface ReplayOptions {
 type Trials = Pick<TrialSessions, 'startDesktopReplay' | 'status' | 'stop'>;
 type Checks = Pick<DesktopCheckCenter, 'start' | 'control' | 'status'>;
 
+// A report can reach a terminal phase just before the asynchronous window
+// handoff and process/profile cleanup finish. Let the coordinator await both.
+const closing = new Map<string, Promise<void>>();
+export async function waitReplayClosed(check: DesktopCheck): Promise<void> {
+  await closing.get(check.id);
+}
+
 // Return the center's live report once the trial has a bound window. Keep
 // ownership of only this trial ID, including during manual control.
 export async function startReplay(trials: Trials, center: Checks, options: ReplayOptions): Promise<DesktopCheck> {
@@ -52,9 +59,11 @@ export async function startReplay(trials: Trials, center: Checks, options: Repla
     signal.throwIfAborted();
   };
   await validate();
+  signal.throwIfAborted();
   const { id: runtimeId } = trials.startDesktopReplay({ dir, runId }, validate);
   let checkId: string | undefined;
   let cleanup: Promise<void> | undefined;
+  let notifyClosed: (() => void) | undefined;
   function release() {
     signal.removeEventListener('abort', abort);
     return (cleanup ??= (async () => {
@@ -63,7 +72,12 @@ export async function startReplay(trials: Trials, center: Checks, options: Repla
       } catch {
         /* An invalidated project can already have forgotten this check. */
       } finally {
-        await trials.stop(runtimeId);
+        try {
+          await trials.stop(runtimeId);
+        } finally {
+          if (checkId) closing.delete(checkId);
+          notifyClosed?.();
+        }
       }
     })());
   }
@@ -110,8 +124,15 @@ export async function startReplay(trials: Trials, center: Checks, options: Repla
       await delay(80, undefined, { signal });
     }
     await validate();
+    signal.throwIfAborted();
     const report = center.start({ dir, runId, runtimeId, steps, capture });
     checkId = report.id;
+    closing.set(
+      checkId,
+      new Promise<void>((resolve) => {
+        notifyClosed = resolve;
+      }),
+    );
     void monitor(checkId).catch(() => {
       /* release runs even after abort or loss of the report. */
     });
