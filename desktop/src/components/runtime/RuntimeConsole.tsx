@@ -15,13 +15,17 @@ const phases = {
   checking: '检查环境中', confirming: '等待确认', starting: '启动中', running: '正在运行',
   failed: '启动失败', stopping: '正在停止', stopped: '已停止', exited: '已退出',
 };
-type Props = Pick<DeliverablesProps, 'client' | 'onFeedback'> & { source: PreviewSource; close: () => void };
+type Props = Pick<DeliverablesProps, 'client' | 'onFeedback' | 'conversationId'> & {
+  source: PreviewSource;
+  close: () => void;
+  onRepair?: (id: string) => void;
+};
 
 export function RuntimeConsole(props: Props) {
-  return <RuntimeSession key={JSON.stringify([props.source.dir, props.source.runId])} {...props}/>;
+  return <RuntimeSession key={JSON.stringify([props.source.dir, props.source.runId, props.conversationId])} {...props}/>;
 }
 
-function RuntimeSession({ client, onFeedback, source, close }: Props) {
+function RuntimeSession({ client, onFeedback, source, close, conversationId, onRepair }: Props) {
   const [options, setOptions] = useState<RuntimeDetection[]>([]);
   const [index, select] = useState(0);
   const current = options[index];
@@ -210,7 +214,12 @@ function RuntimeSession({ client, onFeedback, source, close }: Props) {
       {active && <Button size="sm" variant="danger" disabled={!!busy || state?.phase === 'stopping'} onClick={() => void act('停止中', stop)}><Square size={12}/>{state?.phase === 'confirming' || state?.phase === 'starting' ? '取消启动' : '停止运行'}</Button>}
     </div>
     {diagnostic && <div role="alert" className="rounded-lg p-3 text-warn bg-warn-soft text-xs break-all">{diagnostic}</div>}
-    {showDesktop && state ? <DesktopChecks key={state.id} runtime={state} enabled={desktop} close={() => setInspecting(false)} source={source} client={client}
+    {showDesktop && state ? <DesktopChecks key={state.id} conversationId={conversationId}
+      onRepair={onRepair && (key => void act('停止试运行', async () => {
+        await stop();
+        if (alive.current) onRepair(key);
+      }))}
+      runtime={state} enabled={desktop} close={() => setInspecting(false)} source={source} client={client}
       onFeedback={async draft => {
         await onFeedback(draft);
         if (alive.current && id.current === state.id) quit.current();

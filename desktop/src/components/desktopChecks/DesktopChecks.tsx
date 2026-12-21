@@ -8,18 +8,20 @@ import { Button } from '../ui/Button';
 import { selectStyle } from '../deliverables/Panel';
 import { failureMessage } from '../deliverables/model';
 import { isActive, phases, planOf, validStep, version, windowStep } from './model';
+import { RepairSetup } from './RepairSetup';
 import { Report, reportName } from './Report';
 import { ManualSteps, Steps } from './Steps';
 import { useDesktopCheck } from './useDesktopCheck';
 
-type Props = Pick<DeliverablesProps, 'client' | 'onFeedback'> & {
+type Props = Pick<DeliverablesProps, 'client' | 'onFeedback' | 'conversationId'> & {
+  onRepair?: (id: string) => void;
   runtime: RuntimeStatus;
   source: PreviewSource;
   enabled: boolean;
   close: () => void;
 };
 
-export function DesktopChecks({ client, runtime, source, enabled, close, onFeedback }: Props) {
+export function DesktopChecks({ client, runtime, source, enabled, close, onFeedback, conversationId, onRepair }: Props) {
   const { dir, runId } = source;
   const session = useDesktopCheck(client, source, runtime.id);
   const { report, busy, control, error } = session;
@@ -29,6 +31,8 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
   const [logs, setLogs] = useState(false);
   const [history, setHistory] = useState<DesktopCheck[]>([]);
   const [past, setPast] = useState('');
+  const [selected, select] = useState<number[]>([]);
+  const [repair, setRepair] = useState(false);
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
   const running = isActive(report);
@@ -57,6 +61,7 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
     if (report && !running) setHistory(rows => [{ ...report, steps: report.steps.map(({ shot: _shot, ...s }) => s) },
       ...rows.filter(r => r.id !== report.id)].slice(0, 16));
     session.reset();
+    select([]);
     setPast('');
     setManual(false);
     setLogs(false);
@@ -71,6 +76,10 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
       ? !enabled ? '本次未开启自动验收，可手动检查。要自动验收，请停止运行，勾选启用后重新试运行。'
         : runtime.window === 'waiting' ? '正在等待可验证的应用窗口，可先编辑步骤。' : '无法确认窗口或缺少控制权限，请查看日志或手动检查。' : '';
   const disabled = !!busy || loading;
+  const repairable = !past && !logs && view?.phase === 'failed' && view.steps.some(s => s.state === 'failed')
+    && client.prepareDesktopRepair && client.startDesktopRepair && client.desktopRepairs && onRepair;
+  if (repair && repairable && view) return <RepairSetup client={client} report={view} conversationId={conversationId}
+    selected={selected} onOpen={repairable} back={() => setRepair(false)}/>;
   return <div data-desktop-checks="" className="flex flex-1 min-h-0 flex-col border border-line rounded-xl text-xs overflow-hidden">
     <header className="flex items-center px-4 py-2.5 gap-2 border-b border-line bg-canvas">
       <MonitorCheck size={16}/><h2 className="font-semibold text-[13px]">桌面验收</h2>
@@ -79,7 +88,7 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
       <span className="flex-1 truncate text-ink-muted" title={version(source)}>{past ? '历史报告' : version(source)}</span>
       {!running && history.length > 0 && <select className={selectStyle + ' max-w-56'} aria-label="本次会话报告"
         value={past} disabled={disabled} onChange={e => {
-          setPast(e.target.value); setCapture(false); setManual(false); setLogs(false); setNotice('');
+          select([]); setPast(e.target.value); setCapture(false); setManual(false); setLogs(false); setNotice('');
         }}>
         <option value="">{report ? '本次验收' : '本次会话报告'}</option>
         {history.map(r => <option key={r.id} value={r.id}>{reportName(r)}</option>)}
@@ -99,6 +108,8 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
     </pre> :
       <section className="min-h-0 flex-1 p-4 overflow-auto" aria-label="桌面验收内容">
         {view ? <Report key={view.id} report={view} historical={!!past} session={session} client={client}
+          selected={repairable ? selected : undefined}
+          toggle={i => select(list => list.includes(i) ? list.filter(n => n !== i) : [...list, i].sort((a,b) => a-b))}
           onFeedback={onFeedback} previous={history.filter(r => r.id !== view.id && r.startedAt <= view.startedAt)}/>
           : manual ? <ManualSteps plan={plan}/> : <fieldset disabled={disabled} className="min-w-0">
             <Steps plan={plan} change={steps => { setPlan(steps); setNotice(''); }}/>
@@ -114,11 +125,15 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
         <span className="flex-1"/>
         <Button size="sm" variant="danger" disabled={!!busy} onClick={() => control('stop')}><Square size={12}/>停止验收</Button>
       </> : view ? <>
-        <span className="text-ink-muted flex-1">复跑前请核对目标和步骤，需重新授权。</span>
+        <span className="text-ink-muted flex-1">{repairable
+          ? selected.length ? '已选 ' + selected.length + ' 项，下一步核对成员和用量' : '勾选失败项后可申请修复'
+          : '复跑前请核对目标和步骤，需重新授权。'}</span>
         <Button size="sm" disabled={!!busy} onClick={() => edit(plan)}>返回编辑</Button>
         {view.steps.some(s => s.state === 'failed') && <Button size="sm" disabled={!!busy}
           onClick={() => edit(planOf(view.steps, true), '已载入窗口检查和失败项，请确认前置步骤。')}>复跑失败项</Button>}
-        <Button size="sm" variant="primary" disabled={!!busy} onClick={() => edit(planOf(view.steps), '已载入原步骤，请核对后开始验收。')}>复跑全部</Button>
+        <Button size="sm" variant={repairable ? 'secondary' : 'primary'} disabled={!!busy} onClick={() => edit(planOf(view.steps), '已载入原步骤，请核对后开始验收。')}>复跑全部</Button>
+        {repairable && <Button size="sm" variant="primary" disabled={disabled || !selected.length}
+          onClick={() => setRepair(true)}>修复并复验</Button>}
       </> : manual ? <Button size="sm" onClick={() => { setManual(false); setLogs(false); }}>返回编辑</Button> : <>
         {ready && <label className="flex items-center gap-1.5">
           <input type="checkbox" disabled={disabled || logs} checked={capture} onChange={e => setCapture(e.target.checked)}/>
