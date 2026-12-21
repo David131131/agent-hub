@@ -46,6 +46,11 @@ Object.assign(ipc, {
       steps:steps.map(({shot,...step})=>({...step,...(q.capture && shot ? {shot} : {})})),message:'搜索未通过，后续检查已跳过。'};
     return structuredClone(report);
   },
+  desktopCheckHistory: async ({dir})=>['passed','failed'].map((phase,i)=>({
+    dir,id:'archive-'+i,phase,runId:'old-'+i,startedAt:Date.now()-30000-i*5000,
+    message:'历史验收',capture:false,steps:steps.map(({shot,...s},n)=>i ? s : {...s,state:'passed',
+      actual:n===2?'已显示匹配的明细':n===3?'已显示总计':s.actual}),
+  })),
   desktopCheckStatus: async()=>report,
   controlDesktopCheck: async (id,command)=>record('unexpected',{id,command}),
 });
@@ -63,12 +68,12 @@ function update(phase, status) {
   const r=rows[0];
   r.phase=phase;
   r.message=({ready:'修复候选已生成，请授权试运行并复验。',passed:'复验已结束，请审阅候选的改动。',
-    stopped:'本轮已停止。',checking:'正在检查修复后的独立窗口。'})[phase]||'';
+    stopped:flags.native?'已取消，未调用模型。':'本轮已停止。',checking:'正在检查修复后的独立窗口。'})[phase]||'';
   if(phase==='ready') Object.assign(r,{head:'d5a7e2190abf',candidateId:'fixed-02',canReview:true,
     files:['src/Ledger.tsx','src/filter.ts'],tokens:1830,calls:2,canReplay:true});
   if(status) {
     const n=r.partial?3:4;
-    r.canReplay=phase==='passed' && !!r.partial;
+    r.canReplay=phase==='passed';
     r.canReview=phase!=='checking';
     r.after={...r.before,phase:status,runId:r.candidateId,
       message:status==='manual'?'需要登录，请接管。':'',
@@ -91,6 +96,7 @@ Object.assign(ipc,{
     const r={dir:q.dir,conversationId:q.conversationId,id:'fix-'+seq,phase:'repairing',agent:q.agent,
       sourceHead:head,before:{...report,steps:report.steps.map(({shot,...s})=>s)},selected:[2],startedAt:Date.now(),
       files:[],canReplay:false,canReview:false,message:'正在隔离副本中修复账单筛选。'};
+    if(flags.native) Object.assign(r,{phase:'confirming',message:'等待系统确认修复范围'});
     rows.unshift(r);
     return structuredClone(r);
   },

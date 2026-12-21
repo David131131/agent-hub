@@ -7,7 +7,8 @@ import { failureMessage } from '../deliverables/model';
 import { selectStyle } from '../deliverables/Panel';
 import { Button } from '../ui/Button';
 import { expectation, goal, version } from './model';
-import { repairState } from './repairs';
+import { inProgress, repairState } from './repairs';
+import { useRepairs } from './useRepairs';
 
 type Props = Pick<DeliverablesProps, 'client' | 'conversationId'> & {
   report: DesktopCheck;
@@ -15,6 +16,25 @@ type Props = Pick<DeliverablesProps, 'client' | 'conversationId'> & {
   onOpen: (id: string) => void;
   back: () => void;
 };
+
+// The native decision may arrive after startDesktopRepair has returned an ID.
+function Submitted({ started, client, conversationId, back, onOpen }: Pick<Props, 'client' | 'conversationId' | 'back' | 'onOpen'> & {
+  started: RepairRecord;
+}) {
+  const session = useRepairs(client, { dir: started.dir, conversationId });
+  const row = session.rows ? session.rows.find(r => r.id === started.id) : started;
+  return <section className="flex-1 min-h-0 p-5 space-y-3 overflow-auto">
+    <h3 role="status" className="font-semibold text-sm">{row ? repairState(row) : '原修复记录不可用'}</h3>
+    <p className="break-all">{session.problem || session.error || row?.message}</p>
+    <p className="text-ink-secondary">可关闭试运行，稍后在成果中心的「修复记录」查看进度。复验需先结束原试运行并重新授权。</p>
+    <div className="flex items-center gap-2">
+      {row && inProgress(row) ? client.controlDesktopRepair &&
+        <Button size="sm" disabled={session.busy || !!session.problem} onClick={() => void session.act(row, 'stop')}>停止修复</Button>
+        : <Button size="sm" onClick={back}>返回报告</Button>}
+      <Button size="sm" variant="primary" onClick={() => onOpen(started.id)}>结束试运行并查看记录</Button>
+    </div>
+  </section>;
+}
 
 export function RepairSetup({ client, conversationId, report, selected, onOpen, back }: Props) {
   const { dir, id: checkId, runId } = report;
@@ -91,12 +111,7 @@ export function RepairSetup({ client, conversationId, report, selected, onOpen, 
         {version(report)}{offer?.sourceHead && ' · ' + offer.sourceHead.slice(0, 10)}
       </span>
     </header>
-    {started ? <section className="flex-1 min-h-0 p-5 space-y-3 overflow-auto">
-      <h3 role="status" className="font-semibold text-sm">{repairState(started)}</h3>
-      <p className="break-all">{started.message || started.id}</p>
-      <p className="text-ink-secondary">可关闭试运行，稍后在成果中心的「修复记录」查看进度。复验需先结束原试运行并重新授权。</p>
-      <Button size="sm" variant="primary" onClick={() => onOpen(started.id)}>结束试运行并查看记录</Button>
-    </section> : <>
+    {started ? <Submitted started={started} client={client} conversationId={conversationId} back={back} onOpen={onOpen}/> : <>
       <section className="flex-1 min-h-0 overflow-auto grid grid-cols-2 divide-x divide-line leading-5">
         <div className="p-4 space-y-3">
           {selected.map(index => {

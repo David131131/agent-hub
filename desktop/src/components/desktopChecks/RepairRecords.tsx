@@ -7,7 +7,7 @@ import { agentShortName, formatDuration } from '../../shared/routing';
 import { Button } from '../ui/Button';
 import { Panel, selectStyle } from '../deliverables/Panel';
 import { expectation, goal, states, version } from './model';
-import { inProgress, labels, prefixLength, repairState, resultAt } from './repairs';
+import { inProgress, prefixLength, repairFilters, repairState, resultAt, statusFilter } from './repairs';
 import { useRepairs } from './useRepairs';
 
 type Props = Pick<DeliverablesProps, 'client' | 'onReview'> & RepairScope & {
@@ -64,7 +64,7 @@ function Entry({ row, session, onReview, client }: Pick<Props, 'client' | 'onRev
   const candidate = row.candidateId;
   return <div className="flex flex-col flex-1 min-w-0 min-h-0">
     <div className="flex-1 overflow-auto p-4 space-y-3">
-      <div className="flex items-center gap-3">
+      <div className="flex items-center flex-wrap gap-3">
         <h3 className="font-semibold text-sm">{repairState(row)}</h3>
         <span className="text-ink-secondary">{agentShortName(row.agent)}</span>
         <span className="ml-auto text-ink-muted">
@@ -90,7 +90,7 @@ function Entry({ row, session, onReview, client }: Pick<Props, 'client' | 'onRev
         <summary className="cursor-pointer font-medium text-ink">相对来源的改动 · {row.files.length} 个文件</summary>
         {row.files.map(f => <p key={f} className="font-mono select-text">{f}</p>)}
       </details>}
-      {row.canReview && <p className="text-ink-muted leading-5">审阅会比较新候选与原项目。采纳需另行确认，撤销时恢复采纳前的项目，原候选单独保留。</p>}
+      {row.canReview && row.canReplay && <p className="text-ink-muted leading-5">审阅会比较新候选与原项目。采纳需另行确认，撤销时恢复采纳前的项目，原候选单独保留。</p>}
     </div>
     <footer className="border-t border-line px-4 py-3 space-y-2">
       {clearing ? <div className="flex items-center gap-2">
@@ -119,8 +119,8 @@ function Entry({ row, session, onReview, client }: Pick<Props, 'client' | 'onRev
             </Button>
           </> : <Button size="sm" variant="ghost" onClick={() => confirm(true)}><Trash2 size={13}/>清理记录</Button>)}
           <span className="flex-1"/>
-          {row.canReview && candidate && !active && <Button size="sm" onClick={() => onReview(candidate)}>查看改动与采纳</Button>}
-          {canReplay && <Button size="sm" variant="primary" onClick={() => void act(row, limited ? 'partial' : 'full')}>
+          {row.canReview && candidate && !active && <Button size="sm" onClick={() => onReview(candidate)}>{row.canReplay ? '查看改动与采纳' : '查看审阅记录'}</Button>}
+          {canReplay && <Button size="sm" variant="primary" onClick={() => { limit(false); void act(row, limited ? 'partial' : 'full'); }}>
             <Play size={13}/>{row.phase === 'passed' ? '复验全部' : '开始复验'}
           </Button>}
         </fieldset>
@@ -134,14 +134,14 @@ export function RepairRecords({ client, dir, conversationId, initialId, close, o
   const [filter, setFilter] = useState('');
   const [id, select] = useState(initialId);
   const { rows, problem, busy, error } = session;
-  const visible = rows?.filter(r => !filter || r.phase === filter);
-  const current = visible?.find(r => r.id === id) ?? visible?.[0];
+  const visible = rows?.filter(r => !filter || statusFilter(r) === filter);
+  const current = visible?.find(r => r.id === id) ?? (!id || filter ? visible?.[0] : undefined);
   return <Panel title="修复记录" wide close={close}>
     <div className="flex gap-3 items-center text-xs text-ink-secondary">
       <select className={selectStyle} aria-label="按修复状态筛选" value={filter} disabled={busy}
         onChange={e => { setFilter(e.target.value); select(undefined); }}>
         <option value="">全部状态</option>
-        {Object.entries(labels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        {Object.entries(repairFilters).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
       <span>本对话 · {rows ? visible?.length + ' 条' : '读取中'}</span>
       <span className="flex-1">关闭记录后可再次查看，复验需要手动发起。</span>
@@ -157,8 +157,8 @@ export function RepairRecords({ client, dir, conversationId, initialId, close, o
           <span className="block text-ink-muted text-[11px]">{new Date(r.startedAt).toLocaleString()}</span>
         </button>)}
       </nav>
-      {current ? <Entry key={current.id} row={current} session={session} client={client} onReview={onReview}/> :
-        <div className="flex-1 grid place-items-center text-ink-muted">{problem ? '请刷新重试' : rows ? '没有符合条件的修复记录' : '正在读取修复记录…'}</div>}
+      {!problem && current ? <Entry key={current.id} row={current} session={session} client={client} onReview={onReview}/> :
+        <div className="flex-1 grid place-items-center text-ink-muted">{problem ? '请刷新重试' : rows ? id && visible?.length ? '原记录不可用，请重新选择。' : '没有符合条件的修复记录' : '正在读取修复记录…'}</div>}
     </div>
   </Panel>;
 }
