@@ -49,6 +49,14 @@ app.whenReady().then(()=>{
     fs.unlinkSync('do');
     if(action==='replace'){w.destroy();w=create()}
     if(action==='close')app.quit();
+    if(action==='hidden')await w.webContents.executeJavaScript("document.body.innerHTML = '<h2>页面</h2><span hidden>不可见</span>'");
+    if(action==='unused')await w.webContents.executeJavaScript("document.body.innerHTML = '<h2>搜索测试</h2><input type=search><p>固定内容</p>'");
+    if(action==='prefilled')await w.webContents.executeJavaScript("document.querySelector('input').value = 'private fixture'");
+    if(action==='dangerous')await w.webContents.executeJavaScript("document.body.innerHTML = '<button role=tab aria-selected=false aria-label=删除>明细</button>'");
+    if(action==='credential')await w.webContents.executeJavaScript("document.body.innerHTML = '<h2>用户</h2><input type=search name=user_password>'");
+    if(action==='duplicate')await w.webContents.executeJavaScript("document.body.innerHTML = '<button role=tab aria-selected=false>明细</button>'.repeat(2)");
+    if(action==='dialog')await w.webContents.executeJavaScript("document.body.innerHTML = '<div role=dialog>继续</div>'");
+    if(action==='background')await w.webContents.executeJavaScript("document.body.style.backgroundImage='url(data:image/png;base64,AA)'");
     if(action==='sensitive')await w.webContents.executeJavaScript("document.body.innerHTML='<input type=password>'");
     if(action==='log') console.log('temporary-user-data');
     if(action==='reload')await w.loadFile('screen.html');
@@ -196,9 +204,63 @@ try {
   assert.ok(p.signal.aborted);
   assert.throws(() => runtime.windowProbe(id));
   await runtime.stop(id);
-  await runtime.stop(other);
+  const empty = await start(a, 'headless');
+  const checkOther = (step, state = 'passed', only = false) => check(step, state, only, q);
+  await change(b, 'second');
+  await until(other, (s) => s.window === 'manual');
+  assert.throws(() => runtime.windowProbe(other));
+  await assert.rejects(() => q.capture(signal));
+  await change(b, 'one');
+  await until(other, (s) => s.window === 'ready');
+  assert.equal(q, runtime.windowProbe(other));
+  await change(b, 'blank');
+  await checkOther({ action: 'window' }, 'failed');
+  await change(b, 'hidden');
+  await checkOther({ action: 'assert', expected: '不可见' }, 'failed');
+  await change(b, 'unused');
+  await checkOther({ action: 'search', expected: '固定内容' }, 'unsupported');
+  await checkOther({ action: 'search', expected: '没有更新' }, 'failed');
+  await change(b, 'prefilled');
+  await checkOther({ action: 'search', expected: '固定内容' }, 'manual');
+  await assert.rejects(() => q.capture(signal));
+  await change(b, 'duplicate');
+  await checkOther({ action: 'tab', target: '明细' }, 'unsupported');
+  for (const mode of ['dialog', 'dangerous', 'credential']) {
+    await change(b, mode);
+    await checkOther({ action: 'window' }, 'manual');
+    await assert.rejects(() => q.capture(signal));
+  }
+  await change(b, 'reload');
+  await until(other, (s) => s.window === 'ready');
+  await change(b, 'background');
+  await assert.rejects(() => q.capture(signal));
+  await change(b, 'outside');
+  await until(other, (s) => s.window === 'manual');
+  await assert.rejects(() => q.check({ action: 'window' }, false, signal));
+  fs.writeFileSync(join(b, 'do'), 'crash');
+  const failure = await until(other, (s) => s.phase === 'failed');
+  assert.equal(failure.exitCode, 23);
   assert.ok(q.signal.aborted);
-  console.log('PASS window replacement, stopped signals');
+  await runtime.stop(other);
+  console.log(
+    'PASS blank, ambiguous controls, private content, unchanged search, multiple windows, outside page and crash',
+  );
+  const standard = await start(b, 'window', false);
+  await until(standard, (s) => s.logs.some((line) => line.includes('spawned')));
+  assert.equal(runtime.status(standard).window, undefined);
+  assert.throws(() => runtime.windowProbe(standard));
+  fs.writeFileSync(join(b, 'do'), 'close');
+  await until(standard, (s) => s.phase === 'exited');
+  await until(empty, (s) => s.window === 'manual');
+  assert.throws(() => runtime.windowProbe(empty));
+  await runtime.stop(empty);
+  const restarted = await start(a);
+  assert.notEqual(runtime.windowProbe(restarted), p);
+  await assert.rejects(() => p.capture(signal));
+  await check({ action: 'window' }, 'passed', false, runtime.windowProbe(restarted));
+  fs.writeFileSync(join(a, 'do'), 'close');
+  await until(restarted, (s) => s.phase === 'exited');
+  console.log('PASS no window, ordinary trial, restart, old probe rejection and clean exit');
 } finally {
   await runtime?.dispose();
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
