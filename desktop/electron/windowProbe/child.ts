@@ -17,7 +17,7 @@ type Command = {
 // Runs inside *only* the newly spawned project main process. No global
 // automation, debugger, preload in the project renderer or parent Node IPC.
 function boot(load: NodeRequire, inspect: string, word: string) {
-  const { app, BrowserWindow, screen } = load('electron') as typeof import('electron');
+  const { app, BrowserWindow, screen, dialog } = load('electron') as typeof import('electron');
   const { Socket } = load('node:net') as typeof import('node:net');
   const fs = load('original-fs') as typeof import('node:fs');
   const { fileURLToPath } = load('node:url') as typeof import('node:url');
@@ -34,19 +34,67 @@ function boot(load: NodeRequire, inspect: string, word: string) {
   const reply = (data: object) => {
     if (!closed) output.write(JSON.stringify({ pid: process.pid, window: windowId, ...data }) + '\n');
   };
+  const restore: Array<() => void> = [];
   const close = () => {
     closed = true;
     generation++;
     clearInterval(timer);
+    for (const release of restore) release();
     input.destroy();
     output.destroy();
   };
+  // An unparented Electron dialog does not necessarily disable the window.
+  // Track its lifetime in this opt-in process, without reading arguments,
+  // results or changing the application's dialog choice.
+  let dialogs = 0,
+    unresponsive = false;
+  function trackDialogs() {
+    for (const key of [
+      'showOpenDialog',
+      'showSaveDialog',
+      'showMessageBox',
+      'showCertificateTrustDialog',
+      'showOpenDialogSync',
+      'showSaveDialogSync',
+      'showMessageBoxSync',
+      'showErrorBox',
+    ] as const) {
+      const fn = dialog[key];
+      if (typeof fn !== 'function') continue;
+      const wrapped = new Proxy(fn, {
+        apply(target, receiver, args) {
+          if (closed) return Reflect.apply(target, receiver, args);
+          dialogs++;
+          generation++;
+          let pending = false;
+          try {
+            const answer = Reflect.apply(target, receiver, args);
+            if (answer instanceof Promise) {
+              pending = true;
+              const finish = () => {
+                dialogs--;
+              };
+              void answer.then(finish, finish);
+            }
+            return answer;
+          } finally {
+            if (!pending) dialogs--;
+          }
+        },
+      });
+      if (!Reflect.set(dialog, key, wrapped) || dialog[key] !== wrapped) throw Error();
+      restore.push(() => {
+        if (dialog[key] === wrapped) Reflect.set(dialog, key, fn);
+      });
+    }
+  }
   // Read native window metadata only. During takeover no page script,
   // capture or polling of page content is allowed.
   function status() {
     if (!app.isReady()) return 'waiting';
     if (bound && (bound.isDestroyed() || bound.webContents.isDestroyed() || bound.webContents.isCrashed()))
       return 'gone';
+    if (dialogs || unresponsive) return 'manual';
     const windows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible());
     if (windows.length !== 1) return windows.length || bound ? 'manual' : 'waiting';
     const w = windows[0];
@@ -86,6 +134,13 @@ function boot(load: NodeRequire, inspect: string, word: string) {
       bound = w;
       windowId = w.id;
       w.once('closed', gone);
+      wc.on('unresponsive', () => {
+        unresponsive = true;
+        generation++;
+      });
+      wc.on('responsive', () => {
+        unresponsive = false;
+      });
       wc.once('render-process-gone', gone);
       wc.once('destroyed', gone);
       wc.on('did-start-navigation', (_event, _url, _inPlace, main) => {
@@ -124,6 +179,12 @@ function boot(load: NodeRequire, inspect: string, word: string) {
   input.on('error', close).on('end', close);
   output.on('error', close);
   app.once('will-quit', close);
+  try {
+    trackDialogs();
+  } catch {
+    close();
+    return;
+  }
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
   async function execute(command: Command, turn: number) {
     const { id, step = { action: 'window' }, expires } = command;
@@ -188,7 +249,9 @@ function boot(load: NodeRequire, inspect: string, word: string) {
     await Promise.allSettled([...active]);
     if (closed || version !== transition || Date.now() >= command.expires) return;
     manual = command.manual !== false;
-    reply({ id: command.id, ack: true });
+    const ack = manual || update();
+    if (!ack) manual = true;
+    reply({ id: command.id, ack });
   }
   let buffer = '';
   input.setEncoding('utf8');
@@ -204,6 +267,10 @@ function boot(load: NodeRequire, inspect: string, word: string) {
         if (command.op === 'cancel') continue;
         if (command.op === 'takeover') {
           void transfer(command, ++transition);
+          continue;
+        }
+        if (active.size) {
+          reply({ id: command.id, outcome: 'blocked' });
           continue;
         }
         const task = execute(command, generation).catch(() => reply({ id: command.id, outcome: 'blocked' }));

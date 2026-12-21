@@ -1,3 +1,10 @@
+import { EventEmitter } from 'node:events';
+import { readFileSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import { writeBridge } from '../desktop/electron/windowProbe/child.js';
+import { tempDir } from './helpers.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PassThrough } from 'node:stream';
 import type { ChildProcess } from 'node:child_process';
@@ -149,6 +156,8 @@ it.each([
   { action: 'search' },
   { action: 'assert', expected: 'a'.repeat(81) },
   { action: 'window', target: 'x' },
+  { action: 'window', expected: 'x' },
+  { action: 'assert', expected: 'a\u200bb' },
 ])('rejects invalid action %j', (invalid) => {
   expect(validStep(invalid as DesktopCase)).toBe(false);
 });
@@ -194,4 +203,79 @@ it('aborting an in-flight check between command pipe destruction and close is sa
   expect(status.window).toBe('manual');
   await expect(check).rejects.toThrow();
   await expect(probe.takeover(true)).rejects.toThrow();
+});
+it('blocks the opt-in bridge during a simulated native dialog and restores the original API', async () => {
+  const root = tempDir('hub-window-dialog-');
+  try {
+    const file = await writeBridge(root);
+    const app = Object.assign(new EventEmitter(), { isReady: () => true });
+    const no = () => false;
+    const contents = Object.assign(new EventEmitter(), {
+      isDestroyed: no,
+      isCrashed: no,
+      isDevToolsOpened: no,
+      isLoadingMainFrame: no,
+      getType: () => 'window',
+      getURL: () => pathToFileURL(file).href,
+    });
+    const win = Object.assign(new EventEmitter(), {
+      id: 1,
+      webContents: contents,
+      contentView: { children: [] },
+      isVisible: () => true,
+      isEnabled: () => true,
+      getParentWindow: no,
+      isDestroyed: no,
+      isModal: no,
+      isMinimized: no,
+      isContentProtected: no,
+    });
+    let dismiss!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      dismiss = resolve;
+    });
+    const showMessageBox = () => promise;
+    const dialog = { showMessageBox };
+    const ports: PassThrough[] = [];
+    class Channel extends PassThrough {
+      constructor() {
+        super();
+        ports.push(this);
+      }
+      unref() {}
+    }
+    const modules: Record<string, unknown> = {
+      electron: { app, BrowserWindow: { getAllWindows: () => [win] }, dialog },
+      'node:net': { Socket: Channel },
+      'original-fs': { realpathSync: (s: string) => s, statSync: () => ({ isFile: () => true }) },
+    };
+    const load = createRequire(import.meta.url);
+    let tick!: () => void;
+    runInNewContext(readFileSync(file, 'utf8'), {
+      process: { pid: 1, cwd: () => root },
+      URL,
+      Promise,
+      setTimeout,
+      clearInterval: () => {},
+      setInterval: (fn: () => void) => {
+        tick = fn;
+        return { unref() {} };
+      },
+      require: (name: string) => modules[name] ?? load(name),
+    });
+    const states: string[] = [];
+    ports[1].on('data', (buf) => states.push(JSON.parse(buf.toString()).state));
+    tick();
+    const answer = dialog.showMessageBox();
+    expect(answer).toBe(promise);
+    tick();
+    dismiss();
+    await answer;
+    tick();
+    expect(states).toEqual(['ready', 'manual', 'ready']);
+    app.emit('will-quit');
+    expect(dialog.showMessageBox).toBe(showMessageBox);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
