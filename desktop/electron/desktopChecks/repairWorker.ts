@@ -5,7 +5,7 @@ import { leadRecipient } from '../../../src/core/leadRecipient.js';
 import { assertProject, projectKey } from '../../../src/core/projectIdentity.js';
 import { runWorker } from '../../../src/core/permissions.js';
 import { remainingQuota } from '../../../src/core/quotaCache.js';
-import { agentMeta, canHostHub, canWork } from '../../../src/core/registry.js';
+import { agentMeta, canHostHub, canWork, providerId } from '../../../src/core/registry.js';
 import { availableAgents } from '../../../src/core/router.js';
 import { applyUsageSettings } from '../../../src/core/usage.js';
 import { checkBudget, usageSettings } from '../../../src/core/usageStore.js';
@@ -21,6 +21,8 @@ export function recipients(sessions: ProjectSessions, dir: string, conversationI
   return config.enabledAgents.flatMap((id) => {
     const adapter = hub.adapters[id];
     if (!ready.has(id) || !canWork(config, id) || quota[id] === 0 || adapter?.id !== id) return [];
+    const provider = config.agents[providerId(id)];
+    if (mode !== 'full' && 'workerSandbox' in provider && provider.workerSandbox === 'read-only') return [];
     const tools = canHostHub(id);
     const { recipient, service } = leadRecipient(config, id);
     if (recipient.fingerprint !== leadRecipient(hub.config, id).recipient.fingerprint) return [];

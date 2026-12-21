@@ -470,7 +470,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
+        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -978,6 +978,7 @@ function registerIpc() {
     });
   });
   handle('hub:startBrowserCheck', (_e, request: CheckRequest) => browserCenter.start(request));
+  handle('hub:browserReplay', (_e, dir, change) => browserCenter.replay(dir, change));
   handle('hub:browserCheckStatus', (_e, id: string) => browserCenter.status(id));
   handle('hub:controlBrowserCheck', (_e, id: string, command: CheckCommand) => browserCenter.control(id, command));
   handle('hub:browserCheckShot', (_e, id: string, shot: string) => browserCenter.shot(id, shot));

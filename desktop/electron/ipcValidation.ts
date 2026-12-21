@@ -133,6 +133,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
     fullPage: z.boolean().optional(),
     goal: z.string().trim().max(600).optional(),
   })],
+  browserReplay: [path, z.union([z.object({ save: token }).strict(), z.object({ clear: token }).strict()]).optional()],
   browserCheckStatus: [token],
   controlBrowserCheck: [token, z.enum(['pause', 'takeover', 'resume', 'stop'])],
   browserCheckShot: [token, token],

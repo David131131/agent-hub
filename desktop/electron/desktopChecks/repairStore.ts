@@ -129,6 +129,14 @@ export function summary(r: DesktopCheck): DesktopCheck {
 export const inFlight = (r: RepairRecord) => ['confirming', 'repairing', 'launching', 'checking'].includes(r.phase);
 export class RepairStore {
   private cache = new Map<string, Map<string, StoredRepair>>();
+  private revisions = new Map<string, string>();
+  private revision(file: string) {
+    const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    if (!stat) return 'new';
+    if (!stat.isFile() || stat.nlink !== 1n || stat.size > 8388608n)
+      throw Error('本机修复记录文件异常，请先检查本机存储。');
+    return [stat.dev, stat.ino, stat.ctimeNs, stat.size].join('-');
+  }
   private file(key: string) {
     const file = join(hubHome(), 'desktop-repairs', sha.parse(key) + '.json');
     const folder = lstatSync(dirname(file), { throwIfNoEntry: false });
@@ -136,10 +144,14 @@ export class RepairStore {
     return file;
   }
   rows(key: string) {
-    const existing = this.cache.get(key);
-    if (existing) return existing;
-    const rows = new Map<string, StoredRepair>();
     const file = this.file(key);
+    const revision = this.revision(file);
+    const existing = this.cache.get(key);
+    if (existing) {
+      if (this.revisions.get(key) !== revision) throw Error('修复记录已被外部修改，请重启应用核对。');
+      return existing;
+    }
+    const rows = new Map<string, StoredRepair>();
     try {
       const stat = lstatSync(file);
       if (!stat.isFile() || stat.nlink !== 1 || stat.size > 8 * 1024 * 1024) throw Error();
@@ -166,13 +178,17 @@ export class RepairStore {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
         throw Error('本机修复记录异常，原文件已保留。请先检查本机存储。');
     }
+    this.revisions.set(key, revision);
     this.cache.set(key, rows);
     return rows;
   }
   private save(key: string, items: StoredRepair[]) {
     if (items.length > 100 || Buffer.byteLength(JSON.stringify(items, null, 2)) > 8 * 1024 * 1024 - 1)
       throw Error('修复记录已满，请先清理不再需要的记录。');
-    atomicJson(this.file(key), items);
+    const file = this.file(key);
+    if (this.revisions.get(key) !== this.revision(file)) throw Error('修复记录已经变化，已停止写入。');
+    atomicJson(file, items);
+    this.revisions.set(key, this.revision(file));
   }
   put(item: StoredRepair) {
     const { key } = item.source,

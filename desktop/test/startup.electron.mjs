@@ -194,6 +194,30 @@ app.once('browser-window-created', (_, win) => {
         await run('agentHub.decideReview(' + id + ',' + JSON.stringify(diff.head) + ',"undo")');
         assert.equal(existsSync(join(sample.path,'index.html')),false);
         console.log('PASS real desktop failed assertion, isolated repair, visible report, retest, accept and undo');
+        // A new, manually opened broken page. Only its comparison settings should cross preview lifetimes.
+        writeFileSync(join(dir, 'broken.html'), '<!doctype html><button type="button">计数 0</button>');
+        const nextToken = randomUUID();
+        await invoke('openPage', { dir, token: nextToken, interactive: true, name: 'broken.html',
+          bounds: { x: 10, y: 62, width: 620, height: 440 } });
+        dialog.showMessageBox = async (_win, options) => {
+          assert.equal(options.message, '允许在当前预览里测试交互？');
+          return { response: 1 };
+        };
+        const manual = await invoke('startBrowserCheck', {
+          dir, token: nextToken, devices: ['phone'], schemes: ['light'],
+          interact: true, vision: false, goal: '检查计数按钮',
+        });
+        await until('agentHub.browserCheckStatus(' + JSON.stringify(manual.id) + ').then(r=>!!r.endedAt)');
+        const settings = await invoke('browserReplay', dir, { save: manual.id });
+        assert.equal(settings.goal, '检查计数按钮');
+        assert.ok(settings.steps.some(s => s.title === '计数按钮' && s.state === 'failed'));
+        assert.ok(settings.steps.every(s => !s.shot && !s.detail));
+        await invoke('closePage', nextToken);
+        assert.deepEqual(await invoke('browserReplay', dir), settings);
+        await invoke('browserReplay', dir, { clear: settings.id });
+        assert.equal(await invoke('browserReplay', dir), undefined);
+        assert.equal((await invoke('getUsage', dir)).today, before + 1);
+        console.log('PASS manual browser replay settings across preview close, no screenshots or extra calls');
         clearTimeout(timeout);
         app.exit(0);
         return;

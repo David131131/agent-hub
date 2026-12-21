@@ -30,6 +30,9 @@ export function isolatedDesktop({ profile, restarted = false, review = true } = 
   app.setPath('home', home);
   app.setPath('userData', home);
   app.commandLine.appendSwitch('disable-background-networking');
+  // Direct smoke runs own their profile only until quit. Do not leave Dawn
+  // writing its disk cache while that same process is removing the directory.
+  if (!profile) app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
   app.on('ready', () => {
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_, cb) =>
       cb({ cancel: true }),
@@ -42,6 +45,16 @@ export function isolatedDesktop({ profile, restarted = false, review = true } = 
     ['claude', 'codex', 'gemini', 'kimi', 'dsh'].map((id) => [id, { bin: join(home, id) }]),
   );
   if (!restarted) writeFileSync(join(data, 'config.json'), JSON.stringify({ agents, projectsDir, review }));
-  if (!profile) app.once('quit', () => rmSync(home, { recursive: true, force: true }));
+  // Chromium can flush a final cache file while standalone smoke tests exit.
+  // The Node wrappers wait for Electron to exit before deleting their profile.
+  if (!profile) app.once('quit', () => {
+    try {
+      rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+    } catch (error) {
+      // Fail the command instead of showing Electron's blocking error dialog.
+      console.error('Could not clean up the smoke test profile', error);
+      process.exit(1);
+    }
+  });
   return { agents, projectsDir, data };
 }

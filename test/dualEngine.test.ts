@@ -13,6 +13,9 @@ import { BudgetExceeded, saveUsageSettings, usageReport } from '../src/core/usag
 import { chooseAgent } from '../src/core/router.js';
 import { runWorker } from '../src/core/permissions.js';
 import { validateIpc } from '../desktop/electron/ipcValidation.js';
+import { dispatchRepair, recipients } from '../desktop/electron/desktopChecks/repairWorker.js';
+import type { ProjectSessions } from '../desktop/electron/sessions.js';
+import type { RepairRecord } from '../desktop/src/shared/repairs.js';
 import { tempDir, MockAdapter } from './helpers.js';
 
 let home: string, dir: string;
@@ -275,6 +278,44 @@ it('meters the compatible API round trip and only edits the isolated target', as
   expect(readFileSync(join(cwd, 'note.txt'), 'utf8')).toBe('first');
   expect(existsSync(join(dir, 'note.txt'))).toBe(false);
 });
+it('keeps each authorized repair turn metered and never switches engines when a grant is revoked', async () => {
+  const { requests, cwd } = await custom();
+  const adapter = new MockAdapter('compatible', () => ({ text: 'unexpected native fallback' }));
+  const hub = {
+    config: loadConfig(dir),
+    statuses: [{ id: adapter.id, installed: true, auth: 'ready' }],
+    adapters: { compatible: adapter },
+  };
+  const approve = vi.fn(yes);
+  const sessions = { repairContext: () => ({ hub, mode: 'ask', approve }) } as unknown as ProjectSessions;
+  const record: RepairRecord = {
+    id: '20261220-200000-0abc', dir, conversationId: 'demo', phase: 'repairing', agent: adapter.id,
+    startedAt: 10, updatedAt: 10, sourceHead: 'a'.repeat(40), message: '', selected: [1],
+    files: [], canReplay: false, canReview: false,
+    before: {
+      id: 'failed-check', runtimeId: '', dir, phase: 'failed', message: '', startedAt: 1, endedAt: 5,
+      capture: false, steps: [
+        { action: 'window', state: 'passed' },
+        { action: 'assert', expected: '明细', state: 'failed' },
+      ],
+    },
+  };
+  const [recipient] = recipients(sessions, dir, 'demo');
+  expect(recipient).toMatchObject({ id: 'compatible', images: false });
+  const repair = () => dispatchRepair(sessions, record, recipient, cwd, undefined,
+    new AbortController().signal, async () => {});
+  await repair();
+  expect(readFileSync(join(cwd, 'note.txt'), 'utf8')).toBe('first');
+  expect(existsSync(join(dir, 'note.txt'))).toBe(false);
+  expect(approve).toHaveBeenCalledTimes(2); // Worker and file creation.
+  const entries = (await usageReport(dir)).records.filter(r => r.runId === record.id);
+  expect(entries.map(r => r.kind)).toEqual(['repair', 'repair']);
+  revokeEngine(dir, adapter.id);
+  await expect(repair()).rejects.toThrow(/权限已变更/);
+  expect(requests).toHaveLength(2);
+  expect(adapter.calls).toHaveLength(0);
+});
+
 it('enforces the budget again between tool requests', async () => {
   const { requests, invoke } = await custom();
   saveUsageSettings(dir, { dailyLimit: 3, mode: 'balanced' });

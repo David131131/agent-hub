@@ -138,6 +138,14 @@ app.once('browser-window-created', (_, win) => {
       await call('desktopCheckPlan', source, steps);
       assert.deepEqual(await call('desktopCheckPlan', source), steps);
       assert.deepEqual(await call('desktopCheckPlan', { dir }), [{ action: 'window' }]);
+      const [savedCase] = await call('desktopCases', target, { name: '账单查询', steps });
+      assert.deepEqual(savedCase.steps, steps);
+      assert.deepEqual(await call('desktopCases', target), [savedCase]);
+      assert.deepEqual(await call('desktopCases', dir), []);
+      assert.deepEqual(await call('desktopCases', target, {
+        name: savedCase.name, remove: true, expectedUpdatedAt: savedCase.updatedAt,
+      }), []);
+      console.log('PASS named cases, project isolation and confirmed removal through the production bridge');
       consent = false;
       await status((await start()).id, 'stopped');
       consent = true;

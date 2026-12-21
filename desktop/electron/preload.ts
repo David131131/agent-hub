@@ -28,6 +28,7 @@ const api: HubClient = {
   artifactSnapshots: dir=>ipcRenderer.invoke('hub:artifactSnapshots',dir),
   manageSnapshot: (dir,id,action)=>ipcRenderer.invoke('hub:manageSnapshot',dir,id,action),
   startBrowserCheck: request => ipcRenderer.invoke('hub:startBrowserCheck', request),
+  browserReplay: (dir, change) => ipcRenderer.invoke('hub:browserReplay', dir, change),
   browserCheckStatus: id => ipcRenderer.invoke('hub:browserCheckStatus', id),
   controlBrowserCheck: (id, command) => ipcRenderer.invoke('hub:controlBrowserCheck', id, command),
   browserCheckShot: (id, shot) => ipcRenderer.invoke('hub:browserCheckShot', id, shot),
