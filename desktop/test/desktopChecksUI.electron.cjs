@@ -167,9 +167,9 @@ app.whenReady().then(async()=>{
   await check('btn("起草修复").getBoundingClientRect().bottom<=el("footer").getBoundingClientRect().top');
   await shot('report-dark');
   await click('复跑失败项');
-  await check('!box("允许本次").checked && has("2 / 8") && all("start").length===3');
+  await check('!box("允许本次").checked && has("3 / 8") && all("start").length===3');
   await start();
-  await check('!all("start").at(-1).capture && all("start").at(-1).steps.map(s=>s.action).join(",")==="window,search"');
+  await check('!all("start").at(-1).capture && all("start").at(-1).steps.map(s=>s.action).join(",")==="window,tab,search"');
   await step('update("passed")');
   await wait('has("检查通过")');
   await check('has("对照") && has("未显示") && !btn("起草修复") && !btn("复跑失败项")');

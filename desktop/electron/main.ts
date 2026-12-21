@@ -1,3 +1,5 @@
+import { desktopCases } from './desktopChecks/cases.js';
+import { RepairCenter } from './desktopChecks/repairCenter.js';
 import { DesktopCheckCenter } from './desktopChecks/center.js';
 import type { DesktopCase, DesktopCheckRequest } from '../src/shared/desktopChecks.js';
 import { revokeEngine } from '../../src/core/engine/grants.js';
@@ -282,8 +284,10 @@ const sessions: ProjectSessions = new ProjectSessions((update) => {
   }
 }, project => deliveryBrowser(project, browserCenter, () => quitting ? null : mainWindow));
 const browserCenter = new BrowserCenter(sessions, pageView, () => quitting ? null : mainWindow);
-const trials = new TrialSessions(sessions, pageView, () => (quitting ? null : mainWindow));
+const trials:TrialSessions = new TrialSessions(sessions, pageView, () => (quitting ? null : mainWindow), undefined,
+  source=>repairs.origin(source));
 const desktopChecks = new DesktopCheckCenter(sessions, trials, () => quitting ? null : mainWindow);
+const repairs:RepairCenter = new RepairCenter(sessions, trials, desktopChecks, () => quitting ? null : mainWindow);
 const results = new ArtifactActions(sessions, () => {
   if (quitting || !mainWindow || mainWindow.isDestroyed()) throw Error('请重新打开应用。');
   return mainWindow;
@@ -466,7 +470,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCheckPlan|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
+        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -984,6 +988,12 @@ function registerIpc() {
   handle('hub:desktopCheckShot', (_e, id: string, shot: string) => desktopChecks.shot(id, shot));
   handle('hub:desktopCheckHistory', (_e, source: PreviewSource) => desktopChecks.history(source));
   handle('hub:desktopCheckPlan', (_e, source: PreviewSource, save?: DesktopCase[]) => desktopChecks.plan(source, save));
+  handle('hub:desktopCases', (_e, dir, change) => desktopCases(sessions.previewRoot(dir), change));
+  handle('hub:prepareDesktopRepair', (_e, request) => repairs.prepare(request));
+  handle('hub:startDesktopRepair', (_e, request) => repairs.start(request));
+  handle('hub:desktopRepairs', (_e, scope) => repairs.list(scope));
+  handle('hub:replayDesktopRepair', (_e, scope, id, failedOnly) => repairs.replay(scope,id,failedOnly));
+  handle('hub:controlDesktopRepair', (_e, scope, id, command) => repairs.control(scope,id,command));
   handle('hub:detectRuntime', (_e, source) => trials.detect(source));
   handle('hub:startRuntime', (_e, request) => trials.start(request));
   handle('hub:getRuntimeStatus', (_e, id: string) => trials.status(id));
@@ -1211,6 +1221,21 @@ else {
     }
     if (updates.installing && !quitting) {
       event.preventDefault();
+      return;
+    }
+    if (repairs.busy) {
+      event.preventDefault();
+      if (dialog.showMessageBoxSync({
+        type: 'warning', message: '仍有桌面修复或复验在进行',
+        detail: '退出将停止这些操作，已保存的候选会保留。',
+        buttons: ['继续运行', '停止并退出'], defaultId: 0, cancelId: 0,
+      }) === 1) {
+        cleaningTrials = true;
+        void repairs.stopAll().finally(() => {
+          cleaningTrials = false;
+          setImmediate(() => app.quit());
+        });
+      }
       return;
     }
     if (sessions.applyingReview) {

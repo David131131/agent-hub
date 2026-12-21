@@ -1,3 +1,4 @@
+import type { DesktopCasesClient } from './desktopCases.js';
 import type { RepairClient } from './repairs.js';
 import type { DesktopCheckClient } from './desktopChecks.js';
 import type { CheckClient } from './checks.js';
@@ -32,7 +33,7 @@ export interface RuntimeStatus {
   web: boolean;
   docsPath?: string;
 }
-export interface RuntimeClient extends CheckClient, DesktopCheckClient, RepairClient {
+export interface RuntimeClient extends CheckClient, DesktopCheckClient, RepairClient, DesktopCasesClient {
   onPageExit?(fn: (token: string, error: string) => void): () => void;
   detectRuntime?(source: PreviewSource): Promise<RuntimeDetection[]>;
   startRuntime?(request: RuntimeRequest): Promise<RuntimeStatus>;

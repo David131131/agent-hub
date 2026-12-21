@@ -155,6 +155,20 @@ export async function decideReview(cwd: string, id: string, head: string, action
       throw new Error('此记录已处理或不允许该操作，请刷新。');
     const cleanup = d.outcome === 'pending' ? { ...record, d: { ...d } } : undefined;
     if (!undo && inspection.state !== 'applied') await checkCandidate(record);
+    if (action === 'accept' && inspection.state !== 'applied') {
+      // A new repair can be based on a still-pending candidate. Re-check it
+      // even when acceptance comes from history instead of the repair panel.
+      const origin = JSON.parse(readFileSync(join(run.logDir, 'plan.json'), 'utf8')).desktopRepairSource;
+      if (origin !== undefined) {
+        const { inspectRepairSource } = await import('./desktopRepair.js');
+        const current = await inspectRepairSource(cwd, origin?.runId);
+        if (!origin || current.base !== range.base || current.key !== record.identity ||
+            current.key !== origin.key || current.head !== origin.head || current.ref !== origin.ref ||
+            current.base !== origin.base || current.candidateKey !== origin.candidateKey ||
+            !(await G.isAncestor(repo, current.head, head)))
+          throw Error('修复所基于的版本已经变化，无法采纳。请重新检查。');
+      }
+    }
     let intent = inspection.intent;
     if (action !== 'discard') {
       if (run.mode === 'snapshot') assertPrivatePath(repo);

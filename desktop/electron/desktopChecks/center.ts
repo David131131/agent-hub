@@ -10,7 +10,7 @@ import type { TrialSessions } from '../trialSessions.js';
 import { desktopPlan, describeStep } from './schema.js';
 import { DesktopRun } from './runner.js';
 
-type Entry = { key: string; run: DesktopRun };
+type Entry = { key: string; run: DesktopRun; origin?: string };
 const changed = () => Error('验收记录已失效，请重新选择项目或窗口。');
 
 export class DesktopCheckCenter {
@@ -59,6 +59,14 @@ export class DesktopCheckCenter {
     return this.get(id).report;
   }
 
+  repairInput(id: string) {
+    const report = this.get(id).report;
+    const origin = this.entries.get(id)?.origin;
+    if (!origin || report.phase !== 'failed' || !report.endedAt)
+      throw Error('该报告缺少可核验的 Git 来源或失败项。请在干净的 Git 项目或待审阅工作树中重新试运行，或使用起草修复。');
+    return { report, origin };
+  }
+
   shot(id: string, shot: string) {
     const bytes = this.get(id).shots.get(shot);
     if (!bytes) throw Error('截图已释放或不属于本次验收。');
@@ -99,7 +107,7 @@ export class DesktopCheckCenter {
       if (this.entries.size >= 16) this.entries.delete(id);
     }
     const run = new DesktopRun({ dir, runId, runtimeId, capture, steps }, target);
-    this.entries.set(run.report.id, { key, run });
+    this.entries.set(run.report.id, { key, run, origin: target.origin });
     target.signal.addEventListener('abort', () => run.shots.clear(), { once: true });
     void run.start(async (signal) => {
       const answer = await dialog.showMessageBox(owner, {

@@ -31,8 +31,8 @@ describe('desktop checks in the trial console', () => {
     ]);
   });
 
-  it('adds exactly one fresh window check even if that is the failed step', () => {
-    expect(planOf(steps, true)).toEqual([{ action: 'window' }, { action: 'search', expected: '测试项目' }]);
+  it('preserves prerequisites through the failure and omits later steps', () => {
+    expect(planOf(steps, true)).toEqual([{ action: 'window' }, { action: 'tab', target: '账单' }, { action: 'search', expected: '测试项目' }]);
     expect(planOf([{ ...steps[0], state: 'failed' }], true)).toEqual([{ action: 'window' }]);
   });
 

@@ -22,7 +22,8 @@ export interface RepairRequest extends RepairScope {
   agent: AgentId;
   attachIndex?: number; // optional selected failed step with a previewed shot
 }
-export type RepairPhase = 'confirming' | 'repairing' | 'ready' | 'launching' | 'checking' | 'passed' | 'failed' | 'stopped' | 'incomplete';
+export type RepairPhase =
+  'confirming' | 'repairing' | 'ready' | 'launching' | 'checking' | 'passed' | 'failed' | 'stopped' | 'incomplete';
 export interface RepairRecord extends RepairScope {
   id: string; // unique run ID, even before candidate creation
   phase: RepairPhase;
@@ -48,5 +49,9 @@ export interface RepairClient {
   startDesktopRepair?(request: RepairRequest): Promise<RepairRecord>;
   desktopRepairs?(scope: RepairScope): Promise<RepairRecord[]>; // latest first, active conversation
   replayDesktopRepair?(scope: RepairScope, id: string, failedOnly: boolean): Promise<RepairRecord>;
-  controlDesktopRepair?(scope: RepairScope, id: string, command: 'pause' | 'resume' | 'takeover' | 'stop' | 'clear'): Promise<void>;
+  controlDesktopRepair?(
+    scope: RepairScope,
+    id: string,
+    command: 'pause' | 'resume' | 'takeover' | 'stop' | 'clear',
+  ): Promise<void>;
 }

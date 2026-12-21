@@ -208,6 +208,17 @@ export class ProjectWorkspace {
     });
   }
 
+  // An otherwise empty project may never have produced a persisted chat.
+  // Keep its ID across restarts and archiving when a repair is confirmed.
+  retainRepairConversation() {
+    const snapshot = this.snapshot();
+    if (!snapshot.messages.length && !snapshot.conversationTitle)
+      snapshot.conversationTitle = '桌面验收修复';
+    this.save(snapshot);
+    if (snapshot.conversationTitle !== this.current.conversationTitle)
+      this.update({ conversationTitle: snapshot.conversationTitle });
+  }
+
   private snapshot(): PersistedWorkspace {
     return this.persisted(this.current, this.readLead?.() ?? { totalCostUsd: this.current.totalCostUsd });
   }

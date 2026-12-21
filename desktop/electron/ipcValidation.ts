@@ -1,3 +1,4 @@
+import { changeSchema as caseChangeSchema } from './desktopChecks/cases.js';
 import { desktopPlan } from './desktopChecks/schema.js';
 import { apiChange, localProvider, localSelection } from '../../src/core/connections.js';
 import { desktopCommands } from '../src/shared/desktop.js';
@@ -48,6 +49,8 @@ const runtimeRequest = source
   })
   .strict().refine(r => r.desktop === undefined || r.kind === 'electron');
 const token = z.string().uuid();
+const repairScope = z.object({dir: path, conversationId: id.optional()}).strict();
+const stepIndex = z.number().int().min(0).max(7);
 const coord = z.number().finite().min(0).max(32768);
 const bounds = z.object({ x: coord, y: coord, width: coord.positive(), height: coord.positive() }).strict();
 const action = z.discriminatedUnion('type', [
@@ -140,6 +143,13 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   desktopCheckShot: [token, token],
   desktopCheckHistory: [source],
   desktopCheckPlan: [source, desktopPlan.optional()],
+  desktopCases: [path, caseChangeSchema.optional()],
+  prepareDesktopRepair: [repairScope.extend({checkId:token,selected:z.array(stepIndex).min(1).max(8)
+    .refine(rows=>new Set(rows).size===rows.length)})],
+  startDesktopRepair: [repairScope.extend({token,agent,attachIndex:stepIndex.optional()})],
+  desktopRepairs: [repairScope],
+  replayDesktopRepair: [repairScope,runId,z.boolean()],
+  controlDesktopRepair: [repairScope,runId,z.enum(['pause','resume','takeover','stop','clear'])],
   detectRuntime: [source],
   startRuntime: [runtimeRequest],
   getRuntimeStatus: [id],

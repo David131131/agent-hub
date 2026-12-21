@@ -1,3 +1,4 @@
+import { SavedCases } from './SavedCases';
 import { useEffect, useState } from 'react';
 import { Hand, MonitorCheck, Pause, Play, Square, Terminal } from 'lucide-react';
 import type { DesktopCase, DesktopCheck } from '../../shared/desktopChecks';
@@ -130,7 +131,7 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
           : '复跑前请核对目标和步骤，需重新授权。'}</span>
         <Button size="sm" disabled={!!busy} onClick={() => edit(plan)}>返回编辑</Button>
         {view.steps.some(s => s.state === 'failed') && <Button size="sm" disabled={!!busy}
-          onClick={() => edit(planOf(view.steps, true), '已载入窗口检查和失败项，请确认前置步骤。')}>复跑失败项</Button>}
+          onClick={() => edit(planOf(view.steps, true), '已载入失败项及前置步骤，后续步骤不在本次检查范围内。')}>复跑失败项</Button>}
         <Button size="sm" variant={repairable ? 'secondary' : 'primary'} disabled={!!busy} onClick={() => edit(planOf(view.steps), '已载入原步骤，请核对后开始验收。')}>复跑全部</Button>
         {repairable && <Button size="sm" variant="primary" disabled={disabled || !selected.length}
           onClick={() => setRepair(true)}>修复并复验</Button>}
@@ -140,6 +141,8 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
           允许本次截取窗口图像
         </label>}
         <span className="flex-1 text-ink-muted">{!valid && '请补全步骤，仅使用可见文字'}</span>
+        {client.desktopCases && <SavedCases dir={source.dir} client={client} steps={planOf(plan)} disabled={logs || disabled}
+          onLoad={steps => edit(steps, '已载入用例，请核对步骤后再开始验收。')}/>}
         {client.desktopCheckPlan && <Button size="sm" disabled={logs || disabled || !valid}
           onClick={() => void session.act('保存中', async () => {
             await client.desktopCheckPlan!(source, planOf(plan));

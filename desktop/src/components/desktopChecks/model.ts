@@ -20,7 +20,10 @@ export const windowStep: DesktopCase = { action: 'window' };
 
 // Never copy results, screenshot handles or consent into a saved plan or a new run.
 export function planOf(steps: (DesktopCase | DesktopStep)[], failedOnly = false): DesktopCase[] {
-  return (failedOnly ? [windowStep, ...steps.filter(s => s.action !== 'window' && 'state' in s && s.state === 'failed')] : steps)
+  // A failed search or assertion may depend on a tab or earlier action.
+  const count = failedOnly ? steps.reduce((end, s, i) =>
+    'state' in s && s.state === 'failed' ? i + 1 : end, 1) : steps.length;
+  return steps.slice(0, count)
     .map(({ action, target, expected }) => ({
       action, ...(needsTarget(action) && target?.trim() ? { target: target.trim() } : {}),
       ...(action !== 'window' && expected?.trim() ? { expected: expected.trim() } : {}),
