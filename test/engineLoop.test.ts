@@ -153,6 +153,7 @@ it('stops on denial inside a batch, even under full worker access, with no furth
   const final = await runHubLoop('task', { ...opts, workerAccess: 'full' }, context);
   expect(final).toMatchObject({ ok: false, tokens: 7, dispatched: true });
   expect(final.error).toMatch(/未获批准/);
+  expect(final.errorKind).toBe('denied');
   expect(JSON.stringify(final)).not.toContain('private');
   expect(context.turn).toHaveBeenCalledTimes(1);
   expect(context.execute).toHaveBeenCalledTimes(1);

@@ -221,7 +221,7 @@ export async function runHubLoop(prompt: string, opts: AgentRunOptions, context:
           value = await Promise.race([context.execute(call, signal), stopped]);
           remaining();
         }
-        if (value?.denied) return result('工具操作未获批准，已停止执行。');
+        if (value?.denied) return result('工具操作未获批准，已停止执行。', '', 'denied');
         if (!value || typeof value.ok !== 'boolean' || typeof value.output !== 'string')
           return result('工具没有返回有效结果。');
         lastSucceeded = value.ok;

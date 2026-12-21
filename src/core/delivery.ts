@@ -248,6 +248,8 @@ export async function validateCandidate(input: {
       log(`${agent} · ${repair.text}\n${repair.error ?? ''}`);
       if (!repair.ok || signal?.aborted) {
         attempt.error = signal?.aborted ? '已取消' : repair.error || '修复失败';
+        // A declined tool ends the repair, including any remaining rounds and fallback workers.
+        if (repair.errorKind === 'denied') break;
         continue;
       }
       await G.commitAll(trial.path, `agent-hub: repair ${round} [${agent}]`);
