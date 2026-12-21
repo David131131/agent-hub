@@ -3,7 +3,8 @@ import type { PreviewSource } from './previews.js';
 export type Device = 'desktop' | 'tablet' | 'phone';
 export type Scheme = 'light' | 'dark';
 export type StepState = 'pending' | 'running' | 'passed' | 'failed' | 'skipped' | 'attention';
-export type CheckPhase = 'confirming' | 'running' | 'paused' | 'manual' | 'passed' | 'failed' | 'stopped' | 'incomplete';
+export type CheckPhase =
+  'confirming' | 'running' | 'paused' | 'manual' | 'passed' | 'failed' | 'stopped' | 'incomplete';
 export type CheckCommand = 'pause' | 'takeover' | 'resume' | 'stop';
 export interface BrowserStep {
   title: string;
@@ -34,7 +35,23 @@ export interface CheckRequest extends PreviewSource {
   fullPage?: boolean;
   goal?: string;
 }
+// A session-local comparison keeps only the manual settings and verdicts.
+// No authorization, preview token, screenshot reference or diagnostic text.
+export type ReplayStep = Pick<BrowserStep, 'title' | 'kind' | 'state' | 'device' | 'scheme'>;
+export interface BrowserReplay {
+  id: string;
+  runId?: string;
+  startedAt: number;
+  devices: Device[];
+  schemes: Scheme[];
+  goal?: string;
+  testedInteraction: boolean;
+  steps: ReplayStep[];
+}
+export type BrowserReplayChange = { save: string } | { clear: string };
+
 export interface CheckClient {
+  browserReplay?(dir: string, change?: BrowserReplayChange): Promise<BrowserReplay | undefined>;
   startBrowserCheck?(request: CheckRequest): Promise<BrowserCheck>;
   browserCheckStatus?(id: string): Promise<BrowserCheck>;
   controlBrowserCheck?(id: string, command: CheckCommand): Promise<BrowserCheck>;
