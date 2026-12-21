@@ -18,6 +18,7 @@ export interface RuntimeRequest extends PreviewSource {
   fingerprint: string;
 }
 export interface RuntimeStatus {
+  window?: 'waiting' | 'ready' | 'manual';
   id: string;
   kind: RuntimeKind;
   phase: 'checking' | 'confirming' | 'starting' | 'running' | 'failed' | 'stopping' | 'stopped' | 'exited';
