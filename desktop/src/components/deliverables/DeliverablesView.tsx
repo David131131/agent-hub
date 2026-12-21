@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Box, Braces, ChevronLeft, ChevronRight, Columns2, Download, File, FileText, Film,
   FolderOpen, Globe, Image, LayoutGrid, List, Maximize2, Minimize2, Monitor, Music, PencilLine,
-  Play, RefreshCw, Search, Table2 } from 'lucide-react';
+  Play, RefreshCw, Search, Table2, Wrench } from 'lucide-react';
 import type { Artifact, ArtifactCollection, ArtifactQuery, ArtifactType, DeliverablesProps } from '../../shared/artifacts';
 import { agentShortName, formatDuration } from '../../shared/routing';
 import { Button } from '../ui/Button';
 import { RuntimeConsole } from '../runtime/RuntimeConsole';
+import { RepairRecords } from '../desktopChecks/RepairRecords';
 import { Reader } from './Reader';
 import { changes, failureMessage, filterFiles, groupFiles, orders, sources, toRef, types } from './model';
 import { dateLabel, sizeLabel } from './format';
@@ -40,7 +41,8 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
   const [compare, versus] = useState('');
   const [currentFile, setCurrentFile] = useState<Artifact>();
   const compareSequence = useRef(0);
-  const [panel, show] = useState<'edit' | 'export' | 'runtime'>();
+  const [panel, show] = useState<'edit' | 'export' | 'runtime' | 'repairs'>();
+  const [repairId, pickRepair] = useState<string>();
   const [busy, wait] = useState(false);
   const [notice, notify] = useState('');
   const [actionError, warn] = useState('');
@@ -155,6 +157,9 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
         {runs.map(r => <option key={r.runId} value={r.runId}>{dateLabel(Date.parse(r.startedAt))} · {r.goal || r.runId}</option>)}
       </select>
       <Button size="sm" aria-label="刷新成果" title="刷新成果" onClick={() => { ++compareSequence.current; setCurrentFile(undefined); versus(''); refresh(nonce + 1); warn(''); }}><RefreshCw size={13}/></Button>
+      {client.desktopRepairs && <Button size="sm" onClick={() => { pickRepair(undefined); open('repairs'); }}>
+        <Wrench size={13}/>修复记录
+      </Button>}
       {runnable && runtime && <Button size="sm" variant="primary" onClick={() => open('runtime')}>
         <Play size={13}/>{pending ? '试运行候选版本' : runId ? '运行当前项目' : '运行项目'}
       </Button>}
@@ -264,7 +269,11 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
           </div>}
         </div>
       </div>}
-    {panel === 'runtime' && <RuntimeConsole client={client} onFeedback={props.onFeedback} source={{ dir, ...(pending && runId ? {runId} : {}) }} close={() => show(undefined)}/>}
+    {panel === 'repairs' && <RepairRecords client={client} dir={dir} conversationId={query.conversationId}
+      initialId={repairId} close={() => show(undefined)} onReview={id => { show(undefined); onReview(id); }}/>}
+    {panel === 'runtime' && <RuntimeConsole client={client} onFeedback={props.onFeedback}
+      conversationId={query.conversationId} onRepair={id => { pickRepair(id); open('repairs'); }}
+      source={{ dir, ...(pending && runId ? {runId} : {}) }} close={() => show(undefined)}/>}
     {panel === 'edit' && item && <FeedbackPanel item={item} agents={props.agents} busy={busy} error={actionError}
       close={() => show(undefined)} submit={draft => actions(async () => { await props.onFeedback(draft); show(undefined); })}/>}
     {panel === 'export' && <ExportPanel item={available ? item : undefined}

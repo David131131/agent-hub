@@ -12,6 +12,8 @@ type Props = Pick<DeliverablesProps, 'client' | 'onFeedback'> & {
   previous: DesktopCheck[];
   session: ReturnType<typeof useDesktopCheck>;
   historical: boolean;
+  selected?: number[];
+  toggle: (index: number) => void;
 };
 
 export function reportName(r: DesktopCheck) {
@@ -20,7 +22,7 @@ export function reportName(r: DesktopCheck) {
 function details(s: DesktopStep) {
   return states[s.state] + (s.elapsedMs == null ? '' : ' · ' + s.elapsedMs + ' ms') + ' · ' + (s.actual || '实际结果未记录');
 }
-function Result({ report, index, session, client, onFeedback, historical }: Props & { index: number }) {
+function Result({ report, index, session, client, onFeedback, historical, selected, toggle }: Props & { index: number }) {
   const [preview, setPreview] = useState<{ file: File; url: string }>();
   const [attach, setAttach] = useState(false);
   const s = report.steps[index];
@@ -30,6 +32,10 @@ function Result({ report, index, session, client, onFeedback, historical }: Prop
   const issue = s.state === 'failed' || s.state === 'attention';
   if (!shot && !issue) return null;
   return <div className="flex items-center gap-3 flex-wrap mt-2">
+    {selected && s.state === 'failed' && <label className="flex gap-1.5 items-center cursor-pointer">
+      <input type="checkbox" checked={selected.includes(index)} disabled={!!session.busy}
+        aria-label={'选择第 ' + (index + 1) + ' 步修复'} onChange={() => toggle(index)}/>选择修复
+    </label>}
     {shot && client.desktopCheckShot && !preview &&
       <Button size="sm" disabled={!!session.busy} onClick={() => void session.act('读取截图', async () => {
         const bytes = await client.desktopCheckShot!(report.id, shot);
