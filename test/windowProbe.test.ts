@@ -30,7 +30,7 @@ function fixture(bind = true) {
   const reply = (fields: object = {}) => output.write(JSON.stringify({ pid: 4102, window: 14, ...fields }) + '\n');
   const respond = (extra: object) => reply({ id: calls.at(-1)?.id, ...extra });
   if (bind) reply({ state: 'ready' });
-  return { probe, guard, status, calls, owner, reply, respond, output, mute };
+  return { probe, guard, status, calls, owner, reply, respond, input, output, mute };
 }
 
 it('gives no control when only the process is ready or no usable window appears', async () => {
@@ -181,4 +181,17 @@ it('drops partial lines across both edges of manual control on both streams', ()
   stderr.write('trailing\nvisible again\n');
   stdout.write('trailing\nvisible\n');
   expect(lines).toEqual(['ordinary', 'visible again', 'visible']);
+});
+
+it('aborting an in-flight check between command pipe destruction and close is safe', async () => {
+  const { probe, input, status } = fixture();
+  const ac = new AbortController();
+  const check = probe.check(step, false, ac.signal);
+  input.destroy();
+  ac.abort();
+  // The abort event is synchronous. Do not wait for close on the next tick.
+  expect(probe.signal.aborted).toBe(true);
+  expect(status.window).toBe('manual');
+  await expect(check).rejects.toThrow();
+  await expect(probe.takeover(true)).rejects.toThrow();
 });
