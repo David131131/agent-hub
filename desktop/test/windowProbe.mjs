@@ -20,6 +20,20 @@ app.on("window-all-closed",()=>{});
 const windows=new Set();
 function create(){
   const w=new BrowserWindow({title:'Identical',show:false,width:540,height:410});
+  const wc=w.webContents;
+  for(const name of ['executeJavaScriptInIsolatedWorld','capturePage']){
+    const actual=wc[name].bind(wc);
+    wc[name]=async(...args)=>{
+      const slow='slow-'+name;
+      if(!fs.existsSync(slow))return actual(...args);
+      fs.unlinkSync(slow);
+      fs.writeFileSync('queued','1');
+      await new Promise(resolve=>setTimeout(resolve,320));
+      const result=await actual(...args);
+      fs.writeFileSync('settled','1');
+      return result;
+    };
+  }
   windows.add(w);w.once("closed",()=>windows.delete(w));
   w.showInactive();w.loadFile("screen.html");
   return w;
@@ -141,6 +155,19 @@ try {
   await check({ action: 'window' });
   const tab = { action: 'tab', target: '账单', expected: '切换完成' };
   await check(tab, 'unsupported', true);
+  for (const method of ['executeJavaScriptInIsolatedWorld', 'capturePage']) {
+    for (const mark of ['queued', 'settled']) fs.rmSync(join(a, mark), { force: true });
+    fs.writeFileSync(join(a, 'slow-' + method), '1');
+    const pending = method === 'capturePage' ? p.capture(signal) : p.check(tab, false, signal);
+    const cancelled = assert.rejects(pending);
+    await until(id, () => fs.existsSync(join(a, 'queued')));
+    await p.takeover(true);
+    await cancelled;
+    assert.ok(fs.existsSync(join(a, 'settled')), 'takeover acknowledged with ' + method + ' still queued');
+    await assert.rejects(() => p.check(tab, false, signal));
+    await p.takeover(false);
+  }
+  console.log('PASS takeover drained renderer and capture');
   await check(tab);
   await check(tab, 'passed', true);
   await check({ action: 'assert', expected: '未切换' }, 'passed', false, q);

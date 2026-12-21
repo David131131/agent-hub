@@ -119,10 +119,13 @@ export function inspectWindow(req: PageRequest): Outcome {
     return confirmed();
   }
   const act = req.phase === 'act';
+  const expired = () =>
+    Date.now() >= req.expires || location.href !== req.href || document.visibilityState !== 'visible';
   if (action === 'scroll') {
     if (!document.scrollingElement || document.scrollingElement.scrollHeight <= innerHeight) return 'unknown';
     if (scrollY > 0) return confirmed();
     if (!act) return 'unchanged';
+    if (expired()) return 'blocked';
     window.scrollBy({ top: Math.max(1, Math.floor(innerHeight * 0.65)), behavior: 'instant' });
     return 'sent';
   }
@@ -141,6 +144,7 @@ export function inspectWindow(req: PageRequest): Outcome {
     if (!act) return 'unchanged';
     // A matching result already in view is not evidence of a working search.
     if (matches()) return 'ambiguous';
+    if (expired()) return 'blocked';
     input.value = req.word;
     input.dispatchEvent(
       new InputEvent('input', { bubbles: true, composed: true, data: req.word, inputType: 'insertText' }),
@@ -170,6 +174,7 @@ export function inspectWindow(req: PageRequest): Outcome {
   if (state === 'true') return confirmed();
   if (state !== 'false') return 'unknown';
   if (!act) return 'unchanged';
+  if (expired()) return 'blocked';
   el.click();
   return 'sent';
 }
