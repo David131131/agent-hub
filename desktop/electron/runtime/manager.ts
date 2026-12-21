@@ -1,3 +1,5 @@
+import type { DesktopProbe } from '../desktopChecks/contract.js';
+import { WindowProbe } from '../windowProbe/index.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
@@ -17,6 +19,7 @@ type Entry = {
   status: RuntimeStatus;
   controller: AbortController;
   child?: ChildProcess;
+  probe?: DesktopProbe;
   home?: string;
   path?: string;
   watch?: NodeJS.Timeout;
@@ -83,6 +86,20 @@ export class RuntimeManager implements RuntimeManagerApi {
     const entry = this.entries.get(id);
     if (!entry) throw Error('未找到运行记录。');
     return { ...entry.status, logs: [...entry.status.logs] };
+  }
+
+  windowProbe(id: string): DesktopProbe {
+    const entry = this.entries.get(id);
+    if (
+      !entry?.probe ||
+      entry.status.phase !== 'running' ||
+      entry.status.window !== 'ready' ||
+      entry.probe.signal.aborted ||
+      !entry.guard
+    )
+      throw Error('尚未确认本次试运行的窗口，请手动检查。');
+    entry.guard();
+    return entry.probe;
   }
 
   webEndpoint(id: string, docs = false) {
@@ -155,6 +172,8 @@ export class RuntimeManager implements RuntimeManagerApi {
     clearTimeout(entry.deadline);
     entry.status.phase = phase === 'stopped' ? 'stopping' : phase;
     entry.controller.abort();
+    entry.probe = undefined;
+    delete entry.status.window;
     entry.notifyReady?.();
     entry.notifyReady = undefined;
     entry.guard = undefined;
@@ -212,7 +231,8 @@ export class RuntimeManager implements RuntimeManagerApi {
     entry.preparing = (async () => {
       const home = (entry.home = await mkdtemp(join(await realpath(tmpdir()), 'agent-hub-runtime-')));
       guard();
-      return provider.prepare({ root, home, host, port, signal }, detection);
+      const desktop = request.kind === 'electron' && request.desktop === true;
+      return provider.prepare({ root, home, host, port, signal, desktop }, detection);
     })();
     const plan = await entry.preparing.finally(() => {
       entry.preparing = undefined;
@@ -266,15 +286,31 @@ export class RuntimeManager implements RuntimeManagerApi {
     } = entry;
     status.phase = 'starting';
     const ipc = plan.ready === 'ipc';
+    const bridge =
+      entry.request.kind === 'electron' &&
+      entry.request.desktop === true &&
+      plan.ready === 'process' &&
+      plan.windowBridge;
     const child = (entry.child = spawn(plan.executable, plan.args, {
       cwd: plan.cwd,
       env: scopedEnv(previewEnvironment(plan.executable, home), plan, home, port),
       detached: process.platform !== 'win32',
       shell: false,
       windowsHide: true,
-      stdio: ipc ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
+      stdio: ipc
+        ? ['ignore', 'pipe', 'pipe', 'ipc']
+        : bridge
+          ? ['ignore', 'pipe', 'pipe', 'pipe', 'pipe']
+          : ['ignore', 'pipe', 'pipe'],
     }));
-    collectLogs(child, status.logs);
+    const muteLogs = collectLogs(child, status.logs);
+    if (bridge) {
+      try {
+        entry.probe = new WindowProbe(child, status, entry.guard!, signal, muteLogs);
+      } catch {
+        status.window = 'manual';
+      }
+    }
     child.once('error', (e) => this.fail(entry, e));
     child.once('exit', (code) => {
       if (signal.aborted) return;

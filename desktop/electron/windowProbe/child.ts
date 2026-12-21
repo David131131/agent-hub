@@ -1,0 +1,220 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { BrowserWindow } from 'electron';
+import { DESKTOP_TEST_WORD, type DesktopCase } from '../../src/shared/desktopChecks.js';
+import { inspectWindow, type PageRequest } from './dom.js';
+import type { Outcome } from './results.js';
+
+type Command = {
+  id: string;
+  op: 'check' | 'capture' | 'cancel' | 'takeover';
+  manual?: boolean;
+  step?: DesktopCase;
+  verifyOnly?: boolean;
+  expires: number;
+};
+
+// Runs inside *only* the newly spawned project main process. No global
+// automation, debugger, preload in the project renderer or parent Node IPC.
+function boot(load: NodeRequire, inspect: string, word: string) {
+  const { app, BrowserWindow, screen } = load('electron') as typeof import('electron');
+  const { Socket } = load('node:net') as typeof import('node:net');
+  const fs = load('original-fs') as typeof import('node:fs');
+  const { fileURLToPath } = load('node:url') as typeof import('node:url');
+  const path = load('node:path') as typeof import('node:path');
+  const root = fs.realpathSync(process.cwd());
+  const input = new Socket({ fd: 3, readable: true, writable: false });
+  const output = new Socket({ fd: 4, readable: false, writable: true });
+  let bound: BrowserWindow | undefined,
+    state = '',
+    windowId = 0,
+    generation = 0,
+    manual = false,
+    closed = false;
+  const reply = (data: object) => {
+    if (!closed) output.write(JSON.stringify({ pid: process.pid, window: windowId, ...data }) + '\n');
+  };
+  const close = () => {
+    closed = true;
+    generation++;
+    clearInterval(timer);
+    input.destroy();
+    output.destroy();
+  };
+  // Read native window metadata only. During takeover no page script,
+  // capture or polling of page content is allowed.
+  function status() {
+    if (!app.isReady()) return 'waiting';
+    if (bound && (bound.isDestroyed() || bound.webContents.isDestroyed() || bound.webContents.isCrashed()))
+      return 'gone';
+    const windows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible());
+    if (windows.length !== 1) return windows.length || bound ? 'manual' : 'waiting';
+    const w = windows[0];
+    const wc = w.webContents;
+    if (
+      (bound && bound !== w) ||
+      w.isModal() ||
+      w.getParentWindow() ||
+      w.isMinimized() ||
+      !w.isEnabled() ||
+      wc.isDestroyed() ||
+      wc.isCrashed() ||
+      wc.isDevToolsOpened() ||
+      w.isContentProtected() ||
+      w.contentView.children.length ||
+      wc.getType() !== 'window'
+    )
+      return 'manual';
+    if (wc.isLoadingMainFrame()) return 'waiting';
+    const href = wc.getURL();
+    if (!href || href === 'about:blank') return 'waiting';
+    const url = new URL(href);
+    if (url.protocol !== 'file:' || url.host) return 'manual';
+    const file = fileURLToPath(url);
+    const rel = path.relative(root, file);
+    if (
+      !rel ||
+      rel === '..' ||
+      rel.startsWith('..' + path.sep) ||
+      path.isAbsolute(rel) ||
+      fs.realpathSync(file) !== file ||
+      !fs.statSync(file).isFile()
+    )
+      return 'manual';
+    if (!bound) {
+      bound = w;
+      windowId = w.id;
+      w.once('closed', gone);
+      wc.once('render-process-gone', gone);
+      wc.once('destroyed', gone);
+      wc.on('did-start-navigation', (_event, _url, _inPlace, main) => {
+        if (main) generation++;
+      });
+    }
+    return 'ready';
+  }
+  function gone() {
+    if (closed) return;
+    reply({ state: 'gone' });
+    close();
+  }
+  function update() {
+    let next: string;
+    try {
+      next = status();
+    } catch {
+      next = 'manual';
+    }
+    if (next === 'gone') {
+      gone();
+      return false;
+    }
+    if (next !== state) {
+      state = next;
+      if (state !== 'ready') generation++;
+      reply({ state });
+    }
+    return next === 'ready';
+  }
+  const timer = setInterval(update, 250);
+  timer.unref();
+  input.unref();
+  output.unref();
+  input.on('error', close).on('end', close);
+  output.on('error', close);
+  app.once('will-quit', close);
+  const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  async function execute(command: Command, turn: number) {
+    const { id, step = { action: 'window' }, expires } = command;
+    function current() {
+      if (closed || manual || turn !== generation || Date.now() >= expires || !update() || !bound) throw Error();
+      return bound;
+    }
+    const win = current();
+    const wc = win.webContents;
+    const inspectPage = async (phase: PageRequest['phase']): Promise<Outcome> => {
+      current();
+      const request: PageRequest = {
+        phase,
+        step,
+        word,
+        href: wc.getURL(),
+        expires: Math.min(expires, Date.now() + 650),
+      };
+      const code = '(' + inspect + ')(' + JSON.stringify(request) + ')';
+      const value = await wc.executeJavaScriptInIsolatedWorld(32109, [{ code }]);
+      current();
+      return value;
+    };
+    if (command.op === 'capture') {
+      const [width, height] = win.getContentSize();
+      const scale = screen.getDisplayMatching(win.getBounds()).scaleFactor;
+      if (!width || !height || width * height * scale * scale > 8000000 || (await inspectPage('capture')) !== 'ok')
+        throw Error();
+      current();
+      const image = await wc.capturePage();
+      current();
+      const size = image.getSize();
+      if (image.isEmpty() || size.width * size.height > 8000000 || (await inspectPage('capture')) !== 'ok')
+        throw Error();
+      current();
+      const png = image.toPNG();
+      if (png.length > 8 * 1024 * 1024) throw Error();
+      reply({ id, png: png.toString('base64') });
+      return;
+    }
+    if (command.op !== 'check') throw Error();
+    let outcome = await inspectPage(command.verifyOnly ? 'verify' : 'act');
+    if (outcome === 'sent' || outcome === 'blank' || outcome === 'missing') {
+      // Never replay the action while waiting for asynchronous UI updates.
+      for (let retry = 0; retry < 12; retry++) {
+        await wait(110);
+        outcome = await inspectPage('verify');
+        if (!['unchanged', 'blank', 'missing', 'unknown'].includes(outcome)) break;
+      }
+    }
+    current();
+    reply({ id, outcome });
+  }
+
+  let buffer = '';
+  input.setEncoding('utf8');
+  input.on('data', (data: string) => {
+    buffer += data;
+    if (buffer.length > 16384) return close();
+    const lines = buffer.split('\n');
+    buffer = lines.pop()!;
+    for (const line of lines) {
+      try {
+        const command = JSON.parse(line) as Command;
+        generation++;
+        if (command.op === 'cancel') continue;
+        if (command.op === 'takeover') {
+          manual = command.manual !== false;
+          reply({ id: command.id, ack: true });
+          continue;
+        }
+        void execute(command, generation).catch(() => reply({ id: command.id, outcome: 'blocked' }));
+      } catch {
+        close();
+      }
+    }
+  });
+}
+
+// esbuild bundles these closed functions with the main process. No paths
+// into the installed app or its asar archive are passed to the project.
+export async function writeBridge(home: string) {
+  const file = join(home, 'window-probe.cjs');
+  const page = '(()=>{const __name=fn=>fn;return (' + inspectWindow.toString() + ')})()';
+  const script =
+    'try { const __name=fn=>fn; (' +
+    boot.toString() +
+    ')(require,' +
+    JSON.stringify(page) +
+    ',' +
+    JSON.stringify(DESKTOP_TEST_WORD) +
+    '); } catch {}';
+  await writeFile(file, script, { flag: 'wx', mode: 0o600 });
+  return file;
+}

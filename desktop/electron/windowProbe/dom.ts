@@ -1,0 +1,175 @@
+import type { DesktopCase } from '../../src/shared/desktopChecks.js';
+import type { Outcome } from './results.js';
+
+export interface PageRequest {
+  href: string;
+  step: DesktopCase;
+  phase: 'act' | 'verify' | 'capture';
+  word: string;
+  expires: number;
+}
+
+// Serialized as a closed function for a separate JS world. Return only codes,
+// never DOM nodes, labels, page text, input values, URLs or exception details.
+export function inspectWindow(req: PageRequest): Outcome {
+  if (
+    location.href !== req.href ||
+    location.protocol !== 'file:' ||
+    Date.now() > req.expires ||
+    !document.body ||
+    document.visibilityState !== 'visible'
+  )
+    return 'blocked';
+  const { action, target, expected } = req.step;
+  const clean = (text: string) =>
+    text
+      .normalize('NFKC')
+      .replace(/[\u200b-\u200f\ufeff]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  function displayed(el: Element) {
+    const bounds = el.getBoundingClientRect();
+    return !!(bounds.width && bounds.height && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
+  }
+  function visible(el: Element, rect = el.getBoundingClientRect()) {
+    const x = (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2;
+    const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
+    return (
+      x >= 0 &&
+      y >= 0 &&
+      x < innerWidth &&
+      y < innerHeight &&
+      el.contains(document.elementFromPoint(x, y)) &&
+      displayed(el)
+    );
+  }
+  const danger =
+    /登录|登入|登出|注册|授权|提交|删除|移除|清空|注销|付款|支付|结算|转账|汇款|下单|购买|发布|上传|发送|密码|口令|账号|验证码|密钥|令牌|私钥|银行卡|身份证|手机号|邮箱|\b(?:log[ -]?(?:in|out)|sign[ -]?(?:in|up|out)|register|authenticate|authorize|submit|remove|delete|erase|pay(?:ment)?|checkout|purchase|transfer|buy|publish|upload|send|password|passcode|secret|token|cookie|authorization|bearer|api[ _-]?key|otp|one[ -]?time|credit[ -]?card|cvv|cvc)\b|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\d[ -]?){13,19}|1[3-9]\d{9}|(?:sk-|ghp_|github_pat_|AKIA)[\w.-]{8,}|eyJ[\w-]+\.[\w-]+\./i;
+  const text = clean(document.body.innerText);
+  if (
+    text.length > 150000 ||
+    danger.test(text) ||
+    danger.test(clean(document.title)) ||
+    danger.test(clean(decodeURIComponent(location.hash + location.search))) ||
+    document.querySelectorAll('*').length > 6000
+  )
+    return 'private';
+  const searches: HTMLInputElement[] = [];
+  for (const el of document.body.querySelectorAll<HTMLElement>('*')) {
+    if (el.shadowRoot) return 'blocked';
+    if (!displayed(el)) continue;
+    if (
+      el.matches(
+        'iframe,webview,object,embed,video,canvas,dialog,[role=dialog],[role=alertdialog],[aria-modal=true],form,textarea,select,[contenteditable]:not([contenteditable=false])',
+      )
+    )
+      return 'private';
+    const label = clean(
+      ['aria-label', 'title', 'alt', 'placeholder', 'autocomplete', 'name', 'value']
+        .map((k) => el.getAttribute(k) || '')
+        .join(' '),
+    );
+    if (danger.test(label)) return 'private';
+    if (el instanceof HTMLInputElement) {
+      if (
+        !(el.type === 'search' || (el.type === 'text' && el.getAttribute('role') === 'searchbox')) ||
+        el.form ||
+        danger.test(el.id) ||
+        (el.value !== '' && el.value !== req.word)
+      )
+        return 'private';
+      searches.push(el);
+    }
+    if (req.phase === 'capture') {
+      const css = getComputedStyle(el);
+      if (
+        el.matches('img,svg,image,picture') ||
+        css.backgroundImage.includes('url(') ||
+        ['::before', '::after'].some((p) => !['normal', 'none', '""'].includes(getComputedStyle(el, p).content))
+      )
+        return 'private';
+    }
+  }
+  if (req.phase === 'capture') return text ? 'ok' : 'blank';
+
+  // Require actual on-screen text. Placeholder/value/hidden nodes and clipped
+  // or obscured matches cannot satisfy assertions.
+  function hasText(needle: string) {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const n = walker.currentNode;
+      const parent = n.parentElement;
+      if (!parent || parent.closest('script,style,noscript,template,input,textarea,select,[aria-hidden=true]'))
+        continue;
+      const offset = needle ? (n.textContent?.indexOf(needle) ?? -1) : (n.textContent?.search(/\S/) ?? -1);
+      if (offset < 0) continue;
+      if (action === 'search' && parent.closest('button,label,[role=tab]')) continue;
+      const range = document.createRange();
+      range.setStart(n, offset);
+      range.setEnd(n, offset + Math.max(1, needle.length));
+      const boxes = Array.from(range.getClientRects());
+      if (boxes.length && boxes.every((box) => visible(parent, box))) return true;
+    }
+    return false;
+  }
+  const matches = () => !expected || hasText(expected);
+  const confirmed = (): Outcome => (matches() ? 'ok' : 'missing');
+  if (action === 'window' || action === 'assert') {
+    if (!text || !hasText('')) return 'blank';
+    return confirmed();
+  }
+  const act = req.phase === 'act';
+  if (action === 'scroll') {
+    if (!document.scrollingElement || document.scrollingElement.scrollHeight <= innerHeight) return 'unknown';
+    if (scrollY > 0) return confirmed();
+    if (!act) return 'unchanged';
+    window.scrollBy({ top: Math.max(1, Math.floor(innerHeight * 0.65)), behavior: 'instant' });
+    return 'sent';
+  }
+  if (action === 'search') {
+    if (searches.length !== 1 || !expected) return 'unknown';
+    const input = searches[0];
+    if (
+      !visible(input) ||
+      input.readOnly ||
+      input.disabled ||
+      input.closest('[inert],[aria-disabled=true],a,button,label[for]') ||
+      (input.maxLength >= 0 && input.maxLength < req.word.length)
+    )
+      return 'blocked';
+    if (input.value === req.word) return confirmed();
+    if (!act) return 'unchanged';
+    // A matching result already in view is not evidence of a working search.
+    if (matches()) return 'ambiguous';
+    input.value = req.word;
+    input.dispatchEvent(
+      new InputEvent('input', { bubbles: true, composed: true, data: req.word, inputType: 'insertText' }),
+    );
+    return 'sent';
+  }
+  if (action !== 'tab' && action !== 'expand') return 'unknown';
+  const selector =
+    action === 'tab' ? '[role=tab]' : 'button[aria-expanded],[role=button][aria-expanded],details > summary';
+  const items = Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(
+    (el) => visible(el) && clean(el.innerText) === target,
+  );
+  if (items.length !== 1) return 'unknown';
+  const el = items[0];
+  if (
+    el.closest('a,form,[inert],[aria-disabled=true],[aria-hidden=true],:disabled,[contenteditable]') ||
+    el.querySelector('a,button,input,select,textarea,[role=button],[role=link],[role=tab]') ||
+    el.parentElement?.closest('button,[role=button],[role=link],[role=tab],label') ||
+    el.matches('[form],[formaction],[popovertarget],[command],[type=submit],[type=reset],[download],[href]') ||
+    (el.hasAttribute('aria-label') && clean(el.getAttribute('aria-label')!) !== target)
+  )
+    return 'blocked';
+  const state =
+    el.tagName === 'SUMMARY'
+      ? String(el.parentElement?.hasAttribute('open'))
+      : el.getAttribute(action === 'tab' ? 'aria-selected' : 'aria-expanded');
+  if (state === 'true') return confirmed();
+  if (state !== 'false') return 'unknown';
+  if (!act) return 'unchanged';
+  el.click();
+  return 'sent';
+}
