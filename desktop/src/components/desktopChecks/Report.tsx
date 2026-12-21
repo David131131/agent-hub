@@ -1,0 +1,95 @@
+import { useEffect, useState } from 'react';
+import { FilePenLine } from 'lucide-react';
+import type { DesktopCheck, DesktopStep } from '../../shared/desktopChecks';
+import type { DeliverablesProps } from '../../shared/artifacts';
+import { Button } from '../ui/Button';
+import { selectStyle } from '../deliverables/Panel';
+import { draftText, expectation, goal, isActive, matches, phases, states, version } from './model';
+import type { useDesktopCheck } from './useDesktopCheck';
+
+type Props = Pick<DeliverablesProps, 'client' | 'onFeedback'> & {
+  report: DesktopCheck;
+  previous: DesktopCheck[];
+  session: ReturnType<typeof useDesktopCheck>;
+  historical: boolean;
+};
+
+export function reportName(r: DesktopCheck) {
+  return version(r) + ' · ' + new Date(r.startedAt).toLocaleString() + ' · ' + phases[r.phase];
+}
+function details(s: DesktopStep) {
+  return states[s.state] + (s.elapsedMs == null ? '' : ' · ' + s.elapsedMs + ' ms') + ' · ' + (s.actual || '实际结果未记录');
+}
+function Result({ report, index, session, client, onFeedback, historical }: Props & { index: number }) {
+  const [preview, setPreview] = useState<{ file: File; url: string }>();
+  const [attach, setAttach] = useState(false);
+  const s = report.steps[index];
+  const shot = !historical && report.capture && s.shot;
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
+  if (isActive(report)) return null;
+  const issue = s.state === 'failed' || s.state === 'attention';
+  return <div className="flex items-center gap-3 flex-wrap mt-2">
+    {shot && client.desktopCheckShot && !preview &&
+      <Button size="sm" disabled={!!session.busy} onClick={() => void session.act('读取截图', async () => {
+        const bytes = await client.desktopCheckShot!(report.id, shot);
+        if (!session.live.current) return;
+        const file = new File([new Uint8Array(bytes)], 'desktop-check.png', { type: 'image/png' });
+        setPreview({ file, url: URL.createObjectURL(file) });
+      })}>查看截图</Button>}
+    {preview && <>
+      <img src={preview.url} alt={'第 ' + (index + 1) + ' 步的窗口截图'} className="rounded-lg max-w-full max-h-56 object-contain"/>
+      {issue && <label className="flex gap-1.5 items-center"><input type="checkbox" checked={attach}
+        onChange={e => setAttach(e.target.checked)}/>随草稿附带这张截图</label>}
+    </>}
+    {issue && <>
+      <Button size="sm" disabled={!!session.busy} onClick={() => void session.act('生成草稿', () =>
+        onFeedback({ text: draftText(report, index), ...(attach && preview ? { attachment: preview.file } : {}) }))}>
+        <FilePenLine size={13}/>起草修复
+      </Button>
+      <span className="text-ink-muted">返回对话，不自动发送</span>
+    </>}
+  </div>;
+}
+
+export function Report(props: Props) {
+  const { report, previous } = props;
+  const [compare, setCompare] = useState(previous[0]?.id || '');
+  const before = previous.find(r => r.id === compare);
+  const done = !isActive(report);
+  const passed = report.steps.filter(s => s.state === 'passed').length;
+  return <div className="space-y-2">
+    <div className="flex gap-2 items-center">
+      <h3 className="font-semibold text-[13px]">{done ? '验收报告' : '实时步骤'}</h3>
+      <span className="text-ink-secondary">通过 {passed} / {report.steps.length}</span>
+      <span className="flex-1"/>
+      {done && previous.length > 0 && <label className="flex items-center gap-2 min-w-0">对比
+        <select className={selectStyle + ' max-w-72'} aria-label="对比报告" value={compare} onChange={e => setCompare(e.target.value)}>
+          <option value="">不对比</option>
+          {previous.map(r => <option key={r.id} value={r.id}>{reportName(r)}</option>)}
+        </select>
+      </label>}
+    </div>
+    <p className="text-ink-secondary break-all">{reportName(report)}{report.endedAt != null && ' · ' + (report.endedAt - report.startedAt) + ' ms'}</p>
+    {done && report.steps.length === 1 && <p className="text-warn">本次仅检查窗口，功能尚未验证。</p>}
+    <ol className="divide-y divide-line border border-line rounded-xl">
+      {report.steps.map((s, i) => {
+        const old = before && matches(before.steps, report.steps, i);
+        return <li key={i} className="px-3 py-2 flex gap-3 leading-5">
+          <span className="text-ink-muted">{i + 1}</span>
+          <div className="flex-1 min-w-0 break-all">
+            <div className="flex gap-2 items-baseline">
+              <strong className="font-medium">{goal(s)}</strong>
+              <span className={'shrink-0 ' + (s.state === 'passed' ? 'text-ok' : s.state === 'failed' ? 'text-err'
+                : s.state === 'attention' ? 'text-warn' : 'text-ink-secondary')}>{states[s.state]}</span>
+              <span className="ml-auto text-ink-muted tabular-nums shrink-0">{s.elapsedMs == null ? done && '耗时未记录' : s.elapsedMs + ' ms'}</span>
+            </div>
+            <p className="text-ink-secondary">预期　{expectation(s)}</p>
+            <p className="text-ink-secondary">实际　{s.actual || (done ? '未记录' : '等待结果')}</p>
+            {done && before && <p className="text-ink-muted">对照　{old ? details(old) : '没有相同的检查项'}</p>}
+            {done && <Result {...props} index={i}/>}
+          </div>
+        </li>;
+      })}
+    </ol>
+  </div>;
+}

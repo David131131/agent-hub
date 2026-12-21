@@ -6,6 +6,7 @@ import type { PreviewSource } from '../../shared/previews';
 import type { DeliverablesProps } from '../../shared/artifacts';
 import { CheckButton, ChecksPanel, supportsChecks } from '../checks';
 import type { CheckClient } from '../../shared/checks';
+import { DesktopChecks } from '../desktopChecks/DesktopChecks';
 import { Button } from '../ui/Button';
 import { failureMessage } from '../deliverables/model';
 import { Panel, selectStyle } from '../deliverables/Panel';
@@ -16,7 +17,11 @@ const phases = {
 };
 type Props = Pick<DeliverablesProps, 'client' | 'onFeedback'> & { source: PreviewSource; close: () => void };
 
-export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
+export function RuntimeConsole(props: Props) {
+  return <RuntimeSession key={JSON.stringify([props.source.dir, props.source.runId])} {...props}/>;
+}
+
+function RuntimeSession({ client, onFeedback, source, close }: Props) {
   const [options, setOptions] = useState<RuntimeDetection[]>([]);
   const [index, select] = useState(0);
   const current = options[index];
@@ -30,6 +35,11 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
   const [docs, showDocs] = useState(false);
   const [width, setWidth] = useState(0);
   const [page, setPage] = useState('');
+  const [enableDesktop, setEnableDesktop] = useState(false);
+  const [desktop, setDesktop] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
+  const electron = state?.kind === 'electron' && state.phase === 'running' && !state.web;
+  const showDesktop = electron && inspecting;
   const [checks, setChecks] = useState(false);
   const checksClient = client as typeof client & CheckClient;
   const mount = useRef<HTMLDivElement>(null);
@@ -127,6 +137,7 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
   }
   async function stop() {
     if (!id.current) return;
+    setInspecting(false);
     const stopping = id.current;
     id.current = '';
     try { await client.stopRuntime!(stopping); }
@@ -145,9 +156,14 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
       select(list.indexOf(next));
       throw new Error('项目配置已变化，请核对后再次启动。');
     }
-    const s = await client.startRuntime!({ ...source, kind: next.kind, fingerprint: next.fingerprint });
+    const optIn = next.kind === 'electron' && enableDesktop;
+    const s = await client.startRuntime!({ ...source, kind: next.kind, fingerprint: next.fingerprint,
+      ...(optIn ? { desktop: true } : {}) });
     if (!alive.current) return client.stopRuntime!(s.id);
     id.current = ['exited','failed','stopped'].includes(s.phase) ? '' : s.id;
+    setDesktop(optIn);
+    setInspecting(optIn);
+    setEnableDesktop(false);
     seeLogs(false);
     showDocs(false);
     setAttachLog(false);
@@ -170,17 +186,23 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
   return <Panel title="运行控制台" wide close={close}>
     <div className="flex flex-wrap items-center gap-2">
       {!!options.length && <select aria-label="运行入口" className={selectStyle + ' max-w-60'} value={index}
-        disabled={!!busy || active} onChange={e => { select(+e.target.value); set(undefined); setAttachLog(false); fail(''); }}>
+        disabled={!!busy || active} onChange={e => { select(+e.target.value); set(undefined); setAttachLog(false); setEnableDesktop(false); fail(''); }}>
         {options.map((d,i) => <option key={i} value={i}>{d.title} · {d.entry}</option>)}
       </select>}
       <span role="status" className={'text-xs ' + (state?.phase === 'running' ? 'text-ok' : 'text-ink-secondary')}>
-        {busy || (state ? phases[state.phase] : current?.unavailable ? '环境未就绪' : current ? '等待启动' : '没有可用入口')}
+        {busy || (electron ? '进程已启动' : state ? phases[state.phase] : current?.unavailable ? '环境未就绪' : current ? '等待启动' : '没有可用入口')}
         {state?.web && state.phase === 'running' && (state.port ? ' · 127.0.0.1:' + state.port : ' · 端口未记录')}
         {state?.exitCode != null ? ' · 退出码 ' + state.exitCode : state?.phase === 'exited' && ' · 退出码未记录'}
       </span>
       <div className="flex-1"/>
+      {current?.kind === 'electron' && !active && client.startDesktopCheck &&
+        <label className="flex gap-1.5 items-center text-xs cursor-pointer">
+          <input type="checkbox" disabled={!!busy} checked={enableDesktop} onChange={e => setEnableDesktop(e.target.checked)}/>
+          启用桌面验收
+        </label>}
+      {electron && !showDesktop && <Button size="sm" disabled={!!busy} onClick={() => setInspecting(true)}>桌面验收</Button>}
       {!active && <Button size="sm" disabled={!!busy} onClick={() => void act('重新检测', async () => {
-        setOptions(await client.detectRuntime!(source)); select(0); set(undefined);
+        setOptions(await client.detectRuntime!(source)); setEnableDesktop(false); select(0); set(undefined);
       })}><RotateCw size={13}/>重新检测</Button>}
       {current && <Button disabled={checking || !!busy || !!current.unavailable || (active && state?.phase !== 'running')} size="sm" variant="primary" onClick={launch}>
         <Play size={13}/>{active ? '重新启动' : current.kind === 'electron' ? '试运行应用' : '启动运行'}
@@ -188,7 +210,11 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
       {active && <Button size="sm" variant="danger" disabled={!!busy || state?.phase === 'stopping'} onClick={() => void act('停止中', stop)}><Square size={12}/>{state?.phase === 'confirming' || state?.phase === 'starting' ? '取消启动' : '停止运行'}</Button>}
     </div>
     {diagnostic && <div role="alert" className="rounded-lg p-3 text-warn bg-warn-soft text-xs break-all">{diagnostic}</div>}
-    {visible ? <div className="flex flex-1 min-h-0 min-w-0 rounded-xl bg-hover overflow-hidden">
+    {showDesktop && state ? <DesktopChecks key={state.id} runtime={state} enabled={desktop} close={() => setInspecting(false)} source={source} client={client}
+      onFeedback={async draft => {
+        await onFeedback(draft);
+        if (alive.current && id.current === state.id) quit.current();
+      }}/> : visible ? <div className="flex flex-1 min-h-0 min-w-0 rounded-xl bg-hover overflow-hidden">
       <div className="flex-1 min-w-0 h-full">
         <div ref={mount} data-preview-viewport="" className="mx-auto h-full max-w-full" style={{ width: width || '100%' }} />
       </div>
@@ -219,10 +245,10 @@ export function RuntimeConsole({ client, onFeedback, source, close }: Props) {
         <Button size="sm" onClick={() => { seeLogs(!logs); setAttachLog(false); fail(''); }}><Terminal size={14}/>{logs ? '返回页面' : '运行日志'}</Button>
       </>}
       <span className="flex-1">关闭控制台将停止本次试运行</span>
-      {showLog && !!state?.logs.length && <label className="flex gap-1 items-center cursor-pointer">
+      {!showDesktop && showLog && !!state?.logs.length && <label className="flex gap-1 items-center cursor-pointer">
         <input type="checkbox" checked={attachLog} onChange={e => setAttachLog(e.target.checked)}/>附带末尾 20 行日志
       </label>}
-      {!checking && (diagnostic || (showLog && state?.logs.length)) ? <Button size="sm" disabled={!!busy} onClick={() => feedback(false)}>反馈到草稿</Button> : null}
+      {!showDesktop && !checking && (diagnostic || (showLog && state?.logs.length)) ? <Button size="sm" disabled={!!busy} onClick={() => feedback(false)}>反馈到草稿</Button> : null}
     </div>
   </Panel>;
 }
