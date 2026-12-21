@@ -1,3 +1,4 @@
+import { desktopPlan } from './desktopChecks/schema.js';
 import { apiChange, localProvider, localSelection } from '../../src/core/connections.js';
 import { desktopCommands } from '../src/shared/desktop.js';
 import { taskCommandSchema } from '../../src/core/taskControl.js';
@@ -43,8 +44,9 @@ const runtimeRequest = source
   .extend({
     kind: z.enum(['vite', 'next', 'flask', 'fastapi', 'django', 'streamlit', 'gradio', 'python', 'electron', 'node']),
     fingerprint: z.string().min(1).max(1024),
+    desktop: z.boolean().optional(),
   })
-  .strict();
+  .strict().refine(r => r.desktop === undefined || r.kind === 'electron');
 const token = z.string().uuid();
 const coord = z.number().finite().min(0).max(32768);
 const bounds = z.object({ x: coord, y: coord, width: coord.positive(), height: coord.positive() }).strict();
@@ -132,6 +134,12 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   controlBrowserCheck: [token, z.enum(['pause', 'takeover', 'resume', 'stop'])],
   browserCheckShot: [token, token],
   latestBrowserCheck: [source],
+  startDesktopCheck: [source.extend({ runtimeId: token, steps: desktopPlan, capture: z.boolean() })],
+  desktopCheckStatus: [token],
+  controlDesktopCheck: [token, z.enum(['pause', 'takeover', 'resume', 'stop'])],
+  desktopCheckShot: [token, token],
+  desktopCheckHistory: [source],
+  desktopCheckPlan: [source, desktopPlan.optional()],
   detectRuntime: [source],
   startRuntime: [runtimeRequest],
   getRuntimeStatus: [id],

@@ -1,3 +1,5 @@
+import { DesktopCheckCenter } from './desktopChecks/center.js';
+import type { DesktopCase, DesktopCheckRequest } from '../src/shared/desktopChecks.js';
 import { revokeEngine } from '../../src/core/engine/grants.js';
 import { verifyEngine } from '../../src/core/engine/verification.js';
 import { createTurn } from '../../src/core/engine/dispatch.js';
@@ -281,6 +283,7 @@ const sessions: ProjectSessions = new ProjectSessions((update) => {
 }, project => deliveryBrowser(project, browserCenter, () => quitting ? null : mainWindow));
 const browserCenter = new BrowserCenter(sessions, pageView, () => quitting ? null : mainWindow);
 const trials = new TrialSessions(sessions, pageView, () => (quitting ? null : mainWindow));
+const desktopChecks = new DesktopCheckCenter(sessions, trials, () => quitting ? null : mainWindow);
 const results = new ArtifactActions(sessions, () => {
   if (quitting || !mainWindow || mainWindow.isDestroyed()) throw Error('请重新打开应用。');
   return mainWindow;
@@ -463,7 +466,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
+        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCheckPlan|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -604,6 +607,7 @@ function registerIpc() {
       throw new Error('请先导入此项目。');
     const removed = await sessions.remove(dir, async () => {
       browserCenter.forget(dir);
+      desktopChecks.forget(dir);
       await trials.stopProject(dir);
       const trash = (target: string) => shell.trashItem(target);
       const trashChats = moveToTrash ? prepareWorkspaceTrash(dir) : undefined;
@@ -974,6 +978,12 @@ function registerIpc() {
   handle('hub:controlBrowserCheck', (_e, id: string, command: CheckCommand) => browserCenter.control(id, command));
   handle('hub:browserCheckShot', (_e, id: string, shot: string) => browserCenter.shot(id, shot));
   handle('hub:latestBrowserCheck', (_e, source: PreviewSource) => browserCenter.latest(source));
+  handle('hub:startDesktopCheck', (_e, request: DesktopCheckRequest) => desktopChecks.start(request));
+  handle('hub:desktopCheckStatus', (_e, id: string) => desktopChecks.status(id));
+  handle('hub:controlDesktopCheck', (_e, id: string, command: CheckCommand) => desktopChecks.control(id, command));
+  handle('hub:desktopCheckShot', (_e, id: string, shot: string) => desktopChecks.shot(id, shot));
+  handle('hub:desktopCheckHistory', (_e, source: PreviewSource) => desktopChecks.history(source));
+  handle('hub:desktopCheckPlan', (_e, source: PreviewSource, save?: DesktopCase[]) => desktopChecks.plan(source, save));
   handle('hub:detectRuntime', (_e, source) => trials.detect(source));
   handle('hub:startRuntime', (_e, request) => trials.start(request));
   handle('hub:getRuntimeStatus', (_e, id: string) => trials.status(id));
@@ -1171,6 +1181,7 @@ else {
   app.on('second-instance', focusWindow);
   app.once('will-quit', () => {
     browserCenter.forget();
+    desktopChecks.forget();
     trials.closeAll();
     desktop?.dispose();
     tray?.destroy();

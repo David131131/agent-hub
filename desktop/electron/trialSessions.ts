@@ -21,6 +21,7 @@ type Trial = {
   releasing?: Promise<void>;
 };
 type Launch = Trial & {
+  desktop?: boolean;
   manager: RuntimeManager;
   initial: RuntimeStatus;
   innerId?: string;
@@ -80,6 +81,7 @@ export class TrialSessions {
           detection.kind === 'electron'
             ? '这会打开独立桌面应用。临时用户目录不能阻止应用访问真实数据库或其他应用。'
             : '',
+          target.desktop ? '这次启动会启用桌面验收通道，仅连接本次应用。执行步骤和截取窗口前还需单独确认。' : '',
           '以当前用户身份运行本地代码。即使使用临时目录，程序仍可能读写文件、联网或调用外部服务。请仅启动你信任的项目。',
         ]
           .filter(Boolean)
@@ -112,7 +114,7 @@ export class TrialSessions {
   private resolve(source: PreviewSource) {
     return resolvePreviewRoot(this.sessions.previewRoot(source.dir), source.runId);
   }
-  private async prepareCopy(t: Trial) {
+  private async prepareCopy(t: Trial, electron = false) {
     const src = await this.resolve(t.source);
     const signal = t.controller.signal;
     signal.throwIfAborted();
@@ -122,7 +124,7 @@ export class TrialSessions {
       detail: [
         t.source.dir,
         t.source.runId,
-        '会复制必要的项目文件和本地依赖，最多 1 GB。排除 Git 目录、链接、常用凭证和数据库文件，部分项目可能无法运行。停止后移除副本。',
+        '会复制必要的项目文件和本地依赖，最多 1 GB。排除 Git 目录、普通链接、常用凭证和数据库文件，部分项目可能无法运行。停止后移除副本。',
       ].join('\n'),
       buttons: ['取消', '创建临时副本'],
       defaultId: 0,
@@ -130,7 +132,7 @@ export class TrialSessions {
       signal,
     });
     if (choice.response !== 1 || signal.aborted || src !== (await this.resolve(t.source))) throw cancelled();
-    const copy = await trialCopy(src, signal);
+    const copy = await trialCopy(src, signal, electron);
     if (signal.aborted) {
       await copy.release();
       throw cancelled();
@@ -171,7 +173,7 @@ export class TrialSessions {
           unavailable: row.unavailable + ' 候选版本可能不带本地依赖。请先静态查看，或采纳后在当前项目试运行。',
         };
       const needsLinks =
-        (row.kind === 'electron' && (process.platform === 'darwin' || row.entry.startsWith('.vite/'))) ||
+        (row.kind === 'electron' && row.entry.startsWith('.vite/')) ||
         (process.platform !== 'win32' && ['venv', '.venv'].includes(row.details?.[0] ?? ''));
       return needsLinks
         ? { ...row, unavailable: '此环境依赖无法安全复制的运行目录或链接。请审阅采纳后，在当前项目中运行。' }
@@ -187,7 +189,7 @@ export class TrialSessions {
     if (this.trials.size >= 12) throw Error('请先停止不再使用的试运行。');
     const id = randomUUID();
     const initial: RuntimeStatus = { id, kind, phase: 'checking', logs: [], web: false };
-    const t: Launch = { source: { dir, runId }, controller: new AbortController(), initial, manager: this.manager };
+    const t: Launch = { desktop: request.desktop, source: { dir, runId }, controller: new AbortController(), initial, manager: this.manager };
     this.trials.set(id, t);
     t.preparation = this.prepare(t, request).catch((error) => {
       if (t.controller.signal.aborted) return;
@@ -209,7 +211,7 @@ export class TrialSessions {
       );
       if (!selected || selected.unavailable) throw cancelled();
       signal.throwIfAborted();
-      await this.prepareCopy(t);
+      await this.prepareCopy(t, request.kind === 'electron');
       const choices = await t.manager.detect(t.source);
       const next = choices.find((d) => d.kind === selected.kind && d.entry === selected.entry);
       if (!next || next.unavailable)
@@ -249,6 +251,28 @@ export class TrialSessions {
     if (['failed', 'exited', 'stopped'].includes(state.phase)) void this.finish(t, state);
     return state;
   }
+  // Bind the opaque public runtime ID to the exact launch, never to a title or a PID from the renderer.
+  desktopTarget(id: string, source: PreviewSource) {
+    const t = this.trials.get(id);
+    if (!t?.desktop || !t.innerId || t.controller.signal.aborted || t.initial.kind !== 'electron' ||
+        t.source.dir !== source.dir || t.source.runId !== source.runId || this.status(id).phase !== 'running')
+      throw Error('请在当前项目启用桌面验收并重新试运行。');
+    this.visible();
+    const innerId = t.innerId;
+    const probe = t.manager.windowProbe(innerId);
+    const signal = AbortSignal.any([t.controller.signal, probe.signal]);
+    return {
+      probe, signal,
+      validate: async () => {
+        signal.throwIfAborted();
+        await this.resolve(t.source);
+        signal.throwIfAborted();
+        this.visible();
+        if (this.trials.get(id) !== t || t.manager.windowProbe(innerId) !== probe) throw cancelled();
+      },
+    };
+  }
+
   async show(id: string, token: string, bounds: PreviewBounds, docs?: boolean) {
     const t = this.trials.get(id);
     if (!t?.innerId) throw cancelled();

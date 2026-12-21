@@ -1,12 +1,45 @@
 import { constants } from 'node:fs';
-import { chmod, copyFile, lstat, mkdir, mkdtemp, opendir, realpath, rm } from 'node:fs/promises';
+import * as nativeFs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
 
+// Treat default_app.asar as a physical file under Electron too.
+const fs: typeof nativeFs = process.versions.electron
+  ? createRequire(import.meta.url)('original-fs').promises
+  : nativeFs;
+const { chmod, copyFile, lstat, mkdir, mkdtemp, opendir, realpath, rm } = fs;
+
+// Rebuild only the known relative links in a macOS Electron distribution.
+// Neither follow source links while copying nor trust an arbitrary link target.
+async function restoreFrameworkLinks(source: string, copy: string, signal: AbortSignal) {
+  const frameworks = 'node_modules/electron/dist/Electron.app/Contents/Frameworks';
+  for (const name of ['Electron Framework', 'Mantle', 'ReactiveObjC', 'Squirrel']) {
+    const dir = join(frameworks, name + '.framework');
+    const links = ['Versions/Current', name, 'Resources', 'Helpers', 'Libraries'];
+    for (const link of links) {
+      signal.throwIfAborted();
+      const from = join(source, dir, link);
+      const relative = link === 'Versions/Current' ? 'A' : 'Versions/Current/' + link;
+      const location = join(copy, dir, link);
+      const expected = join(copy, dir, 'Versions/A', link === 'Versions/Current' ? '' : link);
+      try {
+        if ((await fs.readlink(from)) !== relative) continue;
+        if ((await realpath(expected)) !== expected) continue;
+        if ((await realpath(from)) !== join(source, dir, 'Versions/A', link === 'Versions/Current' ? '' : link))
+          continue;
+        await fs.symlink(relative, location);
+      } catch (e) {
+        if (!['ENOENT', 'EINVAL'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
+      }
+    }
+  }
+}
+
 // A preview server may generate configuration files, caches or databases even before
 // it serves the first request. Never point it at a pending review checkout.
-export async function trialCopy(source: string, signal: AbortSignal) {
+export async function trialCopy(source: string, signal: AbortSignal, electron = false) {
   const key = projectKey(source);
   const folder = await mkdtemp(join(await realpath(tmpdir()), 'agent-hub-trial-'));
   const target = join(folder, 'project');
@@ -61,6 +94,7 @@ export async function trialCopy(source: string, signal: AbortSignal) {
   }
   try {
     await visit(source, target, 0);
+    if (electron && process.platform === 'darwin') await restoreFrameworkLinks(source, target, signal);
     assertProject(source, key);
     signal.throwIfAborted();
     return { target, release };
