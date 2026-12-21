@@ -1,3 +1,4 @@
+import { writeBridge } from '../../windowProbe/child.js';
 import { createHash, type Hash } from 'node:crypto';
 import { constants } from 'node:fs';
 import * as nativeFs from 'node:fs/promises';
@@ -119,7 +120,7 @@ async function detect(root: string): Promise<RuntimeDetection | undefined> {
     details: version ? [
       '使用项目本地 Electron ' + version + ' 启动独立进程，不执行 npm 脚本。',
       '使用临时用户数据目录。项目代码仍可访问本机文件与网络，请仅运行可信项目。',
-      '运行中只表示进程存活，窗口和界面请在应用中检查。',
+      '运行中只表示进程存活。勾选桌面验收后另行核对窗口和功能。',
     ] : undefined,
   });
   if (!entry) return result(unavailableEntry);
@@ -155,9 +156,11 @@ export const electronProvider: RuntimeProvider = {
     ctx.signal.throwIfAborted();
     // RuntimeManager supplies an isolated HOME, CFFIXED_USER_HOME, AppData
     // and XDG paths. Do not pass an inherited environment or request IPC.
+    const bridge = ctx.desktop ? await writeBridge(ctx.home) : undefined;
     return {
+      ...(bridge ? { windowBridge: true } : {}),
       executable: join(ctx.root, dist, exe),
-      args: ['--user-data-dir=' + profile, '--disable-background-networking', '.'],
+      args: ['--user-data-dir=' + profile, '--disable-background-networking', ...(bridge ? ['--require', bridge] : []), '.'],
       cwd: ctx.root, ready: 'process', fingerprint: current.fingerprint,
     };
   },

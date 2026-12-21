@@ -1,7 +1,9 @@
+import type { DesktopProbe } from '../desktopChecks/contract.js';
 import type { RuntimeDetection, RuntimeRequest, RuntimeStatus } from '../../src/shared/runtime.js';
 import type { PreviewSource } from '../../src/shared/previews.js';
 
 export interface RuntimeContext {
+  desktop?:boolean;
   root:string;
   host:'127.0.0.1';
   port:number;
@@ -18,6 +20,7 @@ export interface RuntimeLaunchPlan {
   docsPath?:string;
   fingerprint:string;
   timeoutMs?:number;
+  windowBridge?:boolean;
 }
 export interface RuntimeProvider {
   inspect(root:string): Promise<RuntimeDetection[]>;
@@ -36,5 +39,6 @@ export interface RuntimeManagerApi {
   stop(id:string):Promise<void>;
   stopProject(dir:string):Promise<void>;
   dispose():void;
+  windowProbe(id:string):DesktopProbe;
   webEndpoint(id:string, docs?:boolean):{url:string;port:number};
 }

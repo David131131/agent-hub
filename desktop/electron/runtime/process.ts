@@ -33,15 +33,22 @@ export function addLog(lines: string[], text: string) {
 
 // Do not expose half a token while stdout is split across chunks.
 export function collectLogs(child: ChildProcess, lines: string[]) {
+  const reset: Array<() => void> = [];
+  let muted = false;
   for (const stream of [child.stdout, child.stderr]) {
     if (!stream) continue;
     let tail = '',
       skip = false,
       privateBlock = false;
+    reset.push(() => {
+      // A line may straddle takeover or resume. Drop both halves.
+      if (tail.length) skip = true;
+      tail = '';
+    });
     function line(raw: string) {
       if (raw.length > 8192) skip = true;
       if (/-----BEGIN .*PRIVATE KEY-----/.test(raw)) privateBlock = true;
-      if (!privateBlock && !skip) addLog(lines, raw);
+      if (!muted && !privateBlock && !skip) addLog(lines, raw);
       if (/-----END .*PRIVATE KEY-----/.test(raw)) privateBlock = false;
       skip = false;
     }
@@ -50,13 +57,17 @@ export function collectLogs(child: ChildProcess, lines: string[]) {
       const parts = (tail + chunk).split(/[\r\n]/);
       tail = parts.pop()!;
       for (const part of parts) line(part);
-      if (skip || tail.length > 8192) {
+      if (skip || (muted && tail.length > 0) || tail.length > 8192) {
         tail = '';
         skip = true;
       }
     });
     stream.on('end', () => line(tail));
   }
+  return (manual: boolean) => {
+    muted = manual;
+    for (const clear of reset) clear();
+  };
 }
 
 export function localPath(port: number, path = '/') {
