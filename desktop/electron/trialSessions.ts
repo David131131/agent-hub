@@ -1,3 +1,5 @@
+import { reviewRecord } from '../../src/core/review.js';
+import { distribution, trackedPaths, type Distribution } from './desktopChecks/distribution.js';
 import { randomUUID } from 'node:crypto';
 import { redact } from './runtime/process.js';
 import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron';
@@ -22,6 +24,8 @@ type Trial = {
 };
 type Launch = Trial & {
   desktop?: boolean;
+  origin?: string;
+  validate?: () => Promise<void>;
   manager: RuntimeManager;
   initial: RuntimeStatus;
   innerId?: string;
@@ -46,6 +50,7 @@ export class TrialSessions {
       owner,
       options,
     ) => dialog.showMessageBox(owner, options),
+    private readonly origin?: (source: PreviewSource) => Promise<string | undefined>,
   ) {
     this.options = {
       providers: [webProvider, pythonProvider, electronProvider],
@@ -56,6 +61,8 @@ export class TrialSessions {
           (t) => t.source.dir === source.dir && t.source.runId === source.runId && t.copy,
         );
         if (!trial?.copy || trial.controller.signal.aborted) throw cancelled();
+        await trial.validate?.();
+        trial.controller.signal.throwIfAborted();
         return trial.copy.target;
       },
       permission: (source) => {
@@ -69,9 +76,10 @@ export class TrialSessions {
       confirm: async (target, detection, plan) => {
         const parent = this.visible();
         const level = this.options.permission(target);
-        const signal = [...this.trials.values()].find(
+        const trial = [...this.trials.values()].find(
           (t) => t.source.dir === target.dir && t.source.runId === target.runId,
-        )?.controller.signal;
+        );
+        const signal = trial?.controller.signal;
         if (!level || !signal || signal.aborted) return false;
         const details = [
           target.runId ? '待审阅版本的临时副本 · ' + target.runId : '当前项目 · ' + target.dir,
@@ -95,6 +103,7 @@ export class TrialSessions {
           cancelId: 0,
           defaultId: 0,
         });
+        if (answer.response === 1 && !signal.aborted) await trial.validate?.();
         return (
           answer.response === 1 &&
           !signal.aborted &&
@@ -114,31 +123,57 @@ export class TrialSessions {
   private resolve(source: PreviewSource) {
     return resolvePreviewRoot(this.sessions.previewRoot(source.dir), source.runId);
   }
-  private async prepareCopy(t: Trial, electron = false) {
+  private async prepareCopy(
+    t: Trial,
+    electron = false,
+    replay?: { installation: Distribution; head: string; validate: () => Promise<void> },
+  ) {
     const src = await this.resolve(t.source);
     const signal = t.controller.signal;
     signal.throwIfAborted();
-    const choice = await this.prompt(this.visible(), {
+    const owner = this.visible();
+    const choice = await this.prompt(owner, {
       type: 'question',
       message: '创建待审阅版本的临时试运行副本？',
       detail: [
         t.source.dir,
         t.source.runId,
-        '会复制必要的项目文件和本地依赖，最多 1 GB。排除 Git 目录、普通链接、常用凭证和数据库文件，部分项目可能无法运行。停止后移除副本。',
+        replay
+          ? [
+              '仅复制该候选提交中的项目文件和原项目已安装的 Electron ' +
+                replay.installation.version +
+                ' 标准运行文件。',
+              '来源：' + replay.installation.project + ' / node_modules/electron',
+              '不会安装或复制其他依赖，不会写入候选或原项目。总计最多 1 GB，结束后移除副本。',
+            ].join('\n')
+          : '会复制必要的项目文件和本地依赖，最多 1 GB。排除 Git 目录、普通链接、常用凭证和数据库文件，部分项目可能无法运行。停止后移除副本。',
       ].join('\n'),
       buttons: ['取消', '创建临时副本'],
       defaultId: 0,
       cancelId: 0,
       signal,
     });
-    if (choice.response !== 1 || signal.aborted || src !== (await this.resolve(t.source))) throw cancelled();
-    const copy = await trialCopy(src, signal, electron);
+    if (choice.response !== 1 || signal.aborted || this.visible() !== owner || src !== (await this.resolve(t.source)))
+      throw cancelled();
+    await replay?.validate();
+    const copy = await trialCopy(
+      src,
+      signal,
+      electron,
+      replay
+        ? {
+            installation: replay.installation,
+            tracked: await trackedPaths(src, replay.head, signal),
+          }
+        : undefined,
+    );
     if (signal.aborted) {
       await copy.release();
       throw cancelled();
     }
     t.copy = copy;
     if ((await this.resolve(t.source)) !== src || signal.aborted) throw cancelled();
+    await replay?.validate();
     return copy.target;
   }
   private track(cleanup: Promise<void>) {
@@ -183,15 +218,33 @@ export class TrialSessions {
   // Issue the public ID before even the copy prompt. The renderer can cancel
   // preparation exactly as it would cancel a running process.
   start(request: RuntimeRequest): RuntimeStatus {
+    return this.launch(request, request);
+  }
+  startDesktopReplay(source: { dir: string; runId: string }, validate: () => Promise<void>): RuntimeStatus {
+    if (!source.runId || typeof validate !== 'function') throw cancelled();
+    return this.launch({ ...source, desktop: true, kind: 'electron' }, undefined, validate);
+  }
+  private launch(
+    request: Omit<RuntimeRequest, 'fingerprint'>,
+    normal?: RuntimeRequest,
+    validate?: () => Promise<void>,
+  ): RuntimeStatus {
     this.visible();
     const { dir, runId, kind } = request;
     if ([...this.trials.values()].some((s) => s.source.dir === dir)) throw new Error('当前项目已有试运行，请先停止。');
     if (this.trials.size >= 12) throw Error('请先停止不再使用的试运行。');
     const id = randomUUID();
     const initial: RuntimeStatus = { id, kind, phase: 'checking', logs: [], web: false };
-    const t: Launch = { desktop: request.desktop, source: { dir, runId }, controller: new AbortController(), initial, manager: this.manager };
+    const t: Launch = {
+      validate,
+      desktop: request.desktop,
+      source: { dir, runId },
+      controller: new AbortController(),
+      initial,
+      manager: this.manager,
+    };
     this.trials.set(id, t);
-    t.preparation = this.prepare(t, request).catch((error) => {
+    t.preparation = this.prepare(t, normal).catch((error) => {
       if (t.controller.signal.aborted) return;
       t.initial = {
         ...initial,
@@ -202,9 +255,59 @@ export class TrialSessions {
     });
     return initial;
   }
-  private async prepare(t: Launch, request: RuntimeRequest) {
-    let target = request;
+  private async prepareReplay(t: Launch) {
+    const { dir, runId } = t.source;
+    const verify = t.validate;
+    if (!runId || !verify || !t.desktop) throw cancelled();
     const signal = t.controller.signal;
+    await verify();
+    const candidate = await this.resolve(t.source);
+    const project = this.sessions.previewRoot(dir);
+    const record = reviewRecord(runId);
+    if (record.run.mode !== 'worktree' || record.d.outcome !== 'pending' || record.run.reviewRoot !== project)
+      throw Error('只能对待审阅的 Git 工作树复验。');
+    const { head } = record.range;
+    const mode = this.options.permission(t.source);
+    const installation = await distribution(project, candidate);
+    const validate = (t.validate = async () => {
+      signal.throwIfAborted();
+      await verify();
+      const current = reviewRecord(runId);
+      if (
+        !mode ||
+        this.options.permission(t.source) !== mode ||
+        current.range.head !== head ||
+        current.run.reviewRoot !== project ||
+        current.run.mode !== 'worktree' ||
+        current.d.outcome !== 'pending'
+      )
+        throw cancelled();
+      signal.throwIfAborted();
+    });
+    await validate();
+    await this.prepareCopy(t, true, { installation, head, validate });
+    signal.throwIfAborted();
+    const rows = await t.manager.detect(t.source);
+    const next = rows.find((row) => row.kind === 'electron' && row.entry === installation.entry);
+    if (!next || next.unavailable) throw Error(next?.unavailable || '临时副本未通过 Electron 入口和依赖复查。');
+    await validate();
+    this.visible();
+    t.innerId = (
+      await t.manager.start({ dir, runId, kind: 'electron', desktop: true, fingerprint: next.fingerprint })
+    ).id;
+  }
+  private async prepare(t: Launch, request?: RuntimeRequest) {
+    const signal = t.controller.signal;
+    if (t.desktop && this.origin) {
+      try {
+        t.origin = await this.origin(t.source);
+      } catch {
+        /* An unknown origin disables repair, not the trial. */
+      }
+      signal.throwIfAborted();
+    }
+    if (!request) return this.prepareReplay(t);
+    let target = request;
     if (request.runId) {
       const selected = (await this.detect(t.source)).find(
         (d) => d.kind === request.kind && d.fingerprint === request.fingerprint,
@@ -254,18 +357,28 @@ export class TrialSessions {
   // Bind the opaque public runtime ID to the exact launch, never to a title or a PID from the renderer.
   desktopTarget(id: string, source: PreviewSource) {
     const t = this.trials.get(id);
-    if (!t?.desktop || !t.innerId || t.controller.signal.aborted || t.initial.kind !== 'electron' ||
-        t.source.dir !== source.dir || t.source.runId !== source.runId || this.status(id).phase !== 'running')
+    if (
+      !t?.desktop ||
+      !t.innerId ||
+      t.controller.signal.aborted ||
+      t.initial.kind !== 'electron' ||
+      t.source.dir !== source.dir ||
+      t.source.runId !== source.runId ||
+      this.status(id).phase !== 'running'
+    )
       throw Error('请在当前项目启用桌面验收并重新试运行。');
     this.visible();
     const innerId = t.innerId;
     const probe = t.manager.windowProbe(innerId);
     const signal = AbortSignal.any([t.controller.signal, probe.signal]);
     return {
-      probe, signal,
+      probe,
+      signal,
+      origin: t.origin,
       validate: async () => {
         signal.throwIfAborted();
         await this.resolve(t.source);
+        await t.validate?.();
         signal.throwIfAborted();
         this.visible();
         if (this.trials.get(id) !== t || t.manager.windowProbe(innerId) !== probe) throw cancelled();
