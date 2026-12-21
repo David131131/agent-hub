@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FilePenLine } from 'lucide-react';
+import { ChevronDown, FilePenLine } from 'lucide-react';
 import type { DesktopCheck, DesktopStep } from '../../shared/desktopChecks';
 import type { DeliverablesProps } from '../../shared/artifacts';
 import { Button } from '../ui/Button';
@@ -28,6 +28,7 @@ function Result({ report, index, session, client, onFeedback, historical }: Prop
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
   if (isActive(report)) return null;
   const issue = s.state === 'failed' || s.state === 'attention';
+  if (!shot && !issue) return null;
   return <div className="flex items-center gap-3 flex-wrap mt-2">
     {shot && client.desktopCheckShot && !preview &&
       <Button size="sm" disabled={!!session.busy} onClick={() => void session.act('读取截图', async () => {
@@ -61,7 +62,10 @@ export function Report(props: Props) {
     <div className="flex gap-2 items-center">
       <h3 className="font-semibold text-[13px]">{done ? '验收报告' : '实时步骤'}</h3>
       <span className="text-ink-secondary">通过 {passed} / {report.steps.length}</span>
-      <span className="flex-1"/>
+      <span className="flex-1 truncate text-ink-muted" title={reportName(report)}>
+        {version(report)} · {new Date(report.startedAt).toLocaleString()}
+        {report.endedAt != null && ' · ' + (report.endedAt - report.startedAt) + ' ms'}
+      </span>
       {done && previous.length > 0 && <label className="flex items-center gap-2 min-w-0">对比
         <select className={selectStyle + ' max-w-72'} aria-label="对比报告" value={compare} onChange={e => setCompare(e.target.value)}>
           <option value="">不对比</option>
@@ -69,25 +73,27 @@ export function Report(props: Props) {
         </select>
       </label>}
     </div>
-    <p className="text-ink-secondary break-all">{reportName(report)}{report.endedAt != null && ' · ' + (report.endedAt - report.startedAt) + ' ms'}</p>
-    {done && report.steps.length === 1 && <p className="text-warn">本次仅检查窗口，功能尚未验证。</p>}
+    {report.phase === 'passed' && report.steps.length === 1 && !report.message && <p className="text-warn">本次仅检查窗口，功能尚未验证。</p>}
     <ol className="divide-y divide-line border border-line rounded-xl">
       {report.steps.map((s, i) => {
         const old = before && matches(before.steps, report.steps, i);
-        return <li key={i} className="px-3 py-2 flex gap-3 leading-5">
-          <span className="text-ink-muted">{i + 1}</span>
-          <div className="flex-1 min-w-0 break-all">
-            <div className="flex gap-2 items-baseline">
+        const important = ['attention', 'running', 'failed'].includes(s.state) || old?.state === 'failed';
+        return <li key={i} className="px-3 py-1.5 leading-5">
+          <details open={important || report.steps.length === 1} className="group break-all">
+            <summary className="flex items-baseline gap-2 cursor-pointer list-none">
+              <span className="text-ink-muted">{i + 1}</span>
               <strong className="font-medium">{goal(s)}</strong>
               <span className={'shrink-0 ' + (s.state === 'passed' ? 'text-ok' : s.state === 'failed' ? 'text-err'
                 : s.state === 'attention' ? 'text-warn' : 'text-ink-secondary')}>{states[s.state]}</span>
+              {done && old && old.state !== s.state && <span className="text-ink-muted">对照版本{states[old.state]}</span>}
               <span className="ml-auto text-ink-muted tabular-nums shrink-0">{s.elapsedMs == null ? done && '耗时未记录' : s.elapsedMs + ' ms'}</span>
-            </div>
+              <ChevronDown size={14} className="self-center text-ink-muted group-open:rotate-180"/>
+            </summary>
             <p className="text-ink-secondary">预期　{expectation(s)}</p>
             <p className="text-ink-secondary">实际　{s.actual || (done ? '未记录' : '等待结果')}</p>
-            {done && before && <p className="text-ink-muted">对照　{old ? details(old) : '没有相同的检查项'}</p>}
+            {done && before && <p className="text-ink-muted">对照　{old ? details(old) : '没有可对应的检查项'}</p>}
             {done && <Result {...props} index={i}/>}
-          </div>
+          </details>
         </li>;
       })}
     </ol>

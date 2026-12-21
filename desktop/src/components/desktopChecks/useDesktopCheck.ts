@@ -11,6 +11,7 @@ export function useDesktopCheck(client: DesktopCheckClient, { dir, runId }: Prev
   const [busy, setBusy] = useState('');
   const [revision, refresh] = useState(0);
   const [error, setError] = useState('');
+  const [pollError, setPollError] = useState('');
   const active = useRef('');
   const serial = useRef(0);
   const locked = useRef(false);
@@ -27,7 +28,7 @@ export function useDesktopCheck(client: DesktopCheckClient, { dir, runId }: Prev
   }, [client, runtimeId]);
 
   function accept(r: DesktopCheck, id?: string) {
-    if (r.runtimeId !== runtimeId || (id && r.id !== id)) throw new Error('验收目标已变化，请重新确认窗口。');
+    if (r.runtimeId !== runtimeId || r.dir !== dir || r.runId !== runId || (id && r.id !== id)) throw new Error('验收目标已变化，请重新确认窗口。');
     active.current = isActive(r) ? r.id : '';
     setReport(r);
   }
@@ -42,9 +43,9 @@ export function useDesktopCheck(client: DesktopCheckClient, { dir, runId }: Prev
         const r = await client.desktopCheckStatus!(key);
         if (ticket !== serial.current) return;
         accept(r, key);
-        setError('');
+        setPollError('');
       } catch (e) {
-        if (ticket === serial.current) setError(failureMessage(e));
+        if (ticket === serial.current) setPollError(failureMessage(e));
       }
       if (ticket === serial.current && active.current) timer = window.setTimeout(() => void poll(key), 550);
     }
@@ -57,6 +58,7 @@ export function useDesktopCheck(client: DesktopCheckClient, { dir, runId }: Prev
     locked.current = true;
     serial.current++;
     setBusy(label);
+    setPollError('');
     setError('');
     try { await job(); }
     catch (e) { if (live.current) setError(failureMessage(e)); }
@@ -83,5 +85,6 @@ export function useDesktopCheck(client: DesktopCheckClient, { dir, runId }: Prev
       if (live.current) accept(r, id);
     });
   }
-  return { report, busy, error, act, start, control, live, reset: () => { setReport(undefined); setError(''); } };
+  return { report, busy, error: pollError || error, act, start, control, live,
+    reset: () => { setReport(undefined); setError(''); setPollError(''); } };
 }
