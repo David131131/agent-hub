@@ -1,3 +1,4 @@
+import type { DesktopCheckClient } from './desktopChecks.js';
 import type { CheckClient } from './checks.js';
 import type { PreviewSource, PreviewBounds } from './previews.js';
 export type RuntimeKind =
@@ -12,6 +13,7 @@ export interface RuntimeDetection {
   fingerprint: string;
 }
 export interface RuntimeRequest extends PreviewSource {
+  desktop?: boolean; // opt into the private Electron check channel at launch
   kind: RuntimeKind;
   fingerprint: string;
 }
@@ -28,7 +30,7 @@ export interface RuntimeStatus {
   web: boolean;
   docsPath?: string;
 }
-export interface RuntimeClient extends CheckClient {
+export interface RuntimeClient extends CheckClient, DesktopCheckClient {
   onPageExit?(fn: (token: string, error: string) => void): () => void;
   detectRuntime?(source: PreviewSource): Promise<RuntimeDetection[]>;
   startRuntime?(request: RuntimeRequest): Promise<RuntimeStatus>;
