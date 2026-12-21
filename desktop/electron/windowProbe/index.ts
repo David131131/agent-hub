@@ -124,8 +124,14 @@ export class WindowProbe implements DesktopProbe {
     }
   }
   private send(data: object) {
-    if (this.signal.aborted || this.commands.destroyed) throw unavailable();
-    this.commands.write(JSON.stringify(data) + '\n');
+    // AbortSignal listeners must never throw, including the gap between
+    // destroy() and the pipe's asynchronous close event.
+    try {
+      if (this.signal.aborted || this.commands.destroyed) return this.close();
+      this.commands.write(JSON.stringify(data) + '\n');
+    } catch {
+      this.close();
+    }
   }
   private cancel() {
     if (!this.pending) return;
@@ -155,11 +161,7 @@ export class WindowProbe implements DesktopProbe {
       };
       this.pending = { id, finish };
       signal.addEventListener('abort', cancel, { once: true });
-      try {
-        this.send({ ...data, id, expires: Date.now() + 4000 });
-      } catch {
-        this.close();
-      }
+      this.send({ ...data, id, expires: Date.now() + 4000 });
     });
   }
   async takeover(manual: boolean) {
