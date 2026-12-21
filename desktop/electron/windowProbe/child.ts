@@ -66,6 +66,7 @@ function boot(load: NodeRequire, inspect: string, word: string) {
     )
       return 'manual';
     if (wc.isLoadingMainFrame()) return 'waiting';
+    if (manual && bound) return 'ready';
     const href = wc.getURL();
     if (!href || href === 'about:blank') return 'waiting';
     const url = new URL(href);
@@ -177,6 +178,18 @@ function boot(load: NodeRequire, inspect: string, word: string) {
     reply({ id, outcome });
   }
 
+  // A change of owner is a barrier, not just a cancellation flag. Chromium
+  // may already have queued the previous call. Do not acknowledge the handoff
+  // until all of its work has drained. A hung renderer times out in the parent.
+  const active = new Set<Promise<void>>();
+  let transition = 0;
+  async function transfer(command: Command, version: number) {
+    manual = true;
+    await Promise.allSettled([...active]);
+    if (closed || version !== transition || Date.now() >= command.expires) return;
+    manual = command.manual !== false;
+    reply({ id: command.id, ack: true });
+  }
   let buffer = '';
   input.setEncoding('utf8');
   input.on('data', (data: string) => {
@@ -190,11 +203,12 @@ function boot(load: NodeRequire, inspect: string, word: string) {
         generation++;
         if (command.op === 'cancel') continue;
         if (command.op === 'takeover') {
-          manual = command.manual !== false;
-          reply({ id: command.id, ack: true });
+          void transfer(command, ++transition);
           continue;
         }
-        void execute(command, generation).catch(() => reply({ id: command.id, outcome: 'blocked' }));
+        const task = execute(command, generation).catch(() => reply({ id: command.id, outcome: 'blocked' }));
+        active.add(task);
+        void task.finally(() => active.delete(task));
       } catch {
         close();
       }

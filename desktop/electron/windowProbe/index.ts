@@ -45,6 +45,7 @@ export class WindowProbe implements DesktopProbe {
   private windowId = 0;
   private pending?: Pending;
   private manual = false;
+  private transition = 0;
   private buffer = '';
   private deadline?: NodeJS.Timeout;
 
@@ -162,11 +163,12 @@ export class WindowProbe implements DesktopProbe {
     });
   }
   async takeover(manual: boolean) {
+    const turn = ++this.transition;
     this.manual = true;
     this.muteLogs(true);
     this.cancel();
     const response = await this.request({ op: 'takeover', manual }, this.signal);
-    if (response.ack !== true || this.signal.aborted) throw unavailable();
+    if (turn !== this.transition || response.ack !== true || this.signal.aborted) throw unavailable();
     this.manual = manual;
     this.muteLogs(manual);
   }
