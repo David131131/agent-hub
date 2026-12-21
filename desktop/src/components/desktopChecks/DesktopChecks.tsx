@@ -32,6 +32,9 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
   const [logs, setLogs] = useState(false);
   const [history, setHistory] = useState<DesktopCheck[]>([]);
   const [past, setPast] = useState('');
+  const [historyFilter, filterHistory] = useState('');
+  const historyPhases = [...new Set(history.map(r => r.phase))];
+  const filtered = history.filter(r => !historyFilter || r.phase === historyFilter);
   const [selected, select] = useState<number[]>([]);
   const [repair, setRepair] = useState(false);
   const [notice, setNotice] = useState('');
@@ -64,6 +67,7 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
     session.reset();
     select([]);
     setPast('');
+    filterHistory('');
     setManual(false);
     setLogs(false);
     setPlan(steps);
@@ -87,12 +91,20 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
       <span className={ready ? 'text-ok' : 'text-ink-secondary'}>{windowLabel}</span>
       <span role="status" className="font-medium">{busy || result || (manual ? '手动检查中' : '尚未验证')}</span>
       <span className="flex-1 truncate text-ink-muted" title={version(source)}>{past ? '历史报告' : version(source)}</span>
-      {!running && history.length > 0 && <select className={selectStyle + ' max-w-56'} aria-label="本次会话报告"
+      {!running && historyPhases.length > 1 && <select aria-label="按历史验收状态筛选" className={selectStyle}
+        value={historyFilter} disabled={disabled} onChange={e => {
+          filterHistory(e.target.value);
+          if (past && e.target.value && view?.phase !== e.target.value) { setPast(''); setNotice(''); }
+        }}>
+        <option value="">全部结果</option>
+        {historyPhases.map(phase => <option key={phase} value={phase}>{phases[phase]}</option>)}
+      </select>}
+      {!running && history.length > 0 && <select className={selectStyle + ' w-48'} aria-label="本次会话报告"
         value={past} disabled={disabled} onChange={e => {
           select([]); setPast(e.target.value); setCapture(false); setManual(false); setLogs(false); setNotice('');
         }}>
         <option value="">{report ? '本次验收' : '本次会话报告'}</option>
-        {history.map(r => <option key={r.id} value={r.id}>{reportName(r)}</option>)}
+        {filtered.map(r => <option key={r.id} value={r.id}>{reportName(r)}</option>)}
       </select>}
       {!running && <Button size="sm" variant="ghost" disabled={!!busy} onClick={close}>收起验收</Button>}
       <Button size="sm" variant="ghost" aria-pressed={logs} disabled={!!busy} onClick={() => setLogs(!logs)}>
