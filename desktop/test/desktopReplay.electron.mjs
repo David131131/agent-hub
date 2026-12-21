@@ -46,7 +46,7 @@ async function exercise() {
       contents: [
         'export {TrialSessions} from "./electron/trialSessions";',
         'export {DesktopCheckCenter} from "./electron/desktopChecks/center";',
-        'export {startReplay,replaySteps} from "./electron/desktopChecks/replay";',
+        'export {startReplay,replaySteps,waitReplayClosed} from "./electron/desktopChecks/replay";',
         'export {workRoot} from "../src/core/review";',
         'export {projectKey} from "../src/core/projectIdentity";',
       ].join('\n'),
@@ -61,9 +61,8 @@ async function exercise() {
       js: 'import {createRequire as __createRequire} from "node:module";const require=__createRequire(import.meta.url);',
     },
   });
-  const { TrialSessions, DesktopCheckCenter, startReplay, replaySteps, workRoot, projectKey } = await import(
-    pathToFileURL(bundle).href
-  );
+  const { TrialSessions, DesktopCheckCenter, startReplay, replaySteps, waitReplayClosed, workRoot, projectKey } =
+    await import(pathToFileURL(bundle).href);
   const dir = join(data, 'original project');
   const runId = '20261221-123456-1a2b';
   const logDir = join(data, 'runs', runId);
@@ -144,6 +143,8 @@ async function exercise() {
       if (profile) profiles.push(dirname(JSON.parse('"' + profile[1] + '"')));
     }
     if (deny === 'invalidate' && choice === '信任并启动') valid = false;
+    if (deny === 'modify-copy' && choice === '信任并启动')
+      fs.writeFileSync(join(copies.at(-1), 'screen.html'), '<p>changed while approving</p>');
     return { response: choice === deny ? 0 : 1 };
   };
   dialog.showMessageBox = answer;
@@ -197,11 +198,16 @@ async function exercise() {
     await assert.rejects(launch(), /stale/);
     await cleanup();
     valid = true;
+    deny = 'modify-copy';
+    await assert.rejects(launch(), /副本.*变化/);
+    await cleanup();
     deny = '';
     approvals.length = 0;
     const report = await launch();
     assert.equal(trials.desktopTarget(report.runtimeId, { dir, runId }).origin, 'origin-fixture');
     await until(() => report.endedAt);
+    await waitReplayClosed(report);
+    assert.equal(trials.busy, false);
     assert.equal(report.phase, 'passed', JSON.stringify(report));
     assert.deepEqual(
       report.steps.map((s) => s.action),
@@ -222,9 +228,13 @@ async function exercise() {
     const interrupted = await launch(ac);
     await until(() => interrupted.phase === 'running');
     ac.abort();
+    await waitReplayClosed(interrupted);
+    assert.equal(trials.busy, false);
     await cleanup();
     assert.equal(interrupted.phase, 'stopped');
-    console.log('PASS copy and check denial, invalidation during launch approval, running abort, profile cleanup');
+    console.log(
+      'PASS copy and check denial, invalidation and copy mutation during launch approval, running abort, profile cleanup',
+    );
   } finally {
     await trials.closeAll();
     owner.destroy();
