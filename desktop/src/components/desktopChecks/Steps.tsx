@@ -54,7 +54,7 @@ export function Steps({ plan, change }: Props) {
 export function ManualSteps({ plan }: Pick<Props, 'plan'>) {
   return <div className="space-y-3">
     <h3 className="text-[13px] font-semibold">手动检查</h3>
-    <p className="text-ink-secondary">请切到试运行窗口，逐项核对后勾选。记录仅在此页临时保留，不会上传或计入自动通过。</p>
+    <p className="text-ink-secondary">请切到试运行窗口，逐项核对后勾选。记录仅在此页临时保留，不会上传，也不计入自动通过。</p>
     {plan.map((s, i) => <label className="flex items-center gap-3 p-2 border-b border-line break-all" key={i}>
       <input type="checkbox" disabled={!validStep(s)}/>{i + 1}. {goal(s)}
       <span className="text-ink-secondary">{validStep(s) ? expectation(s) : '请先补全步骤'}</span>

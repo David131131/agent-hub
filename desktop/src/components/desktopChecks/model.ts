@@ -26,9 +26,11 @@ export function planOf(steps: (DesktopCase | DesktopStep)[], failedOnly = false)
       ...(action !== 'window' && expected?.trim() ? { expected: expected.trim() } : {}),
     }));
 }
-export function validStep({ action, target, expected }: DesktopCase) {
-  return (!needsTarget(action) || !!target?.trim()) && (!needsText(action) || !!expected?.trim())
-    && (target?.length ?? 0) <= 48 && (expected?.length ?? 0) <= 80;
+export function validStep({ action, target = '', expected = '' }: DesktopCase) {
+  const visible = (s: string) => !/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(s);
+  return needsTarget(action) === !!target.trim() && (!needsText(action) || !!expected.trim())
+    && (action !== 'window' || !expected.trim()) && target.length <= 48 && expected.length <= 80
+    && visible(target) && visible(expected);
 }
 export function goal(step: DesktopCase) {
   return actions[step.action] + (step.target ? ' · ' + step.target : '');
@@ -45,7 +47,10 @@ export function expectation(step: DesktopCase) {
 }
 export function matches(before: DesktopStep[], now: DesktopStep[], index: number) {
   const same = (s: DesktopCase) => s.action === now[index].action && s.target === now[index].target && s.expected === now[index].expected;
-  return before.filter(same)[now.slice(0, index).filter(same).length];
+  const candidates = before.filter(same);
+  // A failed-only rerun can omit an earlier occurrence of the very same action.
+  if (candidates.length !== now.filter(same).length) return undefined;
+  return candidates[now.slice(0, index).filter(same).length];
 }
 export function version(r: {runId?: string}) {
   return r.runId ? '候选版本 ' + r.runId : '当前项目';

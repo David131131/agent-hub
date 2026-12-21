@@ -43,7 +43,7 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
     const src = { dir, runId };
     const failed = (e: unknown) => { if (live) setNotice(failureMessage(e)); };
     void client.desktopCheckHistory?.(src).then(rows => {
-      if (live) setHistory(rows.filter(r => !isActive(r)));
+      if (live) setHistory(rows.filter(r => r.dir === dir && !isActive(r)));
     }, failed);
     Promise.resolve(client.desktopCheckPlan?.(src)).then(saved => {
       if (live && saved?.length) setPlan(planOf(saved));
@@ -54,7 +54,8 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
   useEffect(() => { if (!ready) setCapture(false); }, [ready]);
 
   function edit(steps: DesktopCase[], message = '') {
-    if (report && !running) setHistory(rows => [report, ...rows.filter(r => r.id !== report.id)]);
+    if (report && !running) setHistory(rows => [{ ...report, steps: report.steps.map(({ shot: _shot, ...s }) => s) },
+      ...rows.filter(r => r.id !== report.id)].slice(0, 16));
     session.reset();
     setPast('');
     setManual(false);
@@ -64,7 +65,8 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
     setCapture(false);
   }
   const waiting = report?.phase === 'manual';
-  const status = waiting ? '请在试运行窗口完成登录或其他操作。接管期间不记录输入、不截图。继续时只核对当前结果。'
+  const result = view?.phase === 'passed' && view.steps.length === 1 ? '窗口检查通过' : view && phases[view.phase];
+  const status = waiting ? '请在试运行窗口操作。接管期间不记录输入、不截图。继续时只核对当前结果。'
     : running ? '停止验收会保留应用窗口。' : !ready && !view && !manual
       ? !enabled ? '本次未开启自动验收，可手动检查。要自动验收，请停止运行，勾选启用后重新试运行。'
         : runtime.window === 'waiting' ? '正在等待可验证的应用窗口，可先编辑步骤。' : '无法确认窗口或缺少控制权限，请查看日志或手动检查。' : '';
@@ -73,8 +75,8 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
     <header className="flex items-center px-4 py-2.5 gap-2 border-b border-line bg-canvas">
       <MonitorCheck size={16}/><h2 className="font-semibold text-[13px]">桌面验收</h2>
       <span className={ready ? 'text-ok' : 'text-ink-secondary'}>{windowLabel}</span>
-      <span role="status" className="font-medium">{busy || (view ? phases[view.phase] : manual ? '手动检查中' : '尚未验证')}</span>
-      <span className="flex-1 truncate text-ink-muted" title={version(source)}>{version(source)}</span>
+      <span role="status" className="font-medium">{busy || result || (manual ? '手动检查中' : '尚未验证')}</span>
+      <span className="flex-1 truncate text-ink-muted" title={version(source)}>{past ? '历史报告' : version(source)}</span>
       {!running && history.length > 0 && <select className={selectStyle + ' max-w-56'} aria-label="本次会话报告"
         value={past} disabled={disabled} onChange={e => {
           setPast(e.target.value); setCapture(false); setManual(false); setLogs(false); setNotice('');
@@ -122,7 +124,7 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
           <input type="checkbox" disabled={disabled || logs} checked={capture} onChange={e => setCapture(e.target.checked)}/>
           允许本次截取窗口图像
         </label>}
-        <span className="flex-1 text-ink-muted">{!valid && '请补全步骤'}</span>
+        <span className="flex-1 text-ink-muted">{!valid && '请补全步骤，仅使用可见文字'}</span>
         {client.desktopCheckPlan && <Button size="sm" disabled={logs || disabled || !valid}
           onClick={() => void session.act('保存中', async () => {
             await client.desktopCheckPlan!(source, planOf(plan));
