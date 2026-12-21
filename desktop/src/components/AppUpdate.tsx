@@ -28,11 +28,16 @@ export function AppUpdate({ blocker }: { blocker: string }) {
   useEffect(() => {
     if (!api?.appUpdate) return;
     let alive = true;
-    const off = api.onUpdateState?.(setState);
+    let changed = false;
+    const off = api.onUpdateState?.((update) => {
+      if (!alive) return;
+      changed = true;
+      setState(update);
+    });
     void api
       .appUpdate('status')
       .then((start) => {
-        if (!alive) return;
+        if (!alive || changed) return;
         setState(start);
         if (start.rollback) setOpen(true);
       })
@@ -73,16 +78,17 @@ export function AppUpdate({ blocker }: { blocker: string }) {
     return () => el.close();
   }, [open]);
   if (!api?.appUpdate) return <span className="px-2 text-[11px] font-mono text-ink-muted">v{version}</span>;
+  const actionable = phase === 'available' || phase === 'ready';
   const badge =
     phase === 'available'
-      ? '新版本'
+      ? '有更新'
       : phase === 'ready'
         ? '待安装'
         : phase === 'downloading'
           ? progress + '%'
           : phase === 'verifying'
             ? '校验中'
-            : null;
+            : phase === 'installing' ? '安装中' : null;
   const title = {
     idle: '检查软件更新',
     current: current === latest ? '已是最新版本' : '当前版本高于公开版 v' + latest,
@@ -98,11 +104,11 @@ export function AppUpdate({ blocker }: { blocker: string }) {
     <>
       <button
         type="button"
-        title={'Agent Hub v' + current + ' · 检查更新'}
-        aria-label={'软件更新，当前版本 v' + current + (badge ? '，' + badge : '')}
+        title={badge ? title : 'Agent Hub v' + current + ' · 检查更新'}
+        aria-label={'软件更新，当前版本 v' + current + (badge ? '，' + title : '')}
         className={
-          'app-no-drag cursor-pointer rounded-md flex items-center gap-1 px-1.5 py-1 text-[10.5px] font-medium hover:opacity-80 ' +
-          (badge ? 'absolute top-[var(--sidebar-inset)] right-3 bg-activity-soft text-activity' : 'text-ink-muted hover:bg-hover hover:text-ink')
+          'app-no-drag cursor-pointer inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-[11px] font-medium transition-colors ' +
+          (badge ? 'text-ink bg-surface hover:bg-hover' : 'text-ink-muted hover:bg-hover hover:text-ink')
         }
         onClick={() => {
           setOpen(true);
@@ -111,8 +117,9 @@ export function AppUpdate({ blocker }: { blocker: string }) {
       >
         {badge ? (
           <>
-            <ArrowUpCircle size={12} />
+            <ArrowUpCircle size={14} aria-hidden="true" />
             {badge}
+            {actionable && <span aria-hidden="true" className="size-1.5 rounded-full bg-red-500" />}
           </>
         ) : (
           <span className="font-mono">v{current}</span>

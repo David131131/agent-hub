@@ -85,7 +85,8 @@ app
         "!document.querySelector('.help-panel') || el('footer').getBoundingClientRect().top > el('article').getBoundingClientRect().top+30",
       );
     };
-    await win.loadFile(path.join(tmp, 'index.html'));
+    const updatesOnly = process.argv.includes('--updates');
+    await win.loadFile(path.join(tmp, 'index.html'), {search: updatesOnly ? 'updates' : ''});
     await wait(550);
     await step(`window.el=s=>{const n=document.querySelector(s); if(!n)throw Error('Missing '+s);return n};
     window.btn=t=>{const n=[...document.querySelectorAll('button')].find(b=>b.getClientRects().length && b.textContent.trim().startsWith(t));
@@ -98,6 +99,33 @@ app
     window.last=()=>demo.sent.at(-1);
     theme(false)`);
     await check("el('article h3').innerText.includes('作品集')");
+    if (updatesOnly) {
+      win.setContentSize(980,640);
+      await step(`window.updateBtn=()=>el('aside button[aria-label^="软件更新"]');
+        window.dot=()=>updateBtn().querySelector('span[aria-hidden]');
+        window.positioned=()=>{const r=updateBtn().getBoundingClientRect();return r.left<25 && r.top>innerHeight-55 &&
+        r.right<=updateBtn().nextElementSibling.getBoundingClientRect().left && r.bottom<=innerHeight}`);
+      await check("positioned() && !dot() && updateBtn().innerText==='v0.8.1'");
+      for (const mode of ['light','dark']) {
+        await step("theme("+String(mode==='dark')+");release({})",250);
+        await check("positioned() && updateBtn().innerText==='有更新' && dot().getBoundingClientRect().width>=5 && getComputedStyle(dot()).backgroundColor!=='rgba(0, 0, 0, 0)'");
+        await capture('update-'+mode);
+        await step("updateBtn().click()");
+        await check("el('dialog[open]').innerText.includes('发现新版 v0.8.2') && updateCalls.every(x=>x==='status')");
+        await step("el('button[aria-label=关闭软件更新]').click()");
+        await check("!!dot() && positioned()");
+        await step("release({phase:'downloading',received:37,size:100})");
+        await check("positioned() && !dot() && updateBtn().innerText==='37%'");
+        await step("release({phase:'ready'})");
+        await check("positioned() && !!dot() && updateBtn().innerText==='待安装'");
+        await step("release({phase:'current',latest:'0.8.1'})");
+        await check("positioned() && !dot()");
+      }
+      assert.deepEqual(errors, []);
+      console.log('PASS update notification, location, modal, progress, install and both themes');
+      setImmediate(()=>app.quit());
+      return;
+    }
     await step("el('article').focus();key('2')");
     await check('el(\'[data-choice="1"]\').checked');
     await step("type('保留一段简短的自我介绍。');key('1');key('Enter',{metaKey:true,isComposing:true})");

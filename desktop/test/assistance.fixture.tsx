@@ -270,6 +270,19 @@ if (location.search === '?setup=cloud') {
     return { ...(await client.detectAgents())[0]!, id, name:'Qwen', auth: 'ok', pingPassed: true, pingTarget: id, pingModel: 'qwen-demo' };
   };
 }
+// Simulate release notifications without contacting GitHub or downloading software.
+if (new URLSearchParams(location.search).has('updates')) {
+  let state: import('../src/shared/updates').UpdateState = {current:'0.8.1', phase:'current', latest:'0.8.1'};
+  const listeners = new Set<(s: typeof state) => void>();
+  const calls: string[] = [];
+  localStorage.setItem('hub.autoCheckUpdates', 'off');
+  api.onUpdateState = fn => { listeners.add(fn); return () => listeners.delete(fn); };
+  api.appUpdate = async action => { calls.push(action); return state; };
+  Object.assign(window, { updateCalls: calls, release(patch: Partial<typeof state>) {
+    state = { current:'0.8.1', latest:'0.8.2', phase:'available', ...patch };
+    for (const fn of listeners) fn(state);
+  }});
+}
 window.agentHub = api;
 Object.assign(window, {
   demo: {
