@@ -1,3 +1,4 @@
+import { distributionFile, type Distribution } from './desktopChecks/distribution.js';
 import { constants } from 'node:fs';
 import * as nativeFs from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -39,14 +40,20 @@ async function restoreFrameworkLinks(source: string, copy: string, signal: Abort
 
 // A preview server may generate configuration files, caches or databases even before
 // it serves the first request. Never point it at a pending review checkout.
-export async function trialCopy(source: string, signal: AbortSignal, electron = false) {
+export async function trialCopy(
+  source: string,
+  signal: AbortSignal,
+  electron = false,
+  replay?: { installation: Distribution; tracked: Set<string> },
+) {
+  if (replay && (!electron || replay.installation.source !== source)) throw Error('复验副本来源不匹配。');
   const key = projectKey(source);
   const folder = await mkdtemp(join(await realpath(tmpdir()), 'agent-hub-trial-'));
   const target = join(folder, 'project');
   const release = () => rm(folder, { recursive: true, force: true, maxRetries: 3 });
   let bytes = 0,
     count = 0;
-  async function visit(src: string, dest: string, depth: number) {
+  async function visit(src: string, dest: string, depth: number, prefix = '', dependency = false) {
     signal.throwIfAborted();
     if (depth > 40 || (await realpath(src)) !== src) throw new Error('候选目录路径已改变或嵌套太深。');
     await mkdir(dest, { mode: 0o700 });
@@ -54,6 +61,18 @@ export async function trialCopy(source: string, signal: AbortSignal, electron = 
       signal.throwIfAborted();
       if (++count > 60000) throw new Error('候选版本文件过多，请先审阅后在项目中运行。');
       const name = entry.name;
+      const path = prefix ? prefix + '/' + name : name;
+      if (replay && !dependency && !replay.tracked.has(path)) continue;
+      if (dependency) {
+        if (entry.isDirectory()) {
+          if (
+            !/^(?:dist|dist\/(?:Electron\.app(?:\/Contents(?:\/(?:MacOS|Frameworks|Resources)(?:\/.*)?)?)?|resources|locales))$/.test(
+              path,
+            )
+          )
+            continue;
+        } else if (!distributionFile(path)) continue;
+      }
       if (
         /^(?:\.(?:git|env(?:\..*)?|npmrc|pypirc|netrc|cache|next|vite|agent-hub.*)|__pycache__|credentials?|secrets?|id_rsa|id_ed25519|id_ecdsa|id_dsa|auth\.json|\.ssh|\.aws|\.gnupg|\.docker|\.kube|\.git-credentials|\.yarnrc|\.pypirc|\.pgpass)(?:\..*)?$/i.test(
           name,
@@ -72,7 +91,7 @@ export async function trialCopy(source: string, signal: AbortSignal, electron = 
       const st = await lstat(from);
       if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) {
-        await visit(from, to, depth + 1);
+        await visit(from, to, depth + 1, path, dependency);
         continue;
       }
       if (!st.isFile() || st.nlink !== 1) continue;
@@ -94,7 +113,17 @@ export async function trialCopy(source: string, signal: AbortSignal, electron = 
   }
   try {
     await visit(source, target, 0);
-    if (electron && process.platform === 'darwin') await restoreFrameworkLinks(source, target, signal);
+    if (replay) {
+      const { installation } = replay;
+      await installation.validate();
+      signal.throwIfAborted();
+      const modules = join(target, 'node_modules');
+      await mkdir(modules, { mode: 0o700 });
+      await visit(join(installation.project, 'node_modules', 'electron'), join(modules, 'electron'), 0, '', true);
+      await installation.validate();
+    }
+    if (electron && process.platform === 'darwin')
+      await restoreFrameworkLinks(replay?.installation.project ?? source, target, signal);
     assertProject(source, key);
     signal.throwIfAborted();
     return { target, release };
