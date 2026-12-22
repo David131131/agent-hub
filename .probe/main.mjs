@@ -1,27 +1,35 @@
-import { app, Notification, safeStorage } from 'electron';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { app, Notification } from 'electron';
+import { appendFileSync, existsSync, rmSync } from 'node:fs';
+// Stands in for the app's own main process. The script creates files in --probe-dir to drive it.
 const arg = (k) => process.argv.find((a) => a.startsWith('--' + k + '='))?.slice(k.length + 3);
-const file = arg('probe-log') ?? '/tmp/probe-default.log';
+const dir = arg('probe-dir') ?? '/tmp';
+const name = arg('probe-name') ?? 'probe';
 const t0 = Date.now();
-const log = (m) => appendFileSync(file, ((Date.now() - t0) / 1000).toFixed(2) + 's ' + m + '\n');
+const log = (m) => appendFileSync(dir + '/log', ((Date.now() - t0) / 1000).toFixed(2) + 's ' + m + '\n');
+const keep = [];
+const fire = () => {
+  const label = `${name}-${keep.length + 1}`;
+  const n = new Notification({ title: `Agent Hub ${label}`, body: `body of ${label}` });
+  for (const e of ['show', 'click', 'close', 'failed'])
+    n.on(e, (_ev, err) => log(`${label} event ${e}${typeof err === 'string' ? ' ' + err : ''}`));
+  keep.push(n);
+  n.show();
+  log(`${label} show() called`);
+};
+const history = async () => {
+  if (!Notification.getHistory) return log('history n/a');
+  const all = await Notification.getHistory();
+  log(`history count=${all.length} ${all.map((n) => n.title).join(' | ')}`);
+};
+app.on('window-all-closed', () => {});
 app.whenReady().then(() => {
-  log('ready electron=' + process.versions.electron + ' packaged=' + app.isPackaged + ' name=' + app.name + ' supported=' + Notification.isSupported());
-  const keep = [];
-  const fire = (label) => {
-    const n = new Notification({ title: 'Agent Hub ' + label, body: 'probe ' + label });
-    for (const e of ['show', 'click', 'close', 'failed']) n.on(e, (_ev, err) => log(label + ' event ' + e + (typeof err === 'string' ? ' ' + err : '')));
-    keep.push(n);
-    n.show();
-    log(label + ' show() called');
-  };
-  fire('first');
-  setTimeout(() => fire('second'), 12000);
-  const vault = arg('vault');
-  if (vault)
-    try {
-      log('vault available=' + safeStorage.isEncryptionAvailable());
-      if (existsSync(vault)) log('vault decrypt=' + safeStorage.decryptString(Buffer.from(readFileSync(vault, 'utf8'), 'base64')));
-      else { writeFileSync(vault, safeStorage.encryptString('secret-from-' + process.versions.electron).toString('base64')); log('vault wrote'); }
-    } catch (e) { log('vault error ' + e.message); }
-  setTimeout(() => { log('exit'); app.exit(0); }, 20000);
+  log(`ready electron=${process.versions.electron} packaged=${app.isPackaged} name=${app.name}`);
+  const actions = { fire, history, quit: () => app.exit(0) };
+  setInterval(() => {
+    for (const [file, act] of Object.entries(actions))
+      if (existsSync(`${dir}/${file}`)) {
+        rmSync(`${dir}/${file}`);
+        act();
+      }
+  }, 100);
 });
