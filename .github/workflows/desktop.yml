@@ -3,13 +3,12 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-26, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+  keys:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,8 +16,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci
-      - run: npm ci --prefix desktop
-      - run: npm run desktop:package
-      - run: bash .probe/probe.sh
-        timeout-minutes: 8
+      - run: |
+          get() { mkdir -p "$RUNNER_TEMP/$1" && cd "$RUNNER_TEMP/$1" && npm init -y >/dev/null && npm i --no-audit --no-fund "electron@$1" && node node_modules/electron/install.js && ls node_modules/electron/dist/electron.exe; }
+          get 36.9.5 & get 45.8.2 & wait
+      - run: |
+          export PROBE_LOG="$RUNNER_TEMP/log.txt"
+          for v in 36.9.5 36.9.5 45.8.2 36.9.5; do timeout 60 "$RUNNER_TEMP/$v/node_modules/electron/dist/electron.exe" .probe/app; echo "$v exit $?"; done
+          cat "$PROBE_LOG"
