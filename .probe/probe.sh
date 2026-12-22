@@ -7,7 +7,7 @@ shot() { screencapture -x "$T/$1.png" && sips -Z 1100 -s format jpeg -s formatOp
 plist() { /usr/libexec/PlistBuddy -c "Set :$2 $3" "$1/Contents/Info.plist"; }
 wait_log() { for _ in $(seq 1 "$2"); do grep -q '^.*s exit' "$1" 2>/dev/null && return; sleep 1; done; echo "(no exit line)"; }
 
-base="dist/Agent-Hub-$(node -p "require('./package.json').version")-mac-arm64"
+base="dist/Agent-Hub-$(node -p "require('./package.json').version")-mac-$(node -p process.arch)"
 ditto -x -k "$base.zip" "$T/pkg"
 real="$T/pkg/Agent Hub.app"
 echo "== packaged signature"; codesign -dv --verbose=2 "$real" 2>&1 | grep -E "Identifier|Signature|flags|Sealed|TeamIdentifier"
