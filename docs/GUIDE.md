@@ -463,6 +463,8 @@ npm run desktop:install       # 首次安装桌面端依赖（React + Vite + Tai
 npm run desktop:dev           # 开发模式启动 Electron（直连本机 CLI 与 ~/.agent-hub）
 ```
 
+macOS 的开发模式不会显示系统通知。检查通知时，请运行 `npm run desktop:install-app`，使用安装后的应用。
+
 开发时还可以按需选择浏览器预览或本地构建。
 
 ```bash
