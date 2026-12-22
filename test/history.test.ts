@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { projectKey } from '../src/core/projectIdentity.js';
+import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { tempDir } from './helpers.js';
 import { getHistoricalRunDetail, listHistoricalRuns } from '../desktop/electron/runs.js';
 import {
-  knownProjectPaths, listProjects, recordRecentProject, removeProjectEntry, updateProjectMeta,
+  knownProjectPaths, listProjects, pickerFolder, recordRecentProject, removeProjectEntry, updateProjectMeta,
 } from '../desktop/electron/projects.js';
 
 // Count reads at the filesystem boundary, including attempted reads of optional files.
@@ -240,6 +241,19 @@ describe('desktop history and project lists', () => {
     utimesSync(state, before, before);
     recordRecentProject(project);
     expect(await listProjects()).toMatchObject([{ name: 'external' }]);
+  });
+
+  it('opens the folder picker beside the last external project', () => {
+    expect(pickerFolder()).toBe(homedir());
+    const folders = ['first', 'second'].map((name) => join(home, name));
+    for (const dir of folders) {
+      mkdirSync(join(dir, 'app'), { recursive: true });
+      recordRecentProject(join(dir, 'app'));
+    }
+    recordRecentProject(join(root, 'managed'));
+    expect(pickerFolder()).toBe(folders[1]);
+    rmSync(folders[1], { recursive: true });
+    expect(pickerFolder()).toBe(folders[0]);
   });
 
   it('keeps all imports after a restart, without re-adding hidden or missing folders', async () => {

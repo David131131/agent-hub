@@ -69,6 +69,7 @@ import {
   knownProjectPaths,
   inspectProject,
   listProjects,
+  pickerFolder,
   recordRecentProject,
   removeProjectEntry,
   updateProjectMeta,
@@ -508,6 +509,7 @@ function registerIpc() {
     const res = await dialog.showOpenDialog(mainWindow!, {
       properties: ['openDirectory', 'createDirectory'],
       title: '选择项目目录',
+      defaultPath: pickerFolder(),
     });
     if (res.canceled || !res.filePaths.length) return null;
     picked.add(resolve(res.filePaths[0]!));

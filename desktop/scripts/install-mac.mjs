@@ -11,6 +11,8 @@ if (process.platform !== 'darwin') {
 
 const root = resolve(import.meta.dirname, '..');
 const electronApp = join(root, 'node_modules/electron/dist/Electron.app');
+// npm no longer downloads Electron.app during installation. This exits early if it is already present.
+execFileSync(process.execPath, [join(root, 'node_modules/electron/install.js')], { stdio: 'inherit' });
 const distRenderer = join(root, 'dist');
 const distElectron = join(root, 'dist-electron');
 const iconIcns = join(root, 'build/icon.icns');

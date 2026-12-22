@@ -16,7 +16,7 @@
 
 **Windows x64 测试版**　下载以 `-win-x64-Setup.exe` 结尾的安装程序，按向导安装到当前用户目录。也可以把 `-win-x64.zip` 完整解压到可写文件夹，再运行 `Agent Hub.exe`。两种方式都会在用户目录保存设置、账号连接信息和项目历史。Windows 包尚未做发布者签名，如遇系统提示，请核对来源和 [SHA-256](WINDOWS.md) 后再决定是否安装。
 
-**macOS（Apple 芯片）**　下载 `-mac-arm64.dmg`，打开后将 Agent Hub 拖入「应用程序」。Mac ZIP 同时供应用内更新使用。
+**macOS（Apple 芯片）**　下载 `-mac-arm64.dmg`，打开后将 Agent Hub 拖入「应用程序」。v0.7.2 之后的版本需要 macOS 13 或更高版本。Mac ZIP 同时供应用内更新使用。
 
 **内置运行环境**　首次打开会自动检测 Node.js 和 npm。已有可用的 Node.js 20+ 和 npm 时会优先复用。缺失、版本过低或无法运行时，会从安装包离线安装 Node.js 24 LTS、npm 和 npx，无需管理员权限。可在「账号」查看版本和来源，安装失败时点「重试安装」。
 
@@ -455,7 +455,7 @@ agent-hub config --init       # 生成 ~/.agent-hub/config.json（包含全部�
 
 桌面端位于 [desktop/](../desktop/) 目录，通过 Electron IPC 直接复用 `src/core`（无需另起后端），内置浅/深色双主题与浏览器 Demo Mock 模式。
 
-请先准备 Node.js 20+ 和 npm，然后在仓库根目录运行所需的命令。
+桌面端开发需要 Node.js 22.12+ 和 npm。在仓库根目录运行所需的命令，首次启动或打包时会下载 Electron。
 
 ```bash
 npm install                   # 安装根目录核心/CLI 依赖

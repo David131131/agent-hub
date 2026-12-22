@@ -3,7 +3,7 @@ import { readNote, saveNote } from '../../src/core/context.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { atomicJson, backupInvalidJson } from '../../src/core/configFiles.js';
 import { homedir } from 'node:os';
-import { basename, join, parse, resolve, sep } from 'node:path';
+import { basename, dirname, join, parse, resolve, sep } from 'node:path';
 import { expandHome, hubHome, loadConfig } from '../../src/core/index.js';
 import { isClean, isGitRepo } from '../../src/core/git.js';
 import type { HistoryRow } from '../src/shared/history.js';
@@ -91,6 +91,14 @@ function projectPaths(data: DesktopState) {
     /* inaccessible project collection */
   }
   return [...paths].filter((p) => !hidden.has(p));
+}
+
+// Since Electron 43, folder pickers open in Downloads instead of the last location used.
+// Start next to the project most recently opened from outside the managed collection.
+export function pickerFolder() {
+  const root = resolve(expandHome(loadConfig().projectsDir));
+  const parents = readState().recent.map((r) => dirname(r.path));
+  return parents.find((dir) => dir !== root && existsSync(dir)) ?? homedir();
 }
 
 export function recordRecentProject(dir: string): void {
