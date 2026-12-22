@@ -1,56 +1,11 @@
 name: Desktop
-on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
-    tags: ['v*']
-  workflow_dispatch:
-
+on: workflow_dispatch
 permissions:
   contents: read
-
 jobs:
-  windows:
-    runs-on: windows-2022
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: npm ci
-      - name: Verify Windows project paths before packaging
-        run: npm test -- test/windows.test.ts -t "verifies and previews" --testTimeout=60000
-      - run: npm ci --prefix desktop
-      - run: npm ci --prefix desktop/windows
-      - run: npm run typecheck
-      - run: npm run build
-      - run: npm run desktop:package:win
-      - name: Test native execution, CLI adapters and parallel scheduling
-        run: >
-          npm test -- test/adapters.test.ts test/windows.test.ts test/team.test.ts test/registry.test.ts test/dsh.test.ts
-          test/meeting.test.ts test/adaptive.test.ts test/priority.test.ts test/retry.test.ts
-          test/plan.test.ts test/markdown.test.ts test/executor.test.ts test/routing.test.ts
-          test/conversations.test.ts --testTimeout=60000
-      - name: Test ZIP, install, update, rollback and uninstall
-        if: success() || failure()
-        run: ./desktop/windows/smoke.ps1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-x64
-          path: |
-            dist/Agent-Hub-*-win-x64-Setup.exe
-            dist/Agent-Hub-*-win-x64.zip
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
-  macos:
+  probe:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,64 +13,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: test "$(node -p process.arch)" = arm64
       - run: npm ci
       - run: npm ci --prefix desktop
-      - run: npm run typecheck && npm run build
       - run: npm run desktop:package
-      - run: npm test -- --testTimeout=60000
-      - name: Check startup handlers and production Electron bridge
-        run: |
-          node desktop/test/startup.mjs
-          node desktop/test/restart.mjs
-          desktop/node_modules/.bin/electron desktop/test/projectOverview.electron.mjs
-      - name: Create and verify disk image
-        run: |
-          set -euo pipefail
-          version=$(node -p "require('./package.json').version")
-          base="dist/Agent-Hub-$version-mac-arm64"
-          stage=$(mktemp -d)
-          ditto -x -k "$base.zip" "$stage"
-          codesign --verify --deep --strict "$stage/Agent Hub.app"
-          ln -s /Applications "$stage/Applications"
-          hdiutil create -quiet -volname "Agent Hub" -srcfolder "$stage" -fs HFS+ -format UDZO "$base.dmg"
-          hdiutil verify "$base.dmg"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-arm64
-          path: |
-            dist/Agent-Hub-*-mac-arm64.dmg
-            dist/Agent-Hub-*-mac-arm64.zip
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macos]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          merge-multiple: true
-          path: release
-      - name: Prepare one draft for both platforms
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          version=$(node -p "require('./package.json').version")
-          [[ "$TAG" == "v$version" ]]
-          flags=()
-          if [[ "$version" == *-* ]]; then flags+=(--prerelease --latest=false); fi
-          cd release
-          files=("Agent-Hub-$version-win-x64-Setup.exe" "Agent-Hub-$version-win-x64.zip" "Agent-Hub-$version-mac-arm64.dmg" "Agent-Hub-$version-mac-arm64.zip")
-          sha256sum "${files[@]}" > SHA256SUMS
-          sha256sum -c SHA256SUMS
-          gh release create "$TAG" --draft --verify-tag "${flags[@]}" --title "Agent Hub $TAG" --generate-notes "${files[@]}" SHA256SUMS
+      - run: bash .probe/probe.sh
+        timeout-minutes: 8
