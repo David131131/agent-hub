@@ -168,6 +168,8 @@ export interface ExecuteResponse {
 export interface ProjectEntry {
   name: string;
   path: string;
+  /** A previous overview at the same path might describe a different directory. */
+  projectKey?: string;
   isGit: boolean;
   isClean?: boolean;
   hasProjectMd: boolean;

@@ -27,6 +27,7 @@ import {
   expandHome,
   Hub,
   loadConfig,
+  saveTeam,
   pickMode,
   RoutingPool,
   type Plan,
@@ -77,6 +78,7 @@ interface Session {
   hub?: Hub;
   error?: string;
   opening?: Promise<void>;
+  detection?: symbol;
   root: string;
 }
 
@@ -724,19 +726,34 @@ export class ProjectSessions {
     );
   }
 
+  saveProjectTeam(dir: string, team: unknown) {
+    // The project is already open, including when all previous members were offline.
+    // Reopening here would probe the old team before even writing the new selection.
+    const session = this.get(dir);
+    this.assertFree(dir);
+    saveTeam(dir, team);
+    session.detection = undefined;
+    if (session.hub) this.refresh(session.hub);
+  }
+
   async detect(dir?: string, ping = false) {
-    const session = dir ? this.sessions.get(pathFor(dir)) : undefined;
+    const path = dir ? pathFor(dir) : undefined;
+    const session = path ? this.sessions.get(path) : undefined;
     const config = loadConfig(dir);
     const enabled = dir && ping ? applyUsageSettings(config, usageSettings(dir)).enabledAgents : config.enabledAgents;
+    const detection = Symbol();
+    if (session) session.detection = detection;
     const statuses = await Hub.detect(createAdapters(config), ping, enabled);
-    if (session && !session.workspace.busy && this.sessions.get(pathFor(dir!)) === session) {
-      if (
-        !session.hub &&
-        statuses.some((s) => config.enabledAgents.includes(s.id) && s.installed && s.auth !== 'missing')
-      )
-        await this.open(dir!);
-      if (session.hub) session.hub.statuses = statuses;
+    if (!session || !path) return statuses;
+    const current = () => session.detection === detection && !session.workspace.busy &&
+      this.sessions.get(path) === session && projectKey(path) === session.identity;
+    if (!current()) return statuses;
+    if (!session.hub &&
+        statuses.some((s) => config.enabledAgents.includes(s.id) && s.installed && s.auth !== 'missing')) {
+      await this.open(path);
+      if (!current()) return statuses;
     }
+    if (session.hub) session.hub.statuses = statuses;
     return statuses;
   }
 

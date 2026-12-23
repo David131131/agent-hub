@@ -48,7 +48,7 @@ app.whenReady().then(async()=>{
     fs.mkdirSync(output,{recursive:true});
     fs.writeFileSync(path.join(output,name+'.png'),(await w.capturePage()).resize({width:980}).toPNG());
   };
-  const open = () => step("btn('团队').click();dialog().scrollTop=0");
+  const open = () => step("btn('团队').click()");
   const close = () => step("btn('取消').click()");
   await open();
   await check(`dialog().open && panel() && !fixture.calls.length && !fixture.saves.length &&
@@ -99,7 +99,7 @@ app.whenReady().then(async()=>{
   await check("!routable('ollama@工程师') && routable('compatible@文档') && fixture.calls.length===4 && fixture.calls.at(-1).join()==='ollama@工程师,false'");
   await step("change(route,'compatible@文档')");
   await step("btn('保存团队').click()");
-  await check("!dialog().open && fixture.saves.length===1 && fixture.saves[0].routing.frontend==='compatible@文档'");
+  await check("!dialog() && fixture.saves.length===1 && fixture.saves[0].routing.frontend==='compatible@文档'");
   console.log('PASS saved member identity, dirty and busy states, validation, cancellation, retries, single dispatch, routing');
   await open();
   await step("btn('撤销').click()");

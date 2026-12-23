@@ -7,6 +7,7 @@ import type {
   AgentId,
   AgentModelCatalog,
   AgentQuota,
+  ProviderId,
   AgentSnapshot,
   ConfigSnapshot,
   ConversationSummary,
@@ -85,7 +86,7 @@ export interface HubClient extends DevPreviewClient, ArtifactClient {
   detectAgents(ping?: boolean, dir?: string): Promise<AgentSnapshot[]>;
   getRouting(dir: string): Promise<import('./routing.js').RoutingSignals>;
   /** force=true skips the short server-side cache (manual refresh). */
-  getQuotas(force?: boolean, dir?: string): Promise<AgentQuota[]>;
+  getQuotas(force?: boolean, dir?: string, providers?: ProviderId[]): Promise<AgentQuota[]>;
   listModels(dir?: string): Promise<AgentModelCatalog[]>;
   launchInstall(agent: AgentId, dir?: string): Promise<ActionFeedback>;
   launchLogin(agent: AgentId, dir?: string): Promise<ActionFeedback>;

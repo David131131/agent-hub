@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, Plus, UsersRound, X } from 'lucide-react';
 import {
   AGENT_IDS,
@@ -58,6 +58,10 @@ export function TeamPicker({
   onHubEngine?: ChangeEngine;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (open) dialog.current?.showModal();
+  }, [open]);
   const handledSignal = useRef(openSignal);
   const saved = projectSettings(snapshot);
   const [edits, setDraft] = useState<TeamSettings>();
@@ -152,7 +156,7 @@ export function TeamPicker({
     setSource(providerId(config.lead));
     setError('');
     onOpen?.();
-    dialog.current?.showModal();
+    setOpen(true);
   };
   useEffect(() => {
     if (openSignal && openSignal !== handledSignal.current) {
@@ -174,8 +178,9 @@ export function TeamPicker({
       >
         <UsersRound size={14} /> 团队
       </button>
-      <dialog
+      {open && <dialog
         ref={dialog}
+        onClose={() => setOpen(false)}
         aria-label="项目团队"
         className="app-no-drag m-auto w-[540px] max-w-[94vw] max-h-[90vh] overflow-y-auto rounded-2xl px-5 pt-5 text-ink text-[13px] bg-surface border border-line backdrop:bg-black/25 shadow-2xl"
       >
@@ -464,7 +469,7 @@ export function TeamPicker({
             {saving ? '保存中…' : '保存团队'}
           </Button>
         </div>
-      </dialog>
+      </dialog>}
     </>
   );
 }

@@ -65,6 +65,7 @@ import {
   loadConfig,
   saveTeam,
   type AgentId,
+  type ProviderId,
 } from '../../src/core/index.js';
 import type {
   ActionFeedback,
@@ -688,7 +689,8 @@ function registerIpc() {
     buildAgentSnapshots(runtime, await sessions.detect(dir, !!ping), dir),
   );
   handle('hub:getRouting', (_e, dir: string) => sessions.getRouting(dir));
-  handle('hub:getQuotas', (_e, force?: boolean, dir?: string) => fetchAllQuotas(dir, force === true));
+  handle('hub:getQuotas', (_e, force?: boolean, dir?: string, providers?: ProviderId[]) =>
+    fetchAllQuotas(dir, force === true, providers));
   handle('hub:listModels', (_e, dir?: string) => listModelCatalogs(dir));
 
   handle('hub:launchInstall', async (_e, rawId: string, dir?: string): Promise<ActionFeedback> => {
@@ -1147,15 +1149,10 @@ function registerIpc() {
       checkingEngines.delete(root);
     }
   });
-  handle('hub:saveTeam', async (_e, dir: string, team: unknown) => {
+  handle('hub:saveTeam', (_e, dir: string, team: unknown) => {
     assertOpenProject(dir);
     const resolved = resolve(expandHome(dir));
-    const session = await sessions.open(resolved);
-    sessions.assertFree(resolved);
-    saveTeam(resolved, team);
-    const config = loadConfig(resolved);
-    if (session.hub) session.hub.updateRuntime(config, createAdapters(config));
-    else await sessions.open(resolved);
+    sessions.saveProjectTeam(resolved, team);
     return getConfigSnapshot(resolved);
   });
   handle('hub:reviewConfig', async (_e, dir: string, fingerprint: string) => {

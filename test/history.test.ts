@@ -216,7 +216,9 @@ describe('desktop history and project lists', () => {
     recordRecentProject(project);
     updateProjectMeta({ dir: project, name: 'private alias' });
     const old = sample(1);
-    expect(await listProjects()).toMatchObject([{ name: 'private alias', runCount: 1 }]);
+    const overview = await listProjects();
+    expect(overview).toMatchObject([{ name: 'private alias', runCount: 1 }]);
+    expect(overview[0].projectKey).toBeTruthy();
     const before = new Date(Date.now() - 86_400_000);
     utimesSync(join(old.dir, 'plan.json'), before, before);
     renameSync(project, join(home, 'previous'));
@@ -227,7 +229,9 @@ describe('desktop history and project lists', () => {
     expect(all.find(r => r.runId === old.id)).toMatchObject({ previousProject: true, logDir: old.dir });
     expect(listHistoricalRuns(project)).toMatchObject([{ runId: current.id }]);
     expect(getHistoricalRunDetail(old.id)).toBeNull();
-    expect(await listProjects(all)).toMatchObject([{ name: 'external', runCount: 1 }]);
+    const replacement = await listProjects(all);
+    expect(replacement).toMatchObject([{ name: 'external', runCount: 1 }]);
+    expect(replacement[0].projectKey).not.toBe(overview[0].projectKey);
     expect(existsSync(join(old.dir, 'result.json'))).toBe(true);
     updateProjectMeta({ dir: project, name: 'new alias' });
     expect(await listProjects()).toMatchObject([{ name: 'new alias', runCount: 1 }]);

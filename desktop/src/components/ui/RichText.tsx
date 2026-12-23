@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { markdownBlocks, markdownInline } from '../../shared/markdown';
 
@@ -75,7 +75,8 @@ function CodeBlock({ language, text }: { language: string; text: string }) {
   );
 }
 
-export function RichText({ text, compact = false }: { text: string; compact?: boolean }) {
+// Draft keystrokes and live activity should not reparse unchanged chat history.
+export const RichText = memo(function RichText({ text, compact = false }: { text: string; compact?: boolean }) {
   return (
     <div
       className={`min-w-0 space-y-1.5 leading-[1.65] [overflow-wrap:anywhere] text-ink-secondary ${compact ? 'text-[12.5px]' : 'text-[13.5px]'}`}
@@ -109,4 +110,4 @@ export function RichText({ text, compact = false }: { text: string; compact?: bo
       })}
     </div>
   );
-}
+});

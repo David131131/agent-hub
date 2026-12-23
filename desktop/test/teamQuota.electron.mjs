@@ -1,0 +1,161 @@
+// After desktop:build, run with desktop/node_modules/.bin/electron desktop/test/teamQuota.electron.mjs.
+// Exercise the real renderer, IPC and project config with offline CLI fixtures.
+import { app, ipcMain } from 'electron';
+import { isolatedDesktop } from './isolatedDesktop.mjs';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import assert from 'node:assert/strict';
+
+const { data, projectsDir, agents } = isolatedDesktop();
+const config = JSON.parse(fs.readFileSync(join(data, 'config.json'), 'utf8'));
+fs.writeFileSync(join(data, 'config.json'), JSON.stringify({
+  ...config, lead: 'codex', reviewer: 'codex', enabledAgents: ['codex', 'claude'],
+}));
+const a = join(projectsDir, 'alpha');
+const b = join(projectsDir, 'beta');
+for (const path of [a, b]) fs.mkdirSync(path, { recursive: true });
+const delay = join(data, 'slow');
+const started = join(data, 'probe-started');
+const finished = join(data, 'probe-finished');
+const script = `#!/bin/sh
+case "$1" in
+  --version)
+    if [ -f "$AGENT_HUB_HOME/slow" ]; then
+      touch "$AGENT_HUB_HOME/probe-started"
+      sleep 1.2
+      touch "$AGENT_HUB_HOME/probe-finished"
+    fi
+    echo 'test 1.0' ;;
+  auth) echo '{"loggedIn":true}' ;;
+  login) echo 'Logged in with fixture' ;;
+  *) exit 1 ;;
+esac
+`;
+for (const id of ['claude', 'codex']) fs.writeFileSync(agents[id].bin, script, { mode: 0o755 });
+let scans = 0;
+const readDir = fs.readdirSync;
+fs.readdirSync = (path, ...args) => {
+  if (path === join(data, 'runs')) scans++;
+  return readDir(path, ...args);
+};
+syncBuiltinESMExports();
+
+// Hold one completed refresh across a team change and two project switches.
+let probes = 0;
+let pending = 0;
+let delayNextQuota = false;
+let releaseQuota;
+const requests = [];
+const catalogs = [];
+const handle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (channel, listener) => handle(channel, async (...args) => {
+  if (channel === 'hub:detectAgents') probes++;
+  if (channel === 'hub:listModels') catalogs.push(args[1]);
+  if (channel === 'hub:getQuotas') requests.push({ dir: args[2], providers: args[3] });
+  pending++;
+  try {
+    const result = await listener(...args);
+    if (channel === 'hub:getQuotas' && delayNextQuota) {
+      delayNextQuota = false;
+      await new Promise(resolve => { releaseQuota = resolve; });
+      // Mark an old reading for a provider the new team still has.
+      return result.map(q => q.id === 'codex'
+        ? { ...q, available: true, buckets: [{ id: 'old', window: 'weekly', remainingFraction: 0.17 }] }
+        : q);
+    }
+    return result;
+  } finally {
+    pending--;
+  }
+});
+
+async function settle() {
+  for (let i = 0; i < 250; i++) {
+    await wait(20);
+    if (pending === 0) return;
+  }
+  throw Error('Timed out draining IPC calls');
+}
+
+const timer = setTimeout(() => app.exit(1), 45000);
+app.once('browser-window-created', (_, win) => {
+  win.hide();
+  const run = expression => win.webContents.executeJavaScript(expression);
+  const until = async expression => {
+    for (let i = 0; i < 450; i++) {
+      if (await run('Boolean(' + expression + ')')) return;
+      await wait(20);
+    }
+    throw Error('Timed out: ' + expression);
+  };
+  const summary = "document.querySelector('button[aria-label^=团队状态和剩余额度]')?.ariaLabel";
+  const team = "document.querySelector('button[title^=项目团队]')";
+  const dialog = "document.querySelector('dialog[aria-label=项目团队][open]')";
+  const hasClaude = summary + "?.includes('Claude')";
+  const select = async path => {
+    await run('[...document.querySelectorAll("button")].find(b=>b.title===' + JSON.stringify(path) + ').click()');
+    await until("localStorage.getItem('agent-hub-last-project')===" + JSON.stringify(path));
+    await until(summary + "?.includes('Codex')");
+  };
+  win.webContents.once('did-finish-load', async () => {
+    try {
+      await until(hasClaude);
+      assert.equal(await run("localStorage.getItem('agent-hub-last-project')"), a);
+      assert.deepEqual(catalogs, [a], 'auto-open must only load the project catalog');
+      await settle();
+      delayNextQuota = true;
+      await run("window.dispatchEvent(new Event('focus'))");
+      for (let i = 0; i < 250 && !releaseQuota; i++) await wait(10);
+      assert.ok(releaseQuota, 'a refresh was issued for the original team');
+      await run(team + '.click()');
+      await until(dialog);
+      await run(dialog + ".querySelector('button[title^=Claude][aria-pressed=true]').click()");
+      assert.ok(await run(hasClaude), 'unsaved edits must not change the sidebar');
+      const previousProbes = probes;
+      requests.length = 0;
+      fs.writeFileSync(delay, 'wait');
+      const start = performance.now();
+      await run("[..." + dialog + ".querySelectorAll('button')].find(b=>b.innerText.trim()==='保存团队').click()");
+      await until('!' + dialog);
+      const elapsed = Math.round(performance.now() - start);
+      const blocked = fs.existsSync(finished);
+      const saved = await run(summary);
+      console.log('Save click to dialog close (ms)', elapsed, 'summary', saved, 'probe finished', blocked);
+      assert.match(saved, /Codex/);
+      assert.doesNotMatch(saved, /Claude/);
+      assert.equal(blocked, false, 'saving must not wait for a slow CLI');
+      for (let i = 0; i < 250 && (!fs.existsSync(started) || !requests.length); i++) await wait(10);
+      assert.ok(fs.existsSync(started), 'the slow CLI actually started');
+      assert.ok(probes > previousProbes);
+      assert.deepEqual(requests.at(-1), { dir: a, providers: ['codex'] });
+      fs.unlinkSync(delay);
+      scans = 0;
+      await select(b);
+      await until(hasClaude);
+      await select(a);
+      assert.equal(await run(hasClaude), false);
+      releaseQuota();
+      await settle();
+      assert.ok(fs.existsSync(finished));
+      assert.equal(await run(hasClaude), false, 'late replies must not resurrect a removed account');
+      assert.doesNotMatch(await run(summary), /17%/, 'an old quota response must not replace the current reading');
+      assert.equal(scans, 0, 'switching between listed projects should reuse the history overview');
+      await run(team + '.click()');
+      await until(dialog);
+      await run("[..." + dialog + ".querySelectorAll('button')].find(b=>b.innerText.trim()==='恢复跟随配置').click()");
+      await until('!' + dialog);
+      await until(hasClaude);
+      await settle();
+      assert.deepEqual(requests.at(-1), { dir: a, providers: ['claude', 'codex'] });
+      console.log('PASS team removal, project switching, late detection, reset to inherited team');
+      clearTimeout(timer);
+      app.exit(0);
+    } catch (error) {
+      console.error(error, await run('document.body.innerText.slice(0,650)').catch(() => null));
+      app.exit(1);
+    }
+  });
+});
+await import('../dist-electron/main.mjs');

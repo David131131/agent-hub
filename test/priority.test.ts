@@ -110,6 +110,20 @@ it('shows only verified, installed quota providers even if cached readings or na
   expect(connectedQuotas([account], [{ ...quota, supported: false }])).toEqual([]);
 });
 
+it('intersects connected subscriptions with the saved project team, sharing named accounts', () => {
+  const accounts = (['claude','codex'] as const).map(id => ({ id, installed: true, auth: 'ok' as const }));
+  const quotas = accounts.map(({id}) => ({ id, supported: true, available: true, buckets: [] }));
+  const visible = (enabled?: AgentId[]) =>
+    connectedQuotas(accounts, quotas, ['claude','codex'], enabled).map(q => q.id);
+  expect(visible()).toEqual(['claude', 'codex']);
+  expect(visible(['codex'])).toEqual(['codex']);
+  expect(visible(['claude@writer', 'claude@editor'])).toEqual(['claude']);
+  expect(visible(['ollama'])).toEqual([]);
+  expect(visible([])).toEqual([]);
+  expect(connectedQuotas(accounts, quotas, ['codex'], ['claude@writer'])).toEqual([]);
+  expect(connectedQuotas(accounts, quotas, [], ['codex'])).toEqual([]);
+});
+
 it('distinguishes existing users from a first connection with no subscription and keeps consent notices', () => {
   const account = { id: 'claude', installed: true, auth: 'ok' } as const;
   const quota = { id: account.id, supported: true, available: false, buckets: [], note: '查询已关闭' };

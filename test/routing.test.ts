@@ -95,6 +95,17 @@ describe('smart routing decisions', () => {
 });
 
 describe('routing inputs', () => {
+  it('keeps other teams’ readings without renewing them on a partial refresh', () => {
+    const at = Date.now();
+    saveQuotaSnapshot(cfg, [reading('claude', 0)], at);
+    saveQuotaSnapshot(cfg, [reading('codex', 0.75)], at + 60_000);
+    expect(remainingQuota(cfg, at + 60_000)).toEqual({ claude: 0, codex: 75 });
+    saveQuotaSnapshot(cfg, [reading('gemini', 0.25)], at + 90_000);
+    expect(remainingQuota(cfg, at + 120_000)).toEqual({ codex: 75, gemini: 25 });
+    saveQuotaSnapshot(cfg, [{...reading('codex', 0), available: false}], at + 125_000);
+    expect(remainingQuota(cfg, at + 125_000)).toEqual({ gemini: 25 });
+  });
+
   it('shares only fresh account windows for matching binaries and expires them individually', () => {
     const at = Date.now();
     const codex = reading('codex', 0.82);

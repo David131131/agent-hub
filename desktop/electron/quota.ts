@@ -1,4 +1,4 @@
-import { AGENT_IDS, type ProviderId, loadConfig, saveQuotaSnapshot } from '../../src/core/index.js';
+import { AGENT_IDS, type ProviderId, loadConfig, providerId, saveQuotaSnapshot } from '../../src/core/index.js';
 import { runCommand } from '../../src/core/exec.js';
 import { extractJson } from '../../src/core/json.js';
 import type { AgentQuota, QuotaBucket } from '../src/shared/types.js';
@@ -101,9 +101,12 @@ async function readGemini(bin: string, force = false): Promise<AgentQuota> {
   return value;
 }
 
-export async function fetchAllQuotas(projectDir?: string, force = false): Promise<AgentQuota[]> {
-  const consent = claudeQuotaGrant();
+export async function fetchAllQuotas(projectDir?: string, force = false, providers?: readonly ProviderId[]): Promise<AgentQuota[]> {
   const cfg = loadConfig(projectDir);
+  // The renderer can narrow the request. The saved team remains authoritative.
+  const team = projectDir ? new Set(cfg.enabledAgents.map(providerId)) : undefined;
+  const selected = AGENT_IDS.filter(id => (!team || team.has(id)) && (!providers || providers.includes(id)));
+  const consent = selected.includes('claude') ? claudeQuotaGrant() : undefined;
   const at = Date.now();
   const readers: Partial<Record<ProviderId, () => Promise<AgentQuota>>> = {
     claude: () => consent ? fetchClaudeQuota(force) : Promise.resolve(disabledClaudeQuota()),
@@ -111,7 +114,7 @@ export async function fetchAllQuotas(projectDir?: string, force = false): Promis
     gemini: () => fetchGeminiQuota(cfg.agents.gemini.bin, force),
   };
   const quotas = await Promise.all(
-    AGENT_IDS.map(async (id): Promise<AgentQuota> => {
+    selected.map(async (id): Promise<AgentQuota> => {
       const read = readers[id];
       if (!read) return { id, supported: false, available: false, buckets: [], note: '未提供额度接口' };
       try {
@@ -126,6 +129,6 @@ export async function fetchAllQuotas(projectDir?: string, force = false): Promis
     const index = quotas.findIndex((q) => q.id === 'claude');
     if (index >= 0) quotas[index] = disabledClaudeQuota();
   }
-  saveQuotaSnapshot(cfg, quotas, at);
+  if (quotas.some(q => q.supported)) saveQuotaSnapshot(cfg, quotas, at);
   return quotas;
 }

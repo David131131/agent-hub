@@ -23,16 +23,27 @@ export function workingCount(sessions: Record<string, WorkspaceState>, agent: Ag
   }, 0);
 }
 
-/** A subscription belongs to a signed-in provider, not each project or named member. */
+/** A team's named members share one subscription per connected provider. */
+export function connectedQuotaProviders(
+  statuses: readonly Pick<AgentStatus, 'id' | 'installed' | 'auth'>[],
+  bound?: readonly ProviderId[],
+  enabled?: readonly AgentId[],
+): ProviderId[] {
+  const team = enabled && new Set(enabled.map(providerId));
+  return AGENT_IDS.filter((id) => {
+    if ((team && !team.has(id)) || (bound && !bound.includes(id))) return false;
+    const account = statuses.find((s) => s.id === id) ?? statuses.find((s) => providerId(s.id) === id);
+    return account?.installed && account.auth === 'ok';
+  });
+}
+
 export function connectedQuotas(
   statuses: readonly Pick<AgentStatus, 'id' | 'installed' | 'auth'>[],
   quotas: readonly AgentQuota[],
   bound?: readonly ProviderId[],
+  enabled?: readonly AgentId[],
 ): AgentQuota[] {
-  return AGENT_IDS.flatMap((id) => {
-    if (bound && !bound.includes(id)) return [];
-    const account = statuses.find((s) => s.id === id) ?? statuses.find((s) => providerId(s.id) === id);
-    if (!account?.installed || account.auth !== 'ok') return [];
+  return connectedQuotaProviders(statuses, bound, enabled).flatMap((id) => {
     // Keep temporary errors and consent notices for connected accounts, never unsupported placeholders.
     const quota = quotas.find((q) => q.id === id && q.supported);
     return quota ? [quota] : [];

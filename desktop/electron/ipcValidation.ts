@@ -6,6 +6,7 @@ import { taskCommandSchema } from '../../src/core/taskControl.js';
 import {responseSchema} from '../../src/core/assistance.js';
 import { PERMISSION_MODES } from '../../src/core/permissions.js';
 import { agentIdSchema } from '../../src/core/agentSchema.js';
+import { AGENT_IDS, isProvider } from '../../src/core/registry.js';
 import { z } from 'zod';
 import { settingsSchema } from '../../src/core/usageStore.js';
 import { MODES } from '../../src/core/mediaTypes.js';
@@ -94,7 +95,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   openProject: [path, z.boolean().optional()],
   detectAgents: [z.boolean().optional(), optionalDir],
   getRouting: [path],
-  getQuotas: [z.boolean().optional(), optionalDir],
+  getQuotas: [z.boolean().optional(), optionalDir, z.array(z.string().refine(isProvider)).max(AGENT_IDS.length).optional()],
   listModels: [optionalDir],
   testAgent: agentDir,
   takeNotification: [],

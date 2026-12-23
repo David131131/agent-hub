@@ -10,11 +10,11 @@ import { useAssistance } from './components/assistance/useAssistance';
 import { byTask, preferred, requestSummary, shortSummary, taskGroups, requestStatus, toneClass } from './components/assistance/displayState';
 import { applyProgress } from './shared/desktop';
 import { DesktopBanner, DesktopProvider, NewTaskDialog } from './components/DesktopPreferences';
-import { DEFAULT_REVIEWER, isProvider, providerId, agentMeta, canWork } from './shared/types';
+import { DEFAULT_REVIEWER, isProvider, isLocalAgent, memberStatuses, modelSettings, providerId, agentMeta, canWork } from './shared/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
 import { HubLogo } from './components/ui/Icons';
-import { connectedQuotas } from './shared/activity';
+import { connectedQuotaProviders, connectedQuotas } from './shared/activity';
 import { MemoryButton, MemoryDialog } from './components/MemoryCenter';
 import { UsageButton, UsageProvider } from './components/UsageControls';
 import { getHubClient, isElectronRuntime } from './services';
@@ -119,6 +119,7 @@ export function App() {
   }, [quotaProviders]);
   const [quotas, setQuotas] = useState<AgentQuota[]>([]);
   const [quotasLoading, setQuotasLoading] = useState(false);
+  const [quotaRevision, setQuotaRevision] = useState(0);
   const [configSnap, setConfigSnap] = useState<ConfigSnapshot | null>(null);
   const [runs, setRuns] = useState<HistoryRow[]>([]);
   const [leadReady, setLeadReady] = useState(true);
@@ -155,6 +156,7 @@ export function App() {
   const openSequence = useRef(0);
   const listSequence = useRef(0);
   const quotaSequence = useRef(0);
+  const catalogSequence = useRef(0);
   const path = currentProject?.path;
   const [memory, setMemory] = useState<{ dir: string; text?: string }>();
   useEffect(() => setMemory(undefined), [path]);
@@ -297,21 +299,29 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const quotaTeam = path ? configSnap?.effective.enabledAgents : undefined;
+  // A probe can replace every status object without changing which accounts are visible.
+  const quotaScope = setupRequired ? '' : connectedQuotaProviders(statuses, quotaProviders, quotaTeam).join(',');
   const refreshQuotas = useCallback(
     async (force = false) => {
+      if (path !== currentPath.current) return;
       const request = ++quotaSequence.current;
-      const dir = currentPath.current;
+      if (!quotaScope) {
+        setQuotas(prev => prev.length ? [] : prev);
+        setQuotasLoading(false);
+        return;
+      }
       setQuotasLoading(true);
       try {
-        const next = await client.getQuotas(force, dir);
-        if (request === quotaSequence.current && dir === currentPath.current) setQuotas(next);
+        const next = await client.getQuotas(force, path, quotaScope.split(',').filter(isProvider));
+        if (request === quotaSequence.current && path === currentPath.current) setQuotas(next);
       } catch (err) {
-        if (force && request === quotaSequence.current) reportError(err);
+        if (force && request === quotaSequence.current && path === currentPath.current) reportError(err);
       } finally {
         if (request === quotaSequence.current) setQuotasLoading(false);
       }
     },
-    [client, reportError],
+    [client, reportError, path, quotaScope],
   );
 
   const quotaChanged = useCallback(() => {
@@ -328,8 +338,10 @@ export function App() {
     if (activeTab !== 'accounts') setConnectionTab('cli');
   }, [activeTab]);
 
-  // Keep the usage panel live: poll every 60s when visible and whenever the window regains focus.
+  // Also refresh on login, team changes, and switching projects.
   useEffect(() => {
+    void refreshQuotas();
+    if (!quotaScope) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) void refreshQuotas();
     }, 60_000);
@@ -339,7 +351,17 @@ export function App() {
       window.clearInterval(timer);
       window.removeEventListener('focus', onFocus);
     };
-  }, [refreshQuotas]);
+  }, [refreshQuotas, quotaScope, quotaRevision]);
+
+  const refreshCatalogs = useCallback((dir?: string) => {
+    const request = ++catalogSequence.current;
+    const current = () => request === catalogSequence.current && dir === currentPath.current;
+    void client.listModels(dir).then(models => {
+      if (current()) setCatalogs(models);
+    }).catch(err => {
+      if (current()) reportError(err);
+    });
+  }, [client, reportError]);
 
   const refreshProjectsAndRuns = useCallback(async () => {
     const request = ++listSequence.current;
@@ -361,6 +383,8 @@ export function App() {
         const res = await client.openProject(dir, !!overview);
         if (request !== openSequence.current) return;
         const path = res.project.path;
+        if (currentPath.current !== path) setQuotas([]);
+        else setQuotaRevision(n => n + 1);
         currentPath.current = path;
         ++detection.current;
         setVerifiedAgent(undefined);
@@ -368,7 +392,9 @@ export function App() {
         if (isElectron) localStorage.setItem('agent-hub-last-project',path);
         setFocusTask(undefined);
         setSessions((prev) => mergeWorkspace(prev, res.workspace));
-        const project = overview?.path === path
+        const reuse = overview?.path === path && overview.projectKey === res.project.projectKey &&
+          (!isElectron || !!overview.projectKey);
+        const project = reuse
           ? { ...res.project, runCount: overview.runCount, lastRunAt: overview.lastRunAt }
           : res.project;
         setCurrentProject(project);
@@ -377,19 +403,16 @@ export function App() {
         setLeadReady(res.leadReady);
         setLeadError(res.leadError);
         setCatalogs([]);
-        setQuotas([]);
         const busy = res.workspace.activity;
         setActiveTab(tab ?? (res.workspace.requests?.length ? 'chat' : busy === 'running' || busy === 'reviewing' ? 'board' : 'chat'));
-        if (overview?.path === path) {
+        if (reuse) {
           setProjects(previous => [project, ...previous.filter(item => item.path !== path)]);
-        } else void refreshProjectsAndRuns().catch(reportError);
-        void refreshQuotas();
-        void client
-          .listModels(path)
-          .then((models) => {
-            if (request === openSequence.current) setCatalogs(models);
-          })
-          .catch(reportError);
+        } else {
+          if (overview?.path === path && overview.projectKey !== project.projectKey)
+            setRuns(previous => previous.filter(row => row.cwd !== path));
+          void refreshProjectsAndRuns().catch(reportError);
+        }
+        refreshCatalogs(path);
         return res.workspace;
       } catch (err) {
         if (request === openSequence.current) reportError(err);
@@ -397,7 +420,7 @@ export function App() {
         if (request === openSequence.current) setOpening('');
       }
     },
-    [client, isElectron, refreshProjectsAndRuns, refreshQuotas, reportError],
+    [client, isElectron, refreshProjectsAndRuns, refreshCatalogs, reportError],
   );
 
   useEffect(
@@ -418,17 +441,15 @@ export function App() {
     if (initDone.current) return;
     initDone.current = true;
     void (async () => {
-      const [m, { projects: projs, runs: rns }, cfg, models, open] = await Promise.all([
+      const [m, { projects: projs, runs: rns }, cfg, open] = await Promise.all([
         client.getMeta().then(value => {setMeta(value); return value;}),
         projectOverview(client),
         client.getConfig(),
-        client.listModels(),
         client.getOpenWorkspaces(),
       ]);
       setProjects(projs);
       setRuns(rns);
       setConfigSnap(cfg);
-      setCatalogs(models);
       setSessions((prev) => open.reduce(mergeWorkspace, prev));
       const first=m.mode==='electron'&&!!client.testAgent&&needsSetup(localStorage.getItem('agent-hub-setup'),projs.length>0);
       if(first){
@@ -440,7 +461,8 @@ export function App() {
         const selected = projs.find(p => p.path === recent) ?? projs[0]!;
         await openProjectDir(selected.path, undefined, selected);
       } else {
-        void refreshQuotas();
+        // A slow local model service shouldn't hold up the initial account screen.
+        refreshCatalogs();
         const detected = await client.detectAgents(false);
         if (!currentPath.current) {
           setStatuses(detected);
@@ -450,7 +472,7 @@ export function App() {
       }
       if(first)setGuide(true);
     })().catch(reportError).finally(()=>setInitialized(true));
-  }, [client, isElectron, openProjectDir, refreshQuotas, reportError]);
+  }, [client, isElectron, openProjectDir, refreshCatalogs, reportError]);
 
   // Native clicks are explicit navigation. Passive assistance events never switch tabs.
   const latest = useRef({ sessions, drafts, mediaDrafts });
@@ -576,19 +598,33 @@ export function App() {
 
   const saveTeam = async (team: import('./shared/types').TeamSettings | null) => {
     if (!path) return;
+    const openingAtSave = openSequence.current;
     const next = await client.saveTeam(path, team);
-    if (currentPath.current !== path) return;
+    if (currentPath.current !== path || openSequence.current !== openingAtSave) return;
     setConfigSnap(next);
     const request = ++detection.current;
     setVerifiedAgent(undefined);
-    setStatuses(previous => previous.map(({pingTarget, pingPassed, pingModel, ...account}) =>
-      pingTarget || pingPassed || pingModel ? { ...account, detail: undefined } : account));
-    const members = await client.detectAgents(false, path);
-    if (request !== detection.current || currentPath.current !== path) return;
-    setStatuses(members);
-    const lead = members.find(s=>s.id===next.effective.lead);
-    setLeadReady(members.some(s=>next.effective.enabledAgents.includes(s.id) && s.installed && s.auth!=='missing'));
-    setLeadError(!lead?.installed?'负责人未安装。':lead.auth==='missing'?'负责人未登录。':undefined);
+    const { enabledAgents, lead } = next.effective;
+    // Apply the saved roster immediately. A new local model needs its own probe.
+    const accounts = statuses.map(({pingTarget, pingPassed, pingModel, ...account}) =>
+      pingTarget || pingPassed || pingModel ? { ...account, detail: undefined } : account);
+    const known = memberStatuses(accounts, enabledAgents).filter(s =>
+      !isLocalAgent(s.id) || (configSnap && statuses.some(old => old.id === s.id) &&
+        modelSettings(configSnap.effective.agents, s.id).model === modelSettings(next.effective.agents, s.id).model));
+    setStatuses(known);
+    setLeadReady(leadReady && known.some(s => enabledAgents.includes(s.id) && s.installed && s.auth !== 'missing'));
+    setLeadError(undefined);
+    // A slow or unreachable CLI must not hold the saved dialog open.
+    void client.detectAgents(false, path).then(members => {
+      if (request !== detection.current || currentPath.current !== path) return;
+      setStatuses(members);
+      const owner = members.find(s => s.id === lead);
+      setLeadReady(members.some(s => enabledAgents.includes(s.id) && s.installed && s.auth !== 'missing'));
+      setLeadError(!owner?.installed ? '负责人未安装。' : owner.auth === 'missing' ? '负责人未登录。' : undefined);
+    }).catch(err => {
+      if (request === detection.current && currentPath.current === path)
+        reportError(new Error('团队已保存，连接状态刷新失败。' + (err instanceof Error ? err.message : String(err))));
+    });
   };
 
   const handleUpdateAgentModel = async (agent: AgentId, patch:{model?:string;effort?:string}) => {
@@ -629,13 +665,14 @@ export function App() {
         setQuotaProviders((ids) => ids && [...new Set([...ids, providerId(login)])]);
       }
       setStatuses(next);
-      void client.listModels(dir).then(models=>{if(currentPath.current===dir)setCatalogs(models)}).catch(()=>{});
+      // Logging into a different account can leave the same set of providers visible.
+      setQuotaRevision(n => n + 1);
+      refreshCatalogs(dir);
       const lead = next.find(s => s.id === configSnap?.effective.lead);
       setLeadReady(next.some(s=>configSnap?.effective.enabledAgents.includes(s.id) && s.installed && s.auth!=='missing'));
       setLeadError(!lead?.installed?'请先安装所选负责人，或切换项目团队。':lead.auth==='missing'?'负责人尚未登录，请前往账号页登录或切换项目团队。':undefined);
-      void refreshQuotas();
     },
-    [client, refreshQuotas, configSnap, setupRequired, finishSetup],
+    [client, configSnap, setupRequired, finishSetup, refreshCatalogs],
   );
 
   const handleSaveConfig = useCallback(
@@ -679,16 +716,21 @@ export function App() {
         localStorage.removeItem('agent-hub-last-project');
         setCurrentProject(null);
         setActiveTab('projects');
-        if (remaining.length) await openProjectDir(remaining[0]!.path);
-        else setConfigSnap(await client.getConfig());
+        if (remaining.length) await openProjectDir(remaining[0]!.path, undefined, remaining[0]);
+        else {
+          setCatalogs([]);
+          refreshCatalogs();
+          const config = await client.getConfig();
+          if (!currentPath.current) setConfigSnap(config);
+        }
       }
     },
-    [client, openProjectDir, refreshProjectsAndRuns],
+    [client, openProjectDir, refreshProjectsAndRuns, refreshCatalogs],
   );
 
   const handleOpenProjectConfig = (project: ProjectEntry) => {
     setConfigScope('project');
-    if (path !== project.path) void openProjectDir(project.path, 'config');
+    if (path !== project.path) void openProjectDir(project.path, 'config', project);
     else setActiveTab('config');
   };
 
@@ -814,13 +856,17 @@ export function App() {
         sessions={sessions}
         opening={opening}
         projectActivities={projectActivities}
-        onSelectProject={(dir) => dir===path && firstRequest ? openRequest() : void openProjectDir(dir)}
+        onSelectProject={(dir) => {
+          if (dir === opening) return;
+          if (dir === path && firstRequest) return openRequest();
+          void openProjectDir(dir, undefined, projects.find(p => p.path === dir));
+        }}
         onNewProject={() => setNewProjectOpen(true)}
         onEditProject={setEditingProject}
         onOpenProjectConfig={(p) => void handleOpenProjectConfig(p)}
         onOpenProjectFinder={(p) => void client.openPath(p.path).catch(reportError)}
         onRemoveProjectRequest={(project, mode) => setDeleteTarget({ project, mode })}
-        quotas={setupRequired ? [] : connectedQuotas(statuses, quotas, quotaProviders)}
+        quotas={setupRequired ? [] : connectedQuotas(statuses, quotas, quotaProviders, quotaTeam)}
         quotasLoading={quotasLoading}
         onRefreshQuotas={() => void refreshQuotas(true)}
         runningCount={runningCount}
@@ -1057,7 +1103,7 @@ export function App() {
               sessions={sessions}
               runs={runs}
               onRefresh={() => void refreshProjectsAndRuns()}
-              onOpenProject={async (dir) => { await openProjectDir(dir); }}
+              onOpenProject={async (dir) => { await openProjectDir(dir, undefined, projects.find(p => p.path === dir)); }}
               onPickFolder={async () => {
                 const dir = await client.pickFolder();
                 if (dir) await openProjectDir(dir);

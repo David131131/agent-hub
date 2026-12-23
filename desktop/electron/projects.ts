@@ -1,4 +1,5 @@
 import { canonicalPath } from '../../src/core/windowsPaths.js';
+import { projectKey } from '../../src/core/projectIdentity.js';
 import { readNote, saveNote } from '../../src/core/context.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { atomicJson, backupInvalidJson } from '../../src/core/configFiles.js';
@@ -192,9 +193,16 @@ export async function inspectProject(
   const runMeta = runsByCwd?.get(resolved);
   const label = state.labels[resolved];
   const id = state.labelIds[resolved];
+  let key: string | undefined;
+  try {
+    key = projectKey(resolved);
+  } catch {
+    // A removable project can disappear while Git is being inspected.
+  }
   return {
     name: typeof label === 'string' && id && id === folderId(resolved) ? label : basename(resolved),
     path: resolved,
+    projectKey: key,
     isGit: repo,
     isClean: clean,
     hasProjectMd: existsSync(join(resolved, 'PROJECT.md')),
