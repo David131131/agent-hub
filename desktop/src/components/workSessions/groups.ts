@@ -1,4 +1,4 @@
-import type { WorkGroup, WorkPair, WorkSession, WorkState, WorkVersions } from '../../shared/workSessions.js';
+import type { WorkGroup, WorkPair, WorkSession, WorkSessionProps, WorkState, WorkVersions } from '../../shared/workSessions.js';
 import { active, currentCandidate } from './model.js';
 
 export const groupOf = (state: WorkState, id: string) => state.groups?.find(g => g.ids.includes(id));
@@ -72,3 +72,26 @@ export const combinationPhase = {
   checking:'正在组合检查', pending:'组合候选待审阅', conflict:'组合冲突', failed:'组合失败',
   stopped:'组合已停止', published:'组合已采纳', discarded:'组合已放弃', reverted:'组合已撤销',
 };
+
+export type Evidence = NonNullable<WorkSessionProps['evidence']>;
+
+export function evidenceIssue(state: WorkState, session: WorkSession, evidence: Evidence) {
+  if (evidence.projectKey !== state.projectKey || session.id !== evidence.id) return '截图接收方不匹配，请移除。';
+  const group = groupOf(state,session.id);
+  const result = group?.combination;
+  if (!group || !result?.head || result.id!==evidence.runId || result.head!==evidence.head || outdated(state,group) ||
+      !['pending','failed'].includes(result.phase)) return '截图对应的组合版本已失效，请移除后重新预览。';
+  const member = state.members.find(m=>m.id===session.member.id && m.fingerprint===session.member.fingerprint);
+  if (member?.images!==true || session.member.images===false) return '当前执行成员无法接收图片，请移除截图。';
+  const {file} = evidence;
+  if (!file.size || file.size>8*1024*1024 || (file.type ? file.type!=='image/png' : !/\.png$/i.test(file.name))) {
+    return '仅支持 8 MiB 以内的 PNG 截图，请移除。';
+  }
+}
+
+export async function readEvidence({file,runId,head}:Evidence) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes.length !== file.size || bytes.length > 8*1024*1024 ||
+    ![137,80,78,71,13,10,26,10].every((n,i)=>n===bytes[i])) throw Error('截图内容不是有效的 PNG，请移除后重新添加。');
+  return {runId,head,bytes};
+}

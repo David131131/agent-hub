@@ -37,8 +37,9 @@ export function WorkSessionWorkspace(props: Props) {
   </>;
 }
 
-function Desk({ visible, state, channel, focus, onReview, onAssistance, reviewers, onConsultDraft, onLeadDraft, onPreview }: Props & {state:WorkState; channel:Channel}) {
+function Desk({ visible, state, channel, focus, onReview, onAssistance, reviewers, onConsultDraft, onLeadDraft, onPreview, evidence, onClearEvidence }: Props & {state:WorkState; channel:Channel}) {
   const { sessions, projectKey } = state;
+  const [dock, setDock] = useState<HTMLDivElement | null>(null);
   const drafts = useWorkDrafts(projectKey,channel.change);
   const [selected, select] = useState(() => focus?.id ?? (sessions.find(s => active(s.rounds.at(-1))) ?? sessions[0])?.id ?? '');
   const [query, search] = useState('');
@@ -61,12 +62,21 @@ function Desk({ visible, state, channel, focus, onReview, onAssistance, reviewer
     return () => { intent.current++; };
   }, [visible]);
 
-  if (!visible) return null;
+  useLayoutEffect(() => { fail(''); }, [evidence?.file]);
 
+  // Notifications may address a combination. Pin its session before a new
+  // combination replaces that run ID or the group is dissolved.
   const selectedGroup = state.groups?.find(g => g.id === selected || g.combination?.id === selected);
-  const session = selected ? findWork(sessions,selectedGroup?.ids[0] ?? selected) : undefined;
+  const targetId = selectedGroup?.ids.find(id=>sessions.some(s=>s.id===id));
+  useLayoutEffect(() => {
+    if (targetId) select(targetId);
+  }, [targetId,selected]);
+
+  if (!visible) return null;
+  const session = selected ? findWork(sessions,targetId ?? selected) : undefined;
   const pending = session ? (locks.has(session.id) ? session.id : '') : (locks.has('create') ? 'create' : '');
-  const stopping = !!session && locks.has('stop:' + session.id + ':' + session.rounds.at(-1)?.id);
+  const stoppingRound = (s: WorkSession) => locks.has('stop:' + s.id + ':' + s.rounds.at(-1)?.id);
+  const stopping = !!session && stoppingRound(session);
   const matches = sessions.filter(s => matching(s,query));
 
   const act: Actions['act'] = async (id, operation, stop=false) => {
@@ -139,10 +149,11 @@ function Desk({ visible, state, channel, focus, onReview, onAssistance, reviewer
           await channel.change({type:'rename',projectKey,id:session.id,title});
         })}/>
         <GroupBar key={groupOf(state,session.id)?.id ?? 'solo'} {...{session,state,channel,drafts,go,review,
-          reviewers,onConsultDraft,onLeadDraft,onPreview,focus}}/>
+          reviewers,onConsultDraft,onLeadDraft,onPreview,focus,dock,act,stoppingRound}} actionError={error}/>
         <History session={session} review={review}/>
         <Composer session={session} state={state} drafts={drafts} channel={channel} actions={{act,pending,stopping}}
-          review={review} assist={onAssistance}/>
+          review={review} assist={onAssistance} onClearEvidence={onClearEvidence}
+          evidence={evidence?.id===session.id && evidence.projectKey===projectKey ? evidence : undefined}/>
       </div> : <div className="overflow-auto min-h-0 flex-1">
         <div className="max-w-2xl mx-auto p-5">
           {selected && <p role="alert" className="text-warn mb-3">未找到指定会话，请刷新或选择已有会话。</p>}
@@ -160,6 +171,7 @@ function Desk({ visible, state, channel, focus, onReview, onAssistance, reviewer
         </div>
       </div>}
     </section>
+    <div ref={setDock} data-group-dock="" className="empty:hidden w-[390px] min-h-0 shrink-0 border-l border-line bg-canvas"/>
   </div>;
 }
 

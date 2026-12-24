@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef } from 'react';
 import { ArrowUp, CircleHelp, Square } from 'lucide-react';
 import type { WorkSession, WorkState } from '../../shared/workSessions';
-import { groupOf } from './groups';
+import { EvidenceChip } from './EvidenceChip';
+import { groupOf, evidenceIssue, readEvidence, type Evidence } from './groups';
 import { Button } from '../ui/Button';
 import { active, blockReason, currentCandidate, maxPrompt, runCommand, sameTarget } from './model';
 import type { Channel } from './useWorkState';
@@ -12,8 +13,9 @@ export type Actions = {
   pending: string; stopping: boolean;
 };
 
-export function Composer({ session, state, channel, drafts, actions, review, assist }: {
+export function Composer({ session, state, channel, drafts, actions, review, assist, evidence, onClearEvidence }: {
   session: WorkSession; state: WorkState; channel: Channel; drafts: Drafts; actions: Actions;
+  evidence?:Evidence; onClearEvidence?:(file:File)=>void;
   review:(id:string)=>void; assist:(requestId?:string)=>void;
 }) {
   const { id, candidateId } = session;
@@ -26,12 +28,15 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
   const error = drafts.error(id);
   const locked = actions.pending === id;
   const target = useRef(false);
+  const latest = useRef(evidence);
+  useLayoutEffect(()=>{ latest.current = evidence; },[evidence]);
+  const issue = evidence && (evidenceIssue(state,session,evidence) || (!onClearEvidence ? '请重新打开项目以核对截图。' : undefined));
   useLayoutEffect(() => {
     target.current = true;
     return () => { target.current = false; };
   }, []);
 
-  const allowed = !working && !reason && channel.ready && !actions.pending &&
+  const allowed = !issue && !working && !reason && channel.ready && !actions.pending &&
     !!text.trim() && text.length <= maxPrompt;
   function run() {
     if (!allowed) return;
@@ -39,12 +44,23 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
       await drafts.flush(id);
       if (!target.current) return;
       if (drafts.error(id)) throw Error('草稿尚未保存，请先重新保存。');
+      const attachment = evidence ? await readEvidence(evidence) : undefined;
+      if (!target.current) return;
+      if (latest.current?.file!==evidence?.file || latest.current?.runId!==evidence?.runId || latest.current?.head!==evidence?.head) {
+        throw Error('本轮截图已变化，请重新确认。');
+      }
       const snapshot = channel.current.current;
       const current = snapshot?.sessions.find(s => s.id === id);
       if (!snapshot || snapshot.projectKey !== state.projectKey || !current || !sameTarget(session,current) || groupOf(snapshot,id)?.id !== group?.id) {
         throw Error('成员或工作版本已变化，请核对后再确认。');
       }
-      await channel.change(runCommand(snapshot, current, text));
+      if (evidence) {
+        const problem = evidenceIssue(snapshot,current,evidence);
+        if (problem) throw Error(problem);
+      }
+      const result = await channel.change({...runCommand(snapshot, current, text),...(attachment ? { evidence:attachment } : {})});
+      const accepted = result.sessions.find(s=>s.id===id)?.rounds.at(-1);
+      if (evidence && accepted && accepted.id!==last?.id) onClearEvidence?.(evidence.file);
     });
   }
 
@@ -65,6 +81,7 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
       {error && <div role="alert" className="text-err break-all">草稿未保存 · {error}
         <Button size="sm" onClick={() => void drafts.flush(id)}>重新保存</Button></div>}
       <div className="px-3 py-2 rounded-2xl border border-line bg-surface focus-within:border-line-strong">
+        {evidence && <EvidenceChip evidence={evidence} issue={issue} disabled={locked} remove={onClearEvidence}/>}
         <textarea aria-label="工作草稿" maxLength={maxPrompt} rows={2}
           className="w-full resize-none block leading-relaxed bg-transparent outline-none text-[13px] text-ink"
           placeholder={working ? '先记下下一轮要求…' : candidateId ? '在当前候选上继续修改…' : '说明要完成的修改和验收要求…'}

@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import type { AgentId } from '../../shared/types';
 import type { WorkState } from '../../shared/workSessions';
 import { Button } from '../ui/Button';
 import { currentCandidate, checkName } from './model';
@@ -17,9 +16,8 @@ const modes = {
   feedback:['反馈到工作草稿','加入工作草稿','失败证据仅放入选定会话，下一轮由你确认。'],
 };
 export type Mode = keyof typeof modes;
-export type ConsultDraft = (member:AgentId,text:string,fingerprint?:string)=>Promise<void>;
 
-export function Transfer(props:PairProps & {mode:Mode}) {
+export function Transfer(props:PairProps & {mode:Mode;received:(message:string)=>void}) {
   const {mode,group,session,peer,channel,state,close,reviewers=[],drafts,onConsultDraft,onLeadDraft} = props;
   const [title,button,tip] = modes[mode];
   const [original] = useState(()=>groupStamp(state,group));
@@ -66,10 +64,11 @@ export function Transfer(props:PairProps & {mode:Mode}) {
       await onLeadDraft(payload);
     } else if (mode==='review') {
       if (!reviewer || !onConsultDraft) throw Error('评审者不可用。');
-      await (onConsultDraft as ConsultDraft)(reviewer.id,payload,reviewer.fingerprint);
+      await onConsultDraft(reviewer.id,payload,reviewer.fingerprint);
     } else if (row) {
       if (mode==='feedback') {
-        drafts.update(row.id,draftWith(drafts.text(row),payload));
+        const before = drafts.text(row);
+        if (!before.endsWith(payload)) drafts.update(row.id,draftWith(before,payload));
         await drafts.flush(row.id);
         if (drafts.error(row.id)) throw Error('草稿保存失败。文字已留在目标会话，请前往重新保存。');
       } else {
@@ -85,7 +84,10 @@ export function Transfer(props:PairProps & {mode:Mode}) {
   return <GroupSurface title={title} close={close} error={unavailable || problem || error} footer={<>
     <Button variant="ghost" disabled={pending} onClick={preview?()=>show(false):close}>{preview?'返回编辑':'取消'}</Button>
     <span className="flex-1 text-right text-xs text-ink-secondary">不会自动派发</span>
-    <Button variant="primary" disabled={!enabled} onClick={()=>preview?void run(confirm,close):show(true)}>
+    <Button variant="primary" disabled={!enabled} onClick={()=>preview?void run(confirm,()=>{
+        props.received(mode==='offer'?'已发出邀请，等待对方确认。':'已放入 ' + recipient + ' 的草稿，未发送。');
+        close();
+      }):show(true)}>
       {preview?button:'预览内容'}
     </Button>
   </>}>
