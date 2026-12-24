@@ -1,3 +1,5 @@
+import { byTask, requestStatus } from '../assistance/displayState.js';
+import { controlWait, pendingRetry } from '../taskProgress.js';
 import { inputKind, validateSelection } from '../../../../src/core/mediaTypes.js';
 import type { ConsultationMember, ConsultationState, ConsultationTopic } from '../../shared/consultations.js';
 import type { WorkspaceState } from '../../shared/types.js';
@@ -56,4 +58,28 @@ export function acceptState(previous: ConsultationState | undefined, next: Consu
   list: boolean, olderRequest: boolean) {
   if (!previous || previous.projectKey !== next.projectKey) return list && !olderRequest;
   return next.revision > previous.revision || (next.revision === previous.revision && !olderRequest);
+}
+
+export function attribution(member: ConsultationMember, dir: string) {
+  const project = dir.split(/[/\\]/).filter(Boolean).at(-1) || '当前项目';
+  return '【独立咨询 · ' + member.name + ' · ' + (member.model || '模型未记录') + ' · 原项目 ' + project + '】';
+}
+
+export function taskSources(workspace: WorkspaceState) {
+  const requests = byTask(workspace.requests, workspace.runId);
+  const label = {
+    queued: '等待调度', running: '执行中', merging: '合并中', done: '已完成', failed: '失败',
+    skipped: '已跳过', 'merge-failed': '合并失败', cancelled: '已取消', held: '暂缓交付',
+  };
+  return workspace.liveTasks.map(t => {
+    const request = requests.get(t.task.id);
+    const status = request ? requestStatus(request).label : controlWait(t) ||
+      (pendingRetry(t) ? '等待重试' : label[t.status]);
+    return {
+      id: 'task-' + workspace.runId + '-' + t.task.id,
+      name: '任务 · ' + t.task.title,
+      text: ['任务　' + t.task.title, '状态　' + status, '运行号　' + (workspace.runId || '未记录')].join('\n'),
+      task: true,
+    };
+  });
 }

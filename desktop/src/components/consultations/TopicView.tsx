@@ -6,7 +6,7 @@ import { Button } from '../ui/Button';
 import { Panel } from '../deliverables/Panel';
 import { RichText } from '../ui/RichText';
 import { AgentDot } from '../ui/Icons';
-import { binding, busy, checkFiles, memberDetail, phaseLabel, textLimit } from './model';
+import { attribution, binding, busy, checkFiles, memberDetail, phaseLabel, taskSources, textLimit } from './model';
 import { Excerpt, type Source } from './Excerpt';
 import type { Drafts } from './useDrafts';
 import type { useConsultations } from './useConsultations';
@@ -40,7 +40,7 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
   const [count, show] = useState(30);
   const feed = useRef<HTMLDivElement>(null);
   const live = useRef(false);
-  const [startHeight, preserve] = useState(0);
+  const previousHeight = useRef(0);
   const text = drafts.text(topic);
   const attachments = drafts.files.get(id) ?? [];
   const edit = drafts.edits.get(id);
@@ -55,7 +55,8 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
 
   useLayoutEffect(() => {
     const box = feed.current!;
-    box.scrollTop = box.scrollHeight - startHeight;
+    box.scrollTop = box.scrollHeight - previousHeight.current;
+    previousHeight.current = 0;
   }, [messages.at(-1)?.id, count]);
 
   function send() {
@@ -104,9 +105,10 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
     });
   }
 
-  const leadSources = dialog === 'quote' ? workspace.messages.filter(m =>
+  const leadSources: Source[] = dialog === 'quote' ? workspace.messages.filter(m =>
     (m.role === 'lead' || m.role === 'user' || m.role === 'review') && !m.isError && m.content.trim()).reverse()
-    .map(m => ({ id: m.id, name: m.role === 'user' ? '我' : m.role === 'lead' ? 'Lead' : '评审', text: m.content })) : [];
+    .map(m => ({ id: 'message-' + m.id, name: m.role === 'user' ? '我' : m.role === 'lead' ? 'Lead' : '评审', text: m.content })) : [];
+  if (dialog === 'quote') leadSources.push(...taskSources(workspace));
   const separator = text ? '\n\n' : '';
   const note = [phaseLabel[phase], topic.note].filter(Boolean).join(' · ');
   return <section className="flex flex-col min-h-0 flex-1" aria-label="独立话题">
@@ -126,7 +128,7 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
     <div ref={feed} className="flex-1 min-h-0 overflow-auto px-4 py-3">
       <div className="max-w-3xl mx-auto space-y-4">
         {messages.length > count && <Button size="sm" onClick={() => {
-          preserve(feed.current!.scrollHeight); show(count + 30);
+          previousHeight.current = feed.current!.scrollHeight; show(count + 30);
         }}>查看更早的消息</Button>}
         {!messages.length && <div className="py-4 text-ink-secondary leading-relaxed">
           <h3 className="font-medium text-ink text-[14px] mb-1 break-all">单独问问 {recipient.name}</h3>
@@ -205,7 +207,7 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
           </div>
         </div>}
         <div className="flex gap-x-2 gap-y-1 flex-wrap justify-between text-[11px] text-ink-secondary px-1">
-          <span>{recipient.engine === 'native' ? '独立只读 · 可按权限查看当前项目' : '只读 · 本话题与所选材料'} · 不影响原任务</span>
+          <span>{recipient.engine === 'native' ? '独立只读 · 可按权限查看当前项目' : '只读 · 本话题与所选材料'} · 不进入原任务会话</span>
           <span>{topic.calls} 次调用 · {topic.tokens == null ? 'Token 未上报' : topic.tokens.toLocaleString() + ' Token'}</span>
         </div>
       </div>
@@ -220,10 +222,10 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
           onClick={acceptChange}>{dialog === 'delete' ? '确认删除' : '保存名称'}</Button>
       </div>
     </Panel>}
-    {dialog === 'quote' && !obsolete && <Excerpt sources={leadSources} toLead={false} recipient={recipient.name}
-      limit={textLimit - text.length - separator.length} close={close}
+    {dialog === 'quote' && !obsolete && <Excerpt sources={leadSources} recipient={recipient.name}
+      limit={Math.max(0, textLimit - text.length - separator.length)} close={close}
       accept={part => { drafts.update(id, text + separator + part); close(); }}/>}
-    {dialog === 'return' && source && <Excerpt sources={[source]} initial={selection} toLead
+    {dialog === 'return' && source && <Excerpt sources={[source]} initial={selection} credit={attribution(recipient, session.dir)}
       recipient={'Lead · ' + (workspace.conversationTitle || '当前主对话')} limit={textLimit} close={close}
       accept={part => { close(); onBringBack(part); }}/>}
   </section>;
