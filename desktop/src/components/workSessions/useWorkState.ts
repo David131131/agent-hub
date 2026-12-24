@@ -65,7 +65,7 @@ export function useWorkState(dir: string, client: WorkClient, visible: boolean) 
   const change = useCallback(async (command: Mutation) => {
     if (current.current?.projectKey !== command.projectKey) throw Error('项目已切换。');
     // A pending draft save can outlive the connection that enabled the button.
-    if ((command.type === 'run' || command.type === 'create') && !connected.current) {
+    if (!['draft','stop'].includes(command.type) && !connected.current) {
       throw Error('连接已断开，请重新连接后核对目标。');
     }
     const ticket = ++request.current;
@@ -77,7 +77,7 @@ export function useWorkState(dir: string, client: WorkClient, visible: boolean) 
     apply(result, ticket);
     return result;
   }, [client, dir, apply, refresh]);
-  return { state, ready, error, refresh, current, change };
+  return { state, ready, error, refresh, current, change, patch: client.filePatch?.bind(client) };
 }
 
 export type Channel = ReturnType<typeof useWorkState>;

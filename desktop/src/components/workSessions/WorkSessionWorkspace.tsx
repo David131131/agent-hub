@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { ArrowRight, FolderPlus, Pencil, RefreshCw, Search } from 'lucide-react';
 import type { WorkMember, WorkSession, WorkSessionProps, WorkState } from '../../shared/workSessions';
 import { AgentDot } from '../ui/Icons';
@@ -9,10 +9,13 @@ import { shouldShowMascot, useMascotMode } from '../pixel/registry';
 import { active, findWork, matching, modelLabel } from './model';
 import { failure, useWorkState, type Channel } from './useWorkState';
 import { useWorkDrafts } from './useWorkDrafts';
+import { GroupBar } from './GroupBar';
+import { badge, groupOf } from './groups';
+import type { ConsultationMember } from '../../shared/consultations';
 import { Composer, type Actions } from './Composer';
 import { Phase, RoundView } from './RoundView';
 
-type Props = WorkSessionProps & { visible: boolean };
+type Props = WorkSessionProps & { visible: boolean; reviewers?: ConsultationMember[] };
 
 export function WorkSessionWorkspace(props: Props) {
   const { dir, client, visible, focus } = props;
@@ -34,16 +37,14 @@ export function WorkSessionWorkspace(props: Props) {
   </>;
 }
 
-function Desk({ visible, state, channel, focus, onReview, onAssistance }: Props & {state:WorkState; channel:Channel}) {
+function Desk({ visible, state, channel, focus, onReview, onAssistance, reviewers, onConsultDraft, onLeadDraft, onPreview }: Props & {state:WorkState; channel:Channel}) {
   const { sessions, projectKey } = state;
   const drafts = useWorkDrafts(projectKey,channel.change);
   const [selected, select] = useState(() => focus?.id ?? (sessions.find(s => active(s.rounds.at(-1))) ?? sessions[0])?.id ?? '');
   const [query, search] = useState('');
   const [error, fail] = useState('');
-  const [pending, setPending] = useState('');
-  const [stopping, setStopping] = useState(false);
-  const actionLock = useRef(false);
-  const stopLock = useRef(false);
+  const locks = useRef(new Set<string>()).current;
+  const [, renderLocks] = useReducer(n => n + 1, 0);
   const intent = useRef(0);
 
   function go(id:string) {
@@ -62,25 +63,26 @@ function Desk({ visible, state, channel, focus, onReview, onAssistance }: Props 
 
   if (!visible) return null;
 
-  const session = selected ? findWork(sessions,selected) : undefined;
+  const selectedGroup = state.groups?.find(g => g.id === selected || g.combination?.id === selected);
+  const session = selected ? findWork(sessions,selectedGroup?.ids[0] ?? selected) : undefined;
+  const pending = session ? (locks.has(session.id) ? session.id : '') : (locks.has('create') ? 'create' : '');
+  const stopping = !!session && locks.has('stop:' + session.id + ':' + session.rounds.at(-1)?.id);
   const matches = sessions.filter(s => matching(s,query));
 
   const act: Actions['act'] = async (id, operation, stop=false) => {
-    const lock = stop ? stopLock : actionLock;
-    if (lock.current) return;
-    lock.current = true;
+    const key = stop ? 'stop:' + id + ':' + sessions.find(s => s.id === id)?.rounds.at(-1)?.id : id;
+    if (locks.has(key)) return;
+    locks.add(key);
+    renderLocks();
     const version = intent.current;
     fail('');
-    if (stop) setStopping(true);
-    else setPending(id);
     try {
       await operation();
     } catch (e) {
       if (version === intent.current) fail(failure(e));
     } finally {
-      lock.current = false;
-      if (stop) setStopping(false);
-      else setPending('');
+      locks.delete(key);
+      renderLocks();
     }
   };
 
@@ -116,6 +118,7 @@ function Desk({ visible, state, channel, focus, onReview, onAssistance }: Props 
           className={'block w-full text-left p-2.5 rounded-lg cursor-pointer ' + (session?.id === s.id ? 'bg-active' : 'hover:bg-hover')}
           onClick={() => go(s.id)}>
           <span className="flex items-center gap-1.5 text-[11px] text-ink-secondary">
+            {groupOf(state,s.id) && <strong className="text-activity">{badge(groupOf(state,s.id)!,s.id)}</strong>}
             <AgentDot agent={s.member.id} size="xs"/><span className="flex-1 truncate">{s.member.label}</span>
             <Phase round={s.rounds.at(-1)}/>
           </span>
@@ -135,6 +138,8 @@ function Desk({ visible, state, channel, focus, onReview, onAssistance }: Props 
         <SessionHeader session={session} disabled={!!pending || !channel.ready} rename={title => act(session.id,async () => {
           await channel.change({type:'rename',projectKey,id:session.id,title});
         })}/>
+        <GroupBar key={groupOf(state,session.id)?.id ?? 'solo'} {...{session,state,channel,drafts,go,review,
+          reviewers,onConsultDraft,onLeadDraft,onPreview,focus}}/>
         <History session={session} review={review}/>
         <Composer session={session} state={state} drafts={drafts} channel={channel} actions={{act,pending,stopping}}
           review={review} assist={onAssistance}/>
