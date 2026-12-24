@@ -31,6 +31,7 @@ const kinds: Record<UsageStage, string> = {
   conflict: '解决冲突',
   review: '总结',
   'tool-test': '工具验证',
+  consultation: '成员咨询',
   direct: '直接执行',
   media: '媒体与附件',
   handoff: '交接',

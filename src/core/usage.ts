@@ -13,6 +13,7 @@ export const DEFAULT_USAGE: UsageSettings = { mode: 'balanced', dailyLimit: 0 };
 export const USAGE_KINDS = [
   'tool-test',
   'lead',
+  'consultation',
   'meeting',
   'task',
   'adaptive',
