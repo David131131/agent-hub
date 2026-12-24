@@ -24,6 +24,10 @@ function create(){
   for(const name of ['executeJavaScriptInIsolatedWorld','capturePage']){
     const actual=wc[name].bind(wc);
     wc[name]=async(...args)=>{
+      if(name==='capturePage' && fs.existsSync('empty-first-frame')){
+        fs.unlinkSync('empty-first-frame');
+        return require("electron").nativeImage.createEmpty();
+      }
       const slow='slow-'+name;
       if(!fs.existsSync(slow))return actual(...args);
       fs.unlinkSync(slow);
@@ -182,9 +186,11 @@ try {
   await check({ action: 'expand', target: '更多', expected: '明细' });
   await check({ action: 'search', expected: '测试记录' });
   await check({ action: 'search', expected: '测试记录' }, 'passed', true);
+  fs.writeFileSync(join(a, 'empty-first-frame'), '1');
   const png = await p.capture(signal);
+  assert.ok(!fs.existsSync(join(a, 'empty-first-frame')));
   assert.equal(Buffer.from(png.subarray(1, 4)).toString(), 'PNG');
-  console.log('PASS same-title isolation, tab, expand, search, verify only and PNG', png.length);
+  console.log('PASS same-title isolation, tab, expand, search, verify only and PNG after empty frame', png.length);
   await p.takeover(true);
   await assert.rejects(() => p.check(tab, false, signal));
   await assert.rejects(() => p.capture(signal));

@@ -405,10 +405,10 @@ export class TrialSessions {
     t.view = token;
     return this.page.showRuntime(this.visible(), token, bounds, t.manager.webEndpoint(t.innerId, docs), t.source);
   }
-  async stop(id: string) {
+  async stop(id: string, reason?: string) {
     const t = this.trials.get(id);
     if (!t) return;
-    await this.finish(t, { ...t.initial, phase: 'stopped' });
+    await this.finish(t, { ...t.initial, phase: 'stopped', ...(reason ? { error: reason } : {}) });
   }
   async stopProject(dir: string) {
     const jobs = [...this.trials.values()].filter((t) => t.source.dir === dir).map((t) => this.stop(t.initial.id));
@@ -447,9 +447,9 @@ export class TrialSessions {
   get busy() {
     return !!(this.trials.size || this.legacy || this.pending.size);
   }
-  async closeAll() {
+  async closeAll(reason?: string) {
     this.closePage();
-    const jobs = [...this.trials.keys()].map((id) => this.stop(id));
+    const jobs = [...this.trials.keys()].map((id) => this.stop(id, reason));
     const manager = this.manager;
     this.manager = new RuntimeManager(this.options);
     const disposed = Promise.resolve(manager.dispose());

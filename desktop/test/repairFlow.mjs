@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 
-const flags = ['--deps', '--stress'].filter((flag) => process.argv.includes(flag));
+// --assist simulates an explicit login request and one separately approved call.
+const flags = ['--deps', '--stress', '--assist'].filter((flag) => process.argv.includes(flag));
 if (process.argv.includes('--candidate')) flags.push('--old-candidate');
 const profile = mkdtempSync(join(tmpdir(), 'hub-restart-'));
 const runner = fileURLToPath(new URL('./repairFlow.electron.mjs', import.meta.url));

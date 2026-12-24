@@ -76,6 +76,8 @@ export type AssistanceHistory = {
   resolvedAt: number;
 };
 export type HelpCard = {
+  /** Only live while the isolated desktop repair owns its checkout. */
+  repairId?: string;
   recipient?: RecipientIdentity;
   stableId?: string;
   recovery?: HelpRecovery;
@@ -230,6 +232,8 @@ export async function assistedRun(
     if (timeoutMs !== undefined && timeoutMs <= 0) throw new Error('执行超时，等待用户的时间未计入。');
     const opts = {
       ...options,
+      // Screenshot approval belongs to the original repair dispatch only.
+      ...(history.length && options.usageTag?.kind === 'repair' ? { images: undefined } : {}),
       timeoutMs,
       resumeId,
       workerAccess: elevated ? ('full' as const) : options.workerAccess,

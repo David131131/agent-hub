@@ -40,7 +40,17 @@ export class AssistanceQueue {
     private tools?: HelpTools,
   ) {}
 
-  readonly ask: Ask = async ({ agent, title, query, taskId, stableId, recipient }, signal) => {
+  readonly ask: Ask = (request, signal) => this.enqueue(request, signal);
+
+  askRepair(repairId: string, request: Parameters<Ask>[0], signal: AbortSignal) {
+    return this.enqueue({ ...request, taskId: undefined }, signal, repairId);
+  }
+
+  private async enqueue(
+    { agent, title, query, taskId, stableId, recipient }: Parameters<Ask>[0],
+    signal: AbortSignal,
+    repairId?: string,
+  ) {
     const { path, runId, activity } = this.workspace.state;
     const repo = query.kind === 'github' ? await origin(path, signal) : undefined;
     const checkout = repo ? await checkoutIdentity(path) : undefined;
@@ -75,7 +85,8 @@ export class AssistanceQueue {
       repo,
       direct,
       planning,
-      runId: direct || planning ? undefined : (runId ?? undefined),
+      runId: repairId || direct || planning ? undefined : (runId ?? undefined),
+      ...(repairId ? { repairId } : {}),
     };
     let accept!: Pending['accept'], reject!: Pending['reject'];
     const reply = new Promise<AssistanceReply>((yes, no) => {
@@ -92,7 +103,7 @@ export class AssistanceQueue {
     signal.addEventListener('abort', cancel, { once: true });
     this.workspace.showRequest(card);
     return reply;
-  };
+  }
 
   private update(entry: Pending, patch: Partial<HelpCard>) {
     if (this.pending.get(entry.card.id) !== entry) return;

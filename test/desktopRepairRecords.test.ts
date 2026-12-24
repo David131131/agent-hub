@@ -82,6 +82,24 @@ it('turns interrupted work into a recoverable summary only, never a new authoriz
   store.remove(key, runId);
   expect(new RepairStore().rows(key).size).toBe(0);
 });
+it('persists only bounded replay histories with the real prefix length and complete pass counts', () => {
+  const item = row();
+  Object.assign(item.record, { candidateId: runId, head: 'd'.repeat(40), phase: 'ready' });
+  const pass = {
+    startedAt: 4, endedAt: 5, phase: 'passed' as const, stage: 'check' as const,
+    total: 3, passed: 3, partial: true, message: '所选范围复验通过',
+  };
+  item.record.attempts = [pass, { ...pass, total: 4, passed: 4, partial: false }];
+  new RepairStore().put(item);
+  expect(new RepairStore().rows(key).get(runId)?.record.attempts).toEqual(item.record.attempts);
+  for (const attempts of [
+    Array(7).fill(pass), [{ ...pass, partial: false }], [{ ...pass, passed: 2 }],
+    [{ ...pass, stage: 'launch' }], [{ ...pass, endedAt: 1 }], [{ ...pass, shot: 'private' }],
+  ]) {
+    writeFileSync(file, JSON.stringify([{ ...item, record: { ...item.record, attempts } }]));
+    expect(() => new RepairStore().rows(key)).toThrow(/记录异常/);
+  }
+});
 it('refuses corrupted files before loading or rewriting them', () => {
   const store = new RepairStore();
   store.put(row());
@@ -114,6 +132,9 @@ it('accepts only source identifiers and the fixed choices over the renderer brid
   const ok = { dir: '/fixture', checkId: uuid, selected: [2] };
   apply('prepareDesktopRepair', ok);
   apply('startDesktopRepair', { dir: ok.dir, token: uuid, agent: 'codex', attachIndex: 2 });
+  apply('startDesktopRepair', { dir: ok.dir, token: uuid, agent: 'codex', manualOnly: true });
+  expect(() => apply('startDesktopRepair', { dir: ok.dir, token: uuid, agent: 'codex', manualOnly: 'yes' })).toThrow();
+  expect(() => apply('startDesktopRepair', { dir: ok.dir, token: uuid, agent: 'codex', preflight: { mode: 'automatic' } })).toThrow();
   apply('replayDesktopRepair', { dir: ok.dir }, runId, false);
   apply('browserReplay', ok.dir, { save: uuid });
   apply('desktopCases', ok.dir, { name: '查询', steps: [{ action: 'window' }] });

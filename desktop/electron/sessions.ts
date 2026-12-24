@@ -289,11 +289,16 @@ export class ProjectSessions {
   // A repair uses the same metered native adapters as a normal project job.
   // It owns its own cancellation signal and must never post help to a later chat.
   repairContext(dir: string, conversationId: string) {
-    const { hub, workspace } = this.get(dir);
+    const { hub, workspace, assistance } = this.get(dir);
     workspace.assertConversation(conversationId);
     if (!hub) throw Error('请先在项目团队中连接可执行任务的成员。');
     const { mode, approve } = this.policy(workspace);
-    return { hub, mode, approve, retain: () => workspace.retainRepairConversation() };
+    const ask = (id: string, request: Interaction, signal: AbortSignal) => {
+      if (this.get(dir).workspace !== workspace) throw Error('请重新打开原项目后核对修复记录。');
+      workspace.assertConversation(conversationId);
+      return assistance.askRepair(id, request, signal);
+    };
+    return { hub, mode, approve, ask, retain: () => workspace.retainRepairConversation() };
   }
 
   private forJob(dir: string) {

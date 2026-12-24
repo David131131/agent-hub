@@ -74,11 +74,16 @@ export class BudgetExceeded extends Error {
     super('本项目今日调用预算不足（上限 ' + limit + ' 次，剩余 ' + left + ' 次）。请在用量中心调整预算或明天再试。');
   }
 }
-export function checkBudget(dir: string, min = 1) {
+// A preview needs today's occupied slots, not a month of call descriptions.
+// Only reserve() can authorize an actual dispatch.
+export function dailyBudget(dir: string) {
   const { dailyLimit } = usageSettings(dir);
-  if (!dailyLimit) return;
-  const left = Math.max(0, dailyLimit - slotCount(join(usageFolder(dir), dateKey(new Date()))));
-  if (left < min) throw new BudgetExceeded(dailyLimit, left);
+  const remaining = dailyLimit ? Math.max(0, dailyLimit - slotCount(join(usageFolder(dir), dateKey(new Date())))) : undefined;
+  return { dailyLimit, remaining };
+}
+export function checkBudget(dir: string, min = 1) {
+  const { dailyLimit, remaining } = dailyBudget(dir);
+  if (remaining !== undefined && remaining < min) throw new BudgetExceeded(dailyLimit, remaining);
 }
 // Exclusive creation reserves a slot before spawning the CLI, even across processes.
 // A crash leaves the reservation visible and counted. No prompt, output or credentials on disk.

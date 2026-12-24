@@ -74,7 +74,9 @@ it.each(['runtime', 'legacy'])('waits for aborted %s candidate preparation befor
   const trial = mode === 'runtime' ? sessions.start({ ...request, ...pending }) : undefined;
   await vi.waitFor(() => expect(mocks.copy).toHaveBeenCalled());
   const closed = vi.fn();
-  const cleanup = sessions.closeAll().then(closed);
+  const reason = '主窗口已隐藏，试运行已停止。请重新授权启动。';
+  const cleanup = sessions.closeAll(reason).then(closed);
+  if (trial) expect(sessions.status(trial.id)).toMatchObject({ phase: 'stopped', error: reason });
   expect(mocks.copy.mock.calls[0][1].aborted).toBe(true);
   await new Promise((resolve) => setTimeout(resolve, 10));
   expect(closed).not.toHaveBeenCalled();

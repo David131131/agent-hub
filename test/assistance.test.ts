@@ -621,6 +621,39 @@ it.each(['dismiss', 'dismissAll'] as const)(
   35000,
 );
 
+it('keeps a repair question out of board recovery and sends the screenshot only on the approved first call', async () => {
+  const dir = makeRepo();
+  let persisted = '';
+  const workspace = new ProjectWorkspace(dir, null, () => {}, state => { persisted = JSON.stringify(state); });
+  const queue = new AssistanceQueue(workspace, tools());
+  const repairId = '20261224-012344-00af';
+  const agent: MockAdapter = new MockAdapter('codex', () => ({
+    text: agent.calls.length === 1 ? request({ kind: 'login', question: '请登录后继续修复' }) : 'done',
+  }));
+  const pending = assistedRun(
+    agent,
+    'fix',
+    {
+      cwd: dir, mode: 'worker', signal: new AbortController().signal, images: ['private.png'],
+      usageTag: { kind: 'repair', runId: repairId },
+    },
+    { title: 'repair', taskId: 'repair' },
+    (req, signal) => queue.askRepair(repairId, req, signal),
+    (prompt, options) => agent.run(prompt, options),
+  );
+  await wait(() => workspace.state.requests?.length);
+  const card = workspace.state.requests![0];
+  expect(card.repairId).toBe(repairId);
+  expect(card.runId).toBeUndefined();
+  expect(card.participants[0].taskId).toBeUndefined();
+  expect(JSON.parse(persisted).requests).toBeUndefined();
+  await queue.respond({ id: card.id, action: 'answer' });
+  expect((await pending).text).toBe('done');
+  expect(agent.calls.map(c => c.opts.images)).toEqual([['private.png'], undefined]);
+  expect(JSON.parse(persisted).requests).toBeUndefined();
+  expect(persisted).not.toContain('private.png');
+});
+
 it('carries decisions across multiple pauses without replaying an attachment or one-time permissions', async () => {
   const dir = makeRepo();
   const api = tools(),

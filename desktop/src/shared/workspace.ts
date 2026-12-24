@@ -224,6 +224,9 @@ export class ProjectWorkspace {
   }
 
   private persisted(state: WorkspaceState, lead?: PersistedLeadState): PersistedWorkspace {
+    // The repair store owns interrupted repairs. They cannot resume via a
+    // previous board run or inherit confirmation from a saved conversation.
+    const requests = state.requests?.filter((card) => !card.repairId);
     const {
       conversationId,
       conversationTitle,
@@ -241,7 +244,7 @@ export class ProjectWorkspace {
       lastReviewer,
     } = state;
     return {
-      ...(state.requests?.length ? { requests: state.requests } : {}),
+      ...(requests?.length ? { requests } : {}),
       ...(state.askBeforeRun === true ? { askBeforeRun: true } : {}),
       conversationId,
       conversationTitle,

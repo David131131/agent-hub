@@ -62,8 +62,8 @@ export class DesktopCheckCenter {
   repairInput(id: string) {
     const report = this.get(id).report;
     const origin = this.entries.get(id)?.origin;
-    if (!origin || report.phase !== 'failed' || !report.endedAt)
-      throw Error('该报告缺少可核验的 Git 来源或失败项。请在干净的 Git 项目或待审阅工作树中重新试运行，或使用起草修复。');
+    if (report.phase !== 'failed' || !report.endedAt)
+      throw Error('请选择已结束且有失败项的验收报告。');
     return { report, origin };
   }
 

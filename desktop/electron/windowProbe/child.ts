@@ -211,19 +211,26 @@ function boot(load: NodeRequire, inspect: string, word: string) {
     if (command.op === 'capture') {
       const [width, height] = win.getContentSize();
       const scale = screen.getDisplayMatching(win.getBounds()).scaleFactor;
-      if (!width || !height || width * height * scale * scale > 8000000 || (await inspectPage('capture')) !== 'ok')
-        throw Error();
-      current();
-      const image = await wc.capturePage();
-      current();
-      const size = image.getSize();
-      if (image.isEmpty() || size.width * size.height > 8000000 || (await inspectPage('capture')) !== 'ok')
-        throw Error();
-      current();
-      const png = image.toPNG();
-      if (png.length > 8 * 1024 * 1024) throw Error();
-      reply({ id, png: png.toString('base64') });
-      return;
+      if (!width || !height || width * height * scale * scale > 8000000) throw Error();
+      // Only retry a blank frame. A private or changed page must fail immediately.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt) await wait(90);
+        const status = await inspectPage('capture');
+        if (status === 'blank') continue;
+        if (status !== 'ok') throw Error();
+        current();
+        const image = await wc.capturePage();
+        current();
+        if (image.isEmpty()) continue;
+        const size = image.getSize();
+        if (size.width * size.height > 8000000 || (await inspectPage('capture')) !== 'ok') throw Error();
+        current();
+        const png = image.toPNG();
+        if (png.length > 8 * 1024 * 1024) throw Error();
+        reply({ id, png: png.toString('base64') });
+        return;
+      }
+      throw Error();
     }
     if (command.op !== 'check') throw Error();
     let outcome = await inspectPage(command.verifyOnly ? 'verify' : 'act');

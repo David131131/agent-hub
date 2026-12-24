@@ -398,12 +398,16 @@ function createWindow() {
   win.on('enter-full-screen', syncFullscreen);
   win.on('leave-full-screen', syncFullscreen);
   win.webContents.on('dom-ready', syncFullscreen);
-  win.on('hide', () => trials.closeAll());
-  win.webContents.once('destroyed', () => trials.closeAll());
-  mainWindow.webContents.on('did-start-loading', () => trials.closeAll());
-  mainWindow.webContents.on('render-process-gone', () => trials.closeAll());
+  const closeTrials = (reason: string) => {
+    repairs.interruptInteractive(reason);
+    void trials.closeAll(reason + '，试运行已停止。请重新授权启动。');
+  };
+  win.on('hide', () => closeTrials('主窗口已隐藏'));
+  win.webContents.once('destroyed', () => closeTrials('主窗口已关闭'));
+  win.webContents.on('did-start-loading', () => closeTrials('主窗口正在重新加载'));
+  win.webContents.on('render-process-gone', () => closeTrials('主窗口进程已退出'));
   mainWindow.on('closed', () => {
-    trials.closeAll();
+    closeTrials('主窗口已关闭');
     mainWindow = null;
   });
 }

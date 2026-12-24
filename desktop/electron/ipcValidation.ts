@@ -148,7 +148,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   desktopCases: [path, caseChangeSchema.optional()],
   prepareDesktopRepair: [repairScope.extend({checkId:token,selected:z.array(stepIndex).min(1).max(8)
     .refine(rows=>new Set(rows).size===rows.length)})],
-  startDesktopRepair: [repairScope.extend({token,agent,attachIndex:stepIndex.optional()})],
+  startDesktopRepair: [repairScope.extend({token,agent,attachIndex:stepIndex.optional(),manualOnly:z.boolean().optional()})],
   desktopRepairs: [repairScope],
   replayDesktopRepair: [repairScope,runId,z.boolean()],
   controlDesktopRepair: [repairScope,runId,z.enum(['pause','resume','takeover','stop','clear'])],

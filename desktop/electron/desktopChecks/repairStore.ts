@@ -53,8 +53,30 @@ const check = z
     runtimeId: z.literal(''),
   })
   .strict();
+const preflight = z.object({
+  mode: z.enum(['automatic', 'manual', 'stale']),
+  message: z.string().max(600),
+  entry: z.string().max(600).optional(),
+  electronVersion: z.string().max(80).optional(),
+  dependencyCount: n.optional(),
+  issues: z.array(z.string().max(240)).max(8).optional(),
+}).strict();
+const attempt = z.object({
+  startedAt: n,
+  endedAt: n,
+  phase: z.enum(['passed', 'failed', 'stopped', 'incomplete']),
+  stage: z.enum(['preflight', 'launch', 'window', 'check', 'cancelled']),
+  partial: z.boolean(),
+  passed: n.max(8),
+  total: n.min(1).max(8),
+  message: z.string().max(600),
+}).strict().refine(a => a.passed <= a.total && a.endedAt >= a.startedAt &&
+  (a.phase !== 'passed' || (a.stage === 'check' && a.passed === a.total)));
 const recordSchema = z
   .object({
+    manualOnly: z.boolean().optional(),
+    preflight: preflight.optional(),
+    attempts: z.array(attempt).max(6).optional(),
     id: runId,
     dir: z.string().max(8192),
     conversationId: z.string().min(1).max(256),
@@ -98,6 +120,9 @@ const persisted = z
       source.runId === r.before.runId &&
       r.selected.every((i) => r.before.steps[i]?.state === 'failed') &&
       new Set(r.selected).size === r.selected.length &&
+      (!r.attempts || (!!r.candidateId && r.attempts.every(a =>
+        a.total === (a.partial ? Math.max(...r.selected) + 1 : r.before.steps.length) &&
+        a.partial === (a.total < r.before.steps.length)))) &&
       (!r.after || (r.after.runId === r.id && r.after.dir === r.dir)) &&
       (r.candidateId === undefined ? !r.head : r.candidateId === r.id && !!r.head),
   );

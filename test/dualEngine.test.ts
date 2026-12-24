@@ -303,7 +303,7 @@ it('keeps each authorized repair turn metered and never switches engines when a 
   const [recipient] = recipients(sessions, dir, 'demo');
   expect(recipient).toMatchObject({ id: 'compatible', images: false });
   const repair = () => dispatchRepair(sessions, record, recipient, cwd, undefined,
-    new AbortController().signal, async () => {});
+    new AbortController().signal, async () => {}, async () => { throw Error('Unexpected native continuation'); });
   await repair();
   expect(readFileSync(join(cwd, 'note.txt'), 'utf8')).toBe('first');
   expect(existsSync(join(dir, 'note.txt'))).toBe(false);

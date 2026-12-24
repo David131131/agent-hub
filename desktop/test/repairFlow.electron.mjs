@@ -15,6 +15,8 @@ const restarted = process.argv.includes('--check-restart');
 const withCandidate = process.argv.includes('--old-candidate');
 const withDeps = process.argv.includes('--deps');
 const stress = process.argv.includes('--stress');
+const withHelp = process.argv.includes('--assist');
+const expectedCalls = withHelp ? 2 : 1;
 const { data, agents, projectsDir } = isolatedDesktop({ profile, restarted, review: false });
 const fs = createRequire(import.meta.url)('original-fs');
 const name = 'repair-flow';
@@ -88,6 +90,18 @@ case "$1" in
     esac
     [ -f .git ] && grep -Fq "$HOME/" .git && [ -f screen.html ] || exit 42
     [ ! -f .env ] || exit 43
+    if [ -f "$HOME/request-help" ]; then
+      mv "$HOME/request-help" "$HOME/awaiting-help"
+      while [ "$#" -gt 1 ]; do
+        if [ "$1" = "-o" ]; then
+          echo 'AGENT_HUB_REQUEST {"kind":"login","question":"请在本机完成登录"}' > "$2"
+          echo '{"type":"turn.completed","usage":{"input_tokens":37,"output_tokens":5}}'
+          exit 0
+        fi
+        shift
+      done
+      exit 46
+    fi
     sed "s/='全部记录'/=this.value+'明细 共一条'/" screen.html > screen.tmp
     mv screen.tmp screen.html
     while [ "$#" -gt 1 ]; do
@@ -240,7 +254,7 @@ app.once('browser-window-created', (_, win) => {
       prompts.push(first);
       return { response: 0 };
     }
-    assert(['信任并启动', '创建临时副本', '确认本次验收', '确认修复'].includes(second), options.message);
+    assert(['信任并启动', '创建临时副本', '确认本次验收', '确认修复', '确认继续修复'].includes(second), options.message);
     prompts.push(second);
     if (pending && second === '确认修复') {
       pending.opened = true;
@@ -260,7 +274,7 @@ app.once('browser-window-created', (_, win) => {
     seed();
     const opened = await call('openProject', dir);
     const { conversationId } = opened.workspace;
-    await call('saveUsage', dir, { mode: 'balanced', dailyLimit: 1 });
+    await call('saveUsage', dir, { mode: 'balanced', dailyLimit: expectedCalls });
     const base = git('rev-parse', 'HEAD');
     const sourceHead = withCandidate ? seedCandidate(base, conversationId) : base;
     const [choice] = (await call('detectRuntime', source)).filter((x) => x.kind === 'electron');
@@ -302,7 +316,7 @@ app.once('browser-window-created', (_, win) => {
     const offer = await prepare();
     assert.equal(offer.preflight?.mode, 'automatic', JSON.stringify(offer.preflight));
     if (withDeps) assert.equal(offer.preflight.dependencyCount, 2);
-    assert.equal(offer.remaining, 1);
+    assert.equal(offer.remaining, expectedCalls);
     assert.equal(await usage(), beforeUsage);
     assert.deepEqual(calls(), []);
     assert.equal(offer.sourceHead, sourceHead);
@@ -381,13 +395,29 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(prompts.pop(), '确认修复');
       console.log('PASS stale old candidate blocks dispatch after confirmation');
     }
+    if (withHelp) fs.writeFileSync(join(app.getPath('home'), 'request-help'), '1');
     const started = await start(await prepare());
+    if (withHelp) {
+      const workspace = async () => (await call('getOpenWorkspaces')).find(w => w.path === dir);
+      const waiting = await until(workspace, ws => ws.requests?.some(c => c.repairId === started.id));
+      const card = waiting.requests.find(c => c.repairId === started.id);
+      assert.equal(card.query.kind, 'login');
+      assert.equal(card.runId, undefined);
+      const answer = { id: card.id, action: 'answer' };
+      await assert.rejects(call('respond', dir, 'other', answer));
+      await assert.rejects(call('respond', dir, conversationId, { ...answer, text: '123456' }));
+      assert.equal(await usage(), beforeUsage + 1);
+      assert.equal(calls().length, 1);
+      await call('respond', dir, conversationId, answer);
+      await assert.rejects(call('respond', dir, conversationId, answer));
+      assert(!((await workspace()).requests ?? []).some(c => c.id === card.id));
+    }
     const ready = await status(started.id, 'ready');
     assert(ready.candidateId && ready.canReplay && ready.canReview, JSON.stringify(ready));
     assert.equal(ready.preflight?.mode, 'automatic');
     assert.equal(ready.attempts?.length ?? 0, 0);
-    assert.equal(ready.calls, 1);
-    assert.equal(ready.tokens, 42);
+    assert.equal(ready.calls, expectedCalls);
+    assert.equal(ready.tokens, 42 * expectedCalls);
     assert.equal(ready.conversationId, conversationId);
     assert.equal(ready.sourceHead, sourceHead);
     assert.equal(ready.before.id, before.id);
@@ -406,9 +436,11 @@ app.once('browser-window-created', (_, win) => {
     assert.match(exhausted.reason, /预算/);
     await assert.rejects(start(exhausted));
     assert.equal(git('status', '--porcelain'), '');
-    assert.equal(calls().length, 1);
+    assert.equal(calls().length, expectedCalls);
+    assert.equal(new Set(calls()).size, 1);
     assert.notEqual(calls()[0], dir);
-    assert.equal(await usage(), beforeUsage + 1);
+    assert.equal(await usage(), beforeUsage + expectedCalls);
+    if (withHelp) assert.equal(prompts.pop(), '确认继续修复');
     assert.deepEqual(prompts, ['信任并启动', '确认本次验收', '确认修复', '确认修复', '确认修复']);
     fs.writeFileSync(
       saved,
@@ -419,10 +451,10 @@ app.once('browser-window-created', (_, win) => {
         base,
         sourceHead,
         head: ready.head,
-        expectedUsage: beforeUsage + 1,
+        expectedUsage: beforeUsage + expectedCalls,
       }),
     );
-    console.log('PASS one isolated edit, 42 tokens, exhausted quota blocks second call, no automatic replay');
+    console.log('PASS one isolated edit, limited to', expectedCalls, 'confirmed calls, no automatic replay');
   }
 
   async function coldLaunch() {
@@ -438,7 +470,7 @@ app.once('browser-window-created', (_, win) => {
     assert.equal(launches().length, 1);
     assert(!ready.before.steps.some((s) => s.shot));
     assert.equal(await usage(), expectedUsage);
-    assert.equal(calls().length, 1);
+    assert.equal(calls().length, expectedCalls);
     assert.deepEqual(prompts, []);
     assert.equal(read(screen), original);
     console.log('PASS cold restart recovered repair without screenshot, launch or redispatch');
@@ -463,10 +495,10 @@ app.once('browser-window-created', (_, win) => {
       assert(result.canReplay && result.canReview);
       assert.equal(result.head, head);
       assert.equal(result.candidateId, candidateId);
-      assert.equal(result.calls, 1);
-      assert.equal(result.tokens, 42);
+      assert.equal(result.calls, expectedCalls);
+      assert.equal(result.tokens, 42 * expectedCalls);
       assert.equal(await usage(), expectedUsage);
-      assert.equal(calls().length, 1);
+      assert.equal(calls().length, expectedCalls);
       const attempt = result.attempts?.at(-1);
       assert.equal(attempt?.phase, phase, JSON.stringify(result));
       assert.equal(attempt.stage, stage);
@@ -513,7 +545,7 @@ app.once('browser-window-created', (_, win) => {
     fs.writeFileSync(failLaunch, 'exit before opening a window');
     await replay(false, 'incomplete', 'launch');
     fs.unlinkSync(failLaunch);
-    console.log('PASS declined launch and real startup failure retained one candidate and one model call');
+    console.log('PASS declined launch and real startup failure retained one candidate without redispatch');
     for (let round = 1; round <= (stress ? 3 : 1); round++) {
       await replay(true, 'passed', 'check');
       await replay(false, 'passed', 'check');
