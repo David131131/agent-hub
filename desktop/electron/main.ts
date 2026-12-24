@@ -797,11 +797,11 @@ function registerIpc() {
   handle('hub:getOpenWorkspaces', () => sessions.states);
   handle('hub:workspaceAction', (_e, dir: string, action: WorkspaceAction) => sessions.action(dir, action));
   handle('hub:currentWork',()=>work.progress());
-  handle('hub:workSessions',(_e,dir:string,command:import('../src/shared/workSessions.js').WorkCommand)=>{
+  handle('hub:workSessions',async (_e,dir:string,command:import('../src/shared/workSessions.js').WorkCommand)=>{
     assertOpenProject(dir);
     if(quitting && command.type!=='stop')throw Error('正在退出。');
     const path=resolve(expandHome(dir));
-    const state=work.command(path,command);
+    const state=await work.request(path,command);
     if(command.type==='run'){
       for(const [key,entry] of alerts)
         if(entry.target.path===path&&entry.target.workSessionId===command.id)removeAlert(key);

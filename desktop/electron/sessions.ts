@@ -120,7 +120,9 @@ export class ProjectSessions {
     await this.archiving.get(runId);
   }
 
-  private readonly singleWorkers = new Map<string, AbortController>();
+  private readonly singleWorkers = new Map<string, {
+    dir:string; group?:string; controllers: Map<string,AbortController>;
+  }>();
   hasWorkSession(dir:string) {
     const entry = this.sessions.get(pathFor(dir));
     return !!entry && this.singleWorkers.has(entry.root);
@@ -128,12 +130,22 @@ export class ProjectSessions {
 
   // Hold the existing write exclusion through approval, assistance, verification
   // and durable candidate creation, while keeping independent consultations open.
-  claimWork(dir:string, controller:AbortController) {
-    this.forJob(dir);
+  claimWork(dir:string, controller:AbortController, pair?:{group:string; id:string}) {
     const {root,workspace}=this.get(dir);
-    this.singleWorkers.set(root,controller);
+    const existing=this.singleWorkers.get(root);
+    const id=pair?.id ?? '';
+    if (!existing) this.forJob(dir);
+    else if (!pair || existing.group!==pair.group || existing.dir!==dir || existing.controllers.has(id) ||
+      existing.controllers.size>=2 || this.previewRoot(dir)!==root || workspace.busy)
+      throw Error('该目录有成员正在工作，请等待完成或先停止。');
+    // Joining only a validated pair keeps the original adapter set frozen.
+    const lock=existing ?? {dir, group:pair?.group, controllers:new Map<string,AbortController>()};
+    lock.controllers.set(id,controller);
+    this.singleWorkers.set(root,lock);
     return {conversationId:workspace.state.conversationId, release:()=>{
-      if(this.singleWorkers.get(root)===controller)this.singleWorkers.delete(root);
+      if (this.singleWorkers.get(root)!==lock || lock.controllers.get(id)!==controller) return;
+      lock.controllers.delete(id);
+      if(!lock.controllers.size)this.singleWorkers.delete(root);
     }};
   }
 
@@ -178,7 +190,7 @@ export class ProjectSessions {
   }
 
   stopAll() {
-    for(const controller of this.singleWorkers.values())controller.abort();
+    for(const lock of this.singleWorkers.values())for(const controller of lock.controllers.values())controller.abort();
     this.consultations.stopAll();
     for (const { workspace } of this.sessions.values()) {
       if (workspace.state.jobId) workspace.action({ type: 'stop', jobId: workspace.state.jobId }, () => {});

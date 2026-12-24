@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { withHubCapacity } from '../src/core/workSessions/native/scheduler.js';
 import { withConsultationSlot } from '../src/core/consultationSlots.js';
 import type { AgentRunOptions } from '../src/core/types.js';
 import { meteredAdapters, saveUsageSettings, usageReport } from '../src/core/usageStore.js';
@@ -57,6 +58,29 @@ function invoke(s: NativeSlot, cli: MockAdapter, onOutput?: AgentRunOptions['onO
     },
   });
 }
+it('shares a project limit with authorized Hub turns without giving native CLIs a Hub slot', async () => {
+  const hold = gate(),
+    ready = gate(),
+    queued = gate();
+  const first = withNativeSlot(slot('native', { concurrency: 1 }), () => {
+    ready.open();
+    return hold.wait;
+  });
+  await ready.wait;
+  let called = false;
+  const second = withHubCapacity(slot('hub', { member: 'ollama', concurrency: 1, queued: queued.open }), async () => {
+    called = true;
+  });
+  try {
+    await queued.wait;
+    expect(called).toBe(false);
+  } finally {
+    hold.open();
+  }
+  await Promise.all([first, second]);
+  expect(called).toBe(true);
+  await expect(withHubCapacity(slot('invalid'), async () => {})).rejects.toThrow();
+});
 function dispatch(s: NativeSlot, cli: MockAdapter) {
   return withNativeSlot(s, () => invoke(s, cli));
 }

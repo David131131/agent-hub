@@ -150,7 +150,7 @@ export async function decideReview(cwd: string, id: string, head: string, action
   if (record.cwd !== cwd || range.head !== head || active.has(run.reviewRoot!))
     throw new Error('项目或审阅版本不匹配，或正在处理。');
   const undo = action === 'undo';
-  const { workSessionId, workCandidateKey, workCheckout, desktopRepairSource: origin } =
+  const { workSessionId, workSourceOwner = workSessionId, workInputs, workCandidateKey, workCheckout, desktopRepairSource: origin } =
     JSON.parse(readFileSync(join(run.logDir, 'plan.json'), 'utf8'));
   if (workSessionId && d.outcome === 'pending' && (!workCandidateKey || projectKey(target) !== workCandidateKey))
     throw Error('工作会话候选目录已被替换，请重新核对。');
@@ -176,6 +176,10 @@ export async function decideReview(cwd: string, id: string, head: string, action
     const cleanup = d.outcome === 'pending' ? { ...record, d: { ...d } } : undefined;
     if (!undo && inspection.state !== 'applied') await checkCandidate(record);
     if (action === 'accept' && inspection.state !== 'applied') {
+      if (workInputs !== undefined) {
+        const { validateCombination } = await import('./workSessions/combination.js');
+        await validateCombination(record, workSessionId, workInputs);
+      }
       // A new repair can be based on a still-pending candidate. Re-check it
       // even when acceptance comes from history instead of the repair panel.
       if (origin !== undefined) {
@@ -187,13 +191,13 @@ export async function decideReview(cwd: string, id: string, head: string, action
         if (parent?.d.outcome === 'discarded') {
           const plan = JSON.parse(readFileSync(join(parent.run.logDir, 'plan.json'), 'utf8'));
           if (parent.cwd !== cwd || parent.identity !== record.identity || parent.run.mode !== 'worktree' ||
-              plan.workSessionId !== workSessionId || plan.workCandidateKey !== origin.candidateKey ||
+              plan.workSessionId !== workSourceOwner || plan.workCandidateKey !== origin.candidateKey ||
               parent.range.head !== origin.head || parent.range.base !== origin.base || parent.run.ref !== origin.ref)
             throw Error('前一轮候选与当前工作记录不匹配。');
           const base = await inspectRepairSource(cwd, undefined, workSessionId);
           current = { ...base, head: parent.range.head, candidateKey: plan.workCandidateKey };
         } else {
-          current = await inspectRepairSource(cwd, origin?.runId, workSessionId);
+          current = await inspectRepairSource(cwd, origin?.runId, workSourceOwner);
         }
         if (!origin || current.base !== range.base || current.key !== record.identity ||
             current.key !== origin.key || current.head !== origin.head || current.ref !== origin.ref ||

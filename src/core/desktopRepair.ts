@@ -77,6 +77,8 @@ interface RepairOptions {
   session?: {
     id: string;
     title: string;
+    sourceOwner?: string;
+    inputs?: import('./workSessions/combination.js').CombinationInput[];
     checkout: () => { runId: string; key: string } | undefined;
     verify: (target: string, head: string, files: string[]) => Promise<Pick<import('./verification.js').Verification,'checks'|'status'>>;
   };
@@ -103,7 +105,7 @@ export async function makeRepairCandidate(options: RepairOptions) {
   if (!/^\d{8}-\d{6}-[a-f0-9]{4}$/.test(runId) || runId === previous) throw Error('修复运行编号无效。');
   const validate = async () => {
     signal.throwIfAborted();
-    const source = await inspectRepairSource(dir, previous, session?.id);
+    const source = await inspectRepairSource(dir, previous, session?.sourceOwner ?? session?.id);
     if (source.key !== key || source.base !== base || source.head !== from || source.ref !== ref) throw changed();
     if (source.candidateKey !== candidateKey) throw changed();
     signal.throwIfAborted();
@@ -136,8 +138,12 @@ export async function makeRepairCandidate(options: RepairOptions) {
   };
   const plan: Plan = {
     goal: task.title,
-    summary: session ? '单成员工作 · '+(previous ?? '当前项目') : previous ? '基于待审阅版本 ' + previous + ' 修复' : '基于当前项目修复',
-    tasks: [task],
+    summary: session?.inputs ? '组合两份成员候选并独立检查' : session ? '单成员工作 · '+(previous ?? '当前项目') : previous ? '基于待审阅版本 ' + previous + ' 修复' : '基于当前项目修复',
+    tasks: session?.inputs ? session.inputs.map((input,index) => ({
+      ...task, id: 'member-' + (index+1), title: input.title,
+      agent: reviewRecord(input.runId).run.results[0].agent,
+      instructions: '组合已确认的成员候选 ' + input.runId,
+    })) : [task],
   };
   atomicJson(join(logDir, 'plan.json'), { cwd: dir, projectKey: key, conversationId, plan, desktopRepairSource, workSessionId:session?.id });
   const result: RunResult = {
@@ -197,6 +203,7 @@ export async function makeRepairCandidate(options: RepairOptions) {
       assertProject(logDir, logKey);
       atomicJson(join(logDir, 'plan.json'), {
         cwd: dir, projectKey: key, conversationId, plan, desktopRepairSource,
+        workSourceOwner: session.sourceOwner, workInputs: session.inputs,
         workSessionId: session.id, workCandidateKey: targetKey, workCheckout: session.checkout(),
       });
     }
@@ -219,6 +226,19 @@ export async function makeRepairCandidate(options: RepairOptions) {
         text: session ? '已生成独立工作候选，请核对检查结果和改动。' : '已生成独立修复候选，等待复验和人工审阅。',
       },
     ];
+    if (session?.inputs) {
+      result.results = await Promise.all(session.inputs.map(async (input, index) => {
+        const part = reviewRecord(input.runId).run.results[0];
+        return {
+          ...result.results[0],
+          agent: part.agent,
+          task: plan.tasks[index],
+          assignReason: '组合所选候选', text: '贡献来自 ' + input.runId,
+          filesChanged: await G.changedFiles(dir, base, input.head),
+          mergedRange: {base, head:input.head},
+        };
+      }));
+    }
     result.delivery = {
       outcome: 'pending',
       published: false,

@@ -45,6 +45,7 @@ import { blankMedia, type MediaDraft } from './components/MediaControls';
 import type { MediaRequest } from './shared/types';
 import { ChatView } from './components/ChatView';
 import { ConsultationWorkspace } from './components/consultations';
+import { WorkScreenshot, recipients as screenshotTargets, type Evidence } from './components/WorkScreenshot';
 import type { WorkClient, WorkSessionProps, WorkProgress } from './shared/workSessions';
 import type { ConsultationClient } from './shared/consultations';
 import { ConfigView } from './components/ConfigView';
@@ -96,7 +97,7 @@ export function App() {
     client.consultations && client.onConsultations
       ? { consultations:client.consultations, onConsultations:client.onConsultations } : undefined, [client]);
   const workClient=useMemo<WorkClient|undefined>(()=>client.workSessions && client.onWorkSessions ?
-    {workSessions:client.workSessions,onWorkSessions:client.onWorkSessions}:undefined,[client]);
+    {workSessions:client.workSessions,onWorkSessions:client.onWorkSessions,filePatch:client.filePatch}:undefined,[client]);
   const [workProgress, setWorkProgress]=useState<Record<string,WorkProgress>>({});
   const [chatFocus, focusChat] = useState<{path:string;id:string;nonce:number;work?:boolean}>();
   const chatNavigation = useRef(0);
@@ -124,7 +125,9 @@ export function App() {
   const [resultSelection, selectResult] = useState<Record<string, string | undefined>>({});
   const [report, showReport] = useState<{key:string;id:string}>();
   const [resultVersion, reloadResults] = useState(0);
-  const [preview,setPreview]=useState<{key:string;first?:string;pendingId?:string}>();
+  const [preview,setPreview]=useState<{key:string;first?:string;pendingId?:string;work?:boolean}>();
+  const [screenshot,chooseScreenshot]=useState<{file:File;targets:ReturnType<typeof screenshotTargets>;key:string}>();
+  const [evidence,setEvidence]=useState<Evidence>();
   const [configScope,setConfigScope]=useState<'project'|'global'>('global');
   const [activeTab, setActiveTab] = useState<NavTab>('chat');
   const [meta, setMeta] = useState<DesktopMeta | null>(null);
@@ -185,10 +188,20 @@ export function App() {
   useEffect(() => {
     attachmentTarget.current = { key: draftKey, draft: mediaDrafts[draftKey], preview };
   }, [draftKey, mediaDrafts, preview]);
-  const attachPreview = (file: File) => {
+  useEffect(()=>{chooseScreenshot(undefined);setEvidence(undefined);},[draftKey]);
+  const attachPreview = async (file: File) => {
     const current = attachmentTarget.current;
     if (!preview || current.preview !== preview || draftKey !== current.key || currentPath.current !== path)
       throw new Error('预览或当前对话已改变，请重新截图。');
+    if(preview.work){
+      if(!path || !preview.pendingId || !workClient || file.type!=='image/png' || file.size>8*1024*1024)
+        throw Error('请选择不超过 8 MiB 的组合版本 PNG 截图。');
+      if(evidence)throw Error('请先移除或提交已暂存的工作截图。');
+      const targets=screenshotTargets(await workClient.workSessions(path,{type:'list'}),preview.pendingId);
+      if(attachmentTarget.current.preview!==preview || currentPath.current!==path)throw Error('预览已切换。');
+      chooseScreenshot({file,targets,key:draftKey});
+      return;
+    }
     const draft = current.draft ?? blankMedia;
     const files = [...draft.files, file];
     validateSelection(files, draft.mode);
@@ -534,6 +547,28 @@ export function App() {
       if (!saved && latest.current.drafts[draftKey]===draftText) save();
     };
   },[draftKey,client,cid,path,draftText,reportError]);
+  const reviewDraft = async (member:AgentId,text:string,fingerprint?:string) => {
+    if(!path || !client.consultations || !fingerprint || !text.trim() || text.length>16000)
+      throw Error('评审成员不可用或内容超出 16000 字。');
+    const check=()=>{
+      if(currentPath.current!==path || latest.current.sessions[path]?.conversationId!==cid)
+        throw Error('项目或主对话已更换，请回到原项目查看。');
+    };
+    check();
+    const roster=await client.consultations(path,{type:'list'});
+    if(!roster.members.some(m=>m.id===member && m.fingerprint===fingerprint && !m.blocked))
+      throw Error('评审成员或模型已改变，请重新选择。');
+    check();
+    const projectKey=roster.projectKey;
+    const created=await client.consultations(path,{type:'create',member,projectKey,fingerprint});
+    const topic=created.topics[0];
+    check();
+    if(!topic || topic.member.id!==member || topic.member.fingerprint!==fingerprint || topic.draft || topic.messages.length)
+      throw Error('无法确认新话题，未写入评审资料。');
+    await client.consultations(path,{type:'draft',id:topic.id,projectKey,text});
+    check();
+    showChat(path,topic.id);
+  };
   const bringBack = (quote:string) => {
     if (!path || currentPath.current!==path || latest.current.sessions[path]?.conversationId!==cid)
       throw Error('当前项目或主对话已改变，请重新选择。');
@@ -990,9 +1025,12 @@ export function App() {
         client={client}
       >
       <div className="flex-1 min-w-0 flex flex-col h-full">
+        {screenshot?.key===draftKey && path &&
+          <WorkScreenshot file={screenshot.file} targets={screenshot.targets} close={()=>chooseScreenshot(undefined)}
+            choose={target=>{setEvidence(target);chooseScreenshot(undefined);showChat(path,target.id,true);setActiveTab('chat');}}/>}
         {preview?.key===draftKey && path && currentProject &&
           <ProjectPreviewDialog key={draftKey} dir={path} title={currentProject.name} cid={active.conversationId}
-            first={preview.first} pendingId={preview.pendingId} onAttach={attachPreview} onFeedback={checkFeedback}
+            first={preview.first} pendingId={preview.pendingId} candidateAttachmentsOnly={preview.work} onAttach={attachPreview} onFeedback={checkFeedback}
             artifacts={messages.flatMap(m=>m.artifact?[m.artifact]:[])} close={()=>setPreview(undefined)}/>}
         {path && memory?.dir === path && currentProject &&
           <MemoryDialog dir={path} client={client} name={currentProject.name} seed={memory.text}
@@ -1044,13 +1082,17 @@ export function App() {
             Node.js 和 npm 未就绪，点此前往「账号」重试。已安装的独立 CLI 仍可使用。
           </button>}
         {single && path && (activeTab==='chat'||activeTab==='board') &&
-          <button className="app-no-drag flex shrink-0 items-center gap-2 bg-surface border-b border-line px-5 py-2 text-xs text-ink-secondary hover:bg-hover"
-            onClick={()=>{showChat(path,single.id,true);setActiveTab('chat');}}>
-            <span className="h-2 w-2 rounded-full bg-activity animate-pulse"/>
-            <strong className="shrink-0">{agentMeta(single.member).shortName}</strong>
-            <span className="truncate">{single.title} · {single.message}</span>
-            <span className="ml-auto shrink-0">打开工作会话 →</span>
-          </button>}
+          <div className="app-no-drag flex shrink-0 bg-surface border-b border-line divide-x divide-line">
+            {[single,...(single.others??[])].map(job=>
+              <button key={job.requestId} className="flex flex-1 min-w-0 items-center gap-2 px-4 py-2 text-xs text-ink-secondary hover:bg-hover"
+                title={job.title+' · '+job.message+' · '+job.requestId}
+                onClick={()=>{showChat(path,job.id,true);setActiveTab('chat');}}>
+                <span className="shrink-0 h-2 w-2 rounded-full bg-activity animate-pulse"/>
+                <strong className="shrink-0">{agentMeta(job.member).shortName}</strong>
+                <span className="truncate">{job.title} · {job.message}</span>
+                <span className="ml-auto shrink-0">{single.others?.length?'打开':'打开工作会话'} →</span>
+              </button>)}
+          </div>}
         {configSnap && activeTab!=='board' && active.jobId && activity !== 'idle' &&
           <LiveActivity renderTaskControls={renderTaskControls} onRequest={openRequest} key={active.jobId} state={active} config={configSnap.effective}
             openBoard={()=>setActiveTab('board')}/>}
@@ -1101,7 +1143,16 @@ export function App() {
               statuses={statuses} onBringBack={bringBack} onBoard={()=>setActiveTab('board')}
               work={workClient?{dir:path,client:workClient,workspace:active,statuses,
                 focus:chatFocus?.path===path && chatFocus.work?chatFocus:undefined,
-                onReview:id=>showReport({key:draftKey,id}),onAssistance:()=>openRequest()}:undefined}
+                onReview:id=>showReport({key:draftKey,id}),
+                onPreview:client.projectPreviews?id=>setPreview({key:draftKey,pendingId:id,work:true}):undefined,
+                evidence,onClearEvidence:file=>setEvidence(previous=>previous?.file===file?undefined:previous),
+                onConsultDraft:consultationClient?reviewDraft:undefined,onLeadDraft:bringBack,
+                onAssistance:requestId=>{
+                  if(!requestId)return openRequest();
+                  const card=assistance.cards.find(c=>c.repairId===requestId);
+                  if(!card)return setError('该成员的协助请求已结束或尚未就绪。');
+                  openRequest(card.id);
+                }}:undefined}
               focus={chatFocus?.path===path&&!chatFocus.work?chatFocus:undefined}>
             <ChatView
               onRemember={(text) => setMemory({ dir: path, text })}

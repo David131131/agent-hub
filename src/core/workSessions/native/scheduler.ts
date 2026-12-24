@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import { isAbsolute, sep } from 'node:path';
 import { withWorkerCapacity } from '../../consultationSlots.js';
 import { assertProject, projectKey } from '../../projectIdentity.js';
-import { providerId, supportsRole, type AgentId } from '../../registry.js';
+import { canHostHub, providerId, supportsRole, type AgentId } from '../../registry.js';
 import type { AgentRunOptions } from '../../types.js';
 
 export interface NativeSlot {
@@ -92,13 +92,13 @@ function blocked(slot: Reservation) {
   if (count >= limit) return '已达到项目并发上限，等待成员执行';
 }
 
-function reserve(input: NativeSlot): Reservation {
+function reserve(input: NativeSlot, hub: boolean): Reservation {
   const { projectKey: key, member, sessionId, requestId, cwd, concurrency, resumeId } = input;
   if (
     !key.trim() ||
     !sessionId.trim() ||
     !requestId.trim() ||
-    !supportsRole(member, 'worker') ||
+    (hub ? !canHostHub(member) || resumeId !== undefined : !supportsRole(member, 'worker')) ||
     !isAbsolute(cwd) ||
     !Number.isInteger(concurrency) ||
     concurrency < 1 ||
@@ -125,9 +125,18 @@ function reserve(input: NativeSlot): Reservation {
 
 // A queued request holds its identities, never a worker or budget. Releasing
 // on abort alone would let a second process start before the first has exited.
-export async function withNativeSlot<T>(input: NativeSlot, run: () => Promise<T>): Promise<T> {
+export function withNativeSlot<T>(input: NativeSlot, run: () => Promise<T>): Promise<T> {
+  return schedule(input, run, false);
+}
+
+// Share capacity with an explicitly enabled Hub worker, never a thread or transport.
+export function withHubCapacity<T>(input: Omit<NativeSlot, 'resumeId'>, run: () => Promise<T>): Promise<T> {
+  return schedule(input, run, true);
+}
+
+async function schedule<T>(input: NativeSlot, run: () => Promise<T>, hub: boolean): Promise<T> {
   input.signal.throwIfAborted();
-  const slot = reserve(input);
+  const slot = reserve(input, hub);
   reservations.add(slot);
   try {
     return await withWorkerCapacity(
@@ -139,7 +148,7 @@ export async function withNativeSlot<T>(input: NativeSlot, run: () => Promise<T>
         assertProject(slot.cwd, slot.checkout);
         slot.running = true;
         try {
-          const result = await current.run(slot, run);
+          const result = await (hub ? run() : current.run(slot, run));
           slot.signal.throwIfAborted();
           return result;
         } finally {

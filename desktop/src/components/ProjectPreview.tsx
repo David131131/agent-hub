@@ -36,6 +36,7 @@ type Props = {
   cid: string;
   artifacts: Asset[];
   pendingId?: string;
+  candidateAttachmentsOnly?: boolean;
   first?: string;
   onFeedback?: DeliverablesProps['onFeedback'];
   onAttach?: (file: File) => void | Promise<void>;
@@ -212,7 +213,7 @@ function Media({
   );
 }
 
-export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendingId, onAttach, onFeedback, close }: Props) {
+export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendingId, candidateAttachmentsOnly, onAttach, onFeedback, close }: Props) {
   const modal = useRef<HTMLDialogElement>(null);
   const [sidebar, setSidebar] = useState(true);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
@@ -234,6 +235,7 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
   const [index, setIndex] = useState<PreviewIndex>();
   const [error, setError] = useState('');
   const runId = pending ? pendingId : undefined;
+  if (candidateAttachmentsOnly && !runId) onAttach=undefined;
   useLayoutEffect(() => {
     const el = modal.current!;
     el.showModal();

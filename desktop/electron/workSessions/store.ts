@@ -16,9 +16,20 @@ const title = z.string().trim().min(1).max(80);
 const text = z.string().max(16000);
 const count = z.number().int().safe().nonnegative();
 const scope = { projectKey: key, id: uuid };
+const versions = z.tuple([runId.nullable(), runId.nullable()]);
+const task = z.string().trim().min(1).max(2000);
+const tasks = z.tuple([task, task]);
+const groupScope = { ...scope, versions, groupId: uuid };
+const excerpt = z.string().trim().min(1).max(8000);
 export const workCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('list') }).strict(),
   z.object({ type: z.literal('create'), projectKey: key, member: agentIdSchema, fingerprint: key }).strict(),
+  z.object({ type: z.literal('invite'), ...scope, peerId: uuid, tasks, afterFirst: z.boolean(), versions }).strict(),
+  z.object({ type: z.literal('offer'), ...groupScope, text: excerpt }).strict(),
+  z.object({ type: z.literal('reference'), ...groupScope, text: excerpt }).strict(),
+  z.object({ type: z.literal('answer'), ...groupScope, accept: z.boolean(), candidateId: runId }).strict(),
+  z.object({ type: z.literal('combine'), ...groupScope }).strict(),
+  z.object({ type: z.literal('disband'), ...groupScope }).strict(),
   z.object({ type: z.literal('draft'), ...scope, text }).strict(),
   z.object({ type: z.literal('rename'), ...scope, title }).strict(),
   z
@@ -28,6 +39,11 @@ export const workCommand = z.discriminatedUnion('type', [
       text: text.refine((t) => !!t.trim()),
       fingerprint: key,
       lastId: runId.optional(),
+      groupId: uuid.optional(),
+      evidence: z
+        .object({ runId, head: hash, bytes: z.instanceof(Uint8Array).refine((b) => b.byteLength <= 8 * 1024 * 1024) })
+        .strict()
+        .optional(),
       candidateId: runId.optional(),
     })
     .strict(),
@@ -73,7 +89,31 @@ const round = z.object({
   tokens: count.optional(),
   canReview: z.boolean().optional(),
 });
+const combination = z.object({
+  id: runId,
+  inputs: z.tuple([runId, runId]),
+  heads: z.tuple([hash, hash]),
+  phase: z.enum(['checking', 'pending', 'conflict', 'failed', 'stopped', 'published', 'discarded', 'reverted']),
+  message: z.string(),
+  stale: z.boolean().optional(),
+  head: hash.optional(),
+  files: z.array(z.string()),
+  overlaps: z.array(z.string()),
+  checks: z.array(check),
+  verification: z.enum(['passed', 'failed', 'unverified', 'cancelled']).optional(),
+  canReview: z.boolean().optional(),
+});
+const group = z.object({
+  id: uuid,
+  ids: z.tuple([uuid, uuid]),
+  tasks,
+  starting: versions,
+  afterFirst: z.boolean(),
+  transfer: z.object({ from: uuid, text: excerpt, accepted: z.boolean(), candidateId: runId }).optional(),
+  combination: combination.optional(),
+});
 const stored = z.object({
+  group: group.optional(),
   projectKey: key,
   session: z.object({
     id: uuid,
@@ -84,6 +124,7 @@ const stored = z.object({
       fingerprint: key,
       resume: z.enum(['native', 'history']),
       note: z.string().optional(),
+      images: z.boolean().optional(),
     }),
     title,
     draft: text,
@@ -175,6 +216,15 @@ export class WorkBook {
           // Without a completed candidate, an interrupted checkout may contain
           // partial writes. Leave it untouched and do not bind it to the next call.
           if (!last.head) row.checkout = undefined;
+        }
+        if (row.group) {
+          const { ids, combination } = row.group;
+          if (ids[0] !== s.id || ids[1] === s.id) throw Error();
+          if (combination?.phase === 'checking') {
+            combination.phase = 'failed';
+            combination.message = '上次组合检查中断，未自动重试。请重新组合。';
+            combination.stale = true;
+          }
         }
         this.entries.set(s.id, row);
       } catch {

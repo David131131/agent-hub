@@ -1,3 +1,8 @@
+import { checkFiles } from '../../../src/core/attachments.js';
+import { combine, prepareCombination } from './combine.js';
+import { checkTransfer, editGroup, groupOwner, groupView, inheritedSource } from './groups.js';
+import { providerId } from '../../../src/core/registry.js';
+import type { WorkProgress } from '../../src/shared/workSessions.js';
 import { randomUUID } from 'node:crypto';
 import { newRunId } from '../../../src/core/executor.js';
 import { projectKey } from '../../../src/core/projectIdentity.js';
@@ -11,7 +16,16 @@ import { active, WorkBook, workCommand, type StoredWork } from './store.js';
 import { perform, targets, type WorkTarget } from './worker.js';
 
 type Confirm = (dir: string, detail: string, signal: AbortSignal) => Promise<boolean>;
-type Live = { key: string; id: string; dir: string; controller: AbortController; session: WorkSession };
+type Live = {
+  key: string;
+  id: string;
+  dir: string;
+  controller: AbortController;
+  session: WorkSession;
+  combination?: boolean;
+  group?: string;
+  role?: 'A' | 'B';
+};
 const stale = () => Error('工作会话、项目或候选已改变，请刷新后重试。');
 
 // Cache only the presentation of completed reviews during progress/draft bursts.
@@ -61,18 +75,19 @@ export class WorkCenter {
     private readonly confirm: Confirm,
   ) {}
   progress() {
-    return Object.fromEntries(
-      [...this.jobs.entries()].map(([requestId, { dir, id, session }]) => [
-        dir,
-        {
-          id,
-          requestId,
-          title: session.title,
-          member: session.member.id,
-          message: session.rounds.at(-1)?.message ?? '',
-        },
-      ]),
-    );
+    const live: Record<string, WorkProgress> = {};
+    for (const [requestId, { dir, id, session, combination, role }] of this.jobs) {
+      const entry = {
+        id,
+        requestId,
+        title: role ? role + ' · ' + session.title : session.title,
+        member: session.member.id,
+        message: combination ? '正在检查协作组合' : (session.rounds.at(-1)?.message ?? ''),
+      };
+      if (!live[dir]) live[dir] = entry;
+      else (live[dir].others ??= []).push(entry);
+    }
+    return live;
   }
   notify(dir: string, completed?: WorkSession) {
     try {
@@ -85,6 +100,29 @@ export class WorkCenter {
     for (const [key, book] of this.books)
       if (book.dir === dir && !this.projects.hasWorkSession(dir)) this.books.delete(key);
   }
+  async request(dir: string, input: WorkCommand): Promise<WorkState> {
+    if (input.type === 'offer' || (input.type === 'answer' && input.accept)) {
+      const before = this.command(dir, { type: 'list' });
+      const book = this.books.get(before.projectKey);
+      const group = before.groups?.find((g) => g.id === input.groupId);
+      const sourceId = input.type === 'offer' ? input.id : group?.transfer?.from;
+      const candidateId = before.sessions.find((s) => s.id === sourceId)?.candidateId;
+      if (
+        !book ||
+        before.projectKey !== input.projectKey ||
+        !sourceId ||
+        !candidateId ||
+        !group?.ids.includes(sourceId)
+      )
+        throw stale();
+      this.projects.assertFree(dir);
+      const revision = book.revision;
+      await checkTransfer(book, sourceId, candidateId);
+      if (book.revision !== revision || this.books.get(book.projectKey) !== book) throw stale();
+    }
+    return this.command(dir, input);
+  }
+
   command(dir: string, input: WorkCommand): WorkState {
     const action = workCommand.parse(input);
     if (action.type === 'stop') {
@@ -111,22 +149,31 @@ export class WorkCenter {
       if (action.type === 'create' || action.type === 'run') throw error;
       warning = '暂时无法核对当前成员和预算，仍可查看记录并保存草稿。';
     }
-    const state = (): WorkState => ({
-      projectKey: key,
-      revision: book.revision,
-      warning,
-      remaining,
-      busy:
-        w.activity !== 'idle'
-          ? '主任务进行中，可先保存下一轮草稿。'
-          : this.projects.hasWorkSession(dir)
-            ? '本项目已有成员在工作。'
-            : undefined,
-      members: members.map((t) => t.member),
-      sessions: Array.from(book.entries.values(), (row) =>
-        reconcile(book, row, action.type === 'list' && !this.projects.hasWorkSession(dir)),
-      ).sort((a, b) => b.updated - a.updated),
-    });
+    const state = (fresh = false): WorkState => {
+      const group = groupOwner(book)?.group;
+      const sessions = Array.from(book.entries.values(), (row) =>
+        reconcile(book, row, fresh || (action.type === 'list' && !this.projects.hasWorkSession(dir))),
+      ).sort((a, b) => b.updated - a.updated);
+      const groups = group ? [groupView(group, sessions)] : [];
+      const parallel =
+        group && [...this.jobs.values()].some((j) => j.dir === dir && j.group === group.id && !j.combination);
+      if (parallel) for (const s of sessions) if (!group.ids.includes(s.id)) s.blocked = '本项目协作组正在工作。';
+      return {
+        projectKey: key,
+        revision: book.revision,
+        warning,
+        remaining,
+        groups,
+        sessions,
+        busy:
+          w.activity !== 'idle'
+            ? '主任务进行中，可先保存下一轮草稿。'
+            : this.projects.hasWorkSession(dir) && !parallel
+              ? '本项目已有成员在工作。'
+              : undefined,
+        members: members.map((t) => t.member),
+      };
+    };
     if (action.type === 'list') return state();
     if (action.type === 'create') {
       const found = members.find((t) => t.member.id === action.member && t.member.fingerprint === action.fingerprint);
@@ -144,11 +191,81 @@ export class WorkCenter {
       result.sessions = [session, ...result.sessions.filter((s) => s.id !== session.id)];
       return result;
     }
+    if ('versions' in action) {
+      if (action.type !== 'reference') this.projects.assertFree(dir);
+      editGroup(
+        book,
+        action,
+        Array.from(book.entries.values(), (r) => reconcile(book, r, true)),
+        (s) =>
+          members.some(
+            (t) => t.member.id === s.member.id && t.member.fingerprint === s.member.fingerprint && !t.member.blocked,
+          ),
+        (owner, group) => {
+          const { combo, inputs } = prepareCombination(book, group);
+          const controller = new AbortController();
+          if (this.jobs.has(combo.id)) throw stale();
+          const claim = this.projects.claimWork(dir, controller);
+          const before = group.combination;
+          group.combination = combo;
+          try {
+            book.save(owner);
+          } catch (e) {
+            group.combination = before;
+            claim.release();
+            throw e;
+          }
+          this.jobs.set(combo.id, {
+            key,
+            dir,
+            id: owner.session.id,
+            controller,
+            session: owner.session,
+            combination: true,
+          });
+          const notify = () => {
+            book.revision++;
+            this.notify(dir);
+          };
+          notify();
+          void combine(this.projects, book, owner, claim.conversationId, controller.signal, combo, inputs, notify)
+            .catch((error) => {
+              combo.message = controller.signal.aborted
+                ? '已停止组合，成员候选未改变。'
+                : error instanceof Error
+                  ? redact(error.message).slice(0, 500)
+                  : '组合未完成。';
+              combo.phase = controller.signal.aborted
+                ? 'stopped'
+                : /冲突|改动消失|重叠文件/.test(combo.message)
+                  ? 'conflict'
+                  : 'failed';
+            })
+            .finally(() => {
+              try {
+                book.save(owner);
+              } catch {
+                book.warning = '组合记录未保存，请核对本地存储。';
+              }
+              this.jobs.delete(combo.id);
+              claim.release();
+              notify();
+            });
+        },
+      );
+      this.notify(dir);
+      return state();
+    }
     const row = book.entries.get(action.id);
     if (!row) throw stale();
     const s = row.session;
     const last = s.rounds.at(-1);
     if (action.type === 'run') {
+      const group = groupOwner(book)?.group;
+      const pair = group?.ids.includes(s.id) ? group : undefined;
+      const view = state(true);
+      if (pair?.id !== action.groupId || view.sessions.find((m) => m.id === s.id)?.blocked) throw stale();
+      const inherited = inheritedSource(book, pair, s);
       if (
         action.lastId !== last?.id ||
         action.candidateId !== s.candidateId ||
@@ -159,6 +276,20 @@ export class WorkCenter {
       const target = members.find((t) => t.member.id === s.member.id && t.member.fingerprint === action.fingerprint);
       if (!target || target.member.blocked || target.member.fingerprint !== s.member.fingerprint)
         throw Error('成员、模型或权限改变，请重新选择工作成员。');
+      if (action.evidence) {
+        const c = view.groups?.find((g) => g.id === pair?.id)?.combination;
+        if (
+          !target.member.images ||
+          !c?.head ||
+          !c.canReview ||
+          c.stale ||
+          !['pending', 'failed'].includes(c.phase) ||
+          c.id !== action.evidence.runId ||
+          c.head !== action.evidence.head
+        )
+          throw Error('截图与当前组合版本或接收成员不匹配，未派发。');
+        checkFiles([{ name: 'review.png', bytes: action.evidence.bytes }], 'chat');
+      }
       if (s.rounds.length >= 100 || Buffer.byteLength(JSON.stringify(row, null, 2)) > 6 * 1024 * 1024)
         throw Error('工作会话已满，请另建会话。');
       checkBudget(dir);
@@ -175,7 +306,7 @@ export class WorkCenter {
         checks: [],
       };
       if (this.jobs.has(round.id)) throw stale();
-      const claim = this.projects.claimWork(dir, controller);
+      const claim = this.projects.claimWork(dir, controller, pair ? { group: pair.id, id: s.id } : undefined);
       const before = { ...s };
       try {
         if (!last && s.title === '新工作会话') s.title = round.prompt.replace(/\s+/g, ' ').slice(0, 45);
@@ -188,9 +319,17 @@ export class WorkCenter {
         claim.release();
         throw error;
       }
-      this.jobs.set(round.id, { key, dir, id: s.id, controller, session: s });
+      this.jobs.set(round.id, {
+        key,
+        dir,
+        id: s.id,
+        controller,
+        session: s,
+        group: pair?.id,
+        role: pair ? (s.id === pair.ids[0] ? 'A' : 'B') : undefined,
+      });
       this.notify(dir);
-      void this.run(book, row, round, target, controller.signal, claim);
+      void this.run(book, row, round, target, controller.signal, claim, pair, inherited, action.evidence);
     } else {
       const before = { title: s.title, draft: s.draft, updated: s.updated };
       if (action.type === 'rename') {
@@ -218,6 +357,9 @@ export class WorkCenter {
     target: WorkTarget,
     signal: AbortSignal,
     claim: { conversationId: string; release: () => void },
+    pair?: StoredWork['group'],
+    inherited?: ReturnType<typeof inheritedSource>,
+    evidence?: { runId: string; head: string; bytes: Uint8Array },
   ) {
     const { dir } = book;
     const s = item.session;
@@ -235,6 +377,28 @@ export class WorkCenter {
         dir,
         cid: claim.conversationId,
         item,
+        inherited,
+        grouped: this.jobs.get(round.id)?.role,
+        evidence,
+        validateGroup: (source) => {
+          if (!pair) return;
+          const peer = book.entries.get(pair.ids.find((id) => id !== s.id)!);
+          if (
+            groupOwner(book)?.group !== pair ||
+            !peer ||
+            (peer.base && (source.base !== peer.base || source.ref !== peer.ref))
+          )
+            throw stale();
+        },
+        bindNative: (id) => {
+          for (const other of book.entries.values())
+            if (
+              other !== item &&
+              providerId(other.session.member.id) === providerId(s.member.id) &&
+              other.checkout?.nativeId?.toLowerCase() === id.toLowerCase()
+            )
+              throw Error('原生会话与其他成员冲突，已停止。');
+        },
         round,
         target,
         signal,
@@ -249,6 +413,10 @@ export class WorkCenter {
       round.message = signal.aborted ? '已停止本轮。此前的候选未被覆盖。' : reason;
       if (!s.draft && !round.activity.length) s.draft = round.prompt;
     } finally {
+      // The request may be stopped while final usage is read. Do not expose
+      // a terminal round until its progress entry and write claim can retire.
+      const finalPhase = round.phase;
+      if (finalPhase === 'stopped') round.phase = 'stopping';
       try {
         const usage = await usageReport(dir);
         const totals = usageTotals(usage.records.filter((r) => r.runId === round.id));
@@ -260,6 +428,7 @@ export class WorkCenter {
         /* a missing meter cannot invalidate a candidate */
       }
       clearTimeout(timer);
+      round.phase = finalPhase;
       s.updated = round.ended = Date.now();
       try {
         book.save(item);
