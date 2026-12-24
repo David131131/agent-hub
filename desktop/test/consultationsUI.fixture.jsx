@@ -94,7 +94,7 @@ function render() {
     <aside style={{width:218}} className="shrink-0 bg-sidebar px-4 py-5 border-r border-line">
       <h1 className="font-semibold">Agent Hub</h1>
       <div className="text-xs text-ink-muted mt-6 mb-2">当前项目</div>
-      <div className="bg-active rounded-lg px-3 py-2 text-sm">{dir==='north'?'晴天日记':'南方手记'}</div>
+      <div className="bg-active rounded-lg px-3 py-2 text-sm">{dir==='north'?'晴天日记 · north':'南方手记 · south'}</div>
       <div className="text-xs text-ink-secondary mt-4">日记应用初版</div>
     </aside>
     <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-canvas">
@@ -104,8 +104,11 @@ function render() {
       </div>
       <div className="flex-1 min-h-0">
         <ConsultationWorkspace dir={dir} client={client} workspace={workspace} focus={focus}
-          statuses={[{id:'codex',pingPassed:true}]} onBoard={()=>events.push({type:'board'})}
-          onBringBack={text=>{events.push({type:'back',text});lead+=' + '+text;render();}}>
+          statuses={[
+            {id:'codex',pingTarget:'codex',pingPassed:true,pingModel:'GPT-5',installed:true,auth:'ok'},
+            {id:gemini.id,pingTarget:gemini.id,pingPassed:true,pingModel:'other',installed:true,auth:'ok'},
+          ]} onBoard={()=>events.push({type:'board'})}
+          onBringBack={text=>{if(flags.media)throw Error('主对话处于图片模式，请先切回对话。');events.push({type:'back',text});lead+=' + '+text;render();}}>
           <p id="lead">{lead}</p><input id="kept"/>
         </ConsultationWorkspace>
       </div>

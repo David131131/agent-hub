@@ -73,6 +73,7 @@ app.whenReady().then(async()=>{
   await shot('dark');
   await click('新话题');
   await shot('members');
+  await check('document.body.innerText.match(/已测试/g)?.length===1');
   await step('[...document.querySelectorAll("button")].find(b=>b.innerText.includes("查看原任务")).click()');
   await check('all("board").length===1 && !all("create").length');
   await check('btn("独立问问 Kimi").disabled && has("今日调用额度已用完")');
@@ -94,8 +95,14 @@ app.whenReady().then(async()=>{
   await click('带回 Lead 草稿');
   await check('all("back")[1].text==="导入旧日记" && all("send").length===0');
 
-  await step('theme("light")');
+  await step('theme("light");flags.media=true');
   await click('独立问问');
+  await click('选段带回 Lead');
+  await click('选取全文');
+  await click('带回 Lead 草稿');
+  await wait('has("主对话处于图片模式") && btn("引用主对话")');
+  await check('all("back").length===2 && !all("send").length');
+  await step('flags.media=false');
   await click('引用主对话');
   await step('excerpt("引用这段主对话")');
   await click('插入咨询草稿');
@@ -133,11 +140,15 @@ app.whenReady().then(async()=>{
   await click('停止咨询');
   await wait('has("已停止本次咨询")');
   await check('all("stop").length===1 && all("stop")[0].requestId==="req-design" && has("正在实现日记编辑器")');
-  await step('flags.queue=true');
+  await step('flags.queue=true;flags.delay="send"');
   await type('继续独立咨询');
   await step('field("独立咨询草稿").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
+  await wait('delayed.length===1');
+  await step('notify()');
   await wait('has("账号忙碌") && btn("取消排队")');
   await click('取消排队');
+  await step('delayed.shift()()');
+  await wait('has("已停止本次咨询") && !btn("取消排队")');
   await check('all("stop").length===2');
   await step('flags.queue=false;focusTopic("local")');
   await wait('btn("发送给 Ollama")');
@@ -185,7 +196,10 @@ app.whenReady().then(async()=>{
   await click('删除话题');
   await click('确认删除');
   await wait('!has("重新绑定的独立话题")');
-  await step('patch(s=>s.members=s.members.filter(m=>m.id!=="ollama"));focusTopic("local")');
+  await step('patch(s=>{s.members=s.members.filter(m=>m.id!=="ollama");s.warning="项目预算读取失败"});focusTopic("local")');
+  await wait('has("暂不能确认原成员") && has("待核对")');
+  await check('!has("已移除") && btn("发送给 Ollama").disabled');
+  await step('patch(s=>delete s.warning)');
   await wait('has("原成员已移除") && !btn("以当前配置新建话题")');
   await step('focusTopic("api")');
   await wait('has("今日调用额度已用完")');
@@ -203,6 +217,15 @@ app.whenReady().then(async()=>{
   await step('move("north")');
   await step('focusTopic("design")');
   await wait(draft+'.value==="离开前的文字"');
+  await click('新话题');
+  await step('flags.delay="create"');
+  await click('独立问问 Codex');
+  await wait('delayed.length===1');
+  await click('Lead 主对话');
+  await step('delayed.shift()()');
+  await check('has("原有主对话草稿") && !btn("发送给 Codex")');
+  await step('focusTopic("design")');
+  await wait('btn("发送给 Gemini · 设计")');
   await step('patch(s=>{s.projectKey="different";s.topics=[];s.revision=0})');
   await wait('!btn("发送给 Gemini · 设计")');
   await check('all("send").length===3 && all("board").length===1');

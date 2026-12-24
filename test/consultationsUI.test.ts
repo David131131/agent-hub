@@ -29,6 +29,14 @@ describe('independent member conversations', () => {
     expect(binding(topic, {...state, members:[{...member,blocked:'额度不足'}]}).reason).toBe('额度不足');
   });
 
+  it('does not claim a member was removed when budget or configuration is unavailable', () => {
+    const result = binding(topic, {...state, members:[], warning:'预算暂不可用'});
+    expect(result.obsolete).toBe(true);
+    expect(result.reason).toContain('暂不能确认');
+    expect(result.reason).not.toContain('已移除');
+    expect(result.badge).toBe('待核对');
+  });
+
   it('does not imply native continuation when a native member only receives recent transcript', () => {
     expect(memberDetail({...member,continuation:'transcript'})).toContain('按历史续接');
     expect(memberDetail({...member,engine:'api',continuation:'transcript'})).not.toContain('原生');
