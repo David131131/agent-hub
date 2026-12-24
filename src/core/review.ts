@@ -1,4 +1,4 @@
-import { assertProject, assertRunProject } from './projectIdentity.js';
+import { assertProject, assertRunProject, projectKey } from './projectIdentity.js';
 import { canonicalPath } from './windowsPaths.js';
 import { unlink } from 'node:fs/promises';
 import { restoreDirect } from './directUndo.js';
@@ -97,6 +97,22 @@ export async function reviewRecovery(id: string): Promise<ReviewRecovery | undef
   }
 }
 
+// Only the last round still owns the live branch. Older rounds are independent
+// review copies. Never clean a checkout with new work or ignored local files.
+async function releaseWorkCheckout(record: ReviewRecord, checkout: { runId: string; key: string }) {
+  const { cwd, range, identity, run } = record;
+  if (!/^\d{8}-\d{6}-[a-f0-9]{4}$/.test(checkout.runId) || !checkout.key) return;
+  const path = join(workRoot(cwd, checkout.runId), 'work');
+  if (!existsSync(path) || projectKey(path) !== checkout.key || await G.headSha(path) !== range.head) return;
+  const { checkedTaskTree } = await import('./recovery.js');
+  const { branch } = await checkedTaskTree(cwd, 'work', checkout.runId, range.head, cwd);
+  if (!(await G.isClean(path))) throw Error('工作目录存在额外修改。');
+  await G.checkCandidateCleanup(path, run.logDir, range.head);
+  assertProject(cwd, identity);
+  assertProject(path, checkout.key);
+  await G.removeCandidate(cwd, path, branch, range.head);
+}
+
 const active = new Set<string>();
 /** Re-read after confirmation. No path, ref or Git argument comes from the renderer. */
 export async function decideReview(cwd: string, id: string, head: string, action: ReviewAction) {
@@ -134,6 +150,10 @@ export async function decideReview(cwd: string, id: string, head: string, action
   if (record.cwd !== cwd || range.head !== head || active.has(run.reviewRoot!))
     throw new Error('项目或审阅版本不匹配，或正在处理。');
   const undo = action === 'undo';
+  const { workSessionId, workCandidateKey, workCheckout, desktopRepairSource: origin } =
+    JSON.parse(readFileSync(join(run.logDir, 'plan.json'), 'utf8'));
+  if (workSessionId && d.outcome === 'pending' && (!workCandidateKey || projectKey(target) !== workCandidateKey))
+    throw Error('工作会话候选目录已被替换，请重新核对。');
   if (
     undo && d.published
       ? !['completed', 'partial'].includes(d.outcome) ||
@@ -141,7 +161,7 @@ export async function decideReview(cwd: string, id: string, head: string, action
       : d.published ||
         d.outcome !== 'pending' ||
         !['accept', 'discard', 'undo'].includes(action) ||
-        !['passed', 'unverified'].includes(d.verification.status) ||
+        !['passed', 'unverified', ...(workSessionId && action === 'discard' ? ['failed'] : [])].includes(d.verification.status) ||
         d.error ||
         !run.results.some((r) => r.ok)
   )
@@ -158,15 +178,28 @@ export async function decideReview(cwd: string, id: string, head: string, action
     if (action === 'accept' && inspection.state !== 'applied') {
       // A new repair can be based on a still-pending candidate. Re-check it
       // even when acceptance comes from history instead of the repair panel.
-      const origin = JSON.parse(readFileSync(join(run.logDir, 'plan.json'), 'utf8')).desktopRepairSource;
       if (origin !== undefined) {
         const { inspectRepairSource } = await import('./desktopRepair.js');
-        const current = await inspectRepairSource(cwd, origin?.runId);
+        // A discarded older round may no longer have a checkout. Its reviewed
+        // descendant still contains the full patch and must match the pinned origin.
+        const parent = workSessionId && origin?.runId ? reviewRecord(origin.runId) : undefined;
+        let current;
+        if (parent?.d.outcome === 'discarded') {
+          const plan = JSON.parse(readFileSync(join(parent.run.logDir, 'plan.json'), 'utf8'));
+          if (parent.cwd !== cwd || parent.identity !== record.identity || parent.run.mode !== 'worktree' ||
+              plan.workSessionId !== workSessionId || plan.workCandidateKey !== origin.candidateKey ||
+              parent.range.head !== origin.head || parent.range.base !== origin.base || parent.run.ref !== origin.ref)
+            throw Error('前一轮候选与当前工作记录不匹配。');
+          const base = await inspectRepairSource(cwd, undefined, workSessionId);
+          current = { ...base, head: parent.range.head, candidateKey: plan.workCandidateKey };
+        } else {
+          current = await inspectRepairSource(cwd, origin?.runId, workSessionId);
+        }
         if (!origin || current.base !== range.base || current.key !== record.identity ||
             current.key !== origin.key || current.head !== origin.head || current.ref !== origin.ref ||
             current.base !== origin.base || current.candidateKey !== origin.candidateKey ||
             !(await G.isAncestor(repo, current.head, head)))
-          throw Error('修复所基于的版本已经变化，无法采纳。请重新检查。');
+          throw Error('候选所基于的版本已经变化，无法采纳。请重新检查。');
       }
     }
     let intent = inspection.intent;
@@ -208,6 +241,8 @@ export async function decideReview(cwd: string, id: string, head: string, action
         else {
           await G.removeCandidate(repo, target, branch, head);
           if (run.mode === 'snapshot' && run.results.every((r) => r.ok)) await dropSnapshot(repo, range.base);
+          if (workSessionId && workCheckout && run.mode === 'worktree')
+            await releaseWorkCheckout(record, workCheckout);
         }
       }
     } catch (error) {

@@ -239,7 +239,7 @@ function Request({ card, ui, full, recoverable, taskDecision }: Props & { card: 
         )}
         <h3 className="text-[15px] leading-snug font-semibold whitespace-pre-wrap">{q.question}</h3>
         {card.repairId && <p className="text-xs leading-5 text-ink-secondary">
-          桌面修复已暂停，改动留在本次工作目录中。等待和登录验证不消耗调用次数。再次调用成员前会单独确认。
+          当前工作已暂停，改动留在本次工作目录中。等待和登录验证不消耗调用次数。再次调用成员前会单独确认。
         </p>}
         {hasDetails ? (
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs leading-relaxed whitespace-pre-wrap text-ink-secondary">

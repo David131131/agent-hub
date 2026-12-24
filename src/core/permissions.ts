@@ -29,6 +29,7 @@ export async function runWorker(
     isolatedProject?: string;
     restored?: Interaction;
     controlled?: boolean;
+    boundSession?: 'native' | 'history';
     beforeDispatch?: () => Promise<void>;
   },
   prompt: string,
@@ -67,6 +68,7 @@ export async function runWorker(
     },
     restored,
     action.controlled,
+    action.boundSession,
   );
 }
 

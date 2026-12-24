@@ -49,7 +49,10 @@ export async function runHubWorker(
   const model = createTurn(target);
   const turn: Turn = (request) => {
     validate();
-    return meterTurn(dir, agent, tag, request.signal, () => model(request));
+    return meterTurn(dir, agent, tag, request.signal, () => model(request), async () => {
+      validate();
+      await opts.recheckAfterQueue?.();
+    });
   };
   const controller = new AbortController();
   const signal = AbortSignal.any([

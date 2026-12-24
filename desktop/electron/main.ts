@@ -1,3 +1,4 @@
+import { WorkCenter } from './workSessions/center.js';
 import { desktopCases } from './desktopChecks/cases.js';
 import { RepairCenter } from './desktopChecks/repairCenter.js';
 import { DesktopCheckCenter } from './desktopChecks/center.js';
@@ -157,7 +158,7 @@ function notifyTask(update: import('../src/shared/types.js').WorkspaceUpdate) {
   const { path, notice } = update.state;
   const alert = taskNotice(update);
   for (const [key, entry] of alerts) {
-    if (entry.target.path !== path || entry.target.consultationId) continue;
+    if (entry.target.path !== path || entry.target.workSessionId || entry.target.consultationId) continue;
     if (
       !notificationIsCurrent(entry.target, update.state) ||
       (!entry.target.requestId && (alert || update.reason === 'finished'))
@@ -254,6 +255,7 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
 const sessions: ProjectSessions = new ProjectSessions((update) => {
   taskbarProgress();
   desktop?.changed();
+  if(update.reason==='finished')work.notify(update.state.path);
   if (!quitting)
     try {
       notifyTask(update);
@@ -287,7 +289,28 @@ const sessions: ProjectSessions = new ProjectSessions((update) => {
     console.warn('成果快照未保存，原有交付与撤销记录已保留。');
   }
 }, project => deliveryBrowser(project, browserCenter, () => quitting ? null : mainWindow));
+const work=new WorkCenter(sessions,async(dir,detail,signal)=>{
+  if(quitting || signal.aborted || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())return false;
+  const result=await dialog.showMessageBox(mainWindow,{
+    type:'question',message:'确认让这位成员独立工作？',detail:dir+'\n\n'+detail,
+    buttons:['取消','确认执行'],defaultId:0,cancelId:0,signal
+  });
+  return !quitting && !signal.aborted && result.response===1;
+});
+work.onChange=(dir,completed)=>{
+  if(quitting){if(!sessions.busy)setImmediate(()=>app.quit());return;}
+  const view=mainWindow?.webContents;
+  if(view&&!view.isDestroyed()&&!view.isCrashed())view.send('hub:workChanged',dir,work.progress()[dir]);
+  if(!completed || mainWindow?.isFocused())return;
+  const state=sessions.states.find(s=>s.path===dir);
+  if(!state || completed.rounds.at(-1)?.phase==='stopped')return;
+  sessions.previewRoot(dir);
+  const target:NotificationTarget={path:dir,conversationId:state.conversationId,tab:'chat',workSessionId:completed.id};
+  removeAlert(notificationKey(target));
+  showAlert(target,completed.rounds.at(-1)?.phase==='pending'?'成员工作已完成，请审阅改动':'成员工作需要检查');
+};
 sessions.consultations.onChange = (dir, topic) => {
+  work.notify(dir);
   const view = mainWindow?.webContents;
   if (quitting) {
     if (!sessions.busy) setImmediate(() => app.quit());
@@ -496,7 +519,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(consultations|leadDraft|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
+        /^hub:(workSessions|consultations|leadDraft|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -518,7 +541,7 @@ function registerIpc() {
     const target = notificationTarget;
     notificationTarget = undefined;
     if (target && sessions.states.some((s) => notificationIsCurrent(target,s))) {
-      if (target.consultationId) removeAlert(notificationKey(target));
+      if (target.workSessionId || target.consultationId) removeAlert(notificationKey(target));
       return target;
     }
   });
@@ -638,6 +661,7 @@ function registerIpc() {
     if (!knownProjectPaths().includes(resolve(expandHome(dir))) && !sessions.states.some((s) => s.path === dir))
       throw new Error('请先导入此项目。');
     const removed = await sessions.remove(dir, async () => {
+      work.forget(dir);
       browserCenter.forget(dir);
       desktopChecks.forget(dir);
       await trials.stopProject(dir);
@@ -763,7 +787,7 @@ function registerIpc() {
   handle('hub:setPermissionMode', (_e, dir: string, mode: PermissionMode) => {
     if (quitting) throw new Error('正在退出。');
     assertOpenProject(dir);
-    return sessions.setPermissionMode(dir, mode);
+    return sessions.setPermissionMode(dir, mode).finally(()=>work.notify(dir));
   });
   handle('hub:direct', (_e, dir: string, message: string, cid: string) => {
     if (quitting) throw new Error('正在退出。');
@@ -772,6 +796,18 @@ function registerIpc() {
   });
   handle('hub:getOpenWorkspaces', () => sessions.states);
   handle('hub:workspaceAction', (_e, dir: string, action: WorkspaceAction) => sessions.action(dir, action));
+  handle('hub:currentWork',()=>work.progress());
+  handle('hub:workSessions',(_e,dir:string,command:import('../src/shared/workSessions.js').WorkCommand)=>{
+    assertOpenProject(dir);
+    if(quitting && command.type!=='stop')throw Error('正在退出。');
+    const path=resolve(expandHome(dir));
+    const state=work.command(path,command);
+    if(command.type==='run'){
+      for(const [key,entry] of alerts)
+        if(entry.target.path===path&&entry.target.workSessionId===command.id)removeAlert(key);
+    }
+    return state;
+  });
   handle('hub:consultations', (_e, dir:string, command:import('../src/shared/consultations.js').ConsultationCommand) => {
     assertOpenProject(dir);
     if (quitting && command.type!=='stop') throw Error('应用正在退出。');
@@ -943,6 +979,7 @@ function registerIpc() {
     if (!mainWindow || mainWindow.isDestroyed() || quitting) throw new Error('应用正在退出。');
     const { cwd, range, d, run } = decisionFor(id, action);
     if (head !== range.head) throw new Error('版本已经变化，请重新打开审阅。');
+    if (action === 'accept' && d.verification.status === 'failed') throw Error('检查未通过，请先修正再采纳。');
     sessions.assertFree(cwd);
     const recovery = await reviewRecovery(id);
     if (recovery && !recovery.actions.includes(action)) throw new Error(recovery.reason);
@@ -981,7 +1018,7 @@ function registerIpc() {
     if (answer.response !== 0 || quitting) return null;
     if (decisionFor(id, action).cwd !== cwd) throw new Error('项目发生变化。');
     await trials.stopProject(cwd);
-    return sessions.decide(cwd, id, head, action);
+    return sessions.decide(cwd, id, head, action).finally(()=>work.notify(cwd));
   });
   handle('hub:getRunDetail', (_e, runId: string) => getHistoricalRunDetail(runId, true));
   handle('hub:readRunLog', (_e, runId: string, name: string) => readRunLog(runId, name));
@@ -1133,7 +1170,7 @@ function registerIpc() {
     assertOpenProject(dir);
     sessions.previewRoot(dir);
     const active = sessions.states.find((s) => s.path === resolve(expandHome(dir)));
-    if (active?.activity !== 'idle' || sessions.hasConsultation(dir)) {
+    if (active?.activity !== 'idle' || sessions.hasWorkSession(dir) || sessions.hasConsultation(dir)) {
       const prev = usageSettings(dir);
       if (prev.mode !== settings.mode || prev.lightAgent !== settings.lightAgent)
         throw new Error('请在当前工作结束后更改工作模式。');
@@ -1315,7 +1352,7 @@ else {
       }
       return;
     }
-    const count = sessions.states.filter((s) => s.activity !== 'idle' || sessions.hasConsultation(s.path)).length;
+    const count = sessions.states.filter((s) => s.activity !== 'idle' || sessions.hasWorkSession(s.path) || sessions.hasConsultation(s.path)).length;
     const choice = dialog.showMessageBoxSync({
       type: 'warning',
       message: `还有 ${count} 个项目正在运行`,

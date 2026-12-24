@@ -31,7 +31,7 @@ import type { UpdateAction, UpdateState } from './updates.js';
 import type { DesktopCommand, DesktopStatus, ProgressUpdate } from './desktop.js';
 import type { ArtifactClient } from './artifacts.js';
 export interface SnapshotSummary { runId:string; created:number; size:number; count:number; pinned?:boolean }
-export interface HubClient extends DevPreviewClient, ArtifactClient, Partial<import('./consultations.js').ConsultationClient> {
+export interface HubClient extends DevPreviewClient, ArtifactClient, Partial<import('./workSessions.js').WorkClient>, Partial<import('./consultations.js').ConsultationClient> {
   leadDraft?(dir:string, cid:string, value?:string):Promise<string>;
   artifactSnapshots?(dir:string):Promise<SnapshotSummary[]>;
   manageSnapshot?(dir:string,runId:string,action:'pin'|'unpin'|'clear'):Promise<void>;

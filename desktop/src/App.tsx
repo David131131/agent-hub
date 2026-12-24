@@ -45,6 +45,7 @@ import { blankMedia, type MediaDraft } from './components/MediaControls';
 import type { MediaRequest } from './shared/types';
 import { ChatView } from './components/ChatView';
 import { ConsultationWorkspace } from './components/consultations';
+import type { WorkClient, WorkSessionProps, WorkProgress } from './shared/workSessions';
 import type { ConsultationClient } from './shared/consultations';
 import { ConfigView } from './components/ConfigView';
 import { NewProjectModal } from './components/NewProjectModal';
@@ -84,7 +85,7 @@ async function projectOverview(client: ReturnType<typeof getHubClient>) {
 }
 
 function ChatWithMembers({client, ...props}: Omit<import('./shared/consultations').ConsultationProps,'client'> &
-  {client?:ConsultationClient}) {
+  {client?:ConsultationClient;work?:WorkSessionProps}) {
   return client ? <ConsultationWorkspace {...props} client={client} /> : <>{props.children}</>;
 }
 
@@ -94,10 +95,13 @@ export function App() {
   const consultationClient = useMemo<ConsultationClient|undefined>(() =>
     client.consultations && client.onConsultations
       ? { consultations:client.consultations, onConsultations:client.onConsultations } : undefined, [client]);
-  const [chatFocus, focusChat] = useState<{path:string;id:string;nonce:number}>();
+  const workClient=useMemo<WorkClient|undefined>(()=>client.workSessions && client.onWorkSessions ?
+    {workSessions:client.workSessions,onWorkSessions:client.onWorkSessions}:undefined,[client]);
+  const [workProgress, setWorkProgress]=useState<Record<string,WorkProgress>>({});
+  const [chatFocus, focusChat] = useState<{path:string;id:string;nonce:number;work?:boolean}>();
   const chatNavigation = useRef(0);
-  const showChat = useCallback((path:string,id='') => {
-    focusChat({path,id,nonce:++chatNavigation.current});
+  const showChat = useCallback((path:string,id='',work=false) => {
+    focusChat({path,id,nonce:++chatNavigation.current,work});
   }, []);
 
   const [initialized,setInitialized]=useState(false);
@@ -221,6 +225,7 @@ export function App() {
   } = active;
   const isThinking = activity === 'thinking' || activity === 'meeting';
   const isRunning = activity === 'running' || activity === 'reviewing';
+  const single = path ? workProgress[path] : undefined;
 
   const reportError = useCallback((err: unknown) => {
     setError(
@@ -500,7 +505,8 @@ export function App() {
   const draftText = drafts[draftKey];
   // Consume notification navigation once so remounting chat cannot reopen an old topic.
   useEffect(() => {
-    if (path && chatFocus?.path===path && activeTab==='chat' && configSnap)
+    if (chatFocus?.work && path===chatFocus.path && activeTab==='chat')return;
+    if (chatFocus?.work || (path && chatFocus?.path===path && activeTab==='chat' && configSnap))
       focusChat(current=>current===chatFocus ? undefined : current);
   },[activeTab, chatFocus, configSnap, path]);
   useEffect(() => {
@@ -566,8 +572,8 @@ export function App() {
           };
           let ws = await read();
           if (!alive || !ws || sequence !== openSequence.current) continue;
-          showChat(dest.path,dest.consultationId);
-          if (dest.consultationId) {
+          showChat(dest.path,dest.workSessionId??dest.consultationId,!!dest.workSessionId);
+          if (dest.workSessionId||dest.consultationId) {
             setActiveTab('chat');
             continue;
           }
@@ -636,7 +642,7 @@ export function App() {
   };
 
   const handleSend = async (text: string, reviseId?: string, media?: MediaRequest, direct = false) => {
-    if (!path || isRunning || isThinking || ((setupRequired||!leadReady) && (!media || media.mode === 'chat'))) return;
+    if (!path || single || isRunning || isThinking || ((setupRequired||!leadReady) && (!media || media.mode === 'chat'))) return;
     const draft = drafts[draftKey];
     const restoringQuote = transfers.current.has(draftKey);
     if (!reviseId && text === draft?.trim()) setDrafts((prev) => ({ ...prev, [draftKey]: '' }));
@@ -804,9 +810,34 @@ export function App() {
     else setActiveTab('config');
   };
 
+  useEffect(()=>{
+    if(!client.onWorkSessions)return;
+    const touched=new Set<string>();
+    let alive=true;
+    const live=new Set<string>();
+    const off=client.onWorkSessions((dir,current)=>{
+      touched.add(dir);
+      if(current)live.add(dir);
+      else if(live.delete(dir))void refreshProjectsAndRuns().catch(reportError);
+      setWorkProgress(prev=>{
+        if(!current && !prev[dir])return prev;
+        const next={...prev};
+        if(current)next[dir]=current;
+        else delete next[dir];
+        return next;
+      });
+    });
+    void client.currentWork?.().then(snapshot=>{
+      if(!alive)return;
+      for(const key of touched)delete snapshot[key];
+      for(const key of Object.keys(snapshot))live.add(key);
+      setWorkProgress(prev=>({...snapshot,...prev}));
+    }).catch(reportError);
+    return ()=>{alive=false;off();};
+  },[client,refreshProjectsAndRuns,reportError]);
   const projectActivities = useMemo<Record<string, ProjectActivity>>(
-    () => Object.fromEntries(Object.values(sessions).map((s) => [s.path, s.activity])),
-    [sessions],
+    () => Object.fromEntries(Object.values(sessions).map((s) => [s.path, workProgress[s.path]?'running':s.activity])),
+    [sessions,workProgress],
   );
   const renderTaskControls = (id: string, extrasOnly = false) => {
     const task = liveTasks.find(t => t.task.id === id);
@@ -918,7 +949,7 @@ export function App() {
         onPermissionChange={async (mode) => {
           if (path) await client.setPermissionMode(path, mode).catch(reportError);
         }}
-        updateBlocker={updateBlocker(Object.values(sessions).some(s => s.activity !== 'idle'),drafts,mediaDrafts,configDirty)
+        updateBlocker={updateBlocker(!!Object.keys(workProgress).length || Object.values(sessions).some(s => s.activity !== 'idle'),drafts,mediaDrafts,configDirty)
           || (assistance.dirty ? '还有未提交的协助回答，请先处理。' : '')}
         activeTab={activeTab}
         onSelectTab={(tab)=>{if(tab==='config')setConfigScope('global');setActiveTab(tab);}}
@@ -1012,6 +1043,14 @@ export function App() {
           <button className="px-5 py-2 text-xs text-warn bg-warn-soft text-left cursor-pointer" onClick={()=>setActiveTab('accounts')}>
             Node.js 和 npm 未就绪，点此前往「账号」重试。已安装的独立 CLI 仍可使用。
           </button>}
+        {single && path && (activeTab==='chat'||activeTab==='board') &&
+          <button className="app-no-drag flex shrink-0 items-center gap-2 bg-surface border-b border-line px-5 py-2 text-xs text-ink-secondary hover:bg-hover"
+            onClick={()=>{showChat(path,single.id,true);setActiveTab('chat');}}>
+            <span className="h-2 w-2 rounded-full bg-activity animate-pulse"/>
+            <strong className="shrink-0">{agentMeta(single.member).shortName}</strong>
+            <span className="truncate">{single.title} · {single.message}</span>
+            <span className="ml-auto shrink-0">打开工作会话 →</span>
+          </button>}
         {configSnap && activeTab!=='board' && active.jobId && activity !== 'idle' &&
           <LiveActivity renderTaskControls={renderTaskControls} onRequest={openRequest} key={active.jobId} state={active} config={configSnap.effective}
             openBoard={()=>setActiveTab('board')}/>}
@@ -1039,7 +1078,7 @@ export function App() {
           </div>
         )}
         <CheckFeedback.Provider value={path ? {dir:path, client, onFeedback:checkFeedback} : undefined}>
-        {path && activeTab==='deliverables' && report?.key===draftKey &&
+        {path && (activeTab==='deliverables'||activeTab==='chat') && report?.key===draftKey &&
           <ResultReview client={client} id={report.id} dir={path} close={()=>showReport(undefined)}
             changed={()=>{showReport(undefined);reloadResults(n=>n+1);void refreshProjectsAndRuns().catch(reportError);}}/>}
         <OpenDeliverables.Provider value={client.listArtifacts ? openResults : undefined}>
@@ -1060,7 +1099,10 @@ export function App() {
           {activeTab === 'chat' && configSnap && path ? (
             <ChatWithMembers key={draftKey} client={consultationClient} dir={path} workspace={active}
               statuses={statuses} onBringBack={bringBack} onBoard={()=>setActiveTab('board')}
-              focus={chatFocus?.path===path?chatFocus:undefined}>
+              work={workClient?{dir:path,client:workClient,workspace:active,statuses,
+                focus:chatFocus?.path===path && chatFocus.work?chatFocus:undefined,
+                onReview:id=>showReport({key:draftKey,id}),onAssistance:()=>openRequest()}:undefined}
+              focus={chatFocus?.path===path&&!chatFocus.work?chatFocus:undefined}>
             <ChatView
               onRemember={(text) => setMemory({ dir: path, text })}
               assistance={assistance.card ? <AssistancePanel ui={assistance} taskDecision={taskDecision}
@@ -1075,7 +1117,7 @@ export function App() {
               conversation={{
                 id: active.conversationId,
                 title: conversationTitle(active),
-                busy: isThinking || isRunning,
+                busy: isThinking || isRunning || !!single,
                 canCreate: !!(messages.length || active.conversationTitle || runId),
                 list: listConversations,
                 select: (row) => {
@@ -1101,7 +1143,7 @@ export function App() {
               setupRequired={setupRequired}
               leadError={leadError}
               isThinking={isThinking}
-              isRunning={isRunning}
+              isRunning={isRunning||!!single}
               meetingEnabled={meetingEnabled}
               onToggleMeeting={() => act({ type: 'toggle-meeting' })}
               onUpdateAgent={handleUpdateAgentModel}

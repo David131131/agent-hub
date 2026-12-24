@@ -142,6 +142,7 @@ export async function meterTurn<T extends AgentRunResult>(
   tag: UsageTag,
   signal: AbortSignal | undefined,
   send: () => Promise<T>,
+  recheckAfterQueue?: () => Promise<void>,
 ): Promise<T> {
   signal?.throwIfAborted();
   const slot = tag.kind === 'consultation' ? undefined : workerSlot(key, signal);
@@ -150,6 +151,8 @@ export async function meterTurn<T extends AgentRunResult>(
       const identity = projectKey(dir);
       await slot.ready;
       assertProject(dir, identity);
+      signal?.throwIfAborted();
+      await recheckAfterQueue?.();
       signal?.throwIfAborted();
     }
     return await dispatch(dir, key, tag, signal, send);
@@ -194,7 +197,7 @@ export function meteredAdapters(dir: string, adapters: AdapterMap): AdapterMap {
         if (opts.mode === 'worker' && !supportsRole(key, 'worker'))
           throw new Error('当前成员仅支持只读对话、规划和评审。');
         const tag = opts.usageTag ?? { kind: opts.isolatedMedia ? 'media' : opts.mode === 'worker' ? 'direct' : 'lead' };
-        return meterTurn(dir, key, tag, opts.signal, () => base.run(prompt, opts));
+        return meterTurn(dir, key, tag, opts.signal, () => base.run(prompt, opts), opts.recheckAfterQueue);
       },
     };
     original.set(adapter, base);

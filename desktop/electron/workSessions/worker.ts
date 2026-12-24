@@ -1,0 +1,381 @@
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import type { AgentAdapter } from '../../../src/core/adapters/base.js';
+import { requestedHelp } from '../../../src/core/assistance.js';
+import { inspectRepairSource, makeRepairCandidate, type RepairSource } from '../../../src/core/desktopRepair.js';
+import * as G from '../../../src/core/git.js';
+import { trackEdits, toolActivity } from '../../../src/core/journal.js';
+import { runWorker, type WorkerPolicy } from '../../../src/core/permissions.js';
+import { assertProject, projectKey } from '../../../src/core/projectIdentity.js';
+import { checkedTaskTree } from '../../../src/core/recovery.js';
+import { canHostHub, providerId } from '../../../src/core/registry.js';
+import { workRoot } from '../../../src/core/review.js';
+import { checkBudget } from '../../../src/core/usageStore.js';
+import { checkStatus, discoverChecks, verify } from '../../../src/core/verification.js';
+import { nativeCapabilities, runNativeTurn } from '../../../src/core/workSessions/native/index.js';
+import type { WorkMember, WorkRound } from '../../src/shared/workSessions.js';
+import { recipients, type Recipient } from '../desktopChecks/repairWorker.js';
+import { redact } from '../runtime/process.js';
+import type { ProjectSessions } from '../sessions.js';
+import type { StoredWork } from './store.js';
+
+export type WorkTarget = { member: WorkMember; recipient: Recipient; version?: string };
+export function targets(sessions: ProjectSessions, dir: string, cid: string): WorkTarget[] {
+  const { hub } = sessions.repairContext(dir, cid);
+  return recipients(sessions, dir, cid).map((recipient) => {
+    const { id, label, identity, mode } = recipient;
+    const version = (hub.statuses.find((s) => s.id === id) ?? hub.statuses.find((s) => s.id === providerId(id)))
+      ?.version;
+    const tools = canHostHub(id);
+    const cap = tools ? undefined : nativeCapabilities(id, version);
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify([projectKey(dir), id, identity, mode, version]))
+      .digest('hex');
+    return {
+      recipient,
+      version,
+      member: {
+        id,
+        label: label.replace(/ · (Hub 工具|原生 Agent)$/, ''),
+        blocked: cap?.resume === 'history' ? cap.note : undefined,
+        engine: tools ? 'hub' : 'native',
+        fingerprint,
+        resume: cap?.resume ?? 'history',
+        note: cap?.note,
+      },
+    };
+  });
+}
+
+const stale = () => Error('项目、工作目录、模型或授权已改变，请核对现有工作后再操作。');
+type Input = {
+  sessions: ProjectSessions;
+  dir: string;
+  cid: string;
+  item: StoredWork;
+  round: WorkRound;
+  target: WorkTarget;
+  signal: AbortSignal;
+  save: () => void;
+  notify: () => void;
+  confirm: (details: string) => Promise<boolean>;
+};
+
+function compare(source: RepairSource, item: StoredWork) {
+  const prior = item.session.rounds.find((r) => r.id === source.runId);
+  if (
+    source.key !== item.projectKey ||
+    (source.runId && (!prior || source.head !== prior.head || source.candidateKey !== item.candidateKey)) ||
+    (item.base && (item.base !== source.base || item.ref !== source.ref))
+  )
+    throw stale();
+}
+
+// The writable checkout has a stable location for native CLIs. Each reviewed
+// version lives on its own immutable branch, never the live working directory.
+export async function perform(input: Input) {
+  const { sessions, dir, cid, item, round, target, signal, save, notify, confirm } = input;
+  const { session } = item;
+  const { hub, mode, approve, ask } = sessions.repairContext(dir, cid);
+  const { member, recipient, version } = target;
+  const source = await inspectRepairSource(dir, session.candidateId, session.id);
+  compare(source, item);
+  round.from = source.head;
+  const checkMember = () => {
+    signal.throwIfAborted();
+    assertProject(dir, item.projectKey);
+    const now = targets(sessions, dir, cid).find((t) => t.member.id === member.id);
+    if (!now || now.member.fingerprint !== session.member.fingerprint || now.recipient.adapter !== recipient.adapter)
+      throw stale();
+  };
+  const validate = async () => {
+    compare(await inspectRepairSource(dir, source.runId, session.id), item);
+    await G.assertPublishable(dir, source.base, source.ref);
+    checkMember();
+  };
+  const step = (message: string) => {
+    if (signal.aborted) return;
+    if (round.activity.at(-1) !== message) round.activity = [...round.activity, message].slice(-24);
+    round.message = message;
+    notify();
+  };
+  checkMember();
+  checkBudget(dir);
+  if (
+    !(await confirm(
+      [
+        member.label,
+        '版本 ' + source.head.slice(0, 10) + (source.runId ? ' · 基于上次候选' : ' · 当前项目'),
+        '在独立 Git 工作目录修改，完成后由你审阅。工作目录可以持续保留。仅对可信项目授权，运行代码可能访问本机文件和网络。',
+        mode === 'full' ? '完全访问已开启，成员也可以操作工作目录以外的文件。' : '沿用当前项目权限。',
+        item.checkout?.nativeId
+          ? '将按原生 ID 继续。应用无法确认外部 CLI 是否已切换登录账号，换号后请取消并新建工作会话。'
+          : source.runId
+            ? '基于候选文件和近期摘要开始，不会自动重发旧任务。'
+            : '仅调用所选成员。',
+        round.prompt.slice(0, 1200),
+      ].join('\n\n'),
+    ))
+  )
+    throw new Error('已取消本次工作，未调用成员。');
+  await validate();
+  checkBudget(dir);
+  round.approvedAt = Date.now();
+  item.base = source.base;
+  item.ref = source.ref;
+  round.phase = 'running';
+  step('准备独立工作目录');
+  save();
+  const policy: WorkerPolicy = {
+    mode: 'ask',
+    approve: async (request, abort) => {
+      const yes = await approve?.(request, abort);
+      if (yes) await validate();
+      return !!yes;
+    },
+  };
+  let nextId: string | undefined;
+  let dispatched = false;
+  const delivery = await makeRepairCandidate({
+    dir,
+    runId: round.id,
+    agent: member.id,
+    conversationId: cid,
+    signal,
+    source,
+    session: {
+      id: session.id,
+      title: session.title,
+      checkout: () => item.checkout && { runId: item.checkout.runId, key: item.checkout.key },
+      verify: async (targetDir, head, files) => {
+        round.phase = 'checking';
+        step('核对改动与检查结果');
+        save();
+        const settings = hub.config.verification;
+        const commands = discoverChecks(targetDir, settings);
+        const checks = await verify({
+          dir: targetDir,
+          original: dir,
+          commands,
+          settings,
+          signal,
+          permissions: policy,
+          baseline: [],
+          files,
+          progress: step,
+        });
+        signal.throwIfAborted();
+        if ((await G.headSha(targetDir)) !== head || !(await G.isClean(targetDir))) throw stale();
+        round.checks = checks.map((c) => ({ ...c, detail: c.detail && redact(c.detail).slice(-3000) }));
+        round.verification = checkStatus(checks);
+        return { checks: round.checks, status: round.verification };
+      },
+    },
+    work: async (targetDir) => {
+      const targetKey = projectKey(targetDir);
+      if (!item.checkout) {
+        const path = join(workRoot(dir, round.id), 'work');
+        await G.addWorktree(dir, path, 'agent-hub/' + round.id + '/work', source.head);
+        item.checkout = { runId: round.id, key: projectKey(path), head: source.head, mode };
+        save();
+      }
+      const checkout = item.checkout;
+      if (checkout.head !== source.head || checkout.mode !== mode) throw stale();
+      const { dir: cwd } = await checkedTaskTree(dir, 'work', checkout.runId, source.head, dir);
+      const guard = () => {
+        assertProject(cwd, checkout.key);
+        signal.throwIfAborted();
+      };
+      guard();
+      if (!(await G.isClean(cwd))) throw Error('上轮工作目录存在未保存改动，已保留现场。请检查运行记录。');
+      const resumeId = checkout.nativeId;
+      const previous = session.rounds.filter((r) => r.head && r.id !== round.id).slice(-3);
+      const summary = previous.map((r) =>
+        JSON.stringify({
+          request: r.prompt.slice(0, 1000),
+          answer: r.answer?.slice(0, 1000),
+          files: r.files.slice(0, 12),
+        }),
+      );
+      const prompt = [
+        '按本轮要求在当前隔离工作目录实现变更。保留已有成果，不操作其他工作树、不自行发布、切换分支或安装依赖。说明改动及未验证事项。需要用户操作时请提出协助请求。',
+        ...(!resumeId && summary.length ? ['此前已完成轮次的摘要，仅供参考', ...summary] : []),
+        '本轮要求',
+        round.prompt,
+      ].join('\n');
+      const base = recipient.adapter;
+      let interruptedPrompt: string | undefined;
+      const adapter: AgentAdapter = {
+        id: base.id,
+        name: base.name,
+        strengths: base.strengths,
+        installCommand: base.installCommand,
+        detect: (opts) => base.detect(opts),
+        loginCommand: () => base.loginCommand(),
+        run: async (prompt, options) => {
+          const current = interruptedPrompt ? [interruptedPrompt, prompt].join('\n') : prompt;
+          interruptedPrompt = undefined;
+          const response = await runNativeTurn({
+            member: member.id,
+            requestId: round.id,
+            adapter: base,
+            options,
+            prompt: current,
+            cliVersion: version,
+          });
+          guard();
+          round.continuity =
+            !options.resumeId && previous.length && response.continuity === 'new' ? 'history' : response.continuity;
+          if (options.resumeId && response.continuity !== 'verified') {
+            // A login failure can precede opening the thread. Keep only the
+            // previously verified ID, and require user input and approval again.
+            const help = !response.ok && requestedHelp(response);
+            if (help && (help.kind === 'login' || help.kind === 'github')) {
+              interruptedPrompt = prompt;
+              return { ...response, sessionId: options.resumeId };
+            }
+            throw Error('原生会话未能核对，已停止，没有自动重发。');
+          }
+          return response;
+        },
+      };
+      let calls = 0;
+      const stopWatch = trackEdits(cwd, (paths) => {
+        if (!signal.aborted) {
+          round.files = [...new Set([...round.files, ...paths])].slice(0, 100);
+          notify();
+        }
+      });
+      try {
+        const workerPolicy: WorkerPolicy = {
+          mode,
+          approve: policy.approve,
+          assist:
+            member.engine === 'hub'
+              ? undefined
+              : async (request, stop) => {
+                  guard();
+                  round.phase = 'waiting';
+                  step('等待你在主对话中回应协助请求');
+                  save();
+                  const reply = await ask(round.id, request, stop);
+                  guard();
+                  round.phase = 'running';
+                  step('已收到答复，正在重新核对工作版本');
+                  return reply;
+                },
+        };
+        if (!resumeId && previous.length) round.continuity = 'history';
+        const result = await runWorker(
+          workerPolicy,
+          adapter,
+          {
+            title: session.title,
+            detail: round.prompt,
+            taskId: round.taskId,
+            isolatedProject: dir,
+            boundSession: member.resume,
+            beforeDispatch: async () => {
+              if (
+                calls &&
+                !(await confirm(
+                  '继续当前工作将再次调用 ' +
+                    member.label +
+                    '。请核对协助答复并确认剩余额度。' +
+                    (interruptedPrompt ? '登录失败后将用原会话重试上次指令，请确认仍为同一账号。' : ''),
+                ))
+              )
+                throw Error('已取消后续调用。');
+              await validate();
+              guard();
+              checkBudget(dir);
+              if (!calls) {
+                await checkedTaskTree(dir, 'work', checkout.runId, source.head, dir);
+                if (!(await G.isClean(cwd))) throw stale();
+              } else {
+                const current = await G.headSha(cwd);
+                if (!current || !(await G.isAncestor(dir, source.head, current))) throw stale();
+                await checkedTaskTree(dir, 'work', checkout.runId, current, dir);
+              }
+              guard();
+              // An interrupted CLI may have already recorded the next turn.
+              checkout.nativeId = undefined;
+              save();
+              dispatched = true;
+              calls++;
+              step(resumeId ? '已请求原生续接' : '等待成员执行');
+            },
+          },
+          prompt,
+          {
+            cwd,
+            signal,
+            timeoutMs: recipient.timeoutMs,
+            resumeId,
+            recheckAfterQueue: async () => {
+              await validate();
+              const head = await G.headSha(cwd);
+              if (!head || !(await G.isAncestor(dir, source.head, head))) throw stale();
+              await checkedTaskTree(dir, 'work', checkout.runId, head, dir);
+              if (member.engine === 'native' && calls === 1 && (head !== source.head || !(await G.isClean(cwd))))
+                throw stale();
+              guard();
+            },
+            usageTag: { kind: 'task', taskId: round.taskId, runId: round.id, taskType: 'general' },
+            onOutput: (chunk, _stream, tool) => {
+              const label = toolActivity(chunk, tool);
+              if (label && label !== round.activity.at(-1)) step(label);
+            },
+          },
+        );
+        guard();
+        if (!result.ok)
+          throw Error(
+            result.errorKind === 'rate-limit'
+              ? '成员额度受限，没有改派。'
+              : result.errorKind === 'auth'
+                ? '请先登录原成员。'
+                : '成员执行未成功，没有自动重试。',
+          );
+        round.answer = redact(result.text).slice(0, 16000);
+        nextId = member.resume === 'native' ? result.sessionId : undefined;
+      } finally {
+        stopWatch();
+      }
+      await validate();
+      guard();
+      const before = await G.headSha(cwd);
+      if (!before || !(await G.isAncestor(dir, source.head, before))) throw stale();
+      await checkedTaskTree(dir, 'work', checkout.runId, before, dir);
+      await G.commitAll(cwd, 'agent-hub: work session ' + round.id);
+      const head = await G.headSha(cwd);
+      if (!head || head === source.head) throw Error('本轮没有新文件改动。已保留上次候选。');
+      if (!(await G.isAncestor(dir, before, head))) throw stale();
+      await checkedTaskTree(dir, 'work', checkout.runId, head, dir);
+      guard();
+      const expected = await checkedTaskTree(dir, '_delivery', round.id, source.head, dir);
+      if (expected.dir !== targetDir) throw stale();
+      assertProject(targetDir, targetKey);
+      guard();
+      await G.publish(targetDir, source.head, 'refs/heads/' + expected.branch, head);
+    },
+  }).catch((error) => {
+    // A cancelled/failed CLI may have changed its checkout or its own conversation.
+    // Keep that directory for inspection, and start from the last reviewed snapshot
+    // on the next explicit dispatch. Never resume the failed CLI automatically.
+    if (dispatched) item.checkout = undefined;
+    throw error;
+  });
+  item.candidateKey = projectKey(join(workRoot(dir, round.id), '_delivery'));
+  session.candidateId = round.id;
+  if (item.checkout) {
+    item.checkout.head = delivery.head;
+    item.checkout.nativeId = nextId;
+  }
+  round.files = delivery.files;
+  round.head = delivery.head;
+  round.canReview = true;
+  round.phase = 'pending';
+  round.message =
+    round.verification === 'failed' ? '检查未通过，可继续修正。当前版本不能采纳。' : '已保留候选，请审阅或继续修改。';
+}

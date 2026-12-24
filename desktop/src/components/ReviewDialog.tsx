@@ -391,9 +391,9 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
                 <Trash2 size={14} />
                 丢弃
               </Button>
-              <Button variant="primary" disabled={busy || !list?.files.length} onClick={() => void decide('accept')}>
+              <Button variant="primary" disabled={busy || !list?.files.length || d.verification.status === 'failed'} onClick={() => void decide('accept')}>
                 <Check size={15} />
-                {busy ? '处理中…' : '采纳全部改动'}
+                {busy ? '处理中…' : d.verification.status === 'failed' ? '检查失败，需先修正' : '采纳全部改动'}
               </Button>
             </>
           ) : d.published ? (

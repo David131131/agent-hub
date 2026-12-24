@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { atomicJson, hubHome } from './configFiles.js';
 import { emptyReport } from './delivery.js';
@@ -23,7 +23,7 @@ export interface RepairSource {
 const changed = () => new Error('项目、分支或候选版本已改变，请重新打开对应版本并验收。');
 
 /** A report's version is pinned before the first approval, never inferred from the latest run. */
-export async function inspectRepairSource(dir: string, runId?: string): Promise<RepairSource> {
+export async function inspectRepairSource(dir: string, runId?: string, workSessionId?: string): Promise<RepairSource> {
   const key = projectKey(dir);
   const [root, base, ref, clean] = await Promise.all([
     G.atRepoRoot(dir),
@@ -32,12 +32,17 @@ export async function inspectRepairSource(dir: string, runId?: string): Promise<
     G.isClean(dir),
   ]);
   if (!root || !base || !objectId.test(base) || !ref.startsWith('refs/heads/') || !clean)
-    throw Error('桌面修复需要已提交且干净的 Git 项目和当前分支，请先核对本地改动。');
+    throw Error(workSessionId
+      ? '工作会话需要在 Git 项目根目录打开已提交的分支。请先保存并提交本地改动。'
+      : '桌面修复需要已提交且干净的 Git 项目和当前分支，请先核对本地改动。');
   let head = base;
   let candidateKey: string | undefined;
   if (runId !== undefined) {
     const record = reviewRecord(runId);
     const { run, d, range } = record;
+    // Failed checks block acceptance, but the same work session can fix its own candidate.
+    if (workSessionId && JSON.parse(readFileSync(join(run.logDir, 'plan.json'), 'utf8')).workSessionId !== workSessionId)
+      throw changed();
     if (
       record.cwd !== dir ||
       record.identity !== key ||
@@ -47,7 +52,7 @@ export async function inspectRepairSource(dir: string, runId?: string): Promise<
       d.published ||
       d.outcome !== 'pending' ||
       d.error ||
-      !['unverified', 'passed'].includes(d.verification.status) ||
+      !['unverified', 'passed', ...(workSessionId ? ['failed'] : [])].includes(d.verification.status) ||
       hasReviewIntent(run.logDir)
     )
       throw Error('请先核对原项目和待审阅的 Git 候选版本。快照和已处理的版本不能直接修复。');
@@ -69,6 +74,12 @@ interface RepairOptions {
   signal: AbortSignal;
   runId: string;
   work: (cwd: string) => Promise<void>;
+  session?: {
+    id: string;
+    title: string;
+    checkout: () => { runId: string; key: string } | undefined;
+    verify: (target: string, head: string, files: string[]) => Promise<Pick<import('./verification.js').Verification,'checks'|'status'>>;
+  };
 }
 
 // Only claim fresh run directories. Never reuse a partially written run or follow
@@ -87,12 +98,12 @@ function reserve(path: string) {
 /** Make one pending, reviewable delivery in a separate checkout. No checkout,
  * reset or merge is performed in either the project or the previous candidate. */
 export async function makeRepairCandidate(options: RepairOptions) {
-  const { dir, runId, agent, conversationId, signal, work } = options;
+  const { dir, runId, agent, conversationId, signal, work, session } = options;
   const { key, base, ref, head: from, runId: previous, candidateKey } = options.source;
   if (!/^\d{8}-\d{6}-[a-f0-9]{4}$/.test(runId) || runId === previous) throw Error('修复运行编号无效。');
   const validate = async () => {
     signal.throwIfAborted();
-    const source = await inspectRepairSource(dir, previous);
+    const source = await inspectRepairSource(dir, previous, session?.id);
     if (source.key !== key || source.base !== base || source.head !== from || source.ref !== ref) throw changed();
     if (source.candidateKey !== candidateKey) throw changed();
     signal.throwIfAborted();
@@ -115,20 +126,20 @@ export async function makeRepairCandidate(options: RepairOptions) {
   const rootKey = projectKey(root);
   const started = Date.now();
   const task: PlannedTask = {
-    id: 'repair',
+    id: session ? 'work' : 'repair',
     type: 'general',
     agent,
     dependsOn: [],
-    title: '修复桌面验收失败项',
-    instructions: '根据已确认的失败项修改隔离副本，保留原版和验收要求。',
-    acceptance: '用原步骤和预期结果重新验收。',
+    title: session?.title ?? '修复桌面验收失败项',
+    instructions: session ? '按确认的工作要求修改隔离副本。' : '根据已确认的失败项修改隔离副本，保留原版和验收要求。',
+    acceptance: session ? '检查本轮改动并交由用户审阅。' : '用原步骤和预期结果重新验收。',
   };
   const plan: Plan = {
     goal: task.title,
-    summary: previous ? '基于待审阅版本 ' + previous + ' 修复' : '基于当前项目修复',
+    summary: session ? '单成员工作 · '+(previous ?? '当前项目') : previous ? '基于待审阅版本 ' + previous + ' 修复' : '基于当前项目修复',
     tasks: [task],
   };
-  atomicJson(join(logDir, 'plan.json'), { cwd: dir, projectKey: key, conversationId, plan, desktopRepairSource });
+  atomicJson(join(logDir, 'plan.json'), { cwd: dir, projectKey: key, conversationId, plan, desktopRepairSource, workSessionId:session?.id });
   const result: RunResult = {
     runId,
     mode: 'worktree',
@@ -139,7 +150,7 @@ export async function makeRepairCandidate(options: RepairOptions) {
     ok: false,
     results: [],
   };
-  const assignment = { task, agent, assignReason: '桌面修复确认成员' };
+  const assignment = { task, agent, assignReason: session ? '用户指定成员' : '桌面修复确认成员' };
   function save() {
     assertProject(logDir, logKey);
     const file = join(logDir, 'result.json');
@@ -172,16 +183,25 @@ export async function makeRepairCandidate(options: RepairOptions) {
     if (!staged || !(await G.isAncestor(dir, from, staged))) throw changed();
     await checkTree(staged);
     signal.throwIfAborted();
-    await G.commitAll(target, 'agent-hub: desktop repair ' + runId);
+    await G.commitAll(target, (session ? 'agent-hub: member work ' : 'agent-hub: desktop repair ') + runId);
     const head = await G.headSha(target);
     if (!head || !(await G.isAncestor(dir, staged, head))) throw changed();
     const files = await G.changedFiles(dir, from, head);
     const all = from === base ? files : await G.changedFiles(dir, base, head);
-    if (!files.length || !all.length) throw Error('修复没有产生可供审阅的新改动。');
+    if (!files.length || !all.length) throw Error(session ? '未产生可供审阅的新改动。' : '修复没有产生可供审阅的新改动。');
 
     // Show the repair-only patch under its task. The main review and undo
     // must cover the full change from the real project, including older work.
     const stats = await G.diffStats(target, base);
+    if (session) {
+      assertProject(logDir, logKey);
+      atomicJson(join(logDir, 'plan.json'), {
+        cwd: dir, projectKey: key, conversationId, plan, desktopRepairSource,
+        workSessionId: session.id, workCandidateKey: targetKey, workCheckout: session.checkout(),
+      });
+    }
+    const evidence = await session?.verify(target, head, all);
+    signal.throwIfAborted();
     await checkTree(head);
     assertProject(logDir, logKey);
     await G.rememberCandidateIgnored(target, logDir, head);
@@ -196,7 +216,7 @@ export async function makeRepairCandidate(options: RepairOptions) {
         durationMs: Date.now() - started,
         filesChanged: files,
         mergedRange: { base: from, head },
-        text: '已生成独立修复候选，等待复验和人工审阅。',
+        text: session ? '已生成独立工作候选，请核对检查结果和改动。' : '已生成独立修复候选，等待复验和人工审阅。',
       },
     ];
     result.delivery = {
@@ -205,7 +225,7 @@ export async function makeRepairCandidate(options: RepairOptions) {
       candidateDir: target,
       candidate: branch,
       comparison: { mode: 'worktree', base, head },
-      verification: { ...emptyReport(), ...stats, files: all },
+      verification: { ...emptyReport(), ...stats, ...evidence, files: all },
     };
     save();
     return { runId, head, files };
@@ -228,7 +248,7 @@ export async function makeRepairCandidate(options: RepairOptions) {
       }
     }
     const status = signal.aborted ? 'cancelled' : 'failed';
-    const message = signal.aborted ? '已取消桌面修复。' : '桌面修复未完成，请核对原版后重新发起。';
+    const message = session ? (signal.aborted ? '已停止成员工作。' : '成员工作未完成，原有候选未被覆盖。') : signal.aborted ? '已取消桌面修复。' : '桌面修复未完成，请核对原版后重新发起。';
     result.results = [
       {
         ...assignment,

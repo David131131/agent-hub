@@ -21,6 +21,13 @@ function artifactRef({
   return { dir, runId, conversationId, name, source, assetId, revision };
 }
 const api: HubClient = {
+  currentWork: () => ipcRenderer.invoke('hub:currentWork'),
+  workSessions: (dir,command)=>ipcRenderer.invoke('hub:workSessions',dir,command),
+  onWorkSessions: fn=>{
+    const listener=(_e:Electron.IpcRendererEvent,dir:string,progress?:import('../src/shared/workSessions.js').WorkProgress)=>fn(dir,progress);
+    ipcRenderer.on('hub:workChanged',listener);
+    return ()=>ipcRenderer.removeListener('hub:workChanged',listener);
+  },
   consultations: (dir, command) => ipcRenderer.invoke('hub:consultations',dir,command),
   leadDraft: (dir,cid,value) => ipcRenderer.invoke('hub:leadDraft',dir,cid,value),
   onConsultations: fn => {

@@ -1,0 +1,201 @@
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { z } from 'zod';
+import { atomicJson } from '../../../src/core/configFiles.js';
+import { agentIdSchema } from '../../../src/core/agentSchema.js';
+import { objectId, reviewRecord } from '../../../src/core/review.js';
+import { PERMISSION_MODES } from '../../../src/core/permissionModes.js';
+import { workspacePaths } from '../workspaces.js';
+import type { WorkSession, WorkRound } from '../../src/shared/workSessions.js';
+
+const uuid = z.string().uuid();
+const key = z.string().regex(/^[0-9a-f]{64}$/);
+const hash = z.string().regex(objectId);
+const runId = z.string().regex(/^\d{8}-\d{6}-[a-f0-9]{4}$/);
+const title = z.string().trim().min(1).max(80);
+const text = z.string().max(16000);
+const count = z.number().int().safe().nonnegative();
+const scope = { projectKey: key, id: uuid };
+export const workCommand = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('list') }).strict(),
+  z.object({ type: z.literal('create'), projectKey: key, member: agentIdSchema, fingerprint: key }).strict(),
+  z.object({ type: z.literal('draft'), ...scope, text }).strict(),
+  z.object({ type: z.literal('rename'), ...scope, title }).strict(),
+  z
+    .object({
+      type: z.literal('run'),
+      ...scope,
+      text: text.refine((t) => !!t.trim()),
+      fingerprint: key,
+      lastId: runId.optional(),
+      candidateId: runId.optional(),
+    })
+    .strict(),
+  z.object({ type: z.literal('stop'), ...scope, requestId: runId }).strict(),
+]);
+const check = z.object({
+  name: z.string(),
+  state: z.enum(['passed', 'failed', 'existing', 'skipped']),
+  detail: z.string().optional(),
+  durationMs: count.optional(),
+});
+const round = z.object({
+  id: runId,
+  taskId: z.literal('work'),
+  prompt: text,
+  started: count,
+  approvedAt: count.optional(),
+  ended: count.optional(),
+  message: z.string(),
+  phase: z.enum([
+    'confirming',
+    'running',
+    'waiting',
+    'checking',
+    'stopping',
+    'pending',
+    'published',
+    'discarded',
+    'reverted',
+    'failed',
+    'stopped',
+    'interrupted',
+  ]),
+  from: hash.optional(),
+  head: hash.optional(),
+  continuity: z.enum(['new', 'verified', 'unverified', 'history']).optional(),
+  answer: z.string().optional(),
+  activity: z.array(z.string()),
+  files: z.array(z.string()),
+  checks: z.array(check),
+  verification: z.enum(['passed', 'failed', 'unverified', 'cancelled']).optional(),
+  calls: count.optional(),
+  tokens: count.optional(),
+  canReview: z.boolean().optional(),
+});
+const stored = z.object({
+  projectKey: key,
+  session: z.object({
+    id: uuid,
+    member: z.object({
+      id: agentIdSchema,
+      label: z.string(),
+      engine: z.enum(['native', 'hub']),
+      fingerprint: key,
+      resume: z.enum(['native', 'history']),
+      note: z.string().optional(),
+    }),
+    title,
+    draft: text,
+    updated: count,
+    rounds: z.array(round).max(100),
+    candidateId: runId.optional(),
+  }),
+  // These bindings must never appear in IPC payloads.
+  base: hash.optional(),
+  ref: z.string().optional(),
+  candidateKey: key.optional(),
+  checkout: z
+    .object({ runId, key, head: hash, mode: z.enum(PERMISSION_MODES), nativeId: z.string().min(1).max(180).optional() })
+    .optional(),
+});
+export type StoredWork = Omit<z.infer<typeof stored>, 'session'> & { session: WorkSession };
+const maxBytes = 8 * 1024 * 1024;
+export const active = (r: WorkRound) =>
+  !r.ended && ['confirming', 'running', 'waiting', 'checking', 'stopping'].includes(r.phase);
+
+export class WorkBook {
+  readonly entries = new Map<string, StoredWork>();
+  private readonly folder: string;
+  revision = 0;
+  warning?: string;
+  constructor(
+    readonly dir: string,
+    readonly projectKey: string,
+  ) {
+    this.folder = workspacePaths(dir).workSessions;
+    if (!existsSync(this.folder)) return;
+    this.checkFolder();
+    for (const name of readdirSync(this.folder)) {
+      if (!name.endsWith('.json')) continue;
+      try {
+        const path = join(this.folder, name),
+          stat = lstatSync(path);
+        if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw Error();
+        const row: StoredWork = stored.parse(JSON.parse(readFileSync(path, 'utf8')));
+        const { session: s } = row;
+        if (
+          row.projectKey !== projectKey ||
+          name !== s.id + '.json' ||
+          (s.candidateId && !s.rounds.some((r) => r.id === s.candidateId && r.head))
+        )
+          throw Error();
+        const last = s.rounds.at(-1);
+        if (last && active(last)) {
+          // If delivery persistence won the race with shutdown, recover the exact
+          // reviewable result. Never launch a CLI to reconstruct a lost answer.
+          last.phase = 'interrupted';
+          last.message = '上次工作中断，未自动重发。请先核对现场和用量。';
+          last.ended = Date.now();
+          // An interrupted turn has no trusted output until the persisted
+          // delivery below has been validated in full.
+          last.head = undefined;
+          last.canReview = false;
+          if (row.checkout) row.checkout.nativeId = undefined;
+          try {
+            const { cwd, identity, range, d, run, target } = reviewRecord(last.id);
+            const plan = JSON.parse(readFileSync(join(run.logDir, 'plan.json'), 'utf8'));
+            if (
+              cwd === dir &&
+              identity === projectKey &&
+              plan.workSessionId === s.id &&
+              d.outcome === 'pending' &&
+              d.candidateDir === target
+            ) {
+              const candidateKey = key.parse(plan.workCandidateKey);
+              const recovered = round.parse({
+                ...last,
+                phase: 'pending',
+                message: '已找回上次保存的候选，请审阅。',
+                head: range.head,
+                files: run.results[0]?.filesChanged ?? [],
+                verification: d.verification.status,
+                checks: d.verification.checks,
+              });
+              Object.assign(last, recovered);
+              s.candidateId = last.id;
+              row.candidateKey = candidateKey;
+              row.base = range.base;
+              row.ref = run.ref;
+              if (row.checkout) row.checkout.head = range.head;
+            }
+          } catch {
+            /* no complete delivery */
+          }
+          // Without a completed candidate, an interrupted checkout may contain
+          // partial writes. Leave it untouched and do not bind it to the next call.
+          if (!last.head) row.checkout = undefined;
+        }
+        this.entries.set(s.id, row);
+      } catch {
+        this.warning = '部分工作会话无法读取，原记录已保留。';
+      }
+    }
+  }
+  private checkFolder() {
+    const parent = dirname(this.folder);
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+    if (!lstatSync(parent).isDirectory()) throw Error('会话存储目录已改变。');
+    mkdirSync(this.folder, { recursive: true, mode: 0o700 });
+    if (!lstatSync(this.folder).isDirectory()) throw Error('会话存储目录已改变。');
+  }
+  save(row: StoredWork) {
+    this.checkFolder();
+    const data = stored.parse(row);
+    if (data.projectKey !== this.projectKey || Buffer.byteLength(JSON.stringify(data, null, 2)) >= maxBytes)
+      throw Error('会话过长或项目已经改变。');
+    atomicJson(join(this.folder, data.session.id + '.json'), data);
+    this.entries.set(data.session.id, row);
+    this.revision++;
+  }
+}

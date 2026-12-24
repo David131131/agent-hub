@@ -177,6 +177,7 @@ export async function assistedRun(
   run: (text: string, opts: AgentRunOptions) => Promise<AgentRunResult>,
   restored?: Interaction,
   controlled = false,
+  boundSession?: 'native' | 'history',
 ) {
   if (!ask || !options.signal) return run(prompt, options);
   const { signal } = options;
@@ -203,7 +204,7 @@ export async function assistedRun(
       elevated = response.elevate === true;
       resumeId =
         pending.agent === adapter.id &&
-        agentMeta(adapter.id).session === 'native' &&
+        (boundSession ?? agentMeta(adapter.id).session) === 'native' &&
         sessionId &&
         /^[\w-]{1,180}$/.test(sessionId)
           ? sessionId
@@ -245,6 +246,7 @@ export async function assistedRun(
     signal.throwIfAborted();
     durationMs += result.durationMs;
     if (
+      !boundSession &&
       history.length &&
       resumeId &&
       !result.ok &&

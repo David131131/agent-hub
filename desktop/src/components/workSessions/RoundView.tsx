@@ -25,7 +25,7 @@ export function RoundView({ round, index, current, review }: {
     <div className="flex items-center gap-2 flex-wrap">
       <strong>第 {index} 轮</strong>
       <Phase round={round}/>
-      <span className="text-ink-secondary select-text">任务 {round.taskId}</span>
+      {round.taskId !== 'work' && <span className="text-ink-secondary select-text">任务 {round.taskId}</span>}
       {round.continuity && <span className="text-ink-muted">{continuityName[round.continuity]}</span>}
       <span className="ml-auto text-ink-muted">{new Date(round.started).toLocaleString([], {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</span>
     </div>
@@ -57,6 +57,7 @@ export function RoundView({ round, index, current, review }: {
         <div className="mt-2 pt-2 border-t border-line space-y-2 select-text">
           {!current && <p>以下检查记录仅对应第 {index} 轮。</p>}
           <div>运行号　{round.id}</div>
+          {round.approvedAt && <div>确认执行　{new Date(round.approvedAt).toLocaleString()}</div>}
           <div>起点　{round.from || '未记录'}</div>
           <div>本轮版本　{round.head || (inProgress ? '尚未生成' : '未记录')}</div>
           {!!files.length && <ul className="font-mono space-y-1">{files.map((file,i) => <li key={i}>{file}</li>)}</ul>}

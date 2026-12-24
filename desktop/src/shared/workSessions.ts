@@ -10,8 +10,19 @@ export interface WorkMember {
   note?: string;
   blocked?: string;
 }
-export type WorkPhase = 'confirming' | 'running' | 'waiting' | 'checking' | 'stopping' |
-  'pending' | 'published' | 'discarded' | 'reverted' | 'failed' | 'stopped' | 'interrupted';
+export type WorkPhase =
+  | 'confirming'
+  | 'running'
+  | 'waiting'
+  | 'checking'
+  | 'stopping'
+  | 'pending'
+  | 'published'
+  | 'discarded'
+  | 'reverted'
+  | 'failed'
+  | 'stopped'
+  | 'interrupted';
 export interface WorkRound {
   id: string; // runId, also the request identifier
   taskId: string;
@@ -19,6 +30,7 @@ export interface WorkRound {
   phase: WorkPhase;
   message: string;
   started: number;
+  approvedAt?: number;
   ended?: number;
   from?: string; // exact source commit
   head?: string; // resulting candidate commit
@@ -51,23 +63,33 @@ export interface WorkState {
   remaining?: number; // undefined = no daily limit
   busy?: string; // blocks new runs, not reading, drafting or stopping
 }
-export type WorkCommand = { type: 'list' } | ({projectKey: string} & (
-  | {type:'create'; member:AgentId; fingerprint:string}
-  | {type:'draft'; id:string; text:string}
-  | {type:'rename'; id:string; title:string}
-  | {type:'run'; id:string; text:string; fingerprint:string; lastId?:string; candidateId?:string}
-  | {type:'stop'; id:string; requestId:string}
-));
+export type WorkCommand =
+  | { type: 'list' }
+  | ({ projectKey: string } & (
+      | { type: 'create'; member: AgentId; fingerprint: string }
+      | { type: 'draft'; id: string; text: string }
+      | { type: 'rename'; id: string; title: string }
+      | { type: 'run'; id: string; text: string; fingerprint: string; lastId?: string; candidateId?: string }
+      | { type: 'stop'; id: string; requestId: string }
+    ));
+export interface WorkProgress {
+  id: string;
+  title: string;
+  member: AgentId;
+  message: string;
+  requestId: string;
+}
 export interface WorkClient {
-  workSessions(dir:string, command:WorkCommand): Promise<WorkState>;
-  onWorkSessions(fn:(dir:string)=>void):()=>void;
+  workSessions(dir: string, command: WorkCommand): Promise<WorkState>;
+  onWorkSessions(fn: (dir: string, progress?: WorkProgress) => void): () => void;
+  currentWork?(): Promise<Record<string, WorkProgress>>;
 }
 export interface WorkSessionProps {
-  dir:string;
-  client:WorkClient;
-  workspace:WorkspaceState;
-  statuses:AgentSnapshot[];
-  onReview:(runId:string)=>void;
-  onAssistance:()=>void;
-  focus?:{id:string;nonce:number};
+  dir: string;
+  client: WorkClient;
+  workspace: WorkspaceState;
+  statuses: AgentSnapshot[];
+  onReview: (runId: string) => void;
+  onAssistance: () => void;
+  focus?: { id: string; nonce: number };
 }

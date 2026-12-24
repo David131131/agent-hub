@@ -120,6 +120,23 @@ export class ProjectSessions {
     await this.archiving.get(runId);
   }
 
+  private readonly singleWorkers = new Map<string, AbortController>();
+  hasWorkSession(dir:string) {
+    const entry = this.sessions.get(pathFor(dir));
+    return !!entry && this.singleWorkers.has(entry.root);
+  }
+
+  // Hold the existing write exclusion through approval, assistance, verification
+  // and durable candidate creation, while keeping independent consultations open.
+  claimWork(dir:string, controller:AbortController) {
+    this.forJob(dir);
+    const {root,workspace}=this.get(dir);
+    this.singleWorkers.set(root,controller);
+    return {conversationId:workspace.state.conversationId, release:()=>{
+      if(this.singleWorkers.get(root)===controller)this.singleWorkers.delete(root);
+    }};
+  }
+
   private readonly deciding = new Set<string>();
   private readonly removing = new Set<string>();
   readonly consultations = new ConsultationCenter(dir => {
@@ -157,10 +174,11 @@ export class ProjectSessions {
   }
 
   get busy() {
-    return this.consultations.busy || [...this.sessions.values()].some((s) => s.workspace.busy);
+    return this.singleWorkers.size>0 || this.consultations.busy || [...this.sessions.values()].some((s) => s.workspace.busy);
   }
 
   stopAll() {
+    for(const controller of this.singleWorkers.values())controller.abort();
     this.consultations.stopAll();
     for (const { workspace } of this.sessions.values()) {
       if (workspace.state.jobId) workspace.action({ type: 'stop', jobId: workspace.state.jobId }, () => {});
@@ -177,6 +195,7 @@ export class ProjectSessions {
     }
     if ([...this.removing].some((p) => overlaps(p, root))) throw new Error('正在移除这个项目。');
     if ([...this.deciding].some((p) => overlaps(p, root))) throw new Error('正在处理交付或清理存储，请稍候。');
+    if ([...this.singleWorkers.keys()].some(p=>overlaps(p, root) || overlaps(p,path))) throw Error('该目录有成员正在工作，请等待完成或先停止。');
     for (const s of this.sessions.values()) {
       if (s.workspace.busy && (overlaps(root, s.root) || overlaps(path, s.workspace.state.path))) {
         throw new Error('这个目录或关联目录已有任务运行，请等待完成或先停止。');
@@ -239,7 +258,7 @@ export class ProjectSessions {
       session = undefined;
     }
     let saved: PersistedWorkspace | null = null;
-    if (!session?.workspace.busy && !session?.opening) {
+    if (!session?.workspace.busy && !session?.opening && !this.hasWorkSession(path)) {
       try {
         saved = loadWorkspace(path);
       } catch (error) {
@@ -538,6 +557,7 @@ export class ProjectSessions {
       return;
     }
     const { workspace, hub } = this.get(dir);
+    if (this.hasWorkSession(dir) && action.type !== 'read') throw Error('请先等待当前成员工作完成或停止后再切换主对话。');
     if (this.deciding.has(this.get(dir).root) && action.type !== 'read') throw new Error('正在处理交付或清理存储，请稍候。');
     workspace.action(action, (lead) => {
       hub?.lead.reset();
@@ -775,7 +795,7 @@ export class ProjectSessions {
     if (session) session.detection = detection;
     const statuses = await Hub.detect(createAdapters(config), ping, enabled);
     if (!session || !path) return statuses;
-    const current = () => session.detection === detection && !session.workspace.busy &&
+    const current = () => session.detection === detection && !session.workspace.busy && !this.hasWorkSession(path) &&
       this.sessions.get(path) === session && projectKey(path) === session.identity;
     if (!current()) return statuses;
     if (!session.hub &&

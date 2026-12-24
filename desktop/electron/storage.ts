@@ -131,6 +131,7 @@ async function scan(dir: string, days: Retention) {
   await count(memoryFile(dir), 'records');
   await count(usageFolder(dir), 'records');
   await count(paths.consultations, 'chats');
+  await count(paths.workSessions, 'chats');
 
   // Only media from a known, readable conversation is eligible. A broken archive
   // or an unknown transcript makes the entire media cleanup conservative.

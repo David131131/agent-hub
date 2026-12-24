@@ -45,6 +45,8 @@ export interface LeadReply {
 export type RunMode = 'worker' | 'readonly';
 
 export interface AgentRunOptions {
+  /** Revalidate the authorized worktree after waiting for another provider call. */
+  recheckAfterQueue?: () => Promise<void>;
   /** Local metering metadata. Never passed to the model. */
   usageTag?: import('./usage.js').UsageTag;
   /** Only images selected for this turn, copied into a private temporary folder. */
