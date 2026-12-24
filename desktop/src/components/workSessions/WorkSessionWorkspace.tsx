@@ -1,0 +1,225 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { ArrowRight, FolderPlus, Pencil, RefreshCw, Search } from 'lucide-react';
+import type { WorkMember, WorkSession, WorkSessionProps, WorkState } from '../../shared/workSessions';
+import { AgentDot } from '../ui/Icons';
+import { Button } from '../ui/Button';
+import { Panel } from '../deliverables/Panel';
+import { AgentSprite } from '../pixel/AgentSprite';
+import { shouldShowMascot, useMascotMode } from '../pixel/registry';
+import { active, findWork, matching, modelLabel } from './model';
+import { failure, useWorkState, type Channel } from './useWorkState';
+import { useWorkDrafts } from './useWorkDrafts';
+import { Composer, type Actions } from './Composer';
+import { Phase, RoundView } from './RoundView';
+
+type Props = WorkSessionProps & { visible: boolean };
+
+export function WorkSessionWorkspace(props: Props) {
+  const { dir, client, visible, focus } = props;
+  const channel = useWorkState(dir,client,visible);
+  const { state, ready, error, refresh } = channel;
+  useLayoutEffect(() => {
+    if (focus && visible && ready) void refresh();
+  }, [focus?.nonce, focus?.id]);
+
+  return <>
+    {visible && (!ready || state?.warning) && <div role="status"
+      className="app-no-drag max-h-20 overflow-auto bg-warn-soft text-warn text-xs px-4 py-2 break-all shrink-0">
+      {error ? '读取工作会话失败 · ' + error : state?.warning || '正在读取工作会话…'}
+      {(error || state?.warning) && <Button size="sm" className="ml-2" onClick={refresh}>重新连接</Button>}
+    </div>}
+    {state && <Desk key={state.projectKey} {...props} state={state} channel={channel}/>}
+  </>;
+}
+
+function Desk({ visible, state, channel, focus, onReview, onAssistance }: Props & {state:WorkState; channel:Channel}) {
+  const { sessions, projectKey } = state;
+  const drafts = useWorkDrafts(projectKey,channel.change);
+  const [selected, select] = useState(() => focus?.id ?? (sessions.find(s => active(s.rounds.at(-1))) ?? sessions[0])?.id ?? '');
+  const [query, search] = useState('');
+  const [error, fail] = useState('');
+  const [pending, setPending] = useState('');
+  const [stopping, setStopping] = useState(false);
+  const actionLock = useRef(false);
+  const stopLock = useRef(false);
+  const intent = useRef(0);
+
+  function go(id:string) {
+    intent.current++;
+    fail('');
+    select(id);
+    search('');
+  }
+
+  useLayoutEffect(() => {
+    if (focus) go(focus.id);
+  }, [focus?.id, focus?.nonce]);
+  useLayoutEffect(() => {
+    return () => { intent.current++; };
+  }, [visible]);
+
+  if (!visible) return null;
+
+  const session = selected ? findWork(sessions,selected) : undefined;
+  const matches = sessions.filter(s => matching(s,query));
+
+  const act: Actions['act'] = async (id, operation, stop=false) => {
+    const lock = stop ? stopLock : actionLock;
+    if (lock.current) return;
+    lock.current = true;
+    const version = intent.current;
+    fail('');
+    if (stop) setStopping(true);
+    else setPending(id);
+    try {
+      await operation();
+    } catch (e) {
+      if (version === intent.current) fail(failure(e));
+    } finally {
+      lock.current = false;
+      if (stop) setStopping(false);
+      else setPending('');
+    }
+  };
+
+  function create(member: WorkMember) {
+    if (member.blocked || !channel.ready) return;
+    const version = intent.current;
+    act('create',async () => {
+      const snapshot = await channel.change({ type:'create',projectKey,member:member.id,fingerprint:member.fingerprint });
+      if (version !== intent.current) return;
+      const first = snapshot.sessions[0];
+      if (!first || first.member.id !== member.id || first.member.fingerprint !== member.fingerprint) {
+        throw Error('新会话的成员信息已变化，请刷新后核对。');
+      }
+      go(first.id);
+    });
+  }
+
+  function review(id:string) {
+    if (!channel.ready) return fail('请重新连接并核对工作版本。');
+    try { onReview(id); } catch (e) { fail(failure(e)); }
+  }
+
+  return <div data-work-sessions="" className="app-no-drag flex flex-1 min-h-0 min-w-0 text-xs text-ink">
+    <aside className="w-[clamp(174px,19vw,252px)] flex flex-col shrink-0 p-2.5 gap-2 bg-sidebar border-r border-line">
+      <Button onClick={() => go('')}><FolderPlus size={14}/>新建工作会话</Button>
+      <label className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-ink-muted focus-within:bg-surface">
+        <Search size={14} className="shrink-0"/>
+        <input type="search" aria-label="搜索工作会话" placeholder="搜索成员、任务或会话" className="min-w-0 w-full text-ink outline-none"
+          value={query} onChange={e => search(e.target.value)}/>
+      </label>
+      <div className="flex-1 min-h-0 overflow-auto space-y-1">
+        {matches.map(s => <button key={s.id} title={s.title} aria-current={session?.id === s.id ? 'true' : undefined}
+          className={'block w-full text-left p-2.5 rounded-lg cursor-pointer ' + (session?.id === s.id ? 'bg-active' : 'hover:bg-hover')}
+          onClick={() => go(s.id)}>
+          <span className="flex items-center gap-1.5 text-[11px] text-ink-secondary">
+            <AgentDot agent={s.member.id} size="xs"/><span className="flex-1 truncate">{s.member.label}</span>
+            <Phase round={s.rounds.at(-1)}/>
+          </span>
+          <span className="block truncate font-medium text-[13px] mt-1">{s.title}</span>
+          {!!drafts.text(s) && <span className="text-[11px] text-ink-muted">有草稿</span>}
+        </button>)}
+        {!matches.length && <p className="text-ink-muted p-2">{sessions.length ? '未找到相关会话' : '项目尚无工作会话'}</p>}
+      </div>
+      <div className="flex items-center text-ink-secondary pl-1 gap-1">
+        <span className="flex-1">今日{state.remaining != null ? '剩余 ' + state.remaining + ' 次' : state.warning || !channel.ready ? '额度待核对' : '未设调用上限'}</span>
+        <Button size="sm" variant="ghost" aria-label="刷新工作会话" onClick={channel.refresh}><RefreshCw size={13}/></Button>
+      </div>
+    </aside>
+    <section className="flex-1 flex flex-col min-w-0 min-h-0">
+      {error && <p role="alert" className="shrink-0 max-h-16 overflow-auto text-err break-all px-4 py-2">{error}</p>}
+      {session ? <div className="flex flex-col flex-1 min-h-0" key={session.id}>
+        <SessionHeader session={session} disabled={!!pending || !channel.ready} rename={title => act(session.id,async () => {
+          await channel.change({type:'rename',projectKey,id:session.id,title});
+        })}/>
+        <History session={session} review={review}/>
+        <Composer session={session} state={state} drafts={drafts} channel={channel} actions={{act,pending,stopping}}
+          review={review} assist={onAssistance}/>
+      </div> : <div className="overflow-auto min-h-0 flex-1">
+        <div className="max-w-2xl mx-auto p-5">
+          {selected && <p role="alert" className="text-warn mb-3">未找到指定会话，请刷新或选择已有会话。</p>}
+          <h2 className="font-semibold text-base">找一位成员完成修改</h2>
+          <p className="text-ink-secondary mt-1 mb-4 leading-relaxed">选择执行者后填写目标。新建会话不会调用模型，确认执行后才开始工作。</p>
+          {state.busy && <p className="text-warn mb-3 break-all">{state.busy}</p>}
+          <div className="divide-y divide-line">
+            {state.members.map(member => {
+              const running = sessions.find(s => s.member.id === member.id && active(s.rounds.at(-1)));
+              return <Member key={member.id} member={member} running={running} disabled={!!pending || !channel.ready}
+                open={go} create={() => create(member)}/>;
+            })}
+          </div>
+          {!state.members.length && <p className="text-ink-secondary">暂无可执行修改的成员，请检查团队配置和授权。</p>}
+        </div>
+      </div>}
+    </section>
+  </div>;
+}
+
+function Member({ member, running, disabled, open, create }: {
+  member: WorkMember; running?:WorkSession; disabled:boolean; open:(id:string)=>void; create:()=>void;
+}) {
+  const mascot = shouldShowMascot(useMascotMode(),!!running);
+  return <div className="flex items-center gap-2 py-2.5">
+    <button className="text-left flex-1 min-w-0 flex items-center gap-2 rounded-lg py-1 cursor-pointer hover:bg-hover disabled:cursor-default"
+      disabled={!running && (disabled || !!member.blocked)} onClick={() => running ? open(running.id) : create()}>
+      {mascot ? <AgentSprite agent={member.id} size={38}/> : <AgentDot agent={member.id}/>}
+      <span className="flex-1 min-w-0 break-all">
+        <strong className="block text-[13px]">{member.label}</strong>
+        <span className="block text-ink-secondary">{modelLabel(member)}</span>
+        {member.note && <span className="block text-ink-secondary">{member.note}</span>}
+        {member.blocked && <span className="block text-warn">{member.blocked}</span>}
+        {running && <span className="block text-activity truncate">查看工作 · {running.title}</span>}
+      </span>
+    </button>
+    <Button variant="ghost" size="sm" className="shrink-0" disabled={!!member.blocked || disabled}
+      aria-label={'选择 ' + member.label} onClick={create}>选择<ArrowRight size={13}/></Button>
+  </div>;
+}
+
+function SessionHeader({session,disabled,rename}:{session:WorkSession;disabled:boolean;rename:(title:string)=>void}) {
+  const [editing, set] = useState(false);
+  const [title, update] = useState('');
+  const {member} = session;
+  return <header className="px-4 py-2.5 border-b border-line flex items-center gap-2 shrink-0">
+    <div className="flex-1 min-w-0">
+      <h2 className="truncate text-sm font-semibold" title={session.title}>{session.title}</h2>
+      <div className="flex items-center gap-1.5 mt-1 text-ink-secondary" title={[member.label,modelLabel(member),member.note].filter(Boolean).join(' · ')}>
+        <AgentDot agent={member.id} size="xs"/><span className="truncate">{member.label} · {modelLabel(member)}</span>
+      </div>
+    </div>
+    <Button size="sm" variant="ghost" aria-label="重命名工作会话" disabled={disabled}
+      onClick={() => { update(session.title); set(true); }}><Pencil size={14}/></Button>
+    {editing && <Panel title="重命名工作会话" close={() => set(false)}>
+      <input value={title} autoFocus aria-label="工作会话名称" maxLength={80} onChange={e => update(e.target.value)}
+        className="rounded-lg p-2 bg-canvas border border-line"/>
+      <div className="flex gap-2 justify-end">
+        <Button onClick={() => set(false)}>取消</Button>
+        <Button variant="primary" disabled={!title.trim() || disabled} onClick={() => { set(false); rename(title.trim()); }}>保存名称</Button>
+      </div>
+    </Panel>}
+  </header>;
+}
+
+function History({session,review}:{session:WorkSession;review:(id:string)=>void}) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const [limit, show] = useState(8);
+  const {rounds} = session;
+  const last = rounds.at(-1);
+  useLayoutEffect(() => {
+    const node = scroll.current!;
+    node.scrollTop = node.scrollHeight;
+  }, [last?.id]);
+  return <div ref={scroll} className="overflow-auto flex-1 min-h-0 px-4 py-3">
+    <div className="mx-auto max-w-3xl space-y-3">
+      {!rounds.length && <div className="space-y-2 pt-3 text-ink-secondary leading-relaxed break-all">
+        <h3 className="text-[14px] font-medium text-ink">由 {session.member.label} 执行</h3>
+        <p>只交给这位成员。先在隔离环境修改并检查，审阅后再决定是否采纳。</p>
+        {session.member.note && <p>{session.member.note}</p>}
+      </div>}
+      {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>查看更早轮次</Button>}
+      {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round}
+        index={Math.max(0, rounds.length-limit)+i+1} current={last?.id === round.id} review={review}/>)}
+    </div>
+  </div>;
+}
