@@ -69,6 +69,7 @@ jobs:
           node desktop/test/startup.mjs
           node desktop/test/restart.mjs
           desktop/node_modules/.bin/electron desktop/test/projectOverview.electron.mjs
+          desktop/node_modules/.bin/electron desktop/test/teamQuota.electron.mjs
       - name: Create and verify disk image
         run: |
           set -euo pipefail

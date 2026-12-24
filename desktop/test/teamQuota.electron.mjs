@@ -79,7 +79,8 @@ async function settle() {
   throw Error('Timed out draining IPC calls');
 }
 
-const timer = setTimeout(() => app.exit(1), 45000);
+const benchmark = process.argv.includes('--benchmark');
+const timer = setTimeout(() => app.exit(1), benchmark ? 150000 : 45000);
 app.once('browser-window-created', (_, win) => {
   win.hide();
   const run = expression => win.webContents.executeJavaScript(expression);
@@ -150,6 +151,40 @@ app.once('browser-window-created', (_, win) => {
       await settle();
       assert.deepEqual(requests.at(-1), { dir: a, providers: ['claude', 'codex'] });
       console.log('PASS team removal, project switching, late detection, reset to inherited team');
+      if (benchmark) {
+        // Observe DOM updates in the renderer, independently of the host's polling interval.
+        const samples = [];
+        fs.writeFileSync(delay, 'wait');
+        for (let i = 0; i < 30; i++) {
+          const expectClaude = i % 2 === 1;
+          await run(team + '.click()');
+          await until(dialog);
+          await run(dialog + ".querySelector('button[title^=Claude]').click()");
+          await until(dialog + ".querySelector('button[title^=Claude][aria-pressed=" + JSON.stringify(String(expectClaude)) + "]')");
+          const before = probes;
+          const elapsed = await run(`new Promise(resolve => {
+            const node = ${dialog};
+            const button = [...node.querySelectorAll('button')].find(b => b.innerText.trim() === '保存团队');
+            const watcher = new MutationObserver(() => {
+              if (node.open && node.isConnected) return;
+              watcher.disconnect();
+              resolve(performance.now() - start);
+            });
+            watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
+            const start = performance.now();
+            button.click();
+          })`);
+          samples.push(elapsed);
+          for (let j = 0; j < 250 && probes === before; j++) await wait(10);
+          assert.ok(probes > before);
+          await settle();
+          assert.equal(await run(hasClaude), expectClaude);
+        }
+        samples.sort((x, y) => x - y);
+        console.log('Save to DOM close (ms), 30 samples, 1.2s CLI delay', {
+          median: (samples[14] + samples[15]) / 2, p95: samples[28], max: samples[29],
+        });
+      }
       clearTimeout(timer);
       app.exit(0);
     } catch (error) {
