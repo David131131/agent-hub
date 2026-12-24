@@ -7,6 +7,7 @@ export interface WorkMember {
   engine: 'native' | 'hub';
   fingerprint: string;
   resume: 'native' | 'history';
+  images?: boolean;
   note?: string;
   blocked?: string;
 }
@@ -76,17 +77,17 @@ export interface WorkGroup {
   tasks: WorkPair;
   starting: WorkVersions;
   afterFirst: boolean;
-  transfer?: { from:string; text:string; accepted:boolean; candidateId:string };
+  transfer?: { from: string; text: string; accepted: boolean; candidateId: string };
   combination?: WorkCombination;
   blocked?: string; // combination only
 }
-export type GroupCommand = {projectKey:string; id:string; versions:WorkVersions} & (
-  | {type:'invite'; peerId:string; tasks:WorkPair; afterFirst:boolean}
-  | ({groupId:string} & (
-    | {type:'reference'|'offer'; text:string}
-    | {type:'answer'; accept:boolean; candidateId:string}
-    | {type:'combine'|'disband'}
-  ))
+export type GroupCommand = { projectKey: string; id: string; versions: WorkVersions } & (
+  | { type: 'invite'; peerId: string; tasks: WorkPair; afterFirst: boolean }
+  | ({ groupId: string } & (
+      | { type: 'reference' | 'offer'; text: string }
+      | { type: 'answer'; accept: boolean; candidateId: string }
+      | { type: 'combine' | 'disband' }
+    ))
 );
 export interface WorkState {
   groups?: WorkGroup[];
@@ -105,7 +106,16 @@ export type WorkCommand =
       | { type: 'create'; member: AgentId; fingerprint: string }
       | { type: 'draft'; id: string; text: string }
       | { type: 'rename'; id: string; title: string }
-      | { type: 'run'; id: string; text: string; fingerprint: string; lastId?: string; candidateId?: string; groupId?:string }
+      | {
+          type: 'run';
+          id: string;
+          text: string;
+          fingerprint: string;
+          lastId?: string;
+          candidateId?: string;
+          groupId?: string;
+          evidence?: { runId: string; head: string; bytes: Uint8Array };
+        }
       | { type: 'stop'; id: string; requestId: string }
     ));
 export interface WorkProgress {
@@ -117,7 +127,7 @@ export interface WorkProgress {
   requestId: string;
 }
 export interface WorkClient {
-  filePatch?(id:string,name:string):Promise<{text:string;truncated:boolean}>;
+  filePatch?(id: string, name: string): Promise<{ text: string; truncated: boolean }>;
   workSessions(dir: string, command: WorkCommand): Promise<WorkState>;
   onWorkSessions(fn: (dir: string, progress?: WorkProgress) => void): () => void;
   currentWork?(): Promise<Record<string, WorkProgress>>;
@@ -128,9 +138,11 @@ export interface WorkSessionProps {
   workspace: WorkspaceState;
   statuses: AgentSnapshot[];
   onReview: (runId: string) => void;
-  onAssistance: (requestId?:string) => void; // work round id
-  onLeadDraft?: (text:string)=>void|Promise<void>;
-  onConsultDraft?: (member:AgentId, text:string)=>Promise<void>;
-  onPreview?: (runId:string)=>void;
+  onAssistance: (requestId?: string) => void; // work round id
+  onLeadDraft?: (text: string) => void | Promise<void>;
+  onConsultDraft?: (member: AgentId, text: string, fingerprint?: string) => Promise<void>;
+  onPreview?: (runId: string) => void;
+  evidence?: { id: string; file: File; runId: string; projectKey: string; head: string };
+  onClearEvidence?: (file: File) => void;
   focus?: { id: string; nonce: number };
 }
