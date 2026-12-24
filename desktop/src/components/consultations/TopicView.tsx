@@ -17,14 +17,15 @@ type Props = Pick<ConsultationProps, 'workspace' | 'onBringBack'> & {
   session: ReturnType<typeof useConsultations>;
   drafts: Drafts;
   pending: string;
-  act: (id: string, operation: () => Promise<void>) => Promise<void>;
+  stopping: boolean;
+  act: (id: string, operation: () => Promise<void>, stop?: boolean) => Promise<void>;
   create: (member: ConsultationMember) => void;
   creating: boolean;
   onDeleted: () => void;
   jump: (id: string) => void;
 };
 
-export function TopicView({ state, topic, session, drafts, workspace, act, pending, onDeleted, onBringBack, create, creating, jump }: Props) {
+export function TopicView({ state, topic, session, drafts, workspace, act, pending, stopping, onDeleted, onBringBack, create, creating, jump }: Props) {
   const { id, member: recipient, messages, requestId, phase } = topic;
   const { projectKey } = state;
   const { change } = session;
@@ -163,8 +164,12 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
           (phase === 'failed' || phase === 'interrupted' ? 'text-err' : 'text-activity')}>{note}</p>}
         {reason && <div className="bg-warn-soft text-warn p-2 rounded-lg break-all">
           {reason}
-          {obsolete && member && <Button size="sm" className="ml-2" disabled={creating || !!member.blocked || !!session.error}
-            onClick={() => create(member)}>以当前配置新建话题</Button>}
+          {obsolete && member && <div className="mt-1 text-ink-secondary">
+            {member.name} · {memberDetail(member)}
+            {member.blocked ? <p className="text-warn">{member.blocked}</p> :
+              <Button size="sm" className="ml-2" disabled={creating || !!session.error}
+                onClick={() => create(member)}>以当前配置新建话题</Button>}
+          </div>}
         </div>}
         {other && <button onClick={() => jump(other.id)} className="text-activity text-left px-1 cursor-pointer hover:underline break-all">
           {other.member.name} 正在处理「{other.title}」，完成或停止后可发送。查看咨询
@@ -172,7 +177,7 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
         {fileError && <p role="alert" className="text-err break-all">{fileError}</p>}
         {edit?.error && <p role="alert" className="text-err break-all">草稿未保存 · {edit.error}
           <Button size="sm" variant="ghost" onClick={() => void drafts.flush(id)}>重新保存</Button></p>}
-        {(!obsolete || text || active) && <div className="bg-surface border border-line rounded-2xl px-3 py-2 focus-within:border-line-strong">
+        {(!obsolete || text || active || attachments.length > 0) && <div className="bg-surface border border-line rounded-2xl px-3 py-2 focus-within:border-line-strong">
           {!!attachments.length && <div className="flex flex-wrap gap-1 mb-1">
             {attachments.map((f, i) => <Button key={i} className="max-w-full" size="sm" disabled={pending === id}
               aria-label={'移除 ' + f.name} onClick={() => updateFiles(attachments.filter((_, j) => i !== j))}>
@@ -198,16 +203,16 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
               onClick={() => modal('quote')}><Quote size={13}/>引用主对话</Button>
             {text.length > textLimit - 500 && <span className="truncate text-ink-muted">{text.length}/{textLimit}</span>}
             {active ? <Button size="sm" className="ml-auto shrink-0" variant="danger"
-              disabled={!!pending || phase === 'stopping' || !requestId} onClick={() => requestId && act(id, async () => {
+              disabled={stopping || phase === 'stopping' || !requestId} onClick={() => requestId && act(id, async () => {
                 await change({ type: 'stop', projectKey, id, requestId });
-              })}><Square size={11}/>{phase === 'queued' ? '取消排队' : '停止咨询'}</Button>
+              }, true)}><Square size={11}/>{phase === 'queued' ? '取消排队' : '停止咨询'}</Button>
             : <Button size="sm" className="ml-auto min-w-0" variant="primary" disabled={!allowed} onClick={send}>
               <span className="truncate">发送给 {recipient.name}</span><ArrowUp size={14} className="shrink-0"/>
             </Button>}
           </div>
         </div>}
         <div className="flex gap-x-2 gap-y-1 flex-wrap justify-between text-[11px] text-ink-secondary px-1">
-          <span>{recipient.engine === 'native' ? '独立只读 · 可按权限查看当前项目' : '只读 · 本话题与所选材料'} · 不进入原任务会话</span>
+          <span>{recipient.engine === 'native' ? '独立只读 · 可按权限查看当前项目' : recipient.engine === 'api' ? '云端只读 · 发送本话题与所选材料' : '本地只读 · 本话题与所选材料'} · 不进入原任务会话</span>
           <span>{topic.calls} 次调用 · {topic.tokens == null ? 'Token 未上报' : topic.tokens.toLocaleString() + ' Token'}</span>
         </div>
       </div>

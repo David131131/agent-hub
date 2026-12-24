@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronRight, ListTodo, MessageCircle, MessageSquarePlus, Search, Users } from 'lucide-react';
 import type { ConsultationMember, ConsultationProps, ConsultationState, ConsultationTopic } from '../../shared/consultations';
+import { verifiedTarget } from '../../shared/setup';
 import { Button } from '../ui/Button';
 import { AgentDot } from '../ui/Icons';
 import { AgentSprite } from '../pixel/AgentSprite';
@@ -90,7 +91,9 @@ function Topics({ state, session, intent, go, lead, open, selected, workspace, s
   const [creating, setCreating] = useState(false);
   const [error, fail] = useState('');
   const [pending, setPending] = useState('');
+  const [stopping, setStopping] = useState(false);
   const action = useRef(false);
+  const stopLock = useRef(false);
   const creatingNow = useRef(false);
   const alive = useRef(false);
   useLayoutEffect(() => {
@@ -98,24 +101,33 @@ function Topics({ state, session, intent, go, lead, open, selected, workspace, s
     return () => { alive.current = false; };
   }, []);
 
-  useLayoutEffect(() => { fail(''); }, [open, selected]);
+  useLayoutEffect(() => {
+    fail('');
+    if (open && selected) search('');
+  }, [open, selected]);
   if (!open) return null;
   const topic = topics.find(t => t.id === selected);
   const list = topics.filter(t => matches(t, query));
 
-  async function act(id: string, operation: () => Promise<void>) {
-    if (action.current) return;
+  async function act(id: string, operation: () => Promise<void>, stop = false) {
+    // A running notification with a request ID can precede the send acknowledgement.
+    const lock = stop ? stopLock : action;
+    if (lock.current) return;
     const version = intent.current;
-    action.current = true;
-    setPending(id);
+    lock.current = true;
+    if (stop) setStopping(true);
+    else setPending(id);
     fail('');
     try {
       await operation();
     } catch (e) {
       if (alive.current && version === intent.current) fail((e as Error).message || '操作未完成，请检查话题。');
     } finally {
-      action.current = false;
-      if (alive.current) setPending('');
+      lock.current = false;
+      if (alive.current) {
+        if (stop) setStopping(false);
+        else setPending('');
+      }
     }
   }
 
@@ -160,7 +172,7 @@ function Topics({ state, session, intent, go, lead, open, selected, workspace, s
     </aside>
     <div className="flex-1 min-w-0 flex flex-col">
       {error && <p role="alert" className="px-4 py-2 text-err break-all max-h-20 overflow-auto shrink-0">{error}</p>}
-      {topic ? <TopicView key={topic.id} {...{ state, topic, session, drafts, workspace, create, creating, act, pending }}
+      {topic ? <TopicView key={topic.id} {...{ state, topic, session, drafts, workspace, create, creating, act, pending, stopping }}
         onDeleted={() => go('')} onBringBack={text => { onBringBack(text); lead(); }} jump={go}/>
       : <div className="flex-1 min-h-0 overflow-auto">
         <div className="mx-auto max-w-2xl p-5">
@@ -168,11 +180,11 @@ function Topics({ state, session, intent, go, lead, open, selected, workspace, s
             <Button size="sm" onClick={session.refresh}>重新加载</Button></p>}
           <h2 className="text-base font-semibold">想问哪位成员？</h2>
           <p className="mt-1 mb-4 leading-relaxed text-ink-secondary">
-            新话题只读，与原任务分开。选择成员不会调用模型，发送后才计入用量。
+            新话题只读，与原任务分开。查看原任务会打开看板。只有发送问题才会调用模型。
           </p>
           <div className="divide-y divide-line">
             {state.members.map(member => <MemberRow key={member.id} member={member} workspace={workspace}
-              ready={statuses.some(s => s.id === member.id && s.pingPassed)}
+              ready={statuses.some(s => verifiedTarget(s, member.id, member.model))}
               disabled={creating || !!session.error} onBoard={onBoard} create={create}/>)}
           </div>
           {!state.members.length && <p className="py-4 text-ink-secondary">暂无可咨询的成员，请先检查团队配置。</p>}
