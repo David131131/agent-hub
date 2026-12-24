@@ -9,7 +9,27 @@ export interface RepairSelection extends RepairScope {
   checkId: string;
   selected: number[]; // zero-based failed step indices, at least one
 }
+/** Local readiness only. Permission to dispatch is checked separately. */
+export interface RepairPreflight {
+  mode: 'automatic' | 'manual' | 'stale';
+  message: string;
+  entry?: string;
+  electronVersion?: string;
+  dependencyCount?: number;
+  issues?: string[];
+}
+export interface ReplayAttempt {
+  startedAt: number;
+  endedAt: number;
+  phase: 'passed' | 'failed' | 'stopped' | 'incomplete';
+  stage: 'preflight' | 'launch' | 'window' | 'check' | 'cancelled';
+  partial: boolean;
+  passed: number;
+  total: number;
+  message: string;
+}
 export interface RepairOffer {
+  preflight?: RepairPreflight;
   token: string;
   sourceRunId?: string;
   sourceHead: string;
@@ -18,6 +38,7 @@ export interface RepairOffer {
   reason?: string;
 }
 export interface RepairRequest extends RepairScope {
+  manualOnly?: boolean; // explicit consent to repair without automatic verification
   token: string; // one-use offer, binds report, indices, version and recipients
   agent: AgentId;
   attachIndex?: number; // optional selected failed step with a previewed shot
@@ -25,6 +46,9 @@ export interface RepairRequest extends RepairScope {
 export type RepairPhase =
   'confirming' | 'repairing' | 'ready' | 'launching' | 'checking' | 'passed' | 'failed' | 'stopped' | 'incomplete';
 export interface RepairRecord extends RepairScope {
+  preflight?: RepairPreflight; // updated for the candidate once created
+  manualOnly?: boolean;
+  attempts?: ReplayAttempt[]; // last six completed replays, oldest first, no image handles
   id: string; // unique run ID, even before candidate creation
   phase: RepairPhase;
   message: string;
