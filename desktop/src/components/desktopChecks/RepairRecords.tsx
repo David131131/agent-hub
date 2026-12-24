@@ -7,8 +7,8 @@ import { agentShortName, formatDuration } from '../../shared/routing';
 import { Button } from '../ui/Button';
 import { Panel, selectStyle } from '../deliverables/Panel';
 import { expectation, goal, states, version } from './model';
-import { advice, attemptResult, inProgress, prefixLength, preflightInfo, readiness, repairFilters,
-  repairState, resultAt, stages, statusFilter } from './repairs';
+import { advice, attemptSummary, inProgress, prefixLength, preflightInfo, readiness, repairFilters,
+  repairState, resultAt, statusFilter } from './repairs';
 import { useRepairs } from './useRepairs';
 
 type Props = Pick<DeliverablesProps, 'client' | 'onReview'> & RepairScope & {
@@ -68,7 +68,7 @@ function Diagnostics({ row }: { row: RepairRecord }) {
       </div>}
     </div>}
     {guide && last && <div className="rounded-lg px-3 py-2 leading-5 bg-warn-soft text-warn break-all">
-      <strong className="font-medium">{stages[last.stage]} · {attemptResult(last)}</strong>
+      <strong className="font-medium">{attemptSummary(last)}</strong>
       {last.message !== row.message && <span>　{last.message}</span>}
       <p>{guide}</p>
     </div>}
@@ -81,7 +81,7 @@ function Diagnostics({ row }: { row: RepairRecord }) {
           <div className="flex flex-wrap gap-x-3">
             <span className="text-ink-muted tabular-nums">{new Date(a.startedAt).toLocaleString()}</span>
             <span>{a.partial ? '部分' : '全部'} · 通过 {a.passed} / {a.total} 步</span>
-            <span>{stages[a.stage]} · {attemptResult(a)}</span>
+            <span>{attemptSummary(a)}</span>
             <span className="ml-auto text-ink-muted">{formatDuration(a.endedAt - a.startedAt)}</span>
           </div>
           <p className="text-ink-secondary">{a.message}</p>
@@ -102,7 +102,7 @@ function Entry({ row, session, onReview, client }: Pick<Props, 'client' | 'onRev
   const stale = row.preflight?.mode === 'stale';
   const canReplay = !!client.replayDesktopRepair && !active && !stale && !!row.candidateId && row.canReplay;
   const retry = row.phase !== 'passed' && !!row.attempts?.length;
-  const manual = row.preflight?.mode === 'manual' || (!row.preflight && row.manualOnly);
+  const manual = row.preflight?.mode === 'manual' || (row.manualOnly && row.phase === 'ready');
   const total = row.before.steps.length;
   const count = prefixLength(row);
   const subset = canReplay && (row.phase !== 'passed' || !row.partial) && count > 0 && count < total;
@@ -134,6 +134,8 @@ function Entry({ row, session, onReview, client }: Pick<Props, 'client' | 'onRev
       </div>
       <Diagnostics row={row}/>
       <Comparison row={row}/>
+      {!active && (row.phase === 'failed' || row.phase === 'incomplete') &&
+        <p className="leading-5 text-ink-secondary">如需再次修复，请试运行目标版本并从新报告发起，重新确认成员和预算。</p>}
       {candidate && <details className="text-ink-secondary leading-5 break-all" open={row.files.length < 4}>
         <summary className="cursor-pointer font-medium text-ink">相对来源的改动 · {row.files.length} 个文件</summary>
         {row.files.map(f => <p key={f} className="font-mono select-text">{f}</p>)}
@@ -153,8 +155,8 @@ function Entry({ row, session, onReview, client }: Pick<Props, 'client' | 'onRev
             <input type="checkbox" checked={partial} disabled={busy} onChange={e => limit(e.target.checked)}/>
             仅失败项及前置步骤
           </label>}
-          <span>{limited ? '检查第 1 至 ' + count + ' 步，其余不验证' : '复验全部 ' + total + ' 步'} · 重新授权运行和验收</span>
-          <span className="text-ink-muted">只复验已有候选，不重复修复</span>
+          <span>{limited ? '检查第 1 至 ' + count + ' 步，其余不验证' : '复验全部 ' + total + ' 步'} · {manual ? '预检通过后再授权' : '重新授权运行和验收'}</span>
+          <span className="text-ink-muted">沿用候选，不重复修复</span>
         </div>}
         <fieldset className="flex flex-wrap items-center gap-2 min-w-0" disabled={busy || !!problem}>
           {client.controlDesktopRepair && (active ? <>

@@ -11,7 +11,7 @@ export const repairFilters = { ...labels, needsManual: '待手动验证', stale:
 
 export function statusFilter(r: RepairRecord): keyof typeof repairFilters {
   if (!inProgress(r) && r.preflight?.mode === 'stale') return 'stale';
-  if (r.phase === 'ready' && (r.preflight?.mode === 'manual' || (!r.preflight && r.manualOnly))) return 'needsManual';
+  if (r.phase === 'ready' && (r.preflight?.mode === 'manual' || r.manualOnly)) return 'needsManual';
   if (r.phase === 'checking') {
     if (r.after?.phase === 'manual' || r.after?.phase === 'paused') return r.after.phase;
   }
@@ -43,20 +43,21 @@ export function resultAt(row: RepairRecord, index: number) {
 
 export const readiness = { automatic: '可自动复验', manual: '需手动复验', stale: '来源已变化' };
 
-export function preflightInfo(p: RepairPreflight) {
-  return [p.entry, p.electronVersion && 'Electron ' + p.electronVersion,
+export function preflightInfo(p: RepairPreflight, includeEntry = true) {
+  return [includeEntry && p.entry, p.electronVersion && 'Electron ' + p.electronVersion,
     p.dependencyCount != null && p.dependencyCount + ' 项依赖'].filter(Boolean).join(' · ');
 }
 
 export function budgetText(offer: RepairOffer) {
-  if (offer.remaining != null) return offer.remaining + ' 次';
+  if (offer.remaining != null) return Number.isSafeInteger(offer.remaining) && offer.remaining >= 0 ? offer.remaining + ' 次' : '未能确认';
   return offer.reason || offer.preflight?.mode === 'stale' ? '未能确认' : '未设上限';
 }
 
 export function repairBlock(offer: RepairOffer) {
   if (offer.reason) return offer.reason;
-  if (offer.preflight?.mode === 'stale') return '请重新打开对应版本并验收，旧报告只能生成文字草稿。';
+  if (offer.preflight?.mode === 'stale') return '来源无法核实，本次修复已阻止。';
   if (!offer.preflight || !offer.token || !offer.sourceHead) return '预检信息不完整，请重新预检。';
+  if (offer.remaining != null && (!Number.isSafeInteger(offer.remaining) || offer.remaining < 0)) return '项目预算读取失败，请重新预检。';
   if (offer.remaining === 0) return '今日调用次数已用完，请查看项目预算。';
   if (!offer.agents.length) return '没有可用成员，请检查项目团队和成员授权。';
   return '';
@@ -72,6 +73,10 @@ export function attemptResult(a: ReplayAttempt) {
   if (a.phase === 'failed') return '检查未通过';
   if (a.phase !== 'passed' || a.total <= 0 || a.passed !== a.total) return '未完整验证';
   return a.partial ? '所测步骤通过' : '复验通过';
+}
+
+export function attemptSummary(a: ReplayAttempt) {
+  return a.stage === 'cancelled' ? stages.cancelled : stages[a.stage] + ' · ' + attemptResult(a);
 }
 
 export function advice(a: ReplayAttempt) {

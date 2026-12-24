@@ -109,9 +109,9 @@ app.whenReady().then(async()=>{
   await click('返回报告');
   await step('flags.mode="stale"');
   await click('修复并复验');
-  await step('if(!el("select[aria-label=执行成员]")?.disabled) change("执行成员","codex")');
+  await step('if(el("select[aria-label=执行成员]")?.disabled===false) change("执行成员","codex")');
   const staleBlocked=await run('!btn("继续确认") || btn("继续确认").disabled');
-  console.log({manualBlocked,staleBlocked});
+  console.log('PASS manual consent required and stale source blocked');
   assert.ok(manualBlocked && staleBlocked, 'must block unconfirmed manual-only and stale requests');
   await check('has("来源已变化") && !btn("预览第 3 步截图") && btn("生成修改草稿") && !all("start").length');
   await step('flags.mode="automatic";flags.unknown=true');
@@ -151,8 +151,14 @@ app.whenReady().then(async()=>{
   console.log('PASS keyboard, failed-only selection, source and budget, attachment reset, decline, duplicate submission and trial shutdown');
 
   await click('关闭修复记录');
-  await step('update("ready");render()');
+  // A candidate can gain an unsupported dependency even after an automatic preflight.
+  await step('update("ready");candidateMode("manual");render()');
   await click('修复记录');
+  await wait('btn("重新检查并复验") && has("ledger-native")');
+  await check('!all("replay").length && !has("提交时选择手动验证")');
+  await shot('candidate-light');
+  await step('candidateMode("automatic")');
+  await click('刷新');
   await wait('btn("开始复验")');
   await check('!box("仅失败项").checked && !all("replay").length && !all("control").length && has("1,830 Token")');
   await step('change("按修复状态筛选","failed")');
@@ -252,6 +258,99 @@ app.whenReady().then(async()=>{
   await check('btn("起草修复") && all("start").length===4');
   await click('关闭运行控制台');
   console.log('PASS delayed OS confirmation refusal without another submission');
+
+  // A late preflight must not resurrect a previous member, screenshot consent or token.
+  const prepare=async()=>{
+    await launch();
+    await step('box("选择修复").click()');
+    await click('修复并复验');
+  };
+  await step('flags.native=false;flags.mode="automatic";flags.hold=true');
+  await prepare();
+  await wait('!!flags.ready && has("核对来源")');
+  await check('!btn("继续确认") && !all("start").some(s=>s.manualOnly)');
+  await step('btn("返回报告").focus()');
+  await key('Space');
+  await wait('btn("修复并复验")');
+  await step('flags.mode="manual";flags.long=true');
+  await click('修复并复验');
+  await step('flags.ready()');
+  await check('has("需手动复验") && has("依赖版本与锁文件不一致") && !has("可自动复验")');
+  await check('el("select[aria-label=执行成员]").getBoundingClientRect().bottom < el("[data-repairs] footer").getBoundingClientRect().top');
+  await check('has("查看完整入口路径") && has("14 次") && has("多次调用模型")');
+  await shot('long-dark');
+  await step('flags.mode="stale";flags.expired=true;flags.long=false');
+  await click('重新预检');
+  await check('!btn("继续确认") && has("该报告已失效")');
+  await shot('stale-dark');
+  await click('生成修改草稿');
+  await wait('!el("dialog")');
+  await check('all("start").length===4 && !all("draft").at(-1).attached && all("draft").at(-1).text.includes("未显示匹配的明细")');
+
+  await step('flags.expired=false;flags.mode="manual"');
+  await prepare();
+  await step('change("执行成员","codex")');
+  await click('预览第 3 步截图');
+  await wait('box("将这张截图") && !box("将这张截图").disabled');
+  await step('box("将这张截图").click();box("仅修复，我手动验证").click()');
+  await click('重新预检');
+  await check('!box("仅修复，我手动验证").checked && !box("将这张截图") && !el("select[aria-label=执行成员]").value');
+  await step('change("执行成员","claude")');
+  await step('flags.noBudget=true;box("仅修复，我手动验证").click()');
+  await click('继续确认');
+  await wait('has("确认期间预算已用完")');
+  await check('all("start").at(-1).manualOnly===true && !btn("继续确认")');
+  await step('flags.noBudget=false');
+  await click('重新预检');
+  await step('change("执行成员","codex")');
+  await check('!box("仅修复，我手动验证").checked && btn("继续确认").disabled');
+  await step('box("仅修复，我手动验证").click()');
+  await shot('manual-dark');
+  await click('继续确认');
+  await check('all("start").length===6 && all("start").at(-1).manualOnly===true && !("attachIndex" in all("start").at(-1))');
+  await step('update("ready");candidateMode("manual")');
+  await click('结束试运行并查看记录');
+  await wait('btn("重新检查并复验") && has("ledger-native") && has("待手动验证")');
+  await shot('candidate-dark');
+  console.log('PASS pending cancellation, late offer, stale text-only draft, long messages, manual consent, recheck and exhausted budget');
+
+  const replayCount=await run('all("replay").length');
+  const finish=async stage=>{
+    await wait('btn("停止复验")');
+    await step('finish('+JSON.stringify(stage)+')');
+    await click('刷新');
+    await wait('!btn("停止复验") && btn("查看改动与采纳")');
+  };
+  await step('btn("重新检查并复验").click();btn("重新检查并复验")?.click()');
+  await finish('preflight');
+  await check('has("环境预检") && has("未执行检查") && all("replay").length==='+ (replayCount+1));
+  await step('candidateMode("automatic")');
+  await click('刷新');
+  for(const [stage,hint] of [['launch','启动应用'],['window','窗口就绪检查'],['cancelled','用户取消'],['check','检查未通过']]){
+    await click('重试复验');
+    await finish(stage);
+    await check('has('+JSON.stringify(hint)+') && all("start").length===6');
+    if(stage==='window') await shot('window-dark');
+  }
+  await step('el("ol[aria-label=复验历史]").closest("details").open=true;el("ol[aria-label=复验历史]").closest("details").scrollIntoView()');
+  await shot('attempts-dark');
+  await step('document.documentElement.dataset.theme="light";el("ol[aria-label=复验历史]").closest("details").open=false');
+  for(let round=0;round<3;round++){
+    await step('box("仅失败项").click()');
+    await click(round ? '开始复验' : '重试复验');
+    await finish('pass');
+    await check('has("所测步骤通过") && !box("仅失败项") && all("replay").at(-1).partial');
+    await click('复验全部');
+    await finish('pass');
+    await check('!all("replay").at(-1).partial && has("复验通过")');
+  }
+  await check('all("start").length===6 && all("replay").length==='+ (replayCount+11));
+  await check('new Set(all("replay").slice(-11).map(r=>r.id)).size===1 && el("ol[aria-label=复验历史]").children.length===6');
+  await step('flags.legacy=true');
+  await click('刷新');
+  await check('!el("ol[aria-label=复验历史]") && has("已显示匹配的明细")');
+  await click('关闭修复记录');
+  console.log('PASS bounded six-attempt history, all failure stages, 3 partial/full cycles, legacy summary and no redispatch');
   assert.deepEqual(errors,[]);
   w.destroy();
   app.quit();
