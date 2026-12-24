@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { constants } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -44,6 +45,43 @@ async function git(root: string, args: string[], signal: AbortSignal) {
   }
 }
 
+function blobHash(id: string, size: number) {
+  return createHash(id.length === 40 ? 'sha1' : 'sha256').update('blob ' + size + '\0');
+}
+
+// A tracked path alone does not prove the copied bytes still came from HEAD.
+// Stream larger assets, without running project-configured Git clean filters.
+async function verifyCopiedBlob(path: string, id: string | undefined, signal: AbortSignal) {
+  if (!id || (await fs.realpath(path)) !== path) throw stale();
+  const handle = await fs.open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.nlink !== 1 || info.size > 1024 ** 3) throw stale();
+    const hash = blobHash(id, info.size);
+    const buffer = Buffer.allocUnsafe(Math.min(256 * 1024, info.size));
+    for (let offset = 0; offset < info.size;) {
+      signal.throwIfAborted();
+      const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, info.size - offset), offset);
+      if (!bytesRead) throw stale();
+      hash.update(buffer.subarray(0, bytesRead));
+      offset += bytesRead;
+    }
+    if (hash.digest('hex') === id) return;
+    if (process.platform === 'win32' && info.size <= 16 * 1024 * 1024) {
+      const clean = normalizeCheckout((await physical(path, 16 * 1024 * 1024)).data);
+      if (clean && blobHash(id, clean.length).update(clean).digest('hex') === id) return;
+    }
+    throw stale();
+  } finally {
+    await handle.close();
+  }
+}
+
+function normalizeCheckout(data: Buffer) {
+  if (data.includes(0)) return;
+  return Buffer.from(data.toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
+}
+
 // Check the raw Git blob rather than invoking project-defined clean filters.
 async function committed(root: string, blobs: Map<string, string>, file: string, limit: number) {
   const id = blobs.get(file);
@@ -58,13 +96,11 @@ async function committed(root: string, blobs: Map<string, string>, file: string,
         ' 纳入同一 Git 提交后再复验。',
     );
   const { data } = await physical(join(root, file), limit);
-  const matches = (bytes: Buffer) =>
-    createHash(id.length === 40 ? 'sha1' : 'sha256')
-      .update('blob ' + bytes.length + '\0')
-      .update(bytes)
-      .digest('hex') === id;
-  if (!matches(data) && !(process.platform === 'win32' && matches(Buffer.from(data.toString().replace(/\r\n/g, '\n')))))
-    throw stale();
+  const matches = (bytes: Buffer) => blobHash(id, bytes.length).update(bytes).digest('hex') === id;
+  if (!matches(data)) {
+    const clean = process.platform === 'win32' && normalizeCheckout(data);
+    if (!clean || !matches(clean)) throw stale();
+  }
   return data;
 }
 
@@ -117,7 +153,15 @@ async function inspect(project: string, source: string, head: string, signal: Ab
       ]),
     )
     .digest('hex');
-  return { project, source, entry, version, dependencies, fingerprint };
+  return {
+    project,
+    source,
+    entry,
+    version,
+    dependencies,
+    fingerprint,
+    verifyProjectFile: (path: string, file: string) => verifyCopiedBlob(path, blobs.get(file), signal),
+  };
 }
 
 async function checked(project: string, source: string, head: string, signal: AbortSignal) {
@@ -173,6 +217,7 @@ export interface Distribution {
   entry: string;
   version: string;
   dependencies?: Awaited<ReturnType<typeof inspectDependencies>>;
+  verifyProjectFile?(path: string, file: string): Promise<void>;
   validate(): Promise<void>;
 }
 

@@ -55,8 +55,8 @@ export function checkVersion(version: unknown, range: unknown, name: string) {
     version.length > 128 ||
     !semver.valid(version) ||
     typeof range !== 'string' ||
-    !range.trim() ||
     range.length > 128 ||
+    !range.trim() ||
     !/^[\da-zA-Z*+<>=~^.| \-]+$/.test(range) ||
     !semver.satisfies(version, range)
   )
@@ -75,7 +75,9 @@ function checkResolution(row: Manifest, name: string) {
     unsupported('锁文件中的 ' + name + ' 不是可核验的普通生产依赖，请检查包名、链接和安装方式。');
   if (
     row.resolved !== undefined &&
-    (typeof row.resolved !== 'string' || !/^https:\/\/[^/@\s]+\/[^?#\s]+\.tgz$/.test(row.resolved))
+    (typeof row.resolved !== 'string' ||
+      row.resolved.length > 2048 ||
+      !/^https:\/\/[^/@\s]+\/[^?#\s]+\.tgz$/.test(row.resolved))
   )
     unsupported('仅支持普通 npm 注册表依赖，不支持本地链接、仓库或自定义安装来源。');
 }
@@ -136,6 +138,30 @@ function safeEntry(entry: unknown) {
   return entry.replace(/^\.\//, '');
 }
 
+// Validate local package export targets without loading the package or
+// evaluating conditional exports. Ignore type-only conditions for existence.
+function checkExports(value: unknown, path: string, files: Map<string, ApprovedFile>, depth = 0, active = true) {
+  if (depth > 16) unsupported('依赖导出条件嵌套太深，请手动试运行。');
+  if (value === null) return;
+  if (typeof value === 'string') {
+    if (value.length > 512 || !value.startsWith('./') || value.includes('%')) unsupported('依赖导出路径必须位于包内。');
+    safeEntry(value.replaceAll('*', 'x'));
+    if (active && !value.includes('*') && !files.has(path + '/' + value.slice(2)))
+      unsupported('依赖导出文件缺失或未构建，请检查本机安装。');
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const target of value) checkExports(target, path, files, depth + 1, active);
+    return;
+  }
+  for (const [condition, target] of Object.entries(object(value))) {
+    const runtime =
+      condition.startsWith('.') ||
+      ['node', 'node-addons', 'module-sync', 'require', 'import', 'default'].includes(condition);
+    checkExports(target, path, files, depth + 1, active && runtime);
+  }
+}
+
 export function needsLock(pkg: Manifest) {
   return Object.keys(declarations(pkg)).some((name) => name !== 'electron');
 }
@@ -162,6 +188,9 @@ export async function inspectDependencies(
   const packages = object(tree.packages);
   const root = object(packages['']);
   const deps = compareDeclarations(pkg, root);
+  const lockedElectron = fields(root, 'devDependencies').electron;
+  if (lockedElectron !== undefined && lockedElectron !== fields(pkg, 'devDependencies').electron)
+    unsupported('Electron 声明与锁文件不一致，请核对开发依赖。');
   const electron = packages['node_modules/electron'];
   if (electron !== undefined) {
     const row = object(electron);
@@ -223,6 +252,8 @@ export async function inspectDependencies(
       if (seen.size >= 256) unsupported('运行依赖超过 256 个安装位置，请精简依赖。');
       seen.add(path);
       const file = path + '/package.json';
+      if (!(await existing(join(project, file))))
+        unsupported('本机依赖 ' + name + ' 的 package.json 缺失，请检查原项目安装。');
       const meta = await physical(join(project, file));
       const actual = parseManifest(meta.data);
       if (actual.name !== name || actual.version !== row.version)
@@ -232,6 +263,7 @@ export async function inspectDependencies(
       const recorded = files.get(file);
       if (!recorded) throw stale();
       verifyFile(recorded, meta, true);
+      if (actual.exports !== undefined) checkExports(actual.exports, path, files);
       if (actual.main !== undefined || !actual.exports) {
         const main = path + '/' + safeEntry(actual.main ?? 'index.js');
         if (!['', '.js', '.json', '/index.js', '/index.json'].some((ext) => files.has(main + ext)))
@@ -258,6 +290,8 @@ export async function inspectDependencies(
         if ((await fs.realpath(dirname(to))) !== dirname(to)) throw stale();
         await fs.writeFile(to, source.data, { mode: 0o600, flag: 'wx', signal });
       }
+    },
+    async verifyCopy(target: string) {
       for (const [path, file] of files) {
         signal.throwIfAborted();
         verifyFile(file, await physical(join(target, path), fileLimit), false);

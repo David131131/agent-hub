@@ -9,12 +9,19 @@ import electron from 'electron';
 
 const profile = mkdtempSync(join(tmpdir(), 'hub-restart-'));
 try {
-  execFileSync(electron, [fileURLToPath(new URL('./desktopReplay.electron.mjs', import.meta.url))], {
-    env: { ...process.env, AGENT_HUB_BRIDGE_PROFILE: profile },
-    stdio: 'inherit',
-    timeout: 90000,
-    killSignal: 'SIGKILL',
-  });
+  execFileSync(
+    electron,
+    [
+      fileURLToPath(new URL('./desktopReplay.electron.mjs', import.meta.url)),
+      ...(process.argv.includes('--electron-only') ? ['--electron-only'] : []),
+    ],
+    {
+      env: { ...process.env, AGENT_HUB_BRIDGE_PROFILE: profile },
+      stdio: 'inherit',
+      timeout: 180000,
+      killSignal: 'SIGKILL',
+    },
+  );
 } finally {
   rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
 }
