@@ -6,11 +6,11 @@ import type { RepairOffer, RepairRecord } from '../../shared/repairs';
 import { failureMessage } from '../deliverables/model';
 import { selectStyle } from '../deliverables/Panel';
 import { Button } from '../ui/Button';
-import { expectation, goal, version } from './model';
-import { inProgress, repairState } from './repairs';
+import { draftText, expectation, goal, version } from './model';
+import { budgetText, inProgress, preflightInfo, readiness, repairBlock, repairState } from './repairs';
 import { useRepairs } from './useRepairs';
 
-type Props = Pick<DeliverablesProps, 'client' | 'conversationId'> & {
+type Props = Pick<DeliverablesProps, 'client' | 'conversationId' | 'onFeedback'> & {
   report: DesktopCheck;
   selected: number[];
   onOpen: (id: string) => void;
@@ -26,6 +26,9 @@ function Submitted({ started, client, conversationId, back, onOpen }: Pick<Props
   return <section className="flex-1 min-h-0 p-5 space-y-3 overflow-auto">
     <h3 role="status" className="font-semibold text-sm">{row ? repairState(row) : '原修复记录不可用'}</h3>
     <p className="break-all">{session.problem || session.error || row?.message}</p>
+    {row?.candidateId && row.preflight && <p className="text-ink-secondary break-all">
+      候选预检 · {readiness[row.preflight.mode]}　{row.preflight.message}
+    </p>}
     <p className="text-ink-secondary">可关闭试运行，稍后在成果中心的「修复记录」查看进度。复验需先结束原试运行并重新授权。</p>
     <div className="flex items-center gap-2">
       {row && inProgress(row) ? client.controlDesktopRepair &&
@@ -36,28 +39,36 @@ function Submitted({ started, client, conversationId, back, onOpen }: Pick<Props
   </section>;
 }
 
-export function RepairSetup({ client, conversationId, report, selected, onOpen, back }: Props) {
+export function RepairSetup(props: Props) {
+  const { dir, id, runId, runtimeId } = props.report;
+  const [revision, refresh] = useState(0);
+  // A new scope or recheck invalidates the offer, member, consent and any pending image.
+  return <OfferPanel key={JSON.stringify([dir, props.conversationId, id, runId, runtimeId, props.selected, revision])}
+    {...props} recheck={() => refresh(n => n + 1)}/>;
+}
+
+function OfferPanel({ client, conversationId, report, selected, onOpen, back, onFeedback, recheck }: Props & { recheck: () => void }) {
   const { dir, id: checkId, runId } = report;
   const [offer, setOffer] = useState<RepairOffer>();
   const [agent, choose] = useState('');
+  const [manualOnly, consent] = useState(false);
   const [preview, show] = useState<{ index: number; url: string }>();
   const [loaded, setLoaded] = useState(false);
   const [attach, setAttach] = useState(false);
   const [started, setStarted] = useState<RepairRecord>();
   const [error, fail] = useState('');
-  const [busy, setBusy] = useState('核对来源和成员…');
-  const [attempt, retry] = useState(0);
+  const [busy, setBusy] = useState('核对来源、运行环境和成员…');
   const live = useRef(false);
   const lock = useRef(false);
   const member = offer?.agents.find(a => a.id === agent);
-  const blocked = offer && (offer.reason || (offer.remaining === 0 ? '今日调用次数已用完。' :
-    !offer.agents.length ? '没有可用成员，请先检查账号和授权。' : ''));
+  const blocked = offer && repairBlock(offer);
+  const preflight = offer?.preflight;
+  const manual = preflight?.mode === 'manual';
+  const allowed = !!member && !blocked && !busy && (preflight?.mode === 'automatic' || (manual && manualOnly));
 
   useEffect(() => {
     let current = true;
     live.current = true;
-    setBusy('核对来源和成员…');
-    fail('');
     void client.prepareDesktopRepair!({ dir, conversationId, checkId, selected }).then(result => {
       if (!current) return;
       if (!result.reason && result.sourceRunId !== runId) throw Error('来源版本已变化，请重新验收。');
@@ -65,13 +76,13 @@ export function RepairSetup({ client, conversationId, report, selected, onOpen, 
     }).catch(e => { if (current) fail(failureMessage(e)); })
       .finally(() => { if (current) setBusy(''); });
     return () => { current = false; live.current = false; };
-  }, [client, dir, conversationId, checkId, runId, selected, attempt]);
+  }, [client, dir, conversationId, checkId, runId, selected]);
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
 
   async function viewShot(index: number) {
     const shot = report.steps[index].shot;
-    if (!shot || !client.desktopCheckShot || lock.current) return;
+    if (blocked || !shot || !client.desktopCheckShot || lock.current) return;
     lock.current = true;
     setBusy('读取截图…');
     setAttach(false);
@@ -85,18 +96,30 @@ export function RepairSetup({ client, conversationId, report, selected, onOpen, 
     finally { lock.current = false; if (live.current) setBusy(''); }
   }
 
+  async function draft() {
+    if (lock.current || busy) return;
+    lock.current = true;
+    setBusy('正在生成文字草稿…');
+    fail('');
+    try {
+      await onFeedback({ text: selected.map(i => draftText(report, i)).join('\n\n') });
+    } catch (e) { if (live.current) fail(failureMessage(e)); }
+    finally { lock.current = false; if (live.current) setBusy(''); }
+  }
+
   async function submit() {
-    if (!offer?.token || !member || blocked || busy || lock.current || started) return;
+    if (!offer || !member || !allowed || lock.current || started) return;
     lock.current = true;
     setBusy('等待系统确认…');
     fail('');
     try {
       const result = await client.startDesktopRepair!({ dir, conversationId, token: offer.token, agent: member.id,
+        ...(manual && manualOnly ? { manualOnly: true } : {}),
         ...(attach && loaded && member.images && preview ? { attachIndex: preview.index } : {}) });
       if (live.current) setStarted(result);
     } catch (e) {
-      // A refusal, timeout or stale offer must never silently retry the same request.
-      if (live.current) { fail(failureMessage(e)); setOffer(undefined); choose(''); }
+      // Offers are consumed once. A refusal or error always requires a fresh preflight.
+      if (live.current) { fail(failureMessage(e)); setOffer(undefined); choose(''); consent(false); }
     } finally {
       lock.current = false;
       if (live.current) { setBusy(''); setAttach(false); show(undefined); }
@@ -106,21 +129,21 @@ export function RepairSetup({ client, conversationId, report, selected, onOpen, 
   return <div data-repairs="" className="flex flex-col flex-1 min-h-0 rounded-xl overflow-hidden border border-line text-xs">
     <header className="flex items-center gap-2 bg-canvas border-b border-line px-4 py-3">
       <Wrench size={15}/><h2 className="font-semibold text-[13px]">修复并复验</h2>
-      <span className="text-ink-muted">选中 {selected.length} 项</span>
+      <span className="text-ink-muted shrink-0">选中 {selected.length} 项</span>
       <span className="ml-auto text-ink-secondary truncate" title={offer?.sourceHead}>
         {version(report)}{offer?.sourceHead && ' · ' + offer.sourceHead.slice(0, 10)}
       </span>
     </header>
     {started ? <Submitted started={started} client={client} conversationId={conversationId} back={back} onOpen={onOpen}/> : <>
-      <section className="flex-1 min-h-0 overflow-auto grid grid-cols-2 divide-x divide-line leading-5">
-        <div className="p-4 space-y-3">
+      <section className="flex-1 min-h-0 grid grid-cols-2 divide-x divide-line leading-5">
+        <div className="p-4 space-y-3 overflow-auto">
           {selected.map(index => {
             const s = report.steps[index];
             return <div className="space-y-1 break-all" key={index}>
               <h3 className="font-medium">{index + 1}. {goal(s)}</h3>
               <p className="text-ink-secondary">预期　{expectation(s)}</p>
               <p className="text-err">实际　{s.actual || '未记录'}</p>
-              {report.capture && s.shot && client.desktopCheckShot && member?.images &&
+              {!blocked && report.capture && s.shot && client.desktopCheckShot && member?.images &&
                 (preview?.index === index ? <>
                   <img alt={'第 ' + (index + 1) + ' 步的截图'} className="max-h-36 max-w-full rounded-lg"
                     src={preview.url} onLoad={() => setLoaded(true)} onError={() => { setLoaded(false); fail('截图不可用，请使用文字修复。'); }}/>
@@ -133,28 +156,52 @@ export function RepairSetup({ client, conversationId, report, selected, onOpen, 
           })}
           <p className="text-ink-muted">{member?.images ? '默认仅发文字和步骤，可另选一张已预览的截图。' :
             member ? '该成员仅接收文字和步骤。' : '默认不附截图。'}</p>
+          <details className="border-t border-line pt-2 text-ink-secondary">
+            <summary className="cursor-pointer">原验收共 {report.steps.length} 步，包含前置操作</summary>
+            <ol>{report.steps.map((s,i) => <li key={i} className="break-all">{i+1}. {goal(s)} · {expectation(s)}</li>)}</ol>
+          </details>
         </div>
-        <div className="p-4 space-y-3">
-          <label className="flex gap-3 items-center">执行成员
-            <select aria-label="执行成员" className={selectStyle + ' flex-1'} value={agent} disabled={!offer || !!busy || !!blocked}
-              onChange={e => { choose(e.target.value); show(undefined); setAttach(false); setLoaded(false); fail(''); }}>
-              <option value="">请选择成员</option>
-              {offer?.agents.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
-            </select>
-          </label>
-          {offer && <p>项目今日调用余量　{offer.remaining == null ? '未设上限' : offer.remaining + ' 次'}</p>}
-          <p className="text-ink-secondary">只修复一轮，实际调用量以记录为准。改动写到新副本，保留来源版本。修复记录列出相对来源的改动，采纳前按原项目审阅。</p>
-          <p className="text-ink-secondary">复验默认检查全部 {report.steps.length} 步，届时会再次确认运行和验收权限。</p>
+        <div className="p-4 space-y-2.5 overflow-auto" aria-label="修复预检">
+          {preflight && <div className="space-y-1 break-all">
+            <h3 className={'text-[13px] font-semibold ' + (manual ? 'text-warn' :
+              preflight.mode === 'automatic' ? 'text-ok' : 'text-err')}>{readiness[preflight.mode]}</h3>
+            {preflightInfo(preflight) && <p className="text-ink-muted">{preflightInfo(preflight)}</p>}
+            <p>{preflight.message}</p>
+            {!!preflight.issues?.length && <ul className="list-disc pl-4 text-warn">
+              {preflight.issues.map((issue,i) => <li key={i}>{issue}</li>)}
+            </ul>}
+          </div>}
+          {offer && <div className="border-t border-line pt-2 space-y-2">
+            <label className="flex gap-3 items-center">执行成员
+              <select aria-label="执行成员" className={selectStyle + ' flex-1'} value={agent} disabled={!!busy || !!blocked}
+                onChange={e => { choose(e.target.value); show(undefined); setAttach(false); setLoaded(false); consent(false); fail(''); }}>
+                <option value="">请选择成员</option>
+                {offer.agents.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
+              </select>
+            </label>
+            <p>项目今日调用余量　<strong>{budgetText(offer)}</strong></p>
+            <p className="text-ink-secondary">只修复一轮，成员可能多次调用模型。改动写入新副本，保留来源版本，采纳前按原项目审阅。</p>
+            {!blocked && !manual && <p className="text-ink-secondary">候选生成后重新预检。复验默认检查全部步骤，需另行授权。</p>}
+          </div>}
         </div>
       </section>
-      {(error || blocked) && <p role="alert" className="bg-warn-soft text-warn px-4 py-2 break-all max-h-20 overflow-auto">
-        {error || blocked} 可返回报告起草修复。
+      {(error || blocked) && <p role="alert" className="bg-warn-soft text-warn px-4 py-2 break-all max-h-20 shrink-0 overflow-auto">
+        {error || blocked}
       </p>}
-      <footer className="flex items-center gap-3 border-t border-line px-4 py-3">
+      {manual && !blocked && <label className="flex items-center gap-2 px-4 py-2 bg-warn-soft text-warn">
+        <input type="checkbox" checked={manualOnly} disabled={!member || !!busy} onChange={e => consent(e.target.checked)}/>
+        仅修复，我手动验证
+        <span className="ml-auto">{member ? '此选择只对当前成员和本次预检有效' : '请先选择执行成员'}</span>
+      </label>}
+      <footer className="flex items-center gap-2 shrink-0 border-t border-line px-4 py-3">
         <Button size="sm" disabled={lock.current} onClick={back}><ArrowLeft size={14}/>返回报告</Button>
-        <span role="status" className="text-ink-muted flex-1">{busy || '系统确认后才会调用模型'}</span>
-        {!busy && (!offer || blocked) ? <Button size="sm" onClick={() => { setOffer(undefined); retry(n => n + 1); }}>重新预检</Button> :
-          <Button variant="primary" size="sm" disabled={!member || !offer?.token || !!busy || !!blocked} onClick={submit}>继续确认</Button>}
+        <Button size="sm" disabled={!!busy} onClick={recheck}>重新预检</Button>
+        <span role="status" className="text-ink-muted flex-1">{busy || (manual || blocked || !offer
+          ? '文字草稿不附图，不自动发送' : '系统确认后才会调用模型')}</span>
+        {(manual || blocked || !offer) && <Button size="sm" disabled={!!busy} variant={manualOnly ? 'secondary' : 'primary'}
+          onClick={draft}>生成修改草稿</Button>}
+        {offer && !blocked && <Button variant={manual && !manualOnly ? 'secondary' : 'primary'} size="sm"
+          disabled={!allowed} onClick={submit}>继续确认</Button>}
       </footer>
     </>}
   </div>;

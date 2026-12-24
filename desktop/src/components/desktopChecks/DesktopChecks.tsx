@@ -83,7 +83,7 @@ export function DesktopChecks({ client, runtime, source, enabled, close, onFeedb
   const disabled = !!busy || loading;
   const repairable = !past && !logs && view?.phase === 'failed' && view.steps.some(s => s.state === 'failed')
     && client.prepareDesktopRepair && client.startDesktopRepair && client.desktopRepairs && onRepair;
-  if (repair && repairable && view) return <RepairSetup client={client} report={view} conversationId={conversationId}
+  if (repair && repairable && view) return <RepairSetup client={client} onFeedback={onFeedback} report={view} conversationId={conversationId}
     selected={selected} onOpen={repairable} back={() => setRepair(false)}/>;
   return <div data-desktop-checks="" className="flex flex-1 min-h-0 flex-col border border-line rounded-xl text-xs overflow-hidden">
     <header className="flex items-center px-4 py-2.5 gap-2 border-b border-line bg-canvas">

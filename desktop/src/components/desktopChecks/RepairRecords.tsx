@@ -7,7 +7,8 @@ import { agentShortName, formatDuration } from '../../shared/routing';
 import { Button } from '../ui/Button';
 import { Panel, selectStyle } from '../deliverables/Panel';
 import { expectation, goal, states, version } from './model';
-import { inProgress, prefixLength, repairFilters, repairState, resultAt, statusFilter } from './repairs';
+import { advice, attemptResult, inProgress, prefixLength, preflightInfo, readiness, repairFilters,
+  repairState, resultAt, stages, statusFilter } from './repairs';
 import { useRepairs } from './useRepairs';
 
 type Props = Pick<DeliverablesProps, 'client' | 'onReview'> & RepairScope & {
@@ -48,6 +49,48 @@ function Comparison({ row }: { row: RepairRecord }) {
   </div>;
 }
 
+function Diagnostics({ row }: { row: RepairRecord }) {
+  const { preflight, candidateId } = row;
+  const attempts = row.attempts?.slice(-6).reverse();
+  const last = attempts?.[0];
+  const guide = last && !inProgress(row) && advice(last);
+  return <>
+    {preflight && <div className="space-y-1 break-all text-ink-secondary">
+      <div className="flex items-baseline gap-x-2 flex-wrap">
+        <span className={preflight.mode === 'automatic' ? 'text-ok' : 'text-warn'}>
+          {candidateId ? '候选预检' : '来源预检'} · {readiness[preflight.mode]}
+        </span>
+        <span className="text-ink-muted">{preflightInfo(preflight)}</span>
+      </div>
+      {preflight.mode !== 'automatic' && <div className="leading-5">
+        {preflight.message !== row.message && <p>{preflight.message}</p>}
+        {preflight.issues?.map((issue,i) => <p key={i}>{issue}</p>)}
+      </div>}
+    </div>}
+    {guide && last && <div className="rounded-lg px-3 py-2 leading-5 bg-warn-soft text-warn break-all">
+      <strong className="font-medium">{stages[last.stage]} · {attemptResult(last)}</strong>
+      {last.message !== row.message && <span>　{last.message}</span>}
+      <p>{guide}</p>
+    </div>}
+    {attempts && attempts.length > 0 && <details className="leading-5">
+      <summary className="cursor-pointer font-medium">最近 {attempts.length} 次复验
+        {candidateId && <span className="ml-2 font-normal text-ink-muted break-all">候选 {candidateId}</span>}
+      </summary>
+      <ol aria-label="复验历史" className="mt-1 divide-y divide-line">
+        {attempts.map((a,i) => <li key={a.startedAt + '-' + i} className="py-2 break-all">
+          <div className="flex flex-wrap gap-x-3">
+            <span className="text-ink-muted tabular-nums">{new Date(a.startedAt).toLocaleString()}</span>
+            <span>{a.partial ? '部分' : '全部'} · 通过 {a.passed} / {a.total} 步</span>
+            <span>{stages[a.stage]} · {attemptResult(a)}</span>
+            <span className="ml-auto text-ink-muted">{formatDuration(a.endedAt - a.startedAt)}</span>
+          </div>
+          <p className="text-ink-secondary">{a.message}</p>
+        </li>)}
+      </ol>
+    </details>}
+  </>;
+}
+
 function Entry({ row, session, onReview, client }: Pick<Props, 'client' | 'onReview'> & {
   row: RepairRecord; session: Session;
 }) {
@@ -56,17 +99,21 @@ function Entry({ row, session, onReview, client }: Pick<Props, 'client' | 'onRev
   const { act, busy, problem } = session;
   const active = inProgress(row);
   const phase = row.phase === 'checking' ? row.after?.phase : undefined;
-  const canReplay = !!client.replayDesktopRepair && !active && row.canReplay;
+  const stale = row.preflight?.mode === 'stale';
+  const canReplay = !!client.replayDesktopRepair && !active && !stale && !!row.candidateId && row.canReplay;
+  const retry = row.phase !== 'passed' && !!row.attempts?.length;
+  const manual = row.preflight?.mode === 'manual' || (!row.preflight && row.manualOnly);
   const total = row.before.steps.length;
   const count = prefixLength(row);
-  const subset = canReplay && row.phase !== 'passed' && count > 0 && count < total;
+  const subset = canReplay && (row.phase !== 'passed' || !row.partial) && count > 0 && count < total;
   const limited = subset && partial;
   const candidate = row.candidateId;
   return <div className="flex flex-col flex-1 min-w-0 min-h-0">
     <div className="flex-1 overflow-auto p-4 space-y-3">
       <div className="flex items-center flex-wrap gap-3">
         <h3 className="font-semibold text-sm">{repairState(row)}</h3>
-        <span className="text-ink-secondary">{agentShortName(row.agent)}</span>
+        <span className="text-ink-secondary break-all">{agentShortName(row.agent)}</span>
+        {row.manualOnly && <span className="text-ink-muted">提交时选择手动验证</span>}
         <span className="ml-auto text-ink-muted">
           {row.calls == null ? '调用次数未记录' : '调用 ' + row.calls + ' 次'} · {row.tokens == null ? 'Token 未记录' : row.tokens.toLocaleString() + ' Token'}
         </span>
@@ -85,12 +132,13 @@ function Entry({ row, session, onReview, client }: Pick<Props, 'client' | 'onRev
         {row.message} {row.after?.message !== row.message && row.after?.message}
         {phase === 'manual' && <p className="text-warn">请在试运行窗口处理。接管期间不记录输入和截图，继续后仅核对当前结果。</p>}
       </div>
+      <Diagnostics row={row}/>
       <Comparison row={row}/>
       {candidate && <details className="text-ink-secondary leading-5 break-all" open={row.files.length < 4}>
         <summary className="cursor-pointer font-medium text-ink">相对来源的改动 · {row.files.length} 个文件</summary>
         {row.files.map(f => <p key={f} className="font-mono select-text">{f}</p>)}
       </details>}
-      {row.canReview && row.canReplay && <p className="text-ink-muted leading-5">审阅会比较新候选与原项目。采纳需另行确认，撤销时恢复采纳前的项目，原候选单独保留。</p>}
+      {row.canReview && !stale && row.canReplay && <p className="text-ink-muted leading-5">审阅会比较新候选与原项目。采纳需另行确认，撤销时恢复采纳前的项目，原候选单独保留。</p>}
     </div>
     <footer className="border-t border-line px-4 py-3 space-y-2">
       {clearing ? <div className="flex items-center gap-2">
@@ -100,12 +148,13 @@ function Entry({ row, session, onReview, client }: Pick<Props, 'client' | 'onRev
           confirm(false); void act(row, 'clear');
         }}>确认清理</Button>
       </div> : <>
-        {canReplay && <div className="flex gap-2 items-center text-ink-secondary">
+        {canReplay && <div className="flex gap-x-3 gap-y-1 flex-wrap items-center text-ink-secondary">
           {subset && <label className="flex items-center gap-1.5 cursor-pointer">
             <input type="checkbox" checked={partial} disabled={busy} onChange={e => limit(e.target.checked)}/>
             仅失败项及前置步骤
           </label>}
-          <span>{limited ? '检查第 1 至 ' + count + ' 步，其余不验证' : '复验全部 ' + total + ' 步'} · 重新授权试运行和验收</span>
+          <span>{limited ? '检查第 1 至 ' + count + ' 步，其余不验证' : '复验全部 ' + total + ' 步'} · 重新授权运行和验收</span>
+          <span className="text-ink-muted">只复验已有候选，不重复修复</span>
         </div>}
         <fieldset className="flex flex-wrap items-center gap-2 min-w-0" disabled={busy || !!problem}>
           {client.controlDesktopRepair && (active ? <>
@@ -119,9 +168,9 @@ function Entry({ row, session, onReview, client }: Pick<Props, 'client' | 'onRev
             </Button>
           </> : <Button size="sm" variant="ghost" onClick={() => confirm(true)}><Trash2 size={13}/>清理记录</Button>)}
           <span className="flex-1"/>
-          {row.canReview && candidate && !active && <Button size="sm" onClick={() => onReview(candidate)}>{row.canReplay ? '查看改动与采纳' : '查看审阅记录'}</Button>}
+          {row.canReview && candidate && !active && !stale && <Button size="sm" onClick={() => onReview(candidate)}>{row.canReplay ? '查看改动与采纳' : '查看审阅记录'}</Button>}
           {canReplay && <Button size="sm" variant="primary" onClick={() => { limit(false); void act(row, limited ? 'partial' : 'full'); }}>
-            <Play size={13}/>{row.phase === 'passed' ? '复验全部' : '开始复验'}
+            <Play size={13}/>{manual ? '重新检查并复验' : retry ? '重试复验' : row.phase === 'passed' && !limited ? '复验全部' : '开始复验'}
           </Button>}
         </fieldset>
       </>}
@@ -129,7 +178,11 @@ function Entry({ row, session, onReview, client }: Pick<Props, 'client' | 'onRev
   </div>;
 }
 
-export function RepairRecords({ client, dir, conversationId, initialId, close, onReview }: Props) {
+export function RepairRecords(props: Props) {
+  return <RecordsPanel key={JSON.stringify([props.dir, props.conversationId, props.initialId])} {...props}/>;
+}
+
+function RecordsPanel({ client, dir, conversationId, initialId, close, onReview }: Props) {
   const session = useRepairs(client, { dir, conversationId });
   const [filter, setFilter] = useState('');
   const [id, select] = useState(initialId);
