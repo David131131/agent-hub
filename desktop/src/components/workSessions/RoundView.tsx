@@ -1,0 +1,77 @@
+import { ChevronRight, FileDiff, ListChecks } from 'lucide-react';
+import type { WorkRound } from '../../shared/workSessions';
+import { Button } from '../ui/Button';
+import { RichText } from '../ui/RichText';
+import { active, checkName, continuityName, phaseName, usage, verificationName } from './model';
+
+export function Phase({ round }: { round?: WorkRound }) {
+  const tone = !round ? 'text-ink-muted' : ['failed','interrupted'].includes(round.phase) ? 'text-err'
+    : ['waiting','pending','confirming'].includes(round.phase) ? 'text-warn'
+    : active(round) ? 'text-activity' : round.phase === 'published' ? 'text-ok' : 'text-ink-secondary';
+  return <span className={'shrink-0 font-medium ' + tone}>{round ? phaseName[round.phase] : '未开始'}</span>;
+}
+
+export function RoundView({ round, index, current, review }: {
+  round: WorkRound; index: number; current: boolean; review: (id: string) => void;
+}) {
+  const { phase, activity, checks, files, verification } = round;
+  const inProgress = active(round);
+  const details = <div className="space-y-2.5 text-xs leading-relaxed [overflow-wrap:anywhere]">
+    <div className="ml-auto w-fit max-w-[94%] px-3 py-2 rounded-2xl bg-hover text-[13px] whitespace-pre-wrap select-text">
+      {round.prompt}
+    </div>
+    <div className="flex items-center gap-2 flex-wrap">
+      <strong>第 {index} 轮</strong>
+      <Phase round={round}/>
+      <span className="text-ink-secondary select-text">任务 {round.taskId}</span>
+      {round.continuity && <span className="text-ink-muted">{continuityName[round.continuity]}</span>}
+      <span className="ml-auto text-ink-muted">{new Date(round.started).toLocaleString([], {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</span>
+    </div>
+    {round.message && <p role={current ? 'status' : undefined} className={phase === 'failed' ? 'text-err' : 'text-ink-secondary'}>
+      {round.message}
+    </p>}
+    {round.answer && <div className="select-text"><RichText text={round.answer}/></div>}
+    {inProgress && !!activity.length && <div className="border-l-2 border-line pl-3 space-y-1">
+      {activity.slice(-3).map((label, i, list) => <div key={i}
+        className={i === list.length - 1 ? 'text-ink' : 'text-ink-muted'}>{label}</div>)}
+    </div>}
+    <div className="border border-line bg-surface rounded-xl px-3 py-2.5 space-y-2">
+      <div className="flex items-center gap-x-3 gap-y-1 flex-wrap">
+        <span className="inline-flex items-center gap-1.5"><FileDiff size={14}/>{files.length} 个变更文件</span>
+        <span className={'inline-flex items-center gap-1.5 ' + (verification === 'failed' ? 'text-err' : verification === 'passed' ? 'text-ok' : 'text-ink-secondary')}>
+          <ListChecks size={14}/>{verification ? verificationName[verification] : inProgress ? '等待检查结果' : '未记录检查结论'}
+        </span>
+        {round.canReview && <Button size="sm" className="ml-auto" onClick={() => review(round.id)}>查看差异与审阅</Button>}
+      </div>
+      <details className="group text-ink-secondary">
+        <summary className="flex items-center gap-1 cursor-pointer hover:text-ink">
+          <ChevronRight size={13} className="group-open:rotate-90 shrink-0"/>
+          <span>版本与检查记录</span>
+          {round.head && <code title={round.head} className="ml-auto">{round.head.slice(0,9)}</code>}
+        </summary>
+        <div className="mt-2 pt-2 border-t border-line space-y-2 select-text">
+          <div>运行号　{round.id}</div>
+          <div>起点　{round.from || '未记录'}</div>
+          <div>本轮版本　{round.head || (inProgress ? '尚未生成' : '未记录')}</div>
+          {!!files.length && <ul className="font-mono space-y-1">{files.map((file,i) => <li key={i}>{file}</li>)}</ul>}
+          {checks.length ? checks.map((check,i) => <div key={i}>
+            <span className={(check.state === 'failed' ? 'text-err' : check.state === 'passed' ? 'text-ok' : 'text-warn') + ' mr-2'}>
+              {checkName[check.state]}
+            </span>{check.name}{check.durationMs !== undefined && ' · ' + check.durationMs + ' ms'}
+            {check.detail && <pre className="bg-hover rounded-lg p-2 mt-1 whitespace-pre-wrap break-all max-h-48 overflow-auto">{check.detail}</pre>}
+          </div>) : <p>暂无检查明细</p>}
+          {!!activity.length && <ol className="list-decimal pl-5">{activity.map((label,i) => <li key={i}>{label}</li>)}</ol>}
+        </div>
+      </details>
+    </div>
+    <p className="text-ink-muted text-[11px]">{usage(round)}</p>
+  </div>;
+  if (current) return details;
+  return <details className="border-b border-line pb-2">
+    <summary className="cursor-pointer flex items-center gap-1.5 py-1 text-ink-secondary hover:text-ink">
+      <ChevronRight size={13} className="shrink-0"/><span className="shrink-0">第 {index} 轮</span>
+      <span className="truncate flex-1">{round.prompt}</span><Phase round={round}/>
+    </summary>
+    <div className="py-2">{details}</div>
+  </details>;
+}

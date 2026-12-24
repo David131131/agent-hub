@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronRight, ListTodo, MessageCircle, MessageSquarePlus, Search, Users } from 'lucide-react';
+import { ArrowUpRight, BriefcaseBusiness, ChevronRight, ListTodo, MessageCircle, MessageSquarePlus, Search, Users } from 'lucide-react';
 import type { ConsultationMember, ConsultationProps, ConsultationState, ConsultationTopic } from '../../shared/consultations';
+import type { WorkSessionProps } from '../../shared/workSessions';
+import { WorkSessionWorkspace } from '../workSessions/WorkSessionWorkspace';
 import { verifiedTarget } from '../../shared/setup';
 import { Button } from '../ui/Button';
 import { AgentDot } from '../ui/Icons';
@@ -11,15 +13,20 @@ import { useConsultations } from './useConsultations';
 import { useDrafts } from './useDrafts';
 import { TopicView } from './TopicView';
 
-export function ConsultationWorkspace(props: ConsultationProps) {
+type WorkspaceProps = ConsultationProps & { work?: WorkSessionProps };
+
+export function ConsultationWorkspace(props: WorkspaceProps) {
   return <Project key={props.dir} {...props}/>;
 }
 
-function Project(props: ConsultationProps) {
+function Project(props: WorkspaceProps) {
   const { dir, client, children, focus, workspace, onBoard } = props;
   const session = useConsultations(dir, client);
   const { state, error, refresh } = session;
-  const [open, show] = useState(false);
+  const work = props.work?.dir === dir ? props.work : undefined;
+  const [page, setPage] = useState<'lead' | 'consult' | 'work'>('lead');
+  const open = page === 'consult';
+  const working = page === 'work' && !!work;
   const [selected, select] = useState<string>();
   const intent = useRef(0);
   const project = useRef<string | undefined>(undefined);
@@ -28,7 +35,7 @@ function Project(props: ConsultationProps) {
 
   function navigate(visible: boolean, id = selected) {
     intent.current++;
-    show(visible);
+    setPage(visible ? 'consult' : 'lead');
     select(id);
   }
 
@@ -43,6 +50,16 @@ function Project(props: ConsultationProps) {
 
   useLayoutEffect(() => { navigate(false); }, [workspace.conversationId]);
 
+  function showWork() {
+    intent.current++;
+    setPage('work');
+  }
+
+  // External chat focus wins if both notifications arrive together.
+  useLayoutEffect(() => {
+    if (work?.focus) showWork();
+  }, [work?.focus?.nonce, work?.focus?.id]);
+
   // A nonce is a single navigation request, never a persistent selected value.
   useLayoutEffect(() => {
     if (!focus) return;
@@ -52,23 +69,28 @@ function Project(props: ConsultationProps) {
 
   function go(id: string) { navigate(true, id); }
   const selectedId = selected ?? running?.id ?? state?.topics[0]?.id ?? '';
-  const tab = (active: boolean) => 'rounded-lg px-3 h-7 inline-flex items-center gap-1.5 font-medium cursor-pointer ' +
+  const tab = (active: boolean) => 'shrink-0 rounded-lg px-3 h-7 inline-flex items-center gap-1.5 font-medium cursor-pointer ' +
     (active ? 'bg-active text-ink' : 'text-ink-secondary hover:bg-hover');
   return <div className="h-full min-h-0 flex flex-col text-ink" data-consultations="">
     <nav aria-label="对话工作区" className="app-no-drag shrink-0 flex items-center gap-1 px-3 py-1.5 border-b border-line text-xs">
-      <button className={tab(!open)} aria-pressed={!open} onClick={() => navigate(false)}>
+      <button className={tab(!open && !working)} aria-pressed={!open && !working} onClick={() => navigate(false)}>
         <MessageCircle size={14}/>Lead 主对话
       </button>
       <button className={tab(open)} aria-pressed={open} onClick={() => go(selectedId)}>
         <Users size={14}/>独立问问
       </button>
+      {work && <button className={tab(working)} aria-pressed={working} onClick={showWork}>
+        <BriefcaseBusiness size={14}/>工作会话
+      </button>}
       {running && <button className="truncate text-activity cursor-pointer hover:underline px-1"
         onClick={() => go(running.id)}>{running.member.name} · {phaseLabel[running.phase]}</button>}
       {!!tasks.length && <Button className="ml-auto shrink-0" variant="ghost" size="sm" onClick={onBoard}>
         <ListTodo size={14}/>原任务 · {tasks.length}<ArrowUpRight size={13}/>
       </Button>}
     </nav>
-    <div className={open ? 'hidden' : 'flex-1 min-h-0'} inert={open}>{children}</div>
+    <div className={open || working ? 'hidden' : 'flex-1 min-h-0'} inert={open || working}>{children}</div>
+    {work && <WorkSessionWorkspace {...work} visible={working}
+      onAssistance={() => { navigate(false); work.onAssistance(); }}/>}
     {open && (error || state?.warning || !state) && <div role="status"
       className="px-4 py-2 text-xs bg-warn-soft text-warn max-h-20 overflow-auto break-all shrink-0">
       {error || state?.warning || '正在读取话题…'}
