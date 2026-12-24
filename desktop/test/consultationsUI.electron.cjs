@@ -95,8 +95,14 @@ app.whenReady().then(async()=>{
   await click('带回 Lead 草稿');
   await check('all("back")[1].text==="导入旧日记" && all("send").length===0');
 
-  await step('theme("light")');
+  await step('theme("light");flags.media=true');
   await click('独立问问');
+  await click('选段带回 Lead');
+  await click('选取全文');
+  await click('带回 Lead 草稿');
+  await wait('has("主对话处于图片模式") && btn("引用主对话")');
+  await check('all("back").length===2 && !all("send").length');
+  await step('flags.media=false');
   await click('引用主对话');
   await step('excerpt("引用这段主对话")');
   await click('插入咨询草稿');
@@ -190,7 +196,10 @@ app.whenReady().then(async()=>{
   await click('删除话题');
   await click('确认删除');
   await wait('!has("重新绑定的独立话题")');
-  await step('patch(s=>s.members=s.members.filter(m=>m.id!=="ollama"));focusTopic("local")');
+  await step('patch(s=>{s.members=s.members.filter(m=>m.id!=="ollama");s.warning="项目预算读取失败"});focusTopic("local")');
+  await wait('has("暂不能确认原成员") && has("待核对")');
+  await check('!has("已移除") && btn("发送给 Ollama").disabled');
+  await step('patch(s=>delete s.warning)');
   await wait('has("原成员已移除") && !btn("以当前配置新建话题")');
   await step('focusTopic("api")');
   await wait('has("今日调用额度已用完")');

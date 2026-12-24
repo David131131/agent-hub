@@ -131,6 +131,18 @@ function Topics({ state, session, intent, go, lead, open, selected, workspace, s
     }
   }
 
+  async function bringBack(text: string) {
+    const version = intent.current;
+    try {
+      await onBringBack(text);
+      if (alive.current && version === intent.current) lead();
+    } catch (e) {
+      if (alive.current && version === intent.current) {
+        fail('未能追加到 Lead 草稿。' + (e instanceof Error ? e.message : '请检查主对话的输入模式。'));
+      }
+    }
+  }
+
   async function create(member: ConsultationMember) {
     if (creatingNow.current || member.blocked || session.error) return;
     const version = intent.current;
@@ -166,14 +178,14 @@ function Topics({ state, session, intent, go, lead, open, selected, workspace, s
       </label>
       <div className="flex-1 min-h-0 overflow-auto space-y-1">
         {list.map(t => <TopicRow key={t.id} topic={t} active={selected === t.id} onClick={() => go(t.id)}
-          old={binding(t, state).obsolete} draft={!!drafts.text(t) || drafts.files.has(t.id)} />)}
+          old={binding(t, state).badge} draft={!!drafts.text(t) || drafts.files.has(t.id)} />)}
         {!list.length && <p className="p-2 text-ink-muted">{topics.length ? '没有匹配的话题' : '暂无话题'}</p>}
       </div>
     </aside>
     <div className="flex-1 min-w-0 flex flex-col">
       {error && <p role="alert" className="px-4 py-2 text-err break-all max-h-20 overflow-auto shrink-0">{error}</p>}
       {topic ? <TopicView key={topic.id} {...{ state, topic, session, drafts, workspace, create, creating, act, pending, stopping }}
-        onDeleted={() => go('')} onBringBack={text => { onBringBack(text); lead(); }} jump={go}/>
+        onDeleted={() => go('')} onBringBack={bringBack} jump={go}/>
       : <div className="flex-1 min-h-0 overflow-auto">
         <div className="mx-auto max-w-2xl p-5">
           {selected && <p role="status" className="text-warn mb-3">找不到此话题，可能已被删除。
@@ -195,14 +207,14 @@ function Topics({ state, session, intent, go, lead, open, selected, workspace, s
 }
 
 function TopicRow({ topic, active, onClick, old, draft }: {
-  topic: ConsultationTopic; active: boolean; onClick: () => void; old: boolean; draft: boolean;
+  topic: ConsultationTopic; active: boolean; onClick: () => void; old?: string; draft: boolean;
 }) {
   return <button aria-current={active ? 'true' : undefined} title={topic.title}
     className={'w-full p-2.5 text-left rounded-lg cursor-pointer ' + (active ? 'bg-active' : 'hover:bg-hover')} onClick={onClick}>
     <span className="flex items-center gap-1.5 text-[11px] text-ink-secondary">
       <AgentDot agent={topic.member.id} size="xs"/><span className="truncate">{topic.member.name}</span>
       <span className={'ml-auto shrink-0 ' + (busy(topic) ? 'text-activity' : 'text-ink-muted')}>
-        {busy(topic) ? phaseLabel[topic.phase] : old ? '旧话题' : draft ? '草稿' : phaseLabel[topic.phase]}
+        {busy(topic) ? phaseLabel[topic.phase] : old || (draft ? '草稿' : phaseLabel[topic.phase])}
       </span>
     </span>
     <span className="block truncate font-medium text-[13px] mt-1">{topic.title}</span>

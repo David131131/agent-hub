@@ -26,10 +26,13 @@ export function matches(topic: ConsultationTopic, query: string) {
 export function binding(topic: ConsultationTopic, state: ConsultationState) {
   const member = state.members.find(m => m.id === topic.member.id);
   const obsolete = !member || member.fingerprint !== topic.member.fingerprint;
-  const reason = !member ? '原成员已移除，旧话题仅供查阅。'
+  const uncertain = !member && !!state.warning;
+  const reason = uncertain ? '暂不能确认原成员的状态。请检查上方提示，刷新后再试。'
+    : !member ? '原成员已移除，旧话题仅供查阅。'
     : obsolete ? '成员配置已变更。请另开话题，原对话不会带入。'
     : member.blocked;
-  return { member, obsolete, reason };
+  const badge = uncertain ? '待核对' : obsolete ? '旧话题' : undefined;
+  return { member, obsolete, reason, badge };
 }
 
 export function workers(workspace: WorkspaceState) {

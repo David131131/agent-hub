@@ -108,7 +108,7 @@ function render() {
             {id:'codex',pingTarget:'codex',pingPassed:true,pingModel:'GPT-5',installed:true,auth:'ok'},
             {id:gemini.id,pingTarget:gemini.id,pingPassed:true,pingModel:'other',installed:true,auth:'ok'},
           ]} onBoard={()=>events.push({type:'board'})}
-          onBringBack={text=>{events.push({type:'back',text});lead+=' + '+text;render();}}>
+          onBringBack={text=>{if(flags.media)throw Error('主对话处于图片模式，请先切回对话。');events.push({type:'back',text});lead+=' + '+text;render();}}>
           <p id="lead">{lead}</p><input id="kept"/>
         </ConsultationWorkspace>
       </div>
