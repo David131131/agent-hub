@@ -13,6 +13,8 @@ const profile = process.env.AGENT_HUB_BRIDGE_PROFILE;
 if (!profile) throw Error('Run node desktop/test/repairFlow.mjs');
 const restarted = process.argv.includes('--check-restart');
 const withCandidate = process.argv.includes('--old-candidate');
+const withDeps = process.argv.includes('--deps');
+const stress = process.argv.includes('--stress');
 const { data, agents, projectsDir } = isolatedDesktop({ profile, restarted, review: false });
 const fs = createRequire(import.meta.url)('original-fs');
 const name = 'repair-flow';
@@ -25,7 +27,10 @@ const badge = withCandidate ? join(candidate, 'badge.txt') : undefined;
 const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
 const screen = join(dir, 'screen.html');
 const saved = join(data, 'repair-fixture.json');
+const launchesFile = join(data, 'app-launches.jsonl');
+const failLaunch = join(data, 'fail-next-launch');
 const read = (file) => fs.readFileSync(file, 'utf8');
+const launches = () => read(launchesFile).trim().split('\n').map((line) => JSON.parse(line));
 const callsFile = join(app.getPath('home'), 'repair.calls');
 const calls = () => (fs.existsSync(callsFile) ? read(callsFile).trim().split('\n') : []);
 const steps = [
@@ -51,6 +56,12 @@ const program = `
 const { app, BrowserWindow } = require('electron');
 app.whenReady().then(async () => {
   if (process.send || process.env.AGENT_HUB_HOME) process.exit(10);
+  const fs = require('node:fs');
+  fs.appendFileSync(${JSON.stringify(launchesFile)}, JSON.stringify({
+    pid: process.pid, cwd: process.cwd(), home: process.env.HOME,
+  }) + '\\n');
+  if (fs.existsSync(${JSON.stringify(failLaunch)})) process.exit(19);
+  if (${withDeps} && require('billing-format') !== 'paid') process.exit(20);
   // Other GUI suites can cover this test window. Keep this fixture's renderer
   // responsive without extending the production probe's action deadline.
   const w = global.win = new BrowserWindow({
@@ -93,10 +104,30 @@ esac
 `;
 
 function seed() {
-  fs.writeFileSync(
-    join(dir, 'package.json'),
-    JSON.stringify({ name, main: 'main.cjs', devDependencies: { electron: '*' } }),
-  );
+  const pkg = { name, main: 'main.cjs', devDependencies: { electron: '*' } };
+  if (withDeps) {
+    pkg.dependencies = { 'billing-format': '1.0.0' };
+    const packages = {
+      '': pkg,
+      'node_modules/electron': { version: process.versions.electron, dev: true },
+    };
+    // A real require chain, with no npm install, registry access or lifecycle scripts.
+    for (const [name, code, dependencies] of [
+      ['billing-format', "require('billing-label')", { 'billing-label': '1.0.0' }],
+      ['billing-label', "'paid'", {}],
+    ]) {
+      const key = 'node_modules/' + name;
+      const folder = join(dir, key);
+      const manifest = { name, version: '1.0.0', dependencies };
+      packages[key] = manifest;
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(join(folder, 'package.json'), JSON.stringify(manifest));
+      fs.writeFileSync(join(folder, 'index.js'), 'module.exports = ' + code + ';\n');
+    }
+    fs.writeFileSync(join(dir, 'package-lock.json'), JSON.stringify({ name, lockfileVersion: 3, packages }));
+    git('add', '--', 'package-lock.json');
+  }
+  fs.writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg));
   fs.writeFileSync(join(dir, 'main.cjs'), program);
   fs.writeFileSync(screen, original);
   fs.writeFileSync(join(dir, '.gitignore'), 'node_modules/\n.env\n');
@@ -174,7 +205,7 @@ async function until(get, done) {
   throw Error('Unexpected state ' + JSON.stringify(value));
 }
 
-const timeout = setTimeout(() => app.exit(1), 110000);
+const timeout = setTimeout(() => app.exit(1), stress ? 290000 : 140000);
 if (!restarted) fs.writeFileSync(agents.codex.bin, cli, { mode: 0o700 });
 
 app.once('browser-window-created', (_, win) => {
@@ -201,6 +232,7 @@ app.once('browser-window-created', (_, win) => {
   const usage = async () => (await call('getUsage', dir)).today;
   const prompts = [];
   let rejectRepair = true;
+  let rejectLaunch = false;
   let pending;
   dialog.showMessageBox = async (_win, options) => {
     const [first, second] = options.buttons;
@@ -219,7 +251,8 @@ app.once('browser-window-created', (_, win) => {
       assert(options.detail.includes('账单') && options.detail.includes('测试明细'));
       if (restarted) assert(options.detail.includes('不截图'));
     }
-    return { response: second === '确认修复' && rejectRepair ? 0 : 1 };
+    const reject = (second === '确认修复' && rejectRepair) || (second === '信任并启动' && rejectLaunch);
+    return { response: reject ? 0 : 1 };
   };
 
   async function firstLaunch() {
@@ -261,12 +294,17 @@ app.once('browser-window-created', (_, win) => {
     runtimeId = undefined;
     const request = { dir, checkId: before.id, selected: [2] };
     const prepare = () => call('prepareDesktopRepair', request);
-    const start = (offer) => call('startDesktopRepair', { dir, token: offer.token, agent: 'codex' });
+    const start = (offer, manualOnly) =>
+      call('startDesktopRepair', { dir, token: offer.token, agent: 'codex', manualOnly });
     const beforeUsage = await usage();
     await assert.rejects(call('prepareDesktopRepair', { ...request, selected: [1] }));
     await assert.rejects(call('prepareDesktopRepair', { ...request, selected: [3] }));
     const offer = await prepare();
+    assert.equal(offer.preflight?.mode, 'automatic', JSON.stringify(offer.preflight));
+    if (withDeps) assert.equal(offer.preflight.dependencyCount, 2);
     assert.equal(offer.remaining, 1);
+    assert.equal(await usage(), beforeUsage);
+    assert.deepEqual(calls(), []);
     assert.equal(offer.sourceHead, sourceHead);
     assert.equal(offer.sourceRunId, runId);
     assert(
@@ -281,7 +319,44 @@ app.once('browser-window-created', (_, win) => {
     assert.equal(await usage(), beforeUsage);
     assert.equal(prompts.filter((p) => p === '确认修复').length, 1);
     console.log('PASS refusal consumes one-use offer without dispatch or usage');
+    fs.writeFileSync(screen, original + '<!-- user edit -->');
+    const staleOffer = await prepare();
+    assert.equal(staleOffer.preflight?.mode, 'stale');
+    assert(staleOffer.reason);
+    await assert.rejects(start(staleOffer, true));
+    fs.writeFileSync(screen, original);
+
+    // Git status stays clean when the installed runtime disappears. Test both
+    // explicit manual consent and a dependency change within the native prompt.
+    const dep = join(dir, 'node_modules', withDeps ? 'billing-label' : 'electron');
+    const parked = dep + '.unavailable';
+    fs.renameSync(dep, parked);
+    const manual = await prepare();
+    assert.equal(manual.preflight?.mode, 'manual');
+    assert(manual.preflight.message);
+    await assert.rejects(start(manual));
+    const manualRequest = await start(await prepare(), true);
+    const declined = await status(manualRequest.id, 'stopped');
+    assert.equal(declined.manualOnly, true);
+    assert(!declined.candidateId);
+    assert.equal(prompts.pop(), '确认修复');
+    fs.renameSync(parked, dep);
     rejectRepair = false;
+    pending = Promise.withResolvers();
+    const changed = await start(await prepare());
+    await until(() => pending.opened, Boolean);
+    fs.renameSync(dep, parked);
+    pending.resolve({ response: 1 });
+    pending = undefined;
+    const blocked = await status(changed.id, 'incomplete');
+    assert(!blocked.candidateId);
+    fs.renameSync(parked, dep);
+    assert.equal(prompts.pop(), '确认修复');
+    assert.equal(launches().length, 1);
+    assert.deepEqual(calls(), []);
+    assert.equal(await usage(), beforeUsage);
+    console.log('PASS stale source, missing dependency, manual refusal and change during approval cost no calls');
+
     pending = Promise.withResolvers();
     const delayed = await start(await prepare());
     await until(() => pending.opened, Boolean);
@@ -309,6 +384,8 @@ app.once('browser-window-created', (_, win) => {
     const started = await start(await prepare());
     const ready = await status(started.id, 'ready');
     assert(ready.candidateId && ready.canReplay && ready.canReview, JSON.stringify(ready));
+    assert.equal(ready.preflight?.mode, 'automatic');
+    assert.equal(ready.attempts?.length ?? 0, 0);
     assert.equal(ready.calls, 1);
     assert.equal(ready.tokens, 42);
     assert.equal(ready.conversationId, conversationId);
@@ -357,6 +434,8 @@ app.once('browser-window-created', (_, win) => {
     assert.equal(ready.sourceHead, sourceHead);
     assert.equal(ready.head, head);
     assert.equal(ready.before.phase, 'failed');
+    assert.equal(ready.preflight?.mode, 'automatic');
+    assert.equal(launches().length, 1);
     assert(!ready.before.steps.some((s) => s.shot));
     assert.equal(await usage(), expectedUsage);
     assert.equal(calls().length, 1);
@@ -373,44 +452,78 @@ app.once('browser-window-created', (_, win) => {
       await status(id, 'ready');
       console.log('PASS another conversation cannot see or replay this repair');
     }
-    const retryPrompts = ['创建临时副本', '信任并启动', '确认本次验收'];
-    await call('replayDesktopRepair', { dir }, id, true);
-    const subset = await until(
-      async () => (await records()).find((r) => r.id === id),
-      (row) => row?.after?.phase === 'passed' && row.canReplay,
-    );
-    assert.equal(subset.partial, true);
-    assert.deepEqual(
-      subset.after.steps.map((s) => s.action),
-      ['window', 'tab', 'search'],
-    );
-    assert(subset.after.steps.every((s) => s.state === 'passed'));
-    assert.deepEqual(prompts.splice(0), retryPrompts);
-    console.log('PASS failed-only replay includes the prerequisite and marks partial coverage');
-    await call('replayDesktopRepair', { dir }, id, false);
-    const result = await status(id, 'passed');
-    assert(!result.partial);
-    assert.notEqual(result.after.id, subset.after.id);
-    assert.equal(result.candidateId, candidateId);
-    assert.equal(result.after.runId, candidateId);
-    assert.notEqual(result.before.id, result.after.id);
-    assert.equal(result.before.runtimeId, '');
-    assert.equal(result.after.runtimeId, '');
-    assert.equal(result.after.phase, 'passed');
-    assert.equal(result.after.capture, false);
-    assert(!result.after.steps.some((s) => s.shot));
-    assert.deepEqual(
-      result.after.steps.map((s) => s.action),
-      steps.map((s) => s.action),
-    );
-    assert.deepEqual(
-      result.after.steps.map((s) => s.state),
-      steps.map(() => 'passed'),
-    );
-    assert.deepEqual(prompts, retryPrompts);
-    assert.equal(await usage(), expectedUsage);
-    assert.equal(calls().length, 1);
-    console.log('PASS fresh launch and check consent, original prerequisites, search and final assertion');
+    const history = [];
+    const checkIds = new Set([ready.before.id]);
+    const launchPrompts = ['创建临时副本', '信任并启动'];
+    async function replay(partial, phase, stage) {
+      const count = launches().length;
+      await call('replayDesktopRepair', { dir }, id, partial);
+      const result = await status(id, phase);
+      assert.deepEqual(prompts.splice(0), stage === 'check' ? [...launchPrompts, '确认本次验收'] : launchPrompts);
+      assert(result.canReplay && result.canReview);
+      assert.equal(result.head, head);
+      assert.equal(result.candidateId, candidateId);
+      assert.equal(result.calls, 1);
+      assert.equal(result.tokens, 42);
+      assert.equal(await usage(), expectedUsage);
+      assert.equal(calls().length, 1);
+      const attempt = result.attempts?.at(-1);
+      assert.equal(attempt?.phase, phase, JSON.stringify(result));
+      assert.equal(attempt.stage, stage);
+      assert.equal(attempt.partial, partial);
+      assert(attempt.startedAt > 0 && attempt.endedAt >= attempt.startedAt && attempt.message);
+      assert(attempt.startedAt >= (history.at(-1)?.endedAt ?? 0));
+      history.push(attempt);
+      assert.deepEqual(result.attempts, history.slice(-6));
+      if (stage === 'cancelled') {
+        assert.equal(launches().length, count);
+        return;
+      }
+      const runs = launches();
+      assert.equal(runs.length, count + 1);
+      const { pid, home, cwd } = runs.at(-1);
+      assert.equal(new Set(runs.map((app) => app.cwd)).size, runs.length);
+      assert.notEqual(cwd, dir);
+      assert.notEqual(cwd, calls()[0]);
+      assert(home && cwd);
+      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+      assert(!fs.existsSync(home) && !fs.existsSync(cwd), 'trial profile and copy should be released');
+      if (stage === 'launch') return;
+      const expected = partial ? steps.slice(0, 3) : steps;
+      assert.equal(attempt.passed, expected.length);
+      assert.equal(attempt.total, expected.length);
+      assert.equal(result.partial, partial);
+      assert.equal(result.before.runtimeId, '');
+      const { after } = result;
+      assert(!checkIds.has(after.id));
+      checkIds.add(after.id);
+      assert.equal(after.runId, candidateId);
+      assert.equal(after.runtimeId, '');
+      assert.equal(after.phase, 'passed');
+      assert.equal(after.capture, false);
+      assert(after.steps.every((s) => s.state === 'passed' && !s.shot));
+      assert.deepEqual(
+        after.steps.map((s) => s.action),
+        expected.map((s) => s.action),
+      );
+    }
+    rejectLaunch = true;
+    await replay(false, 'stopped', 'cancelled');
+    rejectLaunch = false;
+    fs.writeFileSync(failLaunch, 'exit before opening a window');
+    await replay(false, 'incomplete', 'launch');
+    fs.unlinkSync(failLaunch);
+    console.log('PASS declined launch and real startup failure retained one candidate and one model call');
+    for (let round = 1; round <= (stress ? 3 : 1); round++) {
+      await replay(true, 'passed', 'check');
+      await replay(false, 'passed', 'check');
+      console.log('PASS partial and full replay pair', round, 'with fresh consent and cleanup');
+    }
+    const folder = join(data, 'desktop-repairs');
+    const [file] = fs.readdirSync(folder).filter((f) => f.endsWith('.json'));
+    const persisted = JSON.parse(read(join(folder, file))).find((item) => item.record.id === id);
+    assert.deepEqual(persisted.record.attempts, history.slice(-6));
+    console.log('PASS retained', Math.min(history.length, 6), 'of', history.length, 'attempts, no redispatch');
     const changes = await call('changeList', candidateId);
     assert.equal(changes.base, base);
     assert.equal(changes.head, head);
