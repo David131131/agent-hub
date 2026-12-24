@@ -40,8 +40,9 @@ export function runCommand(state: WorkState, session: WorkSession, text: string)
   if (reason) throw Error(reason);
   if (!text.trim() || text.length > maxPrompt) throw Error('请输入 1 至 16000 字的工作目标。');
   const lastId = session.rounds.at(-1)?.id;
+  const groupId = state.groups?.find(g => g.ids.includes(session.id))?.id;
   return {type:'run', projectKey:state.projectKey, id:session.id, text, fingerprint:session.member.fingerprint,
-    ...(lastId ? {lastId} : {}), ...(session.candidateId ? {candidateId:session.candidateId} : {})};
+    ...(groupId ? {groupId} : {}), ...(lastId ? {lastId} : {}), ...(session.candidateId ? {candidateId:session.candidateId} : {})};
 }
 
 // Never reinterpret a click against a different member, newer round or replacement candidate.

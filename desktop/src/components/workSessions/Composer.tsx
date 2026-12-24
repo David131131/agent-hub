@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { ArrowUp, CircleHelp, Square } from 'lucide-react';
 import type { WorkSession, WorkState } from '../../shared/workSessions';
+import { groupOf } from './groups';
 import { Button } from '../ui/Button';
 import { active, blockReason, currentCandidate, maxPrompt, runCommand, sameTarget } from './model';
 import type { Channel } from './useWorkState';
@@ -13,10 +14,11 @@ export type Actions = {
 
 export function Composer({ session, state, channel, drafts, actions, review, assist }: {
   session: WorkSession; state: WorkState; channel: Channel; drafts: Drafts; actions: Actions;
-  review:(id:string)=>void; assist:()=>void;
+  review:(id:string)=>void; assist:(requestId?:string)=>void;
 }) {
   const { id, candidateId } = session;
   const last = session.rounds.at(-1);
+  const group = groupOf(state, id);
   const candidate = currentCandidate(session);
   const working = active(last);
   const reason = !working && blockReason(state,session);
@@ -39,7 +41,7 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
       if (drafts.error(id)) throw Error('草稿尚未保存，请先重新保存。');
       const snapshot = channel.current.current;
       const current = snapshot?.sessions.find(s => s.id === id);
-      if (!snapshot || snapshot.projectKey !== state.projectKey || !current || !sameTarget(session,current)) {
+      if (!snapshot || snapshot.projectKey !== state.projectKey || !current || !sameTarget(session,current) || groupOf(snapshot,id)?.id !== group?.id) {
         throw Error('成员或工作版本已变化，请核对后再确认。');
       }
       await channel.change(runCommand(snapshot, current, text));
@@ -47,8 +49,10 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
   }
 
   const source = candidate?.head || candidateId;
+  const inherited = group && group.ids[1] === id && !candidateId && !session.rounds.length && !group.starting[1] && group.starting[0];
   return <footer className="shrink-0 px-3 pb-3 pt-1 max-h-[53%] overflow-auto">
     <div className="max-w-3xl mx-auto space-y-1.5">
+      {inherited && !group?.afterFirst && <p className="text-ink-secondary px-1 truncate" title={inherited}>从 A 的受邀版本继续 · {inherited.slice(0,10)}</p>}
       {candidateId && <div className="px-1 flex items-center gap-2 text-ink-secondary">
         <span className="truncate" title={source}>
           {working ? '保留的候选' : '继续修改候选'} <code>{candidate?.head ? source?.slice(0,10) : '运行号 ' + candidateId}</code>
@@ -78,14 +82,14 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
               (candidateId ? '保留候选，修改后重新检查' : '在隔离环境执行，开始前需确认')}
             {text.length > maxPrompt - 500 && ' · ' + text.length + '/' + maxPrompt}
           </span>
-          {last?.phase === 'waiting' && <Button size="sm" className="shrink-0" onClick={assist}>
+          {last?.phase === 'waiting' && !/排队|等待名额|并发|前置任务/.test(last.message) && <Button size="sm" className="shrink-0" onClick={() => assist(last.id)}>
             <CircleHelp size={13}/>前往协助
           </Button>}
           {working && last
             ? <Button variant="danger" size="sm" className="shrink-0" disabled={actions.stopping || last.phase === 'stopping'}
               onClick={() => actions.act(id,async () => {
                 await channel.change({type:'stop',projectKey:state.projectKey,id,requestId:last.id});
-              },true)}><Square size={11}/>{last.phase === 'stopping' ? '正在停止' : '停止本轮'}</Button>
+              },true)}><Square size={11}/>{last.phase === 'stopping' ? '正在停止' : last.phase === 'waiting' && /排队|等待名额|并发/.test(last.message) ? '取消排队' : '停止本轮'}</Button>
             : <Button size="sm" variant="primary" className="shrink-0" disabled={!allowed} title="⌘ / Ctrl + Enter" onClick={run}>
               {candidateId ? '继续修改' : '开始工作'}<ArrowUp size={14}/>
             </Button>}

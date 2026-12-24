@@ -90,7 +90,8 @@ function Project(props: WorkspaceProps) {
     </nav>
     <div className={open || working ? 'hidden' : 'flex-1 min-h-0'} inert={open || working}>{children}</div>
     {work && <WorkSessionWorkspace {...work} visible={working}
-      onAssistance={() => { navigate(false); work.onAssistance(); }}/>}
+      reviewers={error ? [] : state?.members}
+      onAssistance={requestId => { navigate(false); work.onAssistance(requestId); }}/>}
     {open && (error || state?.warning || !state) && <div role="status"
       className="px-4 py-2 text-xs bg-warn-soft text-warn max-h-20 overflow-auto break-all shrink-0">
       {error || state?.warning || '正在读取话题…'}
