@@ -40,6 +40,35 @@ export function workerSlot(agent: AgentId, signal?: AbortSignal) {
   return { ready, release };
 }
 
+// Wait before entering the meter. In particular, do not take project capacity
+// while a consultation owns this provider. Acquiring the worker reservation
+// synchronously protects the async post-queue checks from a new consultation.
+export async function withWorkerCapacity<T>(
+  agent: AgentId,
+  signal: AbortSignal,
+  blocked: () => string | undefined,
+  queued: ((why: string) => void) | undefined,
+  run: () => Promise<T>,
+): Promise<T> {
+  const provider = providerId(agent);
+  const reason = () => (consulting.has(provider) ? '同一账号正在咨询，等待成员执行' : blocked());
+  let previous: string | undefined;
+  for (;;) {
+    signal.throwIfAborted();
+    const why = reason();
+    if (!why) break;
+    if (previous !== why) queued?.(why);
+    previous = why;
+    await whenFree(() => !reason(), signal);
+  }
+  const slot = workerSlot(agent, signal);
+  try {
+    return await run();
+  } finally {
+    slot.release();
+  }
+}
+
 export async function withConsultationSlot(
   key: string,
   agent: AgentId,

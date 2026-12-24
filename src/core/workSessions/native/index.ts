@@ -5,6 +5,8 @@ import { activityLabel, reportTool } from '../../toolProgress.js';
 import type { AgentRunResult } from '../../types.js';
 import type { NativeCapabilitiesFor, RunNativeTurn } from '../contract.js';
 import { codexWorkOptions, uuid } from './codex.js';
+import { beginDispatch, claimThread } from './scheduler.js';
+export { withNativeSlot, type NativeSlot } from './scheduler.js';
 
 export const nativeCapabilities: NativeCapabilitiesFor = (member, version) => {
   if (!supportsRole(member, 'worker'))
@@ -95,12 +97,20 @@ export const runNativeTurn: RunNativeTurn = async ({ adapter, member, requestId,
     return rejected('缺少本次工作的执行授权或固定目录，未派发工作。');
   if (resumeId !== undefined && !validSession(member, resumeId))
     return rejected('原生会话标识无效，请核对原工作会话。');
+  beginDispatch(member, requestId, options);
   const bound = { ...options };
+  let active = true;
   if (onOutput)
     bound.onOutput = (_chunk, _stream, tool) => {
-      if (!signal?.aborted && tool && activityLabel(tool)) reportTool(onOutput, agentMeta(member).shortName, tool);
+      if (active && !signal?.aborted && tool && activityLabel(tool))
+        reportTool(onOutput, agentMeta(member).shortName, tool);
     };
-  const result = await adapter.run(prompt, providerId(member) === 'codex' ? codexWorkOptions(bound) : bound);
+  let result: AgentRunResult;
+  try {
+    result = await adapter.run(prompt, providerId(member) === 'codex' ? codexWorkOptions(bound) : bound);
+  } finally {
+    active = false;
+  }
   signal?.throwIfAborted();
   const { sessionId, ...rest } = result;
   const safe: AgentRunResult = { ...rest, error: undefined, stdout: '', stderr: '' };
@@ -133,5 +143,6 @@ export const runNativeTurn: RunNativeTurn = async ({ adapter, member, requestId,
     };
   }
   if (!validSession(member, sessionId)) return { ...safe, continuity: 'unverified' };
+  claimThread(sessionId);
   return { ...safe, sessionId, continuity: resumeId ? 'verified' : 'new' };
 };
