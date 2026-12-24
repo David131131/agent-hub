@@ -157,7 +157,7 @@ function notifyTask(update: import('../src/shared/types.js').WorkspaceUpdate) {
   const { path, notice } = update.state;
   const alert = taskNotice(update);
   for (const [key, entry] of alerts) {
-    if (entry.target.path !== path) continue;
+    if (entry.target.path !== path || entry.target.consultationId) continue;
     if (
       !notificationIsCurrent(entry.target, update.state) ||
       (!entry.target.requestId && (alert || update.reason === 'finished'))
@@ -166,7 +166,10 @@ function notifyTask(update: import('../src/shared/types.js').WorkspaceUpdate) {
     else if (!notice && !entry.target.requestId) markRead(path);
   }
   if (!alert || quitting) return;
-  const { target, title } = alert;
+  showAlert(alert.target,alert.title);
+}
+function showAlert(target:NotificationTarget, title:string) {
+  const {path} = target;
   const key = notificationKey(target);
   if (alerts.has(key)) return;
   const entry: { target: NotificationTarget; notification?: Notification } = { target };
@@ -284,6 +287,24 @@ const sessions: ProjectSessions = new ProjectSessions((update) => {
     console.warn('成果快照未保存，原有交付与撤销记录已保留。');
   }
 }, project => deliveryBrowser(project, browserCenter, () => quitting ? null : mainWindow));
+sessions.consultations.onChange = (dir, topic) => {
+  const view = mainWindow?.webContents;
+  if (quitting) {
+    if (!sessions.busy) setImmediate(() => app.quit());
+    return;
+  }
+  if (view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:consultationsChanged', dir);
+  if (!topic || topic.phase==='stopped' || mainWindow?.isFocused()) return;
+  const state = sessions.states.find(s=>s.path===dir);
+  if (!state) return;
+  try {
+    sessions.previewRoot(dir);
+    const target:NotificationTarget = {path:dir,conversationId:state.conversationId,tab:'chat',consultationId:topic.id};
+    removeAlert(notificationKey(target));
+    showAlert(target,topic.phase==='idle' ? '成员咨询有新回复' : '成员咨询需要检查');
+  } catch { /* A notification is optional, including after a project move. */ }
+};
+
 const browserCenter = new BrowserCenter(sessions, pageView, () => quitting ? null : mainWindow);
 const trials:TrialSessions = new TrialSessions(sessions, pageView, () => (quitting ? null : mainWindow), undefined,
   source=>repairs.origin(source));
@@ -475,7 +496,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
+        /^hub:(consultations|leadDraft|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -496,8 +517,10 @@ function registerIpc() {
       s.path === menu.path && s.conversationId === menu.conversationId))) return menu;
     const target = notificationTarget;
     notificationTarget = undefined;
-    if (target && sessions.states.some((s) => notificationIsCurrent(target,s)))
+    if (target && sessions.states.some((s) => notificationIsCurrent(target,s))) {
+      if (target.consultationId) removeAlert(notificationKey(target));
       return target;
+    }
   });
   handle('hub:appUpdate', async (_e, action: UpdateAction) => {
     if (action === 'releases') {
@@ -749,6 +772,18 @@ function registerIpc() {
   });
   handle('hub:getOpenWorkspaces', () => sessions.states);
   handle('hub:workspaceAction', (_e, dir: string, action: WorkspaceAction) => sessions.action(dir, action));
+  handle('hub:consultations', (_e, dir:string, command:import('../src/shared/consultations.js').ConsultationCommand) => {
+    assertOpenProject(dir);
+    if (quitting && command.type!=='stop') throw Error('应用正在退出。');
+    const path = resolve(expandHome(dir));
+    const state = sessions.consultations.command(path, command);
+    if (command.type==='delete' || command.type==='send') {
+      for (const [key,entry] of alerts)
+        if (entry.target.path===path && entry.target.consultationId===command.id) removeAlert(key);
+    }
+    return state;
+  });
+  handle('hub:leadDraft', (_e, dir:string, cid:string, value?:string) => sessions.leadDraft(dir,cid,value));
   handle('hub:listConversations', (_e, dir: string, query: string) => sessions.conversations(dir, query));
   handle(
     'hub:chat',
@@ -1098,7 +1133,7 @@ function registerIpc() {
     assertOpenProject(dir);
     sessions.previewRoot(dir);
     const active = sessions.states.find((s) => s.path === resolve(expandHome(dir)));
-    if (active?.activity !== 'idle') {
+    if (active?.activity !== 'idle' || sessions.hasConsultation(dir)) {
       const prev = usageSettings(dir);
       if (prev.mode !== settings.mode || prev.lightAgent !== settings.lightAgent)
         throw new Error('请在当前工作结束后更改工作模式。');
@@ -1109,6 +1144,7 @@ function registerIpc() {
       throw new Error('请先在项目团队中启用 Ollama 或 LM Studio。');
     saveUsageSettings(dir, settings);
     await sessions.open(dir);
+    sessions.consultations.notify(resolve(expandHome(dir)));
   });
   const checkingEngines = new Set<string>();
   handle('hub:setHubEngine', async (_e, dir: string, agent: AgentId, enabled: boolean) => {
@@ -1173,8 +1209,12 @@ function registerIpc() {
       if (projectDir !== undefined) assertOpenProject(projectDir);
       if (scope === 'project' && projectDir) sessions.assertFree(projectDir);
       const result = saveConfigLayer(scope, data, projectDir);
+      for (const state of sessions.states) {
+        if (scope==='global' || state.path===projectDir) sessions.consultations.notify(state.path);
+      }
       if (scope === 'project' && projectDir && result.projectTrust?.status === 'pending') {
         await reviewConfig(projectDir);
+        sessions.consultations.notify(projectDir);
         return getConfigSnapshot(projectDir);
       }
       return result;
@@ -1275,7 +1315,7 @@ else {
       }
       return;
     }
-    const count = sessions.states.filter((s) => s.activity !== 'idle').length;
+    const count = sessions.states.filter((s) => s.activity !== 'idle' || sessions.hasConsultation(s.path)).length;
     const choice = dialog.showMessageBoxSync({
       type: 'warning',
       message: `还有 ${count} 个项目正在运行`,

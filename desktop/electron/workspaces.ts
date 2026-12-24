@@ -318,7 +318,8 @@ export function prepareWorkspaceTrash(projectDir: string) {
 
 export function workspacePaths(dir: string) {
   const current = fileFor(dir);
-  return { current, archive: current.replace(/\.json$/, '.chats'), media: current.replace(/\.json$/, '.media') };
+  return { current, archive: current.replace(/\.json$/, '.chats'), media: current.replace(/\.json$/, '.media'),
+    consultations: current.replace(/\.json$/, '.consultations') };
 }
 
 function mediaDir(dir: string) {

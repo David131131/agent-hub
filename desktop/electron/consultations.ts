@@ -1,0 +1,358 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { loadConfig, type HubConfig } from '../../src/core/config.js';
+import { agentMeta, isApiProvider, isLocalAgent, providerId, type AgentId } from '../../src/core/registry.js';
+import { apiCredentials } from '../../src/core/connections.js';
+import { leadRecipient } from '../../src/core/leadRecipient.js';
+import { checkBudget, meterTurn, usageSettings } from '../../src/core/usageStore.js';
+import { createAdapters, requireAdapter, type AdapterMap } from '../../src/core/adapters/index.js';
+import type { AgentRunResult, AgentStatus } from '../../src/core/types.js';
+import { withConsultationSlot } from '../../src/core/consultationSlots.js';
+import { runConsultation } from '../../src/core/consultations/index.js';
+import { checkFiles, withChatFiles } from '../../src/core/attachments.js';
+import { inputKind, type Upload } from '../../src/core/mediaTypes.js';
+import type {
+  ConsultationCommand,
+  ConsultationMember,
+  ConsultationState,
+  ConsultationTopic,
+} from '../src/shared/consultations.js';
+import { ConsultationBook, consultationCommand } from './consultationStore.js';
+
+interface OpenProject {
+  key: string;
+  statuses: AgentStatus[];
+}
+interface Pending {
+  dir: string;
+  topicId: string;
+  key: string;
+  controller: AbortController;
+}
+const changed = '项目、成员或连接已改变，请核对接收方并新建话题。';
+function memberFor(config: HubConfig, id: AgentId, project: OpenProject, localOnly: boolean): ConsultationMember {
+  const meta = agentMeta(id);
+  const provider = providerId(id);
+  const member: ConsultationMember = {
+    id,
+    name: meta.name,
+    images: meta.supportsImages,
+    continuation: meta.session,
+    engine: meta.connection ?? 'native',
+    fingerprint: '',
+  };
+  if (localOnly && !isLocalAgent(id)) return { ...member, blocked: '仅本地模式已停用此成员' };
+  try {
+    const { recipient, service } = leadRecipient(config, id);
+    member.model = recipient.model;
+    member.service = service;
+    // The account chosen in a vendor CLI is managed by that CLI. Only bind
+    // values we actually know. Never copy an API credential into a topic.
+    const api = isApiProvider(provider) ? apiCredentials(provider) : undefined;
+    member.fingerprint = createHash('sha256')
+      .update(JSON.stringify([project.key, recipient.fingerprint, api?.key]))
+      .digest('hex');
+    const status = project.statuses.find((s) => s.id === id) ?? project.statuses.find((s) => s.id === provider);
+    if (isApiProvider(provider) && !api) member.blocked = '请先配置模型接口';
+    else if (!status?.installed || status.auth === 'missing') member.blocked = '请先检查账号连接并刷新团队状态';
+  } catch {
+    member.blocked = '连接信息不可用，请检查账号配置';
+  }
+  return member;
+}
+
+export class ConsultationCenter {
+  private readonly books = new Map<string, ConsultationBook>();
+  private readonly jobs = new Map<string, Pending>();
+  onChange?: (dir: string, completed?: ConsultationTopic) => void;
+
+  constructor(
+    private readonly opened: (dir: string) => OpenProject,
+    private readonly adapters: (config: HubConfig) => AdapterMap = createAdapters,
+    private readonly configFor: (dir: string) => HubConfig = loadConfig,
+  ) {}
+
+  notify(dir: string, topic?: ConsultationTopic) {
+    // Closing a window must never change the outcome of a model call.
+    try {
+      this.onChange?.(dir, topic);
+    } catch {
+      /* next refresh reads the saved state */
+    }
+  }
+  get busy() {
+    return this.jobs.size > 0;
+  }
+  has(key: string) {
+    return [...this.jobs.values()].some((job) => job.key === key);
+  }
+  forget(key: string) {
+    this.books.delete(key);
+  }
+  stopAll() {
+    for (const job of this.jobs.values()) job.controller.abort();
+  }
+  private book(dir: string, key: string) {
+    let book = this.books.get(key);
+    if (!book) {
+      book = new ConsultationBook(dir, key);
+      this.books.set(key, book);
+    }
+    return book;
+  }
+  leadDraft(dir: string, cid: string, value?: string) {
+    return this.book(dir, this.opened(dir).key).leadDraft(cid, value);
+  }
+  private recipients(dir: string, key: string) {
+    const project = this.opened(dir);
+    if (project.key !== key) throw Error(changed);
+    const config = this.configFor(dir);
+    const localOnly = usageSettings(dir).mode === 'local-only';
+    return { config, members: config.enabledAgents.map((id) => memberFor(config, id, project, localOnly)) };
+  }
+  private recipient(members: ConsultationMember[], id: AgentId, fingerprint: string) {
+    const member = members.find((m) => m.id === id);
+    if (!member || !member.fingerprint || member.fingerprint !== fingerprint) throw Error(changed);
+    if (member.blocked) throw Error(member.blocked);
+    return member;
+  }
+  private state(book: ConsultationBook, members: ConsultationMember[]): ConsultationState {
+    return {
+      projectKey: book.key,
+      members,
+      revision: book.revision,
+      warning: book.warning,
+      topics: Array.from(book.entries.values(), (entry) => entry.topic).sort((a, b) => b.updated - a.updated),
+    };
+  }
+  command(dir: string, input: ConsultationCommand): ConsultationState {
+    const action = consultationCommand.parse(input);
+    if (action.type === 'stop') {
+      // Even a removed directory must not prevent cancellation. Only the exact
+      // old job can be stopped. The branch below still guards reading its data.
+      const job = this.jobs.get(action.requestId);
+      if (job?.dir === dir && job.topicId === action.id && job.key === action.projectKey) job.controller.abort();
+    }
+    const { key } = this.opened(dir);
+    if (action.type !== 'list' && key !== action.projectKey) throw Error(changed);
+    const book = this.book(dir, key);
+    let members: ConsultationMember[] = [];
+    let warning: string | undefined;
+    try {
+      members = this.recipients(dir, key).members;
+    } catch (error) {
+      if (action.type === 'create' || action.type === 'send') throw error;
+      warning = '暂时无法读取配置或预算，仍可查看历史和保存草稿。请检查设置。';
+    }
+    const snapshot = () => {
+      const current = this.state(book, members);
+      if (warning) current.warning = [current.warning, warning].filter(Boolean).join(' ');
+      return current;
+    };
+    if (action.type === 'list') return snapshot();
+    if (action.type === 'create') {
+      const member = this.recipient(members, action.member, action.fingerprint);
+      const now = Date.now();
+      const topic: ConsultationTopic = {
+        id: randomUUID(),
+        title: member.name + ' · 新话题',
+        member,
+        updated: now,
+        phase: 'idle',
+        calls: 0,
+        draft: '',
+        messages: [],
+      };
+      book.save(topic);
+      const state = this.state(book, members);
+      state.topics = [topic, ...state.topics.filter((t) => t.id !== topic.id)];
+      return state;
+    }
+
+    const { topic, resumeId } = book.get(action.id);
+    switch (action.type) {
+      case 'stop':
+        if (topic.requestId === action.requestId && this.jobs.has(action.requestId))
+          book.save({ ...topic, phase: 'stopping', note: '正在停止本次咨询' }, resumeId);
+        break;
+      case 'delete':
+        if (topic.requestId) throw Error('请先停止这条咨询。');
+        book.delete(topic.id);
+        break;
+      case 'rename':
+        book.save({ ...topic, title: action.title, updated: Date.now() }, resumeId);
+        break;
+      case 'draft':
+        if (topic.draft !== action.text) book.save({ ...topic, draft: action.text }, resumeId);
+        break;
+      case 'send': {
+        if (topic.requestId) throw Error('本话题已有问题正在处理。');
+        if (topic.member.fingerprint !== action.fingerprint) throw Error(changed);
+        const member = this.recipient(members, topic.member.id, action.fingerprint);
+        const files = action.files ?? [];
+        for (const file of files) {
+          const kind = inputKind(file.name);
+          if (kind !== 'text' && !(kind === 'image' && member.images))
+            throw Error('请选择文本或当前成员支持的图片，不会转交其他成员解析。');
+        }
+        checkFiles(files, 'chat');
+        checkBudget(dir);
+        const requestId = randomUUID();
+        const now = Date.now();
+        const message = {
+          id: requestId,
+          role: 'user' as const,
+          text: action.text.trim(),
+          at: now,
+          files: files.length ? files.map((f) => f.name) : undefined,
+        };
+        const next: ConsultationTopic = {
+          ...topic,
+          phase: 'queued',
+          requestId,
+          note: '等待派发',
+          draft: '',
+          title:
+            topic.messages.length === 0 && topic.title === topic.member.name + ' · 新话题'
+              ? message.text.replace(/\s+/g, ' ').slice(0, 48)
+              : topic.title,
+          updated: now,
+          messages: [...topic.messages, message],
+        };
+        if (next.messages.length > 1999 || Buffer.byteLength(JSON.stringify(next, null, 2)) > 3 * 1024 * 1024)
+          throw Error('话题过长，请另开话题。');
+        book.save(next, resumeId);
+        const job = { dir, key, topicId: topic.id, controller: new AbortController() };
+        this.jobs.set(requestId, job);
+        void this.run(book, job, requestId, files);
+        break;
+      }
+    }
+    return snapshot();
+  }
+
+  private async run(book: ConsultationBook, job: Pending, requestId: string, files: Upload[]) {
+    const { dir, key, topicId, controller } = job;
+    const signal = controller.signal;
+    const { topic: initial, resumeId } = book.get(topicId);
+    const { id: agent, fingerprint } = initial.member;
+    const history = initial.messages
+      .slice(0, -1)
+      .filter((message, i, all) => message.role === 'assistant' || all[i + 1]?.role === 'assistant');
+    let dispatched = false;
+    let tokens: number | undefined;
+    let result: AgentRunResult | undefined;
+    let note: string | undefined;
+    const update = (phase: 'running' | 'queued', detail: string) => {
+      const { topic } = book.get(topicId);
+      if (signal.aborted || topic.requestId !== requestId) throw Error(changed);
+      if (topic.note === detail && topic.phase === phase) return;
+      book.save({ ...topic, phase, note: detail }, resumeId);
+      this.notify(dir);
+    };
+    try {
+      await withConsultationSlot(
+        key,
+        agent,
+        signal,
+        (why) => update('queued', why),
+        async () => {
+          await withChatFiles(
+            files,
+            {},
+            signal,
+            async (context, images) => {
+              signal.throwIfAborted();
+              const { config, members } = this.recipients(dir, key);
+              this.recipient(members, agent, fingerprint);
+              const base = requireAdapter(this.adapters(config), agent);
+              checkBudget(dir);
+              update('running', resumeId ? '正在续接本话题的原生会话' : '正在独立咨询');
+              result = await runConsultation({
+                agent,
+                cwd: dir,
+                topicId,
+                history,
+                resumeId,
+                signal,
+                images,
+                text: initial.messages.at(-1)!.text + context,
+                timeoutMs: Math.min(2_147_483_647, Math.ceil(config.taskTimeoutMinutes * 60_000)),
+                adapter: {
+                  id: base.id,
+                  name: base.name,
+                  strengths: base.strengths,
+                  installCommand: base.installCommand,
+                  loginCommand: () => base.loginCommand(),
+                  detect: (opts) => base.detect(opts),
+                  run: (prompt, opts) =>
+                    meterTurn(dir, agent, { kind: 'consultation', taskId: topicId }, signal, async () => {
+                      dispatched = true;
+                      const raw = await base.run(prompt, opts);
+                      dispatched = raw.dispatched !== false;
+                      if (dispatched && raw.tokens !== undefined && Number.isSafeInteger(raw.tokens) && raw.tokens >= 0)
+                        tokens = raw.tokens;
+                      return raw;
+                    }),
+                },
+              });
+              if (!result.ok) {
+                note =
+                  result.errorKind === 'rate-limit'
+                    ? '该成员额度不足，请稍后重试。'
+                    : result.errorKind === 'auth'
+                      ? '请在账号中完成登录，再手动发送。'
+                      : result.errorKind === 'denied'
+                        ? '该成员无法在本次只读权限下完成操作。'
+                        : result.error?.includes('原生会话')
+                          ? '原生会话未能核对，请新建话题。'
+                          : '咨询失败，请检查连接和本机日志。没有重试或转交其他成员。';
+              }
+            },
+            [agent],
+          );
+        },
+      );
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : '';
+      note =
+        /预算|仅本地|连接已改变|账号连接|话题过长|附件解析结果过长/.test(reason) && !dispatched
+          ? reason.slice(0, 256)
+          : '未能完成咨询，请检查接收方和连接。没有自动重试。';
+    } finally {
+      this.jobs.delete(requestId);
+      const { topic } = book.get(topicId);
+      if (topic.requestId !== requestId) return;
+      const response = result as AgentRunResult | undefined;
+      const success = !signal.aborted && response?.ok && !note;
+      const next: ConsultationTopic = {
+        ...topic,
+        requestId: undefined,
+        updated: Date.now(),
+        phase: signal.aborted ? 'stopped' : success ? 'idle' : 'failed',
+        note: signal.aborted ? (dispatched ? '已停止，发出的调用仍计入用量' : '已取消，没有派发') : note,
+        calls: topic.calls + Number(dispatched),
+        tokens: tokens === undefined ? topic.tokens : (topic.tokens ?? 0) + tokens,
+      };
+      if (success && response) {
+        const answer =
+          response.text.length > 100_000 ? response.text.slice(0, 99_980) + '…（答复过长，已截断）' : response.text;
+        next.messages = [
+          ...topic.messages,
+          { id: randomUUID(), role: 'assistant', text: answer, at: next.updated, tokens },
+        ];
+        if (next.member.continuation === 'native' && !response.sessionId)
+          next.note = '本次没有可续接的原生标识，后续将使用本话题近期文字。';
+      }
+      // Never resume a session after an ambiguous cancellation or partial failure.
+      const session = success ? response?.sessionId : dispatched ? undefined : resumeId;
+      try {
+        book.save(next, session);
+      } catch {
+        book.entries.set(topicId, { projectKey: key, topic: next, resumeId: session });
+        book.revision++;
+        book.warning = '本次结果只保留在内存中，请检查本地存储。';
+      }
+      this.notify(dir, next);
+    }
+  }
+}

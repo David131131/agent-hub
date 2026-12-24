@@ -44,6 +44,8 @@ import { validateSelection } from '../../src/core/mediaTypes';
 import { blankMedia, type MediaDraft } from './components/MediaControls';
 import type { MediaRequest } from './shared/types';
 import { ChatView } from './components/ChatView';
+import { ConsultationWorkspace } from './components/consultations';
+import type { ConsultationClient } from './shared/consultations';
 import { ConfigView } from './components/ConfigView';
 import { NewProjectModal } from './components/NewProjectModal';
 import { DeleteProjectModal, EditProjectModal } from './components/ProjectModals';
@@ -81,9 +83,22 @@ async function projectOverview(client: ReturnType<typeof getHubClient>) {
   return { projects, runs };
 }
 
+function ChatWithMembers({client, ...props}: Omit<import('./shared/consultations').ConsultationProps,'client'> &
+  {client?:ConsultationClient}) {
+  return client ? <ConsultationWorkspace {...props} client={client} /> : <>{props.children}</>;
+}
+
 export function App() {
   const client = useMemo(() => getHubClient(), []);
   const isElectron = isElectronRuntime();
+  const consultationClient = useMemo<ConsultationClient|undefined>(() =>
+    client.consultations && client.onConsultations
+      ? { consultations:client.consultations, onConsultations:client.onConsultations } : undefined, [client]);
+  const [chatFocus, focusChat] = useState<{path:string;id:string;nonce:number}>();
+  const chatNavigation = useRef(0);
+  const showChat = useCallback((path:string,id='') => {
+    focusChat({path,id,nonce:++chatNavigation.current});
+  }, []);
 
   const [initialized,setInitialized]=useState(false);
   const [connectionTab, setConnectionTab] = useState<ConnectionTab>('cli');
@@ -174,6 +189,7 @@ export function App() {
     const files = [...draft.files, file];
     validateSelection(files, draft.mode);
     setMediaDrafts(prev => ({ ...prev, [draftKey]: { ...draft, files } }));
+    if (path) showChat(path);
     setActiveTab('chat');
   };
   const openPreview=client.projectPreviews?(first?:string)=>setPreview({key:draftKey,first,pendingId:delivery?.outcome==='pending'?runId??undefined:undefined}):undefined;
@@ -184,6 +200,7 @@ export function App() {
     const card = id ? assistance.cards.find(c=>c.id===id) : firstRequest;
     if (!card) return setError('这项请求已经处理或失效。');
     setActiveTab('chat');
+    if (path) showChat(path);
     assistance.select(active, card);
   };
   const listConversations = useCallback((query: string) => client.listConversations(path!, query), [client,path]);
@@ -478,6 +495,50 @@ export function App() {
   const latest = useRef({ sessions, drafts, mediaDrafts });
   latest.current = { sessions, drafts, mediaDrafts };
   const selectRequest = assistance.select;
+  const transfers = useRef(new Set<string>());
+  const cid = active.conversationId;
+  const draftText = drafts[draftKey];
+  // Consume notification navigation once so remounting chat cannot reopen an old topic.
+  useEffect(() => {
+    if (path && chatFocus?.path===path && activeTab==='chat' && configSnap)
+      focusChat(current=>current===chatFocus ? undefined : current);
+  },[activeTab, chatFocus, configSnap, path]);
+  useEffect(() => {
+    if (!path || !sessions[path] || !client.leadDraft || draftText!==undefined) return;
+    let alive = true;
+    void client.leadDraft(path,cid).then(value=>{
+      if (!alive || !value || currentPath.current!==path || latest.current.sessions[path]?.conversationId!==cid) return;
+      transfers.current.add(draftKey);
+      setDrafts(prev => prev[draftKey]===undefined ? {...prev,[draftKey]:value} : prev);
+    }).catch(err=>{ if (alive) reportError(err); });
+    return () => { alive=false; };
+  }, [client, path, cid, draftKey, draftText, reportError]);
+  useEffect(() => {
+    if (!path || !client.leadDraft || draftText===undefined || !transfers.current.has(draftKey)) return;
+    const save = () => void client.leadDraft!(path,cid,draftText).catch(reportError);
+    if (!draftText) {
+      transfers.current.delete(draftKey);
+      save();
+      return;
+    }
+    let saved=false;
+    const timer = setTimeout(()=>{ saved=true; save(); },250);
+    return () => {
+      clearTimeout(timer);
+      if (!saved && latest.current.drafts[draftKey]===draftText) save();
+    };
+  },[draftKey,client,cid,path,draftText,reportError]);
+  const bringBack = (quote:string) => {
+    if (!path || currentPath.current!==path || latest.current.sessions[path]?.conversationId!==cid)
+      throw Error('当前项目或主对话已改变，请重新选择。');
+    if ((latest.current.mediaDrafts[draftKey] ?? blankMedia).mode!=='chat')
+      throw Error('请先切回文字对话，再带回给 Lead。');
+    const text = [latest.current.drafts[draftKey],quote].filter(Boolean).join('\n\n');
+    transfers.current.add(draftKey);
+    setDrafts(prev=>({...prev,[draftKey]:text}));
+    void client.leadDraft?.(path,cid,text).catch(reportError);
+    showChat(path);
+  };
   useEffect(() => {
     if (!initialized || !client.takeNotification) return;
     let alive = true;
@@ -505,6 +566,11 @@ export function App() {
           };
           let ws = await read();
           if (!alive || !ws || sequence !== openSequence.current) continue;
+          showChat(dest.path,dest.consultationId);
+          if (dest.consultationId) {
+            setActiveTab('chat');
+            continue;
+          }
           if (ws.conversationId !== dest.conversationId) {
             if (ws.activity !== 'idle') {
               setError('当前对话正在执行，结束后可从对话历史打开通知对应的对话。');
@@ -547,7 +613,7 @@ export function App() {
     const off = client.onNotification?.(navigate);
     void navigate();
     return () => { alive = false; off?.(); };
-  }, [client, initialized, openProjectDir, reportError, selectRequest]);
+  }, [client, initialized, openProjectDir, reportError, selectRequest, showChat]);
 
   useEffect(() => {
     if (guide || !path || !active.notice || (activeTab !== 'chat' && activeTab !== 'board')) return;
@@ -572,6 +638,7 @@ export function App() {
   const handleSend = async (text: string, reviseId?: string, media?: MediaRequest, direct = false) => {
     if (!path || isRunning || isThinking || ((setupRequired||!leadReady) && (!media || media.mode === 'chat'))) return;
     const draft = drafts[draftKey];
+    const restoringQuote = transfers.current.has(draftKey);
     if (!reviseId && text === draft?.trim()) setDrafts((prev) => ({ ...prev, [draftKey]: '' }));
     const prior = mediaDrafts[draftKey];
     if (media) setMediaDrafts((prev) => ({ ...prev, [draftKey]: blankMedia }));
@@ -580,7 +647,10 @@ export function App() {
       if (direct) await client.direct(path, text, active.conversationId);
       else await client.chat(path, text, reviseId, active.conversationId, media);
     } catch (err) {
-      if (draft && !reviseId) setDrafts((prev) => ({ ...prev, [draftKey]: prev[draftKey] || draft }));
+      if (draft && !reviseId && !latest.current.drafts[draftKey]) {
+        if (restoringQuote) transfers.current.add(draftKey);
+        setDrafts((prev) => ({ ...prev, [draftKey]: prev[draftKey] || draft }));
+      }
       if (media && prior) setMediaDrafts((prev) => ({ ...prev, [draftKey]: prior }));
       reportError(err);
     }
@@ -818,6 +888,7 @@ export function App() {
     const combined = [...media.files, ...files];
     if (files.length) validateSelection(combined, media.mode);
     const addition = feedbackText(draft, availableAgents, !!draft.attachItem && !!item);
+    showChat(path!);
     if (files.length) setMediaDrafts((prev) => ({ ...prev, [draftKey]: { ...media, files: combined } }));
     setDrafts((prev) => ({ ...prev, [draftKey]: [prev[draftKey], addition].filter(Boolean).join('\n\n') }));
     if (checkOnly) {
@@ -987,6 +1058,9 @@ export function App() {
             </div>
           )}
           {activeTab === 'chat' && configSnap && path ? (
+            <ChatWithMembers key={draftKey} client={consultationClient} dir={path} workspace={active}
+              statuses={statuses} onBringBack={bringBack} onBoard={()=>setActiveTab('board')}
+              focus={chatFocus?.path===path?chatFocus:undefined}>
             <ChatView
               onRemember={(text) => setMemory({ dir: path, text })}
               assistance={assistance.card ? <AssistancePanel ui={assistance} taskDecision={taskDecision}
@@ -1054,6 +1128,7 @@ export function App() {
               onDismissTeamHint={() => dismissTeamHint(path)}
               onHighlightTeam={setTeamHighlighted}
             />
+            </ChatWithMembers>
           ) : null}
 
           {activeTab === 'board' ? (

@@ -1,4 +1,5 @@
 import { isLocalAgent, supportsRole } from './registry.js';
+import { workerSlot } from './consultationSlots.js';
 import { projectKey, assertProject } from './projectIdentity.js';
 import { mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
@@ -143,6 +144,23 @@ export async function meterTurn<T extends AgentRunResult>(
   send: () => Promise<T>,
 ): Promise<T> {
   signal?.throwIfAborted();
+  const slot = tag.kind === 'consultation' ? undefined : workerSlot(key, signal);
+  try {
+    if (slot?.ready) {
+      const identity = projectKey(dir);
+      await slot.ready;
+      assertProject(dir, identity);
+      signal?.throwIfAborted();
+    }
+    return await dispatch(dir, key, tag, signal, send);
+  } finally {
+    slot?.release();
+  }
+}
+
+async function dispatch<T extends AgentRunResult>(
+  dir: string, key: AgentId, tag: UsageTag, signal: AbortSignal | undefined, send: () => Promise<T>,
+): Promise<T> {
   if (usageSettings(dir).mode === 'local-only' && !isLocalAgent(key))
     throw Error('仅本地模式已阻止云端调用，请选择本机模型或更改工作模式。');
   const entry: UsageRecord = recordSchema.parse({ ...tag, agent: key, start: Date.now(), result: 'started' });

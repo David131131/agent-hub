@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { ConsultationCenter } from './consultations.js';
 import { applyUsageSettings } from '../../src/core/usage.js';
 import { checkBudget, meteredAdapters, usageSettings } from '../../src/core/usageStore.js';
 import { TaskControls, type TaskCommand } from '../../src/core/taskControl.js';
@@ -121,6 +122,23 @@ export class ProjectSessions {
 
   private readonly deciding = new Set<string>();
   private readonly removing = new Set<string>();
+  readonly consultations = new ConsultationCenter(dir => {
+    const {identity, root, hub} = this.get(dir);
+    if (this.previewRoot(dir) !== root ||
+        [...this.removing, ...this.deciding].some(p => overlaps(p, root)))
+      throw Error('项目正在移除或审阅，请稍后再试。');
+    return { key:identity, statuses:hub?.statuses ?? [] };
+  });
+
+  hasConsultation(dir:string) {
+    const session = this.sessions.get(pathFor(dir));
+    return !!session && this.consultations.has(session.identity);
+  }
+
+  leadDraft(dir:string,cid:string,value?:string) {
+    this.get(dir).workspace.assertConversation(cid);
+    return this.consultations.leadDraft(dir,cid,value);
+  }
 
   constructor(
     private readonly notify: (update: WorkspaceUpdate) => void,
@@ -139,10 +157,11 @@ export class ProjectSessions {
   }
 
   get busy() {
-    return [...this.sessions.values()].some((s) => s.workspace.busy);
+    return this.consultations.busy || [...this.sessions.values()].some((s) => s.workspace.busy);
   }
 
   stopAll() {
+    this.consultations.stopAll();
     for (const { workspace } of this.sessions.values()) {
       if (workspace.state.jobId) workspace.action({ type: 'stop', jobId: workspace.state.jobId }, () => {});
     }
@@ -167,6 +186,7 @@ export class ProjectSessions {
   }
 
   async withIdleProject<T>(dir: string, action: () => Promise<T>) {
+    if (this.hasConsultation(dir)) throw Error('请先等待成员咨询结束或停止咨询。');
     const root = this.assertFree(dir);
     this.deciding.add(root);
     try {
@@ -188,13 +208,17 @@ export class ProjectSessions {
   }
 
   async remove<T>(dir: string, remove: () => Promise<T>) {
+    if (this.hasConsultation(dir)) throw Error('请先停止该项目的成员咨询。');
     const root = this.assertFree(dir);
     this.removing.add(root);
     try {
       const result = await remove();
       const path = pathFor(dir);
       const removed = this.sessions.get(path);
-      if (removed) this.revisions.set(path, removed.workspace.state.revision + 1);
+      if (removed) {
+        this.revisions.set(path, removed.workspace.state.revision + 1);
+        this.consultations.forget(removed.identity);
+      }
       this.sessions.delete(path);
       return result;
     } finally {
@@ -739,6 +763,7 @@ export class ProjectSessions {
     saveTeam(dir, team);
     session.detection = undefined;
     if (session.hub) this.refresh(session.hub);
+    this.consultations.notify(pathFor(dir));
   }
 
   async detect(dir?: string, ping = false) {
@@ -759,6 +784,7 @@ export class ProjectSessions {
       if (!current()) return statuses;
     }
     if (session.hub) session.hub.statuses = statuses;
+    this.consultations.notify(path);
     return statuses;
   }
 

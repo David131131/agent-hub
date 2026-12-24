@@ -1,0 +1,209 @@
+// Full shell + preload + official adapter paths, offline stand-ins for vendor CLIs.
+import { app, ipcMain } from 'electron';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { isolatedDesktop } from './isolatedDesktop.mjs';
+
+const { data, projectsDir, agents } = isolatedDesktop({ review: false });
+// The save dialog closes before account detection finishes. Do not remove its
+// temporary project until the real handler has returned.
+let detected = 0;
+const register = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (channel, handler) => {
+  if (channel !== 'hub:detectAgents') return register(channel, handler);
+  register(channel, async (...args) => {
+    const result = await handler(...args);
+    detected++;
+    return result;
+  });
+};
+const config = join(data, 'config.json');
+writeFileSync(
+  config,
+  JSON.stringify({
+    ...JSON.parse(readFileSync(config, 'utf8')),
+    lead: 'codex',
+    reviewer: 'codex',
+    enabledAgents: ['codex', 'claude'],
+  }),
+);
+const dir = join(projectsDir, 'alpha');
+mkdirSync(dir, { recursive: true });
+mkdirSync(join(projectsDir, 'beta'), { recursive: true });
+const trace = join(data, 'calls');
+const common = `#!/bin/sh
+case "$1" in
+  --version) echo 'test 1.0'; exit 0 ;;
+  auth) echo '{"loggedIn":true}'; exit 0 ;;
+  login) echo 'Logged in with fixture'; exit 0 ;;
+esac
+`;
+writeFileSync(
+  agents.codex.bin,
+  common +
+    `
+[ "$1" = exec ] || exit 1
+echo codex >> "$AGENT_HUB_HOME/calls"
+while [ "$1" != "-o" ] && [ "$#" -gt 0 ]; do shift; done
+while [ ! -e "$AGENT_HUB_HOME/release" ]; do sleep 0.1; done
+echo '{"reply":"main reply","plan":null}' > "$2"
+`,
+  { mode: 0o755 },
+);
+writeFileSync(
+  agents.claude.bin,
+  common +
+    `
+case "$*" in
+  *--json-schema*|*bypassPermissions*|*--allowedTools*) exit 5 ;;
+  *"--permission-mode dontAsk"*) ;;
+  *) exit 6 ;;
+esac
+case "$*" in
+  *"--resume private-fixture"*) echo continued >> "$AGENT_HUB_HOME/calls";;
+  *) echo claude >> "$AGENT_HUB_HOME/calls";;
+esac
+case "$*" in *DELAY*) sleep 12 ;; esac
+echo '{"type":"result","subtype":"success","result":"建议保留当前项目，避免列表跳动。","session_id":"private-fixture","usage":{"input_tokens":12,"output_tokens":4}}'
+`,
+  { mode: 0o755 },
+);
+
+const timer = setTimeout(() => app.exit(1), 60000);
+app.once('browser-window-created', (_, win) => {
+  win.hide();
+  const js = (code) => win.webContents.executeJavaScript(code);
+  const until = async (condition) => {
+    for (let i = 0; i < 250; i++) {
+      if (await js(condition)) return;
+      await wait(30);
+    }
+    throw Error('Timeout ' + condition);
+  };
+  const click = async (label) => {
+    const query =
+      '[...document.querySelectorAll("button")].find(b=>!b.disabled && b.offsetWidth && b.innerText.trim()===' +
+      JSON.stringify(label) +
+      ')';
+    await until('Boolean(' + query + ')');
+    await js(query + '.click()');
+  };
+  const input = async (value, selector = 'textarea[aria-label=独立咨询草稿]') => {
+    await until('!!document.querySelector(' + JSON.stringify(selector) + ')');
+    await js(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(el,${JSON.stringify(value)});
+      el.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  };
+  const capture = async (name, theme) => {
+    const folder = process.argv[2];
+    if (!folder) return;
+    mkdirSync(folder, { recursive: true });
+    if ((await js('document.documentElement.dataset.theme')) !== theme) {
+      await js("document.querySelector('button[title^=切换到][title$=模式]').click()");
+      await until('document.documentElement.dataset.theme===' + JSON.stringify(theme));
+    }
+    await wait(300);
+    const shot = await win.webContents.capturePage();
+    assert.ok(!shot.isEmpty());
+    writeFileSync(join(folder, name + '.png'), shot.toPNG());
+  };
+  const visible = (text) => 'document.body.innerText.includes(' + JSON.stringify(text) + ')';
+  win.webContents.once('did-finish-load', async () => {
+    try {
+      await until(visible('独立问问'));
+      await js('window.fixtureDir=' + JSON.stringify(dir));
+      const list = "agentHub.consultations(fixtureDir,{type:'list'})";
+      const read = () => js(list);
+      const ws = 'agentHub.getOpenWorkspaces().then(all=>all.find(s=>s.path===fixtureDir))';
+      const cid = (await js(ws)).conversationId;
+      await input('保留草稿', '[data-consultations] textarea');
+      await js(`void (window.primary=agentHub.chat(fixtureDir,'分析项目',undefined,${JSON.stringify(cid)}))`);
+      await until(ws + ".then(s=>s.activity==='thinking')");
+      for (let i = 0; i < 150 && !existsSync(trace); i++) await wait(30);
+      assert.ok(existsSync(trace));
+      await click('独立问问');
+      await until('!!document.querySelector(\'[aria-label="独立问问 Claude Code"]\')');
+      await js('document.querySelector(\'[aria-label="独立问问 Claude Code"]\').click()');
+      await input('切换项目时怎么避免跳动？');
+      await click('发送给 Claude Code');
+      await until(visible('建议保留当前项目'));
+      const reply = await read();
+      assert.equal(reply.topics[0].phase, 'idle');
+      assert.equal(JSON.stringify(reply).includes('private-fixture'), false);
+      assert.equal((await js(ws)).activity, 'thinking');
+      console.log('PASS independent consultation with Lead still busy');
+      await capture('light', 'light');
+      await capture('dark', 'dark');
+      await click('选段带回 Lead');
+      await click('选取全文');
+      await capture('excerpt', 'dark');
+      await click('带回 Lead 草稿');
+      await until(
+        "[...document.querySelectorAll('textarea')].some(t=>t.value.includes('保留草稿')&&t.value.includes('建议保留当前项目'))",
+      );
+      assert.equal(readFileSync(trace, 'utf8'), 'codex\nclaude\n');
+      await click('独立问问');
+      await input('DELAY');
+      await click('发送给 Claude Code');
+      await until(visible('停止咨询'));
+      assert.ok(await js(visible('停止主对话')));
+      for (let i = 0; i < 150 && !readFileSync(trace, 'utf8').includes('continued'); i++) await wait(20);
+      assert.match(readFileSync(trace, 'utf8'), /continued/);
+      await click('停止咨询');
+      await until(list + ".then(s=>s.topics[0].phase==='stopped')");
+      assert.equal((await js(ws)).activity, 'thinking');
+      console.log('PASS isolated resume, stop and unsent Lead excerpt');
+      await input('未发送的咨询草稿');
+      await until(list + ".then(s=>s.topics[0].draft==='未发送的咨询草稿')");
+      writeFileSync(join(data, 'release'), 'ok');
+      await js('window.primary');
+      assert.equal((await js(ws)).activity, 'idle');
+      const ledger = await js('agentHub.getUsage(fixtureDir)');
+      assert.deepEqual(
+        ledger.records.map((r) => r.kind),
+        ['lead', 'consultation', 'consultation'],
+      );
+      assert.equal(ledger.records.at(-1).result, 'cancelled');
+      assert.equal(readFileSync(trace, 'utf8'), 'codex\nclaude\ncontinued\n');
+      const loaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
+      win.webContents.reload();
+      await loaded;
+      await until(
+        "[...document.querySelectorAll('textarea')].some(t=>t.value.includes('保留草稿')&&t.value.includes('建议保留当前项目'))",
+      );
+      await click('独立问问');
+      await until("document.querySelector('textarea[aria-label=独立咨询草稿]')?.value==='未发送的咨询草稿'");
+      console.log('PASS production IPC, metering, renderer restart and both drafts');
+      await click('Lead 主对话');
+      const savedLead = 'agentHub.leadDraft(' + JSON.stringify(dir) + ',' + JSON.stringify(cid) + ')';
+      await input('', '[data-consultations] textarea');
+      await until(savedLead + ".then(t=>t==='')");
+      await input('普通草稿不写入咨询存储', '[data-consultations] textarea');
+      await wait(450);
+      assert.equal(await js(savedLead), '');
+      console.log('PASS clearing a quote ends Lead draft persistence');
+      await click('独立问问');
+      const dialog = "document.querySelector('dialog[aria-label=项目团队][open]')";
+      await js("document.querySelector('button[title^=项目团队]').click()");
+      await until('!!' + dialog);
+      await js(dialog + ".querySelector('button[title^=Claude][aria-pressed=true]').click()");
+      const before = detected;
+      await click('保存团队');
+      await until('!' + dialog);
+      await until(visible('原成员已移除'));
+      for (let i = 0; i < 300 && detected === before; i++) await wait(25);
+      assert.ok(detected > before);
+      await until(visible('原成员已移除'));
+      assert.equal(readFileSync(trace, 'utf8'), 'codex\nclaude\ncontinued\n');
+      console.log('PASS real team update invalidates the old consultation without extra calls');
+      clearTimeout(timer);
+      app.exit(0);
+    } catch (error) {
+      console.error(error, await js('document.body.innerText.slice(-650)').catch(() => null));
+      app.exit(1);
+    }
+  });
+});
+await import('../dist-electron/main.mjs');

@@ -21,6 +21,13 @@ function artifactRef({
   return { dir, runId, conversationId, name, source, assetId, revision };
 }
 const api: HubClient = {
+  consultations: (dir, command) => ipcRenderer.invoke('hub:consultations',dir,command),
+  leadDraft: (dir,cid,value) => ipcRenderer.invoke('hub:leadDraft',dir,cid,value),
+  onConsultations: fn => {
+    const listener = (_event:Electron.IpcRendererEvent, dir:string) => fn(dir);
+    ipcRenderer.on('hub:consultationsChanged',listener);
+    return () => ipcRenderer.removeListener('hub:consultationsChanged',listener);
+  },
   listArtifacts: query=>ipcRenderer.invoke('hub:listArtifacts',query),
   artifactAttachment: item=>ipcRenderer.invoke('hub:artifactAttachment',artifactRef(item)),
   getArtifact: item=>ipcRenderer.invoke('hub:getArtifact',artifactRef(item)),

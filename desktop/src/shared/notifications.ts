@@ -1,6 +1,7 @@
 import type { WorkspaceUpdate } from './types.js';
 
 export interface NotificationTarget {
+  consultationId?: string;
   requestId?: string;
   taskId?: string;
   runId?: string;
@@ -10,10 +11,12 @@ export interface NotificationTarget {
 }
 
 export function notificationKey(target: NotificationTarget) {
+  if (target.consultationId) return JSON.stringify([target.path, 'consultation', target.consultationId]);
   return JSON.stringify([target.path, target.conversationId, target.requestId ?? null]);
 }
 
 export function notificationIsCurrent(target: NotificationTarget, state: WorkspaceUpdate['state']) {
+  if (target.consultationId) return target.path === state.path;
   if (target.path !== state.path || target.conversationId !== state.conversationId) return false;
   if (!target.requestId) return state.activity === 'idle';
   return !!state.requests?.some((r) => r.id === target.requestId && r.phase !== 'resuming');

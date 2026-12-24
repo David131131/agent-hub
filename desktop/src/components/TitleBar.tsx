@@ -127,12 +127,12 @@ export function TitleBar({
             variant="danger"
             className="ml-2 whitespace-nowrap"
             size="sm"
-            title={`仅停止当前项目「${project?.name}」`}
+            title={`只停止「${project?.name}」的主任务，独立咨询会继续`}
             onClick={onStopRun}
           >
             <Square className="w-3 h-3 fill-current" />
             {projectActivity === 'thinking' || projectActivity === 'meeting'
-              ? '停止对话'
+              ? '停止主对话'
               : projectActivity === 'reviewing'
                 ? '停止总结'
                 : '停止执行'}
