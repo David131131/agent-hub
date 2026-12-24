@@ -1,0 +1,59 @@
+import { inputKind, validateSelection } from '../../../../src/core/mediaTypes.js';
+import type { ConsultationMember, ConsultationState, ConsultationTopic } from '../../shared/consultations.js';
+import type { WorkspaceState } from '../../shared/types.js';
+
+export const textLimit = 16_000;
+export const phaseLabel = {
+  idle: '', queued: '排队中', running: '回答中', stopping: '正在停止',
+  stopped: '已停止', failed: '咨询失败', interrupted: '已中断',
+};
+export const engineLabel = { native: '原生 CLI', api: '云端 API', local: '本地模型' };
+
+export function busy(topic: ConsultationTopic) {
+  return ['queued', 'running', 'stopping'].includes(topic.phase);
+}
+
+export function matches(topic: ConsultationTopic, query: string) {
+  const q = query.trim().toLowerCase();
+  const contains = (v?: string) => v?.toLowerCase().includes(q);
+  const { member } = topic;
+  return !q || contains(topic.title) || contains(member.name) || contains(member.model) ||
+    contains(member.id) || topic.messages.some(m => contains(m.text));
+}
+
+export function binding(topic: ConsultationTopic, state: ConsultationState) {
+  const member = state.members.find(m => m.id === topic.member.id);
+  const obsolete = !member || member.fingerprint !== topic.member.fingerprint;
+  const reason = !member ? '原成员已移除，旧话题仅供查阅。'
+    : obsolete ? '成员配置已变更。请另开话题，原对话不会带入。'
+    : member.blocked;
+  return { member, obsolete, reason };
+}
+
+export function workers(workspace: WorkspaceState) {
+  if (workspace.activity !== 'running' && workspace.activity !== 'reviewing') return [];
+  return workspace.liveTasks.filter(t => ['running', 'merging', 'queued'].includes(t.status));
+}
+
+export function memberDetail(member: ConsultationMember) {
+  return [engineLabel[member.engine], member.service, member.model,
+    member.continuation === 'native' ? '原生续接' : '按历史续接'].filter(Boolean).join(' · ');
+}
+
+export function checkFiles(files: Pick<File, 'name' | 'size'>[], images: boolean) {
+  if (files.length > 4) throw Error('每次最多添加 4 个附件。');
+  validateSelection(files, 'chat');
+  for (const f of files) {
+    const kind = inputKind(f.name);
+    if (kind !== 'text' && !(images && kind === 'image')) {
+      throw Error(images ? '独立问问仅支持文本文件和图片。' : '这位成员仅支持文本文件。');
+    }
+  }
+}
+
+// A project can be replaced at the same path. Only a fresh list may cross that boundary.
+export function acceptState(previous: ConsultationState | undefined, next: ConsultationState,
+  list: boolean, olderRequest: boolean) {
+  if (!previous || previous.projectKey !== next.projectKey) return list && !olderRequest;
+  return next.revision > previous.revision || (next.revision === previous.revision && !olderRequest);
+}
