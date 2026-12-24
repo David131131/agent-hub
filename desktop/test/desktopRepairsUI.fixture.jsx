@@ -90,13 +90,21 @@ Object.assign(ipc,{
     const preflight={mode,entry:'main.cjs',electronVersion:'36.4.0',dependencyCount:3,
       message:mode==='manual'?'原生模块无法复制到试运行目录。':mode==='stale'?'项目已切换版本。':'已核对入口、锁文件与依赖。'};
     if (mode==='manual') preflight.issues=['better-sqlite3 包含原生扩展','缺少依赖 decimal.js'];
-    if(flags.hold){ flags.hold=false;await new Promise(resolve=>flags.ready=resolve); }
-    return offer={preflight,token:'offer-'+all('prepare').length,sourceRunId:report.runId,sourceHead:head,
+    if(flags.long){
+      preflight.entry='演示项目/应用目录/'.repeat(28)+'main.cjs';
+      preflight.issues.push('依赖版本与锁文件不一致。'.repeat(50));
+    }
+    const result={preflight,token:'offer-'+all('prepare').length,sourceRunId:report.runId,sourceHead:head,
       remaining:flags.unknown?undefined:flags.empty?0:14,reason:flags.unknown?'预算设置无法读取':undefined,agents:[{id:'codex',label:'Codex',images:true},{id:'claude',label:'Claude Code',images:false}]};
+    if(flags.expired) Object.assign(result,{token:'',sourceHead:'',reason:'该报告已失效，请重新验收。'});
+    if(flags.hold){ flags.hold=false;await new Promise(resolve=>flags.ready=resolve); }
+    else offer=result;
+    return result;
   },
   startDesktopRepair:async q=>{
     record('start',q);
     if(q.token!==offer.token)throw Error('预检已失效');
+    if(flags.noBudget)throw Error('确认期间预算已用完，未派发');
     if(flags.reject)throw Error('已取消确认，未调用模型');
     const r={dir:q.dir,conversationId:q.conversationId,id:'fix-'+seq,phase:'repairing',agent:q.agent,
       sourceHead:head,manualOnly:q.manualOnly,preflight:offer.preflight,before:{...report,steps:report.steps.map(({shot,...s})=>s)},selected:[2],startedAt:Date.now(),
@@ -108,6 +116,9 @@ Object.assign(ipc,{
   desktopRepairs:async q=>{
     record('list',q);
     const result=structuredClone(rows.filter(r=>r.dir===q.dir && r.conversationId===q.conversationId));
+    if(flags.legacy) for(const r of result) {
+      delete r.attempts; delete r.preflight; delete r.manualOnly;
+    }
     if(flags.delay){flags.delay=false;await new Promise(res=>flags.release=res);}
     return result;
   },
@@ -135,5 +146,27 @@ Object.assign(ipc,{
   },
 });
 
-Object.assign(window,{el,btn,all,box,has,flags,events,change,update,render,ready:true});
+// Only the fixture advances the job. Every replay request still goes through the UI.
+function candidateMode(mode) {
+  const r=rows[0];
+  r.preflight={mode,entry:'main.cjs',electronVersion:'36.4.0',dependencyCount:4,
+    message:mode==='manual'?'候选新增了无法复制的本机依赖。':'候选依赖已核对。',
+    issues:mode==='manual'?['ledger-native 包含原生扩展']:[]};
+  r.message='已保留来源和新候选。';
+}
+function finish(stage) {
+  const r=rows[0];
+  const passed=stage==='pass';
+  const phase=passed?'passed':stage==='cancelled'?'stopped':stage==='check'?'failed':'incomplete';
+  const total=r.partial?3:4;
+  const message=({preflight:'缺少 ledger-native',launch:'启动进程提前退出',window:'目标窗口被隐藏',
+    cancelled:'已取消本次授权',check:'明细仍未刷新',pass:'本次范围内的检查已通过。'})[stage];
+  update(phase,passed?'passed':undefined);
+  if(!passed) r.after=undefined;
+  Object.assign(r,{message,canReplay:true,canReview:true});
+  const time=Date.now();
+  r.attempts=[...(r.attempts||[]),{phase,stage:passed?'check':stage,partial:r.partial,
+    passed:passed?total:0,total,startedAt:time-300,endedAt:time,message}].slice(-6);
+}
+Object.assign(window,{el,btn,all,box,has,flags,events,change,update,candidateMode,finish,render,ready:true});
 render();

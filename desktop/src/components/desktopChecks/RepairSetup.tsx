@@ -60,10 +60,13 @@ function OfferPanel({ client, conversationId, report, selected, onOpen, back, on
   const [busy, setBusy] = useState('核对来源、运行环境和成员…');
   const live = useRef(false);
   const lock = useRef(false);
+  const consumed = useRef(false);
   const member = offer?.agents.find(a => a.id === agent);
   const blocked = offer && repairBlock(offer);
   const preflight = offer?.preflight;
   const manual = preflight?.mode === 'manual';
+  const longPath = (preflight?.entry?.length ?? 0) > 32;
+  const info = preflight && preflightInfo(preflight, !longPath);
   const allowed = !!member && !blocked && !busy && (preflight?.mode === 'automatic' || (manual && manualOnly));
 
   useEffect(() => {
@@ -71,7 +74,7 @@ function OfferPanel({ client, conversationId, report, selected, onOpen, back, on
     live.current = true;
     void client.prepareDesktopRepair!({ dir, conversationId, checkId, selected }).then(result => {
       if (!current) return;
-      if (!result.reason && result.sourceRunId !== runId) throw Error('来源版本已变化，请重新验收。');
+      if (!result.reason && result.preflight?.mode !== 'stale' && result.sourceRunId !== runId) throw Error('来源版本已变化，请重新验收。');
       setOffer(result);
     }).catch(e => { if (current) fail(failureMessage(e)); })
       .finally(() => { if (current) setBusy(''); });
@@ -108,7 +111,8 @@ function OfferPanel({ client, conversationId, report, selected, onOpen, back, on
   }
 
   async function submit() {
-    if (!offer || !member || !allowed || lock.current || started) return;
+    if (!offer || !member || !allowed || lock.current || consumed.current) return;
+    consumed.current = true;
     lock.current = true;
     setBusy('等待系统确认…');
     fail('');
@@ -157,23 +161,32 @@ function OfferPanel({ client, conversationId, report, selected, onOpen, back, on
           <p className="text-ink-muted">{member?.images ? '默认仅发文字和步骤，可另选一张已预览的截图。' :
             member ? '该成员仅接收文字和步骤。' : '默认不附截图。'}</p>
           <details className="border-t border-line pt-2 text-ink-secondary">
-            <summary className="cursor-pointer">原验收共 {report.steps.length} 步，包含前置操作</summary>
+            <summary className="cursor-pointer">原验收共 {report.steps.length} 步，查看顺序和预期</summary>
             <ol>{report.steps.map((s,i) => <li key={i} className="break-all">{i+1}. {goal(s)} · {expectation(s)}</li>)}</ol>
           </details>
+          {longPath && <details className="text-ink-secondary">
+            <summary className="cursor-pointer">查看完整入口路径</summary>
+            <p className="select-text break-all">{preflight?.entry}</p>
+          </details>}
         </div>
-        <div className="p-4 space-y-2.5 overflow-auto" aria-label="修复预检">
+        <div className="p-4 space-y-2 overflow-auto" aria-label="修复预检">
           {preflight && <div className="space-y-1 break-all">
             <h3 className={'text-[13px] font-semibold ' + (manual ? 'text-warn' :
               preflight.mode === 'automatic' ? 'text-ok' : 'text-err')}>{readiness[preflight.mode]}</h3>
-            {preflightInfo(preflight) && <p className="text-ink-muted">{preflightInfo(preflight)}</p>}
-            <p>{preflight.message}</p>
-            {!!preflight.issues?.length && <ul className="list-disc pl-4 text-warn">
-              {preflight.issues.map((issue,i) => <li key={i}>{issue}</li>)}
-            </ul>}
+            {info && <p className="text-ink-muted">{info}</p>}
+            <div className="max-h-16 overflow-auto" aria-label="预检说明">
+              <p>{preflight.message}</p>
+              {!!preflight.issues?.length && <ul className="list-disc pl-4 text-warn">
+                {preflight.issues.map((issue,i) => <li key={i}>{issue}</li>)}
+              </ul>}
+            </div>
           </div>}
-          {offer && <div className="border-t border-line pt-2 space-y-2">
+          {preflight?.mode === 'stale' && <p className="border-t border-line pt-2 text-ink-secondary">
+            请重新打开目标版本并验收。旧报告可用于整理文字草稿，不能直接提交修复。
+          </p>}
+          {offer && preflight?.mode !== 'stale' && <div className="border-t border-line pt-2 space-y-1.5">
             <label className="flex gap-3 items-center">执行成员
-              <select aria-label="执行成员" className={selectStyle + ' flex-1'} value={agent} disabled={!!busy || !!blocked}
+              <select aria-label="执行成员" title={member?.label} className={selectStyle + ' flex-1'} value={agent} disabled={!!busy || !!blocked}
                 onChange={e => { choose(e.target.value); show(undefined); setAttach(false); setLoaded(false); consent(false); fail(''); }}>
                 <option value="">请选择成员</option>
                 {offer.agents.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
