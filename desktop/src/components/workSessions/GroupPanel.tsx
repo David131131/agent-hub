@@ -4,13 +4,14 @@ import { Button } from '../ui/Button';
 import { active, checkName, currentCandidate, modelLabel, verificationName } from './model';
 import { badge, combinationPhase, draftWith, groupTarget, outdated, sessionName, transferReason, versionText } from './groups';
 import { GroupSurface, hint, section } from './GroupSurface';
+import { PatchExcerpt } from './PatchExcerpt';
 import { Phase } from './RoundView';
 import { useGroupAction } from './useGroupAction';
 import type { PairProps } from './GroupBar';
 import type { Mode } from './Transfer';
 
-export function GroupPanel(props:PairProps & {edit:(mode:Mode)=>void}) {
-  const {group,session,peer,edit,state,channel,go,close,review,drafts,onPreview,onLeadDraft,onConsultDraft} = props;
+export function GroupPanel(props:PairProps & {receipt:string;edit:(mode:Mode)=>void}) {
+  const {act,stoppingRound,group,session,peer,edit,state,channel,go,close,review,drafts,onPreview,onLeadDraft,onConsultDraft} = props;
   const {combination:result,transfer} = group;
   const {pending,error,run,alive} = useGroupAction();
   const [confirm,ask] = useState(false);
@@ -43,7 +44,7 @@ export function GroupPanel(props:PairProps & {edit:(mode:Mode)=>void}) {
     });
   }
 
-  return <GroupSurface title="协作详情" close={close} error={error} footer={<>
+  return <GroupSurface dock={props.dock} title="协作详情" close={close} error={error || props.actionError} footer={<>
     {confirm ? <>
       <span className="text-xs flex-1">仅解除协作关系，保留工作会话。</span>
       <Button size="sm" onClick={()=>ask(false)}>取消</Button>
@@ -61,7 +62,7 @@ export function GroupPanel(props:PairProps & {edit:(mode:Mode)=>void}) {
         })}>{result?'重新组合并检查':'组合并检查'}</Button>}
     </>}
   </>}>
-    {notice && <p role="status" className="text-ok text-xs">{notice}</p>}
+    {(notice || props.receipt) && <p role="status" className="text-ok text-xs">{notice || props.receipt}</p>}
     {rows.map((s,i)=>{
       const last = s.rounds.at(-1);
       const cand = currentCandidate(s);
@@ -83,15 +84,16 @@ export function GroupPanel(props:PairProps & {edit:(mode:Mode)=>void}) {
         {cand && <details className={hint}>
           <summary className="cursor-pointer">个人候选 · {cand.files.length} 个文件 · {cand.verification ? verificationName[cand.verification] : '检查未记录'}</summary>
           <ul>{cand.files.map(file=><li key={file} className="font-mono">{file}</li>)}</ul>
+          {channel.patch && !!cand.files.length && <PatchExcerpt key={cand.id} runId={cand.id} files={cand.files} read={channel.patch}/>}
           {cand.canReview && <Button size="sm" className="mt-2" disabled={busy} onClick={()=>{close();review(cand.id);}}>查看个人差异</Button>}
         </details>}
         <div className="flex flex-wrap items-center gap-1">
           <Button size="sm" onClick={()=>{close();go(s.id);}}>定位 {badge(group,s.id)}</Button>
           <Button size="sm" disabled={busy || added} onClick={()=>void run(()=>append(s,task))}>{added?'已加入草稿':'分工放入 '+badge(group,s.id)+' 草稿'}</Button>
-          {last && active(last) && <Button size="sm" variant="danger" disabled={pending || last.phase==='stopping'}
-            onClick={()=>void run(async()=>{
+          {last && active(last) && <Button size="sm" variant="danger" disabled={stoppingRound(s) || last.phase==='stopping'}
+            onClick={()=>act(s.id,async()=>{
               await channel.change({type:'stop',projectKey:state.projectKey,id:s.id,requestId:last.id});
-            })}>停止 {badge(group,s.id)} 本轮</Button>}
+            },true)}>停止 {badge(group,s.id)} 本轮</Button>}
         </div>
       </section>;
     })}
@@ -117,7 +119,7 @@ export function GroupPanel(props:PairProps & {edit:(mode:Mode)=>void}) {
       <p className={hint}>各自的检查只对应个人候选。两人完成后，组合并重新检查，再审阅组合版本。</p>}
     {group.blocked && <p role="status" className="text-warn">{group.blocked}</p>}
     {result && <div className="flex items-center flex-wrap gap-2">
-      {onConsultDraft && <Button disabled={busy || stale || combining || !result.head} onClick={()=>edit('review')}>独立评审</Button>}
+      {onConsultDraft && <Button disabled={busy || stale || !result.head || !['pending','published'].includes(result.phase)} onClick={()=>edit('review')}>独立评审</Button>}
       <Button disabled={busy || combining} onClick={()=>edit('feedback')}>反馈到工作草稿</Button>
     </div>}
   </GroupSurface>;
@@ -145,9 +147,9 @@ function Combination({result:r,stale,review,preview,disabled}:{
       <summary className="cursor-pointer">{checkName[check.state]} · {check.name}</summary>
       {check.detail && <pre className="whitespace-pre-wrap select-text break-all p-2 bg-hover rounded-lg max-h-48 overflow-auto">{check.detail}</pre>}
     </details>)}
-    {!stale && r.canReview && <div className="flex gap-2">
-      <Button size="sm" disabled={disabled} onClick={()=>review(r.id)}>审阅组合差异</Button>
-      {preview && r.head && <Button size="sm" disabled={disabled} onClick={()=>preview(r.id)}>预览组合版本</Button>}
+    {!stale && <div className="flex gap-2">
+      {r.canReview && <Button size="sm" disabled={disabled} onClick={()=>review(r.id)}>审阅组合差异</Button>}
+      {preview && (r.phase==='pending' || r.phase==='failed') && r.head && <Button size="sm" disabled={disabled} onClick={()=>preview(r.id)}>预览组合版本</Button>}
     </div>}
   </section>;
 }
