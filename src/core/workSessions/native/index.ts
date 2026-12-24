@@ -1,0 +1,117 @@
+import { isAbsolute } from 'node:path';
+import { agentMeta, isAgentId, providerId, supportsRole, type AgentId } from '../../registry.js';
+import { activityLabel, reportTool } from '../../toolProgress.js';
+import type { AgentRunResult } from '../../types.js';
+import type { NativeCapabilitiesFor, RunNativeTurn } from '../contract.js';
+import { codexWorkOptions, uuid } from './codex.js';
+
+export const nativeCapabilities: NativeCapabilitiesFor = (member, version) => {
+  if (!supportsRole(member, 'worker'))
+    return { resume: 'history', steer: 'unsupported', note: '该成员没有原生执行入口。' };
+  if (providerId(member) === 'codex')
+    return {
+      resume: 'native',
+      steer: 'experimental',
+      note: '按原生线程 ID 续接，逐轮核对。当前执行中只能暂存下一轮草稿。',
+    };
+  if (providerId(member) === 'dsh' && version && /\b0\.[01]\./.test(version))
+    return { resume: 'history', steer: 'unsupported', note: '此 DSH 版本不支持当前工作协议，请先升级。' };
+  return {
+    resume: agentMeta(member).session === 'native' ? 'native' : 'history',
+    steer: 'unsupported',
+    note: '原生续接以同一会话 ID 的实际回执为准。',
+  };
+};
+
+function validSession(member: AgentId, id: unknown): id is string {
+  switch (providerId(member)) {
+    case 'codex':
+    case 'claude':
+      return uuid(id);
+    case 'gemini':
+      return (
+        typeof id === 'string' &&
+        /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(id) &&
+        !/^(?:last|latest|current|new|all|continue|resume)$/i.test(id)
+      );
+    case 'dsh':
+      return typeof id === 'string' && /^session-[a-z0-9-]{1,100}$/i.test(id);
+    default:
+      return false;
+  }
+}
+
+function rejected(error: string) {
+  return {
+    ok: false,
+    dispatched: false,
+    continuity: 'unverified' as const,
+    error,
+    text: '',
+    stdout: '',
+    stderr: '',
+    exitCode: null,
+    durationMs: 0,
+  };
+}
+
+// The caller owns the candidate, authorization, prompt, account binding and
+// meter. This layer calls exactly that worker once and never invents history.
+export const runNativeTurn: RunNativeTurn = async ({ adapter, member, requestId, prompt, options, cliVersion }) => {
+  const { signal, resumeId, onOutput } = options;
+  signal?.throwIfAborted();
+  if (
+    !isAgentId(member) ||
+    adapter.id !== member ||
+    !supportsRole(member, 'worker') ||
+    nativeCapabilities(member, cliVersion).resume !== 'native'
+  )
+    return rejected('原生成员或版本不匹配，未派发工作。');
+  if (
+    !requestId.trim() ||
+    !isAbsolute(options.cwd) ||
+    options.mode !== 'worker' ||
+    options.isolatedMedia ||
+    (options.workerAccess !== 'auto' && options.workerAccess !== 'full')
+  )
+    return rejected('缺少本次工作的执行授权或固定目录，未派发工作。');
+  if (resumeId !== undefined && !validSession(member, resumeId))
+    return rejected('原生会话标识无效，请核对原工作会话。');
+  const bound = { ...options };
+  if (onOutput)
+    bound.onOutput = (_chunk, _stream, tool) => {
+      if (!signal?.aborted && tool && activityLabel(tool)) reportTool(onOutput, agentMeta(member).shortName, tool);
+    };
+  const result = await adapter.run(prompt, providerId(member) === 'codex' ? codexWorkOptions(bound) : bound);
+  signal?.throwIfAborted();
+  const { sessionId, ...rest } = result;
+  const safe: AgentRunResult = { ...rest, stdout: '', stderr: '' };
+  if (!result.ok) {
+    // A missing native session is terminal. Avoid prodding the ordinary
+    // assistance path into re-dispatching this prompt with portable history.
+    const missing =
+      resumeId &&
+      /no rollout found|no conversation found|session (?:not found|has expired)|invalid session id|unknown session/i.test(
+        [result.error, result.stderr].join('\n'),
+      );
+    return {
+      ...safe,
+      continuity: 'unverified',
+      text: '',
+      structured: undefined,
+      error: missing ? '无法恢复指定的原生会话。已保留工作现场，未自动重发。' : result.error,
+    };
+  }
+  if (resumeId !== undefined && sessionId !== resumeId) {
+    return {
+      ...safe,
+      ok: false,
+      continuity: 'unverified',
+      text: '',
+      structured: undefined,
+      error: '未收到同一原生会话的回执，请检查候选文件。已停止，未自动重发。',
+    };
+  }
+  if (!validSession(member, sessionId)) return { ...safe, continuity: 'unverified' };
+  return { ...safe, sessionId, continuity: resumeId ? 'verified' : 'new' };
+};

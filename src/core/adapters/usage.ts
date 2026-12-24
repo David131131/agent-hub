@@ -27,7 +27,7 @@ export function reportedTokens(raw: unknown, anthropic = false): number | undefi
 
 // codex exec --json can include tool arguments and reasoning. Only project safe progress
 // labels, the final user-facing answer and usage. The -o file remains authoritative.
-export function codexEvents(send?: AgentRunOptions['onOutput']) {
+export function codexEvents(send?: AgentRunOptions['onOutput'], observe?: (type: string, threadId: unknown) => void) {
   let line = '',
     oversized = false,
     answer = '',
@@ -43,6 +43,7 @@ export function codexEvents(send?: AgentRunOptions['onOutput']) {
     }
     if (typeof event?.type !== 'string') return;
     events = true;
+    observe?.(event.type, event.thread_id);
     if (event.type === 'turn.completed') tokens = reportedTokens(event.usage);
     if (event.type === 'turn.failed' && typeof event.error?.message === 'string')
       error = event.error.message.slice(0, 800);
