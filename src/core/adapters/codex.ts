@@ -149,10 +149,12 @@ export class CodexAdapter extends CliAdapter {
       const succeeded = exec.exitCode === 0 && !exec.timedOut && !exec.aborted;
       const sessionId = receipt?.sessionId();
       const mismatch =
-        receipt && (receipt.signal.aborted || (succeeded && opts.resumeId && sessionId !== opts.resumeId));
+        receipt &&
+        (receipt.signal.aborted ||
+          (succeeded && (receipt.contradicted() || (opts.resumeId && sessionId !== opts.resumeId))));
       const ok = succeeded && !mismatch && !!text && (!opts.schema || !!structured);
       const error = mismatch
-        ? 'Codex 未确认原生线程身份，已停止本次执行。'
+        ? 'Codex 未能核对原生线程或结束状态，已停止本次执行。'
         : succeeded
           ? 'Codex 返回格式异常或内容为空'
           : this.failure(exec, 'Codex 运行失败');
