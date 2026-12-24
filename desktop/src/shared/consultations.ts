@@ -55,6 +55,7 @@ export interface ConsultationClient {
   onConsultations(fn:(dir:string)=>void):()=>void;
 }
 export interface ConsultationProps {
+  focus?: {id:string; nonce:number};
   dir:string;
   client:ConsultationClient;
   workspace:WorkspaceState;
