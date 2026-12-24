@@ -36,11 +36,15 @@ export function codexReceipt(expected: string | undefined) {
         }
         id = value;
       }
+      if (expected && !id && (type === 'turn.started' || type === 'item.started')) controller.abort();
       if (type === 'turn.failed') failed = true;
       if (type === 'turn.completed') {
-        if (!id || completed) failed = true;
+        if (completed) failed = true;
         completed = true;
       }
+    },
+    contradicted() {
+      return failed;
     },
     sessionId() {
       return !controller.signal.aborted && completed && !failed ? id : undefined;

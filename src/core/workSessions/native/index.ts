@@ -1,3 +1,4 @@
+import { containsSecret } from '../../assistance.js';
 import { isAbsolute } from 'node:path';
 import { agentMeta, isAgentId, providerId, supportsRole, type AgentId } from '../../registry.js';
 import { activityLabel, reportTool } from '../../toolProgress.js';
@@ -39,6 +40,23 @@ function validSession(member: AgentId, id: unknown): id is string {
     default:
       return false;
   }
+}
+
+// Auth failures must still reach the assistance handler, but a CLI tail may
+// contain secrets or the opaque thread ID. Never persist the raw trace.
+function diagnostic(error: string | undefined, requested: string | undefined, returned: string | undefined) {
+  if (!error) return '原生成员执行失败，请检查本机 CLI 和授权。';
+  const tail = error.slice(-2400);
+  if (containsSecret(tail) || /\b(?:bearer|basic)\s+\S+|(?:api[_-]?key|session[_-]?id|cookie)\s*[:=]/i.test(tail))
+    return /login required|not logged in|登录已失效|请先登录|\b401\b/i.test(tail)
+      ? '登录已失效，请在官方客户端重新登录。'
+      : '原生成员执行失败，诊断中含敏感信息，已隐藏。';
+  let safe = tail.replace(/\b[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\b/gi, '[会话标识]');
+  for (const value of [requested, returned]) {
+    if (typeof value === 'string' && value.length > 0 && value.length <= 180)
+      safe = safe.replaceAll(value, '[会话标识]');
+  }
+  return safe.slice(-800);
 }
 
 function rejected(error: string) {
@@ -85,7 +103,7 @@ export const runNativeTurn: RunNativeTurn = async ({ adapter, member, requestId,
   const result = await adapter.run(prompt, providerId(member) === 'codex' ? codexWorkOptions(bound) : bound);
   signal?.throwIfAborted();
   const { sessionId, ...rest } = result;
-  const safe: AgentRunResult = { ...rest, stdout: '', stderr: '' };
+  const safe: AgentRunResult = { ...rest, error: undefined, stdout: '', stderr: '' };
   if (!result.ok) {
     // A missing native session is terminal. Avoid prodding the ordinary
     // assistance path into re-dispatching this prompt with portable history.
@@ -99,7 +117,9 @@ export const runNativeTurn: RunNativeTurn = async ({ adapter, member, requestId,
       continuity: 'unverified',
       text: '',
       structured: undefined,
-      error: missing ? '无法恢复指定的原生会话。已保留工作现场，未自动重发。' : result.error,
+      error: missing
+        ? '无法恢复指定的原生会话。已保留工作现场，未自动重发。'
+        : diagnostic(result.error, resumeId, sessionId),
     };
   }
   if (resumeId !== undefined && sessionId !== resumeId) {
