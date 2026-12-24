@@ -54,7 +54,42 @@ export interface WorkSession {
   candidateId?: string; // latest pending run, preserved on failure
   blocked?: string;
 }
+export type WorkPair = [string, string];
+export type WorkVersions = [string | null, string | null]; // candidate run IDs, ordered like ids
+export interface WorkCombination {
+  id: string; // run ID
+  inputs: WorkPair;
+  heads: WorkPair;
+  phase: 'checking' | 'pending' | 'conflict' | 'failed' | 'stopped' | 'published' | 'discarded' | 'reverted';
+  message: string;
+  stale?: boolean;
+  head?: string;
+  files: string[];
+  overlaps: string[];
+  checks: Check[];
+  verification?: Verification['status'];
+  canReview?: boolean;
+}
+export interface WorkGroup {
+  id: string;
+  ids: WorkPair; // inviter, peer
+  tasks: WorkPair;
+  starting: WorkVersions;
+  afterFirst: boolean;
+  transfer?: { from:string; text:string; accepted:boolean; candidateId:string };
+  combination?: WorkCombination;
+  blocked?: string; // combination only
+}
+export type GroupCommand = {projectKey:string; id:string; versions:WorkVersions} & (
+  | {type:'invite'; peerId:string; tasks:WorkPair; afterFirst:boolean}
+  | ({groupId:string} & (
+    | {type:'reference'|'offer'; text:string}
+    | {type:'answer'; accept:boolean; candidateId:string}
+    | {type:'combine'|'disband'}
+  ))
+);
 export interface WorkState {
+  groups?: WorkGroup[];
   projectKey: string;
   revision: number;
   members: WorkMember[];
@@ -64,15 +99,17 @@ export interface WorkState {
   busy?: string; // blocks new runs, not reading, drafting or stopping
 }
 export type WorkCommand =
+  | GroupCommand
   | { type: 'list' }
   | ({ projectKey: string } & (
       | { type: 'create'; member: AgentId; fingerprint: string }
       | { type: 'draft'; id: string; text: string }
       | { type: 'rename'; id: string; title: string }
-      | { type: 'run'; id: string; text: string; fingerprint: string; lastId?: string; candidateId?: string }
+      | { type: 'run'; id: string; text: string; fingerprint: string; lastId?: string; candidateId?: string; groupId?:string }
       | { type: 'stop'; id: string; requestId: string }
     ));
 export interface WorkProgress {
+  others?: WorkProgress[];
   id: string;
   title: string;
   member: AgentId;
@@ -80,6 +117,7 @@ export interface WorkProgress {
   requestId: string;
 }
 export interface WorkClient {
+  filePatch?(id:string,name:string):Promise<{text:string;truncated:boolean}>;
   workSessions(dir: string, command: WorkCommand): Promise<WorkState>;
   onWorkSessions(fn: (dir: string, progress?: WorkProgress) => void): () => void;
   currentWork?(): Promise<Record<string, WorkProgress>>;
@@ -90,6 +128,9 @@ export interface WorkSessionProps {
   workspace: WorkspaceState;
   statuses: AgentSnapshot[];
   onReview: (runId: string) => void;
-  onAssistance: () => void;
+  onAssistance: (requestId?:string) => void; // work round id
+  onLeadDraft?: (text:string)=>void|Promise<void>;
+  onConsultDraft?: (member:AgentId, text:string)=>Promise<void>;
+  onPreview?: (runId:string)=>void;
   focus?: { id: string; nonce: number };
 }
