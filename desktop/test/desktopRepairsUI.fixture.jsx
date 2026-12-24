@@ -58,7 +58,7 @@ function render(dir='/demo/Ledger',conversationId='current') {
   const runs=[{cwd:dir,conversationId,runId:'source-01',startedAt:new Date().toISOString(),goal:'账单筛选',outcome:'pending'}];
   root.render(<DeliverablesView dir={dir} conversationId={conversationId} runs={runs} initialRunId="source-01"
     client={ipc} assets={[]} agents={['claude','codex']} onReview={id=>record('review',{dir,id})}
-    onFeedback={async draft=>record('draft',{dir,text:draft.text})} onPreview={()=>{}}/>);
+    onFeedback={async draft=>record('draft',{dir,text:draft.text,attached:!!draft.attachment})} onPreview={()=>{}}/>);
 }
 
 let rows=[];
@@ -86,15 +86,20 @@ Object.assign(ipc,{
   prepareDesktopRepair:async q=>{
     record('prepare',q);
     if(flags.bad)throw Error('来源已变化，请重新验收');
-    return offer={token:'offer-'+all('prepare').length,sourceRunId:report.runId,sourceHead:head,
-      remaining:flags.empty?0:14,agents:[{id:'codex',label:'Codex',images:true},{id:'claude',label:'Claude Code',images:false}]};
+    const mode=flags.mode || 'automatic';
+    const preflight={mode,entry:'main.cjs',electronVersion:'36.4.0',dependencyCount:3,
+      message:mode==='manual'?'原生模块无法复制到试运行目录。':mode==='stale'?'项目已切换版本。':'已核对入口、锁文件与依赖。'};
+    if (mode==='manual') preflight.issues=['better-sqlite3 包含原生扩展','缺少依赖 decimal.js'];
+    if(flags.hold){ flags.hold=false;await new Promise(resolve=>flags.ready=resolve); }
+    return offer={preflight,token:'offer-'+all('prepare').length,sourceRunId:report.runId,sourceHead:head,
+      remaining:flags.unknown?undefined:flags.empty?0:14,reason:flags.unknown?'预算设置无法读取':undefined,agents:[{id:'codex',label:'Codex',images:true},{id:'claude',label:'Claude Code',images:false}]};
   },
   startDesktopRepair:async q=>{
     record('start',q);
     if(q.token!==offer.token)throw Error('预检已失效');
     if(flags.reject)throw Error('已取消确认，未调用模型');
     const r={dir:q.dir,conversationId:q.conversationId,id:'fix-'+seq,phase:'repairing',agent:q.agent,
-      sourceHead:head,before:{...report,steps:report.steps.map(({shot,...s})=>s)},selected:[2],startedAt:Date.now(),
+      sourceHead:head,manualOnly:q.manualOnly,preflight:offer.preflight,before:{...report,steps:report.steps.map(({shot,...s})=>s)},selected:[2],startedAt:Date.now(),
       files:[],canReplay:false,canReview:false,message:'正在隔离副本中修复账单筛选。'};
     if(flags.native) Object.assign(r,{phase:'confirming',message:'等待系统确认修复范围'});
     rows.unshift(r);
