@@ -49,6 +49,7 @@ export function claimThread(id: string) {
   if (!slot) return;
   const key = threadKey(slot.member, id);
   checkOwner(key, slot.owner);
+  if (!slot.resumeId && owners.has(key)) throw Error('新调用返回了旧原生线程，已停止。');
   for (const other of reservations) {
     if (other !== slot && other.thread === key) throw Error('原生线程与另一工作会话冲突，已停止。');
   }
@@ -107,7 +108,7 @@ function reserve(input: NativeSlot): Reservation {
     throw Error('缺少有效的工作会话或并发配置。');
   if (input.handoff && resumeId !== undefined) throw Error('交接首轮必须使用独立原生会话，不能沿用来源线程。');
   const path = realpathSync.native(cwd);
-  const directory = (process.platform === 'win32' ? path.toLowerCase() : path) + sep;
+  const directory = (process.platform === 'win32' ? path.toLowerCase() : path) + (path.endsWith(sep) ? '' : sep);
   const checkout = projectKey(cwd);
   const owner = JSON.stringify([key, sessionId, member, checkout]);
   const thread = resumeId === undefined ? undefined : threadKey(member, resumeId);
