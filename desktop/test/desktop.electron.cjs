@@ -125,6 +125,56 @@ async function nativeChecks(tmp, wait) {
   console.log('PASS native tray, bounds, quota prompt, progress IPC, graceful close');
 }
 
+// Run in the offline renderer after loading the same 3,000-message conversation.
+// Measure to the next animation frame, without the driver's polling delay.
+async function measureChatFrames() {
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  const messages = demo.all[demo.other].messages.slice();
+  messages[2998] = {
+    ...messages[2998], role: 'system', assistance: {
+      kind: 'login', participants: [{ agent: 'codex', title: '桌面修复' }],
+      question: '请在本机登录', decision: '已确认', result: '已处理', outcome: 'answered', resolvedAt: Date.now(),
+    },
+  };
+  demo.update({ messages }, demo.other);
+  await frame();
+  await frame();
+  const input = document.querySelector('textarea[aria-label="消息"]');
+  const card = [...document.querySelectorAll('details > summary')].find(n => n.textContent.includes('账号登录'));
+  if (!input || !card) throw Error('Missing chat controls');
+  let list = card.parentElement;
+  while (list && getComputedStyle(list).overflowY !== 'auto') list = list.parentElement;
+  if (!list || list.scrollHeight <= list.clientHeight) throw Error('Missing scrollable conversation');
+  const type = value => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const times = {};
+  for (const [name, act] of Object.entries({
+    input: i => type('测试输入' + i),
+    scroll: i => { list.scrollTop = list.scrollHeight - list.clientHeight - (i % 2 ? 0 : 160); },
+    expand: () => card.click(),
+  })) {
+    const samples = [];
+    for (let i = 0; i < 30; i++) {
+      await frame();
+      const start = performance.now();
+      act(i);
+      await frame();
+      samples.push(performance.now() - start);
+      if (name === 'input' && input.value !== '测试输入' + i) throw Error('Draft did not update');
+      if (name === 'expand') {
+        if (!card.parentElement.open) throw Error('History did not expand');
+        card.click();
+      }
+    }
+    samples.sort((a,b) => a-b);
+    times[name] = { median: (samples[14] + samples[15]) / 2, p95: samples[28] };
+  }
+  type('');
+  return times;
+}
+
 module.exports = async ({ win, tmp, step, wait, button, check, click, capture, layout }) => {
   if (win.isSimpleFullScreen()) win.setSimpleFullScreen(false);
   else if (win.isFullScreen()) win.setFullScreen(false);
@@ -181,6 +231,10 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   await check('demo.resets.length===1 && demo.resets[0]===demo.other');
   await step('demo.longChat()');
   await check("document.body.innerText.includes('消息 2999') && !document.body.innerText.includes('消息 2711')");
+  if (process.argv.includes('--benchmark')) {
+    const times = await win.webContents.executeJavaScript('(' + measureChatFrames.toString() + ')()');
+    console.log('Chat next frame (ms), 3,000 messages, 30 samples', JSON.stringify(times));
+  }
   await button('显示更早的消息');
   await check("!document.body.innerText.includes('消息 2999') && document.body.innerText.includes('消息 2879')");
   await button('回到最新');

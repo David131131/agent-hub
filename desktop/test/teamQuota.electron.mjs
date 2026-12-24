@@ -46,11 +46,14 @@ syncBuiltinESMExports();
 let probes = 0;
 let pending = 0;
 let delayNextQuota = false;
+let rejectSave = false;
+let detectFinished = 0;
 let releaseQuota;
 const requests = [];
 const catalogs = [];
 const handle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (channel, listener) => handle(channel, async (...args) => {
+  if (channel === 'hub:saveTeam' && rejectSave) throw Error('fixture rejected team save');
   if (channel === 'hub:detectAgents') probes++;
   if (channel === 'hub:listModels') catalogs.push(args[1]);
   if (channel === 'hub:getQuotas') requests.push({ dir: args[2], providers: args[3] });
@@ -67,6 +70,7 @@ ipcMain.handle = (channel, listener) => handle(channel, async (...args) => {
     }
     return result;
   } finally {
+    if (channel === 'hub:detectAgents') detectFinished = performance.now();
     pending--;
   }
 });
@@ -114,6 +118,19 @@ app.once('browser-window-created', (_, win) => {
       await until(dialog);
       await run(dialog + ".querySelector('button[title^=Claude][aria-pressed=true]').click()");
       assert.ok(await run(hasClaude), 'unsaved edits must not change the sidebar');
+      await run("[..." + dialog + ".querySelectorAll('button')].find(b=>b.innerText.trim()==='取消').click()");
+      await until('!' + dialog);
+      assert.ok(await run(hasClaude));
+      await run(team + '.click()');
+      await until(dialog);
+      await run(dialog + ".querySelector('button[title^=Claude][aria-pressed=true]').click()");
+      rejectSave = true;
+      await run("[..." + dialog + ".querySelectorAll('button')].find(b=>b.innerText.trim()==='保存团队').click()");
+      await until(dialog + ".innerText.includes('fixture rejected team save')");
+      assert.ok(await run(dialog + ".querySelector('button[title^=Claude][aria-pressed=false]') !== null"));
+      assert.ok(await run(hasClaude), 'failed save must not remove Claude');
+      rejectSave = false;
+      console.log('PASS unsaved and rejected teams keep previous quota, failed draft remains editable');
       const previousProbes = probes;
       requests.length = 0;
       fs.writeFileSync(delay, 'wait');
@@ -153,7 +170,7 @@ app.once('browser-window-created', (_, win) => {
       console.log('PASS team removal, project switching, late detection, reset to inherited team');
       if (benchmark) {
         // Observe DOM updates in the renderer, independently of the host's polling interval.
-        const samples = [];
+        const samples = { feedback: [], closed: [], detection: [] };
         fs.writeFileSync(delay, 'wait');
         for (let i = 0; i < 30; i++) {
           const expectClaude = i % 2 === 1;
@@ -162,28 +179,37 @@ app.once('browser-window-created', (_, win) => {
           await run(dialog + ".querySelector('button[title^=Claude]').click()");
           await until(dialog + ".querySelector('button[title^=Claude][aria-pressed=" + JSON.stringify(String(expectClaude)) + "]')");
           const before = probes;
+          const hostStart = performance.now();
           const elapsed = await run(`new Promise(resolve => {
             const node = ${dialog};
             const button = [...node.querySelectorAll('button')].find(b => b.innerText.trim() === '保存团队');
+            let feedback;
             const watcher = new MutationObserver(() => {
+              if (button.disabled || button.innerText.includes('保存中')) feedback ??= performance.now() - start;
               if (node.open && node.isConnected) return;
               watcher.disconnect();
-              resolve(performance.now() - start);
+              const closed = performance.now() - start;
+              resolve({ feedback: feedback ?? closed, closed });
             });
-            watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
+            watcher.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open','disabled'] });
             const start = performance.now();
             button.click();
           })`);
-          samples.push(elapsed);
+          samples.feedback.push(elapsed.feedback);
+          samples.closed.push(elapsed.closed);
           for (let j = 0; j < 250 && probes === before; j++) await wait(10);
           assert.ok(probes > before);
           await settle();
+          assert.ok(detectFinished > hostStart);
+          samples.detection.push(detectFinished - hostStart);
           assert.equal(await run(hasClaude), expectClaude);
         }
-        samples.sort((x, y) => x - y);
-        console.log('Save to DOM close (ms), 30 samples, 1.2s CLI delay', {
-          median: (samples[14] + samples[15]) / 2, p95: samples[28], max: samples[29],
-        });
+        for (const [name, times] of Object.entries(samples)) {
+          times.sort((x, y) => x - y);
+          console.log(name, '(ms), 30 samples, 1.2s CLI delay', {
+            median: (times[14] + times[15]) / 2, p95: times[28], max: times[29],
+          });
+        }
       }
       clearTimeout(timer);
       app.exit(0);

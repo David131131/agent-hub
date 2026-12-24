@@ -114,13 +114,19 @@ export function TeamPicker({
       setError((err as Error).message);
     }
   };
+  // A native close event is queued until the next frame. A quick reopen
+  // must not be swallowed by the previous dialog's pending event.
+  const closeModal = () => {
+    dialog.current?.close();
+    setOpen(false);
+  };
   const apply = async (team: TeamSettings | null) => {
     if (locked || changing.current || (team && invalidRoute)) return;
     setSaving(true);
     setError('');
     try {
       await save(team);
-      dialog.current?.close();
+      closeModal();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -180,7 +186,7 @@ export function TeamPicker({
       </button>
       {open && <dialog
         ref={dialog}
-        onClose={() => setOpen(false)}
+        onClose={(e) => { if (e.currentTarget === dialog.current && !e.currentTarget.open) setOpen(false); }}
         aria-label="项目团队"
         className="app-no-drag m-auto w-[540px] max-w-[94vw] max-h-[90vh] overflow-y-auto rounded-2xl px-5 pt-5 text-ink text-[13px] bg-surface border border-line backdrop:bg-black/25 shadow-2xl"
       >
@@ -188,7 +194,7 @@ export function TeamPicker({
           <h2 className="text-base font-semibold">项目团队</h2>
           <button
             aria-label="关闭项目团队"
-            onClick={() => dialog.current?.close()}
+            onClick={closeModal}
             className="p-1 hover:bg-hover rounded-md cursor-pointer"
           >
             <X size={16} />
@@ -457,7 +463,7 @@ export function TeamPicker({
               恢复跟随配置
             </button>
           )}
-          <Button size="sm" variant="secondary" onClick={() => dialog.current?.close()}>
+          <Button size="sm" variant="secondary" onClick={closeModal}>
             取消
           </Button>
           <Button
