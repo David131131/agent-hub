@@ -136,6 +136,7 @@ export async function trialCopy(
         (await realpath(from)) !== from
       )
         throw new Error('候选文件已变化，请刷新。');
+      if (replay && !dependency) await replay.installation.verifyProjectFile?.(to, path);
       await chmod(to, st.mode & 0o111 ? 0o700 : 0o600);
     }
   }
@@ -157,9 +158,12 @@ export async function trialCopy(
     signal.throwIfAborted();
     if (!replay) return { target, release };
     const checkFiles = await sealCopy(target, signal);
+    const dependencies = replay.installation.dependencies;
+    await dependencies?.verifyCopy(target);
     const verify = async () => {
       await replay.installation.validate();
       await checkFiles();
+      await dependencies?.verifyCopy(target);
     };
     return { target, release, verify };
   } catch (err) {

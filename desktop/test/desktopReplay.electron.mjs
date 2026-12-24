@@ -17,16 +17,47 @@ const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' 
 const html = `<!doctype html><meta charset=utf-8><h1>记账工具</h1>
 <button role=tab aria-selected=false onclick="this.setAttribute('aria-selected','true');search.hidden=false">账单</button>
 <input type=search id=search hidden oninput="msg.innerText=this.value+'记录'"><p id=msg>首页</p>`;
+const production = !process.argv.includes('--electron-only');
 const program = `
 const {app,BrowserWindow}=require('electron'),fs=require('fs');
 app.whenReady().then(async()=>{
   if(process.send || process.env.AGENT_HUB_HOME)process.exit(21);
+  if(${production}) fs.writeFileSync('screen.html', fs.readFileSync('screen.html','utf8').replace('记账工具', require('@demo/ledger')+'明细'));
   fs.writeFileSync('only-in-copy','ok');
   const win=global.demo=new BrowserWindow({show:false,width:540,height:380});
   win.showInactive();
   await win.loadFile('screen.html');
 });
 `;
+// Exercise a hoisted transitive dependency, a scoped parent and a second
+// version under that parent. The full check reads their actual combined text.
+const fixtures = [
+  ['@demo/ledger', '@demo/ledger', '1.0.0', { format: '^1', helper: '^1' }, 'require("format")+require("helper")'],
+  ['helper', 'helper', '1.0.0', { format: '^2' }, 'require("format")'],
+  ['format', 'format', '2.0.0', {}, '"工具"'],
+  ['@demo/ledger/node_modules/format', 'format', '1.2.0', {}, '"记账"'],
+];
+function prepareDependencies(dir) {
+  const pkg = { name: 'ledger', main: 'main.cjs', devDependencies: { electron: '*' } };
+  if (production) {
+    pkg.dependencies = { '@demo/ledger': '1.0.0', format: '^2' };
+    const electronVersion = JSON.parse(fs.readFileSync(join(desktop, 'node_modules/electron/package.json'))).version;
+    const packages = { '': pkg, 'node_modules/electron': { version: electronVersion, dev: true } };
+    for (const [path, name, version, dependencies, source] of fixtures) {
+      const location = 'node_modules/' + path;
+      packages[location] = { version, dependencies };
+      fs.mkdirSync(join(dir, location), { recursive: true });
+      fs.writeFileSync(
+        join(dir, location, 'package.json'),
+        JSON.stringify({ name, version, dependencies, main: './index.js' }),
+      );
+      fs.writeFileSync(join(dir, location, 'index.js'), 'module.exports=' + source);
+    }
+    fs.writeFileSync(join(dir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages }));
+  }
+  fs.writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg));
+  fs.writeFileSync(join(dir, 'main.cjs'), program);
+}
 async function until(ok, timeout = 20000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
@@ -71,11 +102,7 @@ async function exercise() {
   fs.mkdirSync(logDir, { recursive: true });
   fs.mkdirSync(dir);
   git(dir, 'init', '-q', '-b', 'main');
-  fs.writeFileSync(
-    join(dir, 'package.json'),
-    JSON.stringify({ name: 'ledger', main: 'main.cjs', devDependencies: { electron: '*' } }),
-  );
-  fs.writeFileSync(join(dir, 'main.cjs'), program);
+  prepareDependencies(dir);
   fs.writeFileSync(join(dir, 'screen.html'), html.replace('this.value+', ''));
   fs.writeFileSync(join(dir, '.gitignore'), 'node_modules/\n.env\nignored.js\n');
   git(dir, 'add', '-A');
@@ -117,6 +144,8 @@ async function exercise() {
   fs.writeFileSync(join(dir, '.env'), 'private fixture');
   fs.writeFileSync(join(candidate, 'ignored.js'), 'must not be copied');
   assert.equal(fs.existsSync(join(candidate, 'node_modules')), false);
+  const originalModule = join(dir, 'node_modules/format/index.js');
+  const moduleSource = production ? fs.readFileSync(originalModule) : undefined;
   const approvals = [],
     copies = [],
     profiles = [];
@@ -142,6 +171,8 @@ async function exercise() {
       const profile = opts.detail.match(/"--user-data-dir=([^"]+)"/);
       if (profile) profiles.push(dirname(JSON.parse('"' + profile[1] + '"')));
     }
+    if (production && deny === 'change-' + choice)
+      fs.writeFileSync(originalModule, 'throw Error("do not launch an altered dependency")');
     if (deny === 'invalidate' && choice === '信任并启动') valid = false;
     if (deny === 'modify-copy' && choice === '信任并启动')
       fs.writeFileSync(join(copies.at(-1), 'screen.html'), '<p>changed while approving</p>');
@@ -166,11 +197,11 @@ async function exercise() {
     ],
     [2],
   );
-  const launch = (ac = new AbortController()) =>
+  const launch = (ac = new AbortController(), plan = steps) =>
     startReplay(trials, center, {
       dir,
       runId,
-      steps,
+      steps: plan,
       capture: false,
       signal: ac.signal,
       validate: async () => {
@@ -201,6 +232,17 @@ async function exercise() {
     deny = 'modify-copy';
     await assert.rejects(launch(), /副本.*变化/);
     await cleanup();
+    if (production) {
+      for (const stage of ['创建临时副本', '信任并启动']) {
+        deny = 'change-' + stage;
+        approvals.length = 0;
+        await assert.rejects(launch(), { code: 'stale' });
+        assert.equal(approvals.at(-1), stage);
+        fs.writeFileSync(originalModule, moduleSource);
+        await cleanup();
+      }
+      console.log('PASS dependency replacement blocked at both approvals');
+    }
     deny = '';
     approvals.length = 0;
     const report = await launch();
@@ -218,6 +260,23 @@ async function exercise() {
     console.log(
       'PASS ignored Electron dependency, fresh approval, prefix replay, bound window, protected originals, cleanup',
     );
+    if (production) {
+      const full = [...steps, { action: 'assert', expected: '记账工具明细' }];
+      for (let round = 1; round <= 3; round++) {
+        for (const plan of [steps, full]) {
+          approvals.length = 0;
+          const run = await launch(undefined, plan);
+          await until(() => run.endedAt);
+          await waitReplayClosed(run);
+          assert.equal(trials.busy, false);
+          assert.equal(run.phase, 'passed', JSON.stringify(run));
+          assert.equal(run.steps.length, plan.length);
+          assert.deepEqual(approvals, ['创建临时副本', '信任并启动', '确认本次验收']);
+          await cleanup();
+        }
+        console.log('PASS round', round, 'partial and full replay, nested modules rendered, window and copy closed');
+      }
+    }
     deny = '确认本次验收';
     const refused = await launch();
     await until(() => refused.endedAt);
