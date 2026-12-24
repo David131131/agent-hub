@@ -9,6 +9,7 @@ export function useWorkState(dir: string, client: WorkClient, visible: boolean) 
   const [state, display] = useState<WorkState>();
   const [error, fail] = useState('');
   const [ready, setReady] = useState(false);
+  const connected = useRef(false);
   const current = useRef<WorkState | undefined>(undefined);
   const request = useRef(0);
   const lastRead = useRef(0);
@@ -36,9 +37,11 @@ export function useWorkState(dir: string, client: WorkClient, visible: boolean) 
       if (ticket !== lastRead.current || !alive.current) return;
       apply(result, ticket);
       fail('');
+      connected.current = true;
       setReady(true);
     } catch (e) {
       if (alive.current && ticket === lastRead.current) {
+        connected.current = false;
         fail(failure(e));
         setReady(false);
       }
@@ -51,6 +54,7 @@ export function useWorkState(dir: string, client: WorkClient, visible: boolean) 
     void refresh();
     window.addEventListener('focus', refresh);
     return () => {
+      connected.current = false;
       lastRead.current = 0;
       unsubscribe();
       window.removeEventListener('focus', refresh);
@@ -60,6 +64,10 @@ export function useWorkState(dir: string, client: WorkClient, visible: boolean) 
 
   const change = useCallback(async (command: Mutation) => {
     if (current.current?.projectKey !== command.projectKey) throw Error('项目已切换。');
+    // A pending draft save can outlive the connection that enabled the button.
+    if ((command.type === 'run' || command.type === 'create') && !connected.current) {
+      throw Error('连接已断开，请重新连接后核对目标。');
+    }
     const ticket = ++request.current;
     const result = await client.workSessions(dir, command);
     if (result.projectKey !== command.projectKey || current.current?.projectKey !== result.projectKey) {

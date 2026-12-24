@@ -22,13 +22,15 @@ export function WorkSessionWorkspace(props: Props) {
     if (focus && visible && ready) void refresh();
   }, [focus?.nonce, focus?.id]);
 
+  // Keep local edits mounted while avoiding a flash of stale work on re-entry.
+  const show = visible && (ready || !!error);
   return <>
     {visible && (!ready || state?.warning) && <div role="status"
       className="app-no-drag max-h-20 overflow-auto bg-warn-soft text-warn text-xs px-4 py-2 break-all shrink-0">
       {error ? '读取工作会话失败 · ' + error : state?.warning || '正在读取工作会话…'}
       {(error || state?.warning) && <Button size="sm" className="ml-2" onClick={refresh}>重新连接</Button>}
     </div>}
-    {state && <Desk key={state.projectKey} {...props} state={state} channel={channel}/>}
+    {state && <Desk key={state.projectKey} {...props} visible={show} state={state} channel={channel}/>}
   </>;
 }
 

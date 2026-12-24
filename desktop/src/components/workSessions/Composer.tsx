@@ -51,8 +51,8 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
     <div className="max-w-3xl mx-auto space-y-1.5">
       {candidateId && <div className="px-1 flex items-center gap-2 text-ink-secondary">
         <span className="truncate" title={source}>
-          {working ? '保留的候选' : '继续修改候选'} <code>{source?.slice(0,10)}</code>
-          {candidateId !== last?.id && ' · 保留此前改动'}
+          {working ? '保留的候选' : '继续修改候选'} <code>{candidate?.head ? source?.slice(0,10) : '运行号 ' + candidateId}</code>
+          {!working && candidateId !== last?.id && ' · 保留此前改动'}
         </span>
         {candidate?.canReview && last?.id !== candidate.id &&
           <Button size="sm" variant="ghost" className="ml-auto shrink-0" onClick={() => review(candidate.id)}>审阅保留的候选</Button>}

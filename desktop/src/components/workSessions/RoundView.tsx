@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ChevronRight, FileDiff, ListChecks } from 'lucide-react';
 import type { WorkRound } from '../../shared/workSessions';
 import { Button } from '../ui/Button';
@@ -16,7 +17,8 @@ export function RoundView({ round, index, current, review }: {
 }) {
   const { phase, activity, checks, files, verification } = round;
   const inProgress = active(round);
-  const details = <div className="space-y-2.5 text-xs leading-relaxed [overflow-wrap:anywhere]">
+  const [expanded, setExpanded] = useState(false);
+  const details = (current || expanded) && <div className="space-y-2.5 text-xs leading-relaxed [overflow-wrap:anywhere]">
     <div className="ml-auto w-fit max-w-[94%] px-3 py-2 rounded-2xl bg-hover text-[13px] whitespace-pre-wrap select-text">
       {round.prompt}
     </div>
@@ -30,6 +32,7 @@ export function RoundView({ round, index, current, review }: {
     {round.message && <p role={current ? 'status' : undefined} className={phase === 'failed' ? 'text-err' : 'text-ink-secondary'}>
       {round.message}
     </p>}
+    {phase === 'interrupted' && <p className="text-warn">已找回工作记录，本轮不会自动重试。</p>}
     {round.answer && <div className="select-text"><RichText text={round.answer}/></div>}
     {inProgress && !!activity.length && <div className="border-l-2 border-line pl-3 space-y-1">
       {activity.slice(-3).map((label, i, list) => <div key={i}
@@ -43,13 +46,16 @@ export function RoundView({ round, index, current, review }: {
         </span>
         {round.canReview && <Button size="sm" className="ml-auto" onClick={() => review(round.id)}>查看差异与审阅</Button>}
       </div>
-      <details className="group text-ink-secondary">
+      <details className="group text-ink-secondary" onToggle={e => {
+        if (e.currentTarget.open) e.currentTarget.scrollIntoView({block:'nearest'});
+      }}>
         <summary className="flex items-center gap-1 cursor-pointer hover:text-ink">
           <ChevronRight size={13} className="group-open:rotate-90 shrink-0"/>
           <span>版本与检查记录</span>
           {round.head && <code title={round.head} className="ml-auto">{round.head.slice(0,9)}</code>}
         </summary>
         <div className="mt-2 pt-2 border-t border-line space-y-2 select-text">
+          {!current && <p>以下检查记录仅对应第 {index} 轮。</p>}
           <div>运行号　{round.id}</div>
           <div>起点　{round.from || '未记录'}</div>
           <div>本轮版本　{round.head || (inProgress ? '尚未生成' : '未记录')}</div>
@@ -67,9 +73,9 @@ export function RoundView({ round, index, current, review }: {
     <p className="text-ink-muted text-[11px]">{usage(round)}</p>
   </div>;
   if (current) return details;
-  return <details className="border-b border-line pb-2">
+  return <details className="border-b border-line pb-2" onToggle={e => setExpanded(e.currentTarget.open)}>
     <summary className="cursor-pointer flex items-center gap-1.5 py-1 text-ink-secondary hover:text-ink">
-      <ChevronRight size={13} className="shrink-0"/><span className="shrink-0">第 {index} 轮</span>
+      <ChevronRight size={13} className={expanded ? 'shrink-0 rotate-90' : 'shrink-0'}/><span className="shrink-0">第 {index} 轮</span>
       <span className="truncate flex-1">{round.prompt}</span><Phase round={round}/>
     </summary>
     <div className="py-2">{details}</div>
