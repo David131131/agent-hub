@@ -59,7 +59,8 @@ export async function withWorkerCapacity<T>(
     if (!why) break;
     if (previous !== why) queued?.(why);
     previous = why;
-    await whenFree(() => !reason(), signal);
+    // A queue can outlive the consultation which first blocked it.
+    await whenFree(() => reason() !== why, signal);
   }
   const slot = workerSlot(agent, signal);
   try {
