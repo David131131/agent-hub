@@ -1,3 +1,4 @@
+import { codexReceipt, isCodexWork } from '../workSessions/native/codex.js';
 import { codexEvents } from './usage.js';
 import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
@@ -61,7 +62,8 @@ export class CodexAdapter extends CliAdapter {
   readonly id = 'codex' as const;
   readonly name = PROVIDERS[this.id].name;
   readonly strengths = PROVIDERS[this.id].strengths;
-  readonly installCommand = process.platform === 'win32' ? "npm.cmd install -g '@openai/codex'" : 'npm install -g @openai/codex';
+  readonly installCommand =
+    process.platform === 'win32' ? "npm.cmd install -g '@openai/codex'" : 'npm install -g @openai/codex';
 
   constructor(private readonly cfg: CodexConfig) {
     super(cfg.bin);
@@ -99,6 +101,7 @@ export class CodexAdapter extends CliAdapter {
     if (this.cfg.effort) args.push('-c', `model_reasoning_effort=${JSON.stringify(this.cfg.effort)}`);
     if (files.schema) args.push('--output-schema', files.schema);
     if (opts.mode === 'worker' && !opts.isolatedMedia && !workerAccess(opts)) args.push(...this.cfg.extraArgs);
+    if (isCodexWork(opts) && opts.resumeId) args.push('resume', opts.resumeId);
     for (const image of opts.images ?? []) args.push('--image', image);
     args.push('--');
     // codex exec has no system-prompt flag; put extra instructions in front of the task.
@@ -121,13 +124,15 @@ export class CodexAdapter extends CliAdapter {
       const args = this.buildArgs(prompt, opts, files);
       // Windows limits the entire command line to 32K UTF-16 characters.
       const input = process.platform === 'win32' ? args.splice(-1, 1, '-')[0] : undefined;
-      const stream = codexEvents(opts.onOutput);
+      const receipt = isCodexWork(opts) ? codexReceipt(opts.resumeId) : undefined;
+      const stream = codexEvents(opts.onOutput, receipt?.observe);
       const exec = await runCommand(this.bin, args, {
         input,
         env,
         cwd: opts.cwd,
         timeoutMs: opts.timeoutMs,
-        signal: opts.signal,
+        signal:
+          receipt && opts.signal ? AbortSignal.any([opts.signal, receipt.signal]) : (receipt?.signal ?? opts.signal),
         maxOutputChars: 2_000_000,
         onOutput: stream.push,
       });
@@ -142,10 +147,18 @@ export class CodexAdapter extends CliAdapter {
       if (result.events) exec.stdout = result.error || result.answer;
       const structured = opts.schema && text ? extractJson(text) : undefined;
       const succeeded = exec.exitCode === 0 && !exec.timedOut && !exec.aborted;
-      const ok = succeeded && !!text && (!opts.schema || !!structured);
-      const error = succeeded ? 'Codex 返回格式异常或内容为空' : this.failure(exec, 'Codex 运行失败');
+      const sessionId = receipt?.sessionId();
+      const mismatch =
+        receipt && (receipt.signal.aborted || (succeeded && opts.resumeId && sessionId !== opts.resumeId));
+      const ok = succeeded && !mismatch && !!text && (!opts.schema || !!structured);
+      const error = mismatch
+        ? 'Codex 未确认原生线程身份，已停止本次执行。'
+        : succeeded
+          ? 'Codex 返回格式异常或内容为空'
+          : this.failure(exec, 'Codex 运行失败');
       return {
         ok,
+        ...(ok && sessionId ? { sessionId } : {}),
         tokens: result.tokens,
         guiDeferred: env && existsSync(env.AGENT_HUB_GUI_NOTICE),
         text,
