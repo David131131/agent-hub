@@ -79,8 +79,8 @@ export async function trialCopy(
   const folder = await mkdtemp(join(await realpath(tmpdir()), 'agent-hub-trial-'));
   const target = join(folder, 'project');
   const release = () => rm(folder, { recursive: true, force: true, maxRetries: 3 });
-  let bytes = 0,
-    count = 0;
+  let bytes = replay?.installation.dependencies?.bytes ?? 0,
+    count = replay?.installation.dependencies?.entries ?? 0;
   async function visit(src: string, dest: string, depth: number, prefix = '', dependency = false) {
     signal.throwIfAborted();
     if (depth > 40 || (await realpath(src)) !== src) throw new Error('候选目录路径已改变或嵌套太深。');
@@ -148,6 +148,7 @@ export async function trialCopy(
       const modules = join(target, 'node_modules');
       await mkdir(modules, { mode: 0o700 });
       await visit(join(installation.project, 'node_modules', 'electron'), join(modules, 'electron'), 0, '', true);
+      await installation.dependencies?.copy(target);
       await installation.validate();
     }
     if (electron && process.platform === 'darwin')

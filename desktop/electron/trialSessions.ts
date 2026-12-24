@@ -1,6 +1,7 @@
 import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
 import { reviewRecord } from '../../src/core/review.js';
 import { distribution, trackedPaths, type Distribution } from './desktopChecks/distribution.js';
+import { ReplayFailure } from './desktopChecks/replayFiles.js';
 import { randomUUID } from 'node:crypto';
 import { redact } from './runtime/process.js';
 import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron';
@@ -33,7 +34,7 @@ type Launch = Trial & {
   preparation?: Promise<void>;
   closing?: Promise<void>;
 };
-const cancelled = () => new Error('试运行已取消，请重新打开成果。');
+const cancelled = () => new ReplayFailure('cancelled', '试运行已取消，请重新打开成果。');
 export class TrialSessions {
   private trials = new Map<string, Launch>();
   private finished = new Map<string, RuntimeStatus>();
@@ -146,9 +147,11 @@ export class TrialSessions {
           ? [
               '仅复制该候选提交中的项目文件和原项目已安装的 Electron ' +
                 replay.installation.version +
-                ' 标准运行文件。',
-              '来源目录 ' + replay.installation.project + '/node_modules/electron',
-              '不会安装或复制其他依赖，不会写入候选或原项目。总计最多 1 GB，结束后移除副本。',
+                ' 标准运行文件，以及已核对的 ' +
+                (replay.installation.dependencies?.count ?? 0) +
+                ' 个纯 JavaScript 运行依赖。',
+              '来源目录 ' + replay.installation.project + '/node_modules',
+              '不会安装依赖或执行安装脚本。复制不改动原项目和候选，总计最多 1 GB，结束后移除副本。运行时程序仍可读写本机文件或联网，请仅使用可信项目和脱敏数据。',
             ].join('\n')
           : '会复制必要的项目文件和本地依赖，最多 1 GB。排除 Git 目录、普通链接、常用凭证和数据库文件，部分项目可能无法运行。停止后移除副本。',
       ].join('\n'),
@@ -254,6 +257,7 @@ export class TrialSessions {
         phase: 'failed',
         error: redact(error instanceof Error ? error.message : '准备试运行失败。'),
       };
+      if (t.validate && error instanceof ReplayFailure) Object.assign(t.initial, { replayCode: error.code });
       void this.finish(t, t.initial);
     });
     return initial;
@@ -272,7 +276,7 @@ export class TrialSessions {
       throw Error('只能对待审阅的 Git 工作树复验。');
     const { head } = record.range;
     const mode = this.options.permission(t.source);
-    const installation = await distribution(project, candidate);
+    const installation = await distribution(project, candidate, head, signal);
     const validate = (t.validate = async () => {
       signal.throwIfAborted();
       await verify();
