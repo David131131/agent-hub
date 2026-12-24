@@ -51,7 +51,7 @@ export function useConsultations(dir: string, client: ConsultationClient) {
     return next;
   }, [dir, client, apply, refresh]);
 
-  return { state, error, refresh, change, current };
+  return { dir, state, error, refresh, change, current };
 }
 
 export type Change = ReturnType<typeof useConsultations>['change'];
