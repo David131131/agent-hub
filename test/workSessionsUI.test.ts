@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkRound, WorkSession, WorkState } from '../desktop/src/shared/workSessions.js';
-import { active, blockReason, currentCandidate, findWork, matching, modelLabel, runCommand, sameTarget, usage } from '../desktop/src/components/workSessions/model.js';
+import { active, blockReason, currentCandidate, elapsedLabel, findWork, matching, modelLabel, runCommand, sameTarget, usage } from '../desktop/src/components/workSessions/model.js';
 
 const session: WorkSession = {
   id:'work', member:{id:'codex@left',label:'Codex · Left',engine:'native',resume:'native',fingerprint:'left-1'},
@@ -12,6 +12,11 @@ const round: WorkRound = {id:'run-1',taskId:'task-1',prompt:'添加项目筛选'
 const later: WorkSession = {...session,candidateId:round.id,rounds:[round,{...round,id:'run-2',phase:'failed',head:undefined}]};
 
 describe('work sessions UI', () => {
+  it('shows elapsed time without negative values when the clock moves backwards', () => {
+    expect(elapsedLabel(2000, 1000)).toBe('0 秒');
+    expect(elapsedLabel(2000, 61999)).toBe('59 秒');
+    expect(elapsedLabel(2000, 75000)).toBe('1 分 13 秒');
+  });
   it('uses only the approved command fields on a first run', () => {
     expect(runCommand(state,session,'修改')).toEqual({type:'run',id:'work',projectKey:'P',text:'修改',fingerprint:'left-1'});
     expect(() => runCommand(state,session,'  ')).toThrow();

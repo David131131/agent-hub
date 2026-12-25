@@ -40,6 +40,7 @@ export interface WorkRound {
   answer?: string;
   answerTruncated?: boolean;
   activity: string[]; // bounded safe labels, oldest first
+  lastToolAt?: number; // last observed tool event, not a progress estimate
   files: string[]; // changes for this round
   checks: Check[];
   recheck?: { head: string; at: number; checks: Check[] };

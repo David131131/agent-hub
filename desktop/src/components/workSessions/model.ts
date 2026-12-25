@@ -20,6 +20,11 @@ export function active(round?: WorkRound) {
   return !!round && ['confirming','running','checking','waiting','stopping'].includes(round.phase);
 }
 
+export function elapsedLabel(started: number, now: number) {
+  const seconds = Math.max(0, Math.floor((now - started) / 1000));
+  return seconds < 60 ? seconds + ' 秒' : Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒';
+}
+
 export function currentCandidate(session: WorkSession) {
   return session.candidateId ? session.rounds.find(r => r.id === session.candidateId) : undefined;
 }

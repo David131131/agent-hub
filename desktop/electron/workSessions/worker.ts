@@ -375,6 +375,7 @@ export async function perform(input: Input) {
         },
       };
       let calls = 0;
+      let lastToolNotice = 0;
       const invalidateCheckout = () => {
         // Persist before sending. A later crash must never recover a thread
         // or counter whose last receipt is uncertain.
@@ -481,7 +482,15 @@ export async function perform(input: Input) {
               usageTag: tag,
               onOutput: (chunk, _stream, tool) => {
                 const label = toolActivity(chunk, tool);
-                if (label && label !== round.activity.at(-1)) step(label);
+                if (!label || signal.aborted || round.phase !== 'running') return;
+                const now = Date.now();
+                round.lastToolAt = now;
+                // Identical tool labels used to leave the user with no indication of later events.
+                // Bound notifications instead of sending a fresh workspace snapshot for every chunk.
+                if (label !== round.activity.at(-1) || now - lastToolNotice >= 5000) {
+                  lastToolNotice = now;
+                  step(label);
+                }
               },
             },
           );

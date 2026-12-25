@@ -90,6 +90,7 @@ const round = z.object({
   answer: z.string().optional(),
   answerTruncated: z.boolean().optional(),
   activity: z.array(z.string()),
+  lastToolAt: count.optional(),
   files: z.array(z.string()),
   checks: z.array(check),
   recheck: z.object({ head: hash, at: count, checks: z.array(check) }).optional(),
