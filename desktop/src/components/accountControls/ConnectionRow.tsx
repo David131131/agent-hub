@@ -14,7 +14,7 @@ export function ConnectionRow(props: ConnectionProps) {
   const info = agentMeta(provider);
   const mascots = shouldShowMascot(useMascotMode(), false);
   const name = provider === 'gemini' ? 'Gemini' : info.name;
-  const title = (active ? '关闭' : '启用') + name;
+  const title = (active ? '关闭' : '启用') + ' ' + name;
   const by = provider === 'gemini' ? 'Google · Antigravity' : provider === 'kimi' ? '月之暗面 · 只读' : info.provider;
   const toggle = () => active ? c.show('disable') : c.connect();
   const primary = disabled ? '启用' : !state ? '连接' : !state.installed ? (label === '需升级' ? '升级' : '安装')
@@ -30,9 +30,9 @@ export function ConnectionRow(props: ConnectionProps) {
           <span className="min-w-0"><strong className="block text-ink text-sm font-semibold truncate">{name}</strong>
             <span className="block text-xs text-ink-muted truncate mt-0.5">{by}</span>
           </span>
-        </button> : <span className="flex-1 text-[13px] text-ink font-medium">{info.shortName}</span>}
+        </button> : <span className="flex-1 text-[13px] text-ink font-medium">{info.connection === 'api' ? (provider === 'compatible' ? info.provider : info.shortName + ' API') : info.shortName}</span>}
         <span role="status" className={'flex items-center gap-1.5 text-xs shrink-0 w-[86px] ' +
-          (active && !busy && label !== '待配置' ? 'text-ok' : 'text-ink-muted')}>
+          (active && !busy && !label.startsWith('待') ? 'text-ok' : 'text-ink-muted')}>
           {busy ? <Loader2 className="animate-spin" size={13}/> : label === '测试通过' ? <CheckCircle2 size={13}/> :
             <span className="rounded-full size-1.5 bg-current"/>}
           {busy ? busy === 'test' ? '测试中' : busy === 'inspect' ? '检测中' : busy === 'cancel' ? '取消中' : '处理中' : label}
@@ -51,6 +51,7 @@ export function ConnectionRow(props: ConnectionProps) {
           <span className={'block size-[15px] rounded-full bg-white shadow-sm motion-safe:transition-transform ' + (active ? 'translate-x-[15px]' : '')}/>
         </button>}
       </div>
+      {c.namedResult && !disabled && <p className="px-4 pb-2 text-xs text-ok" role="status">{agentMeta(c.namedResult).name} 测试通过。</p>}
       {c.notice && <p className="px-4 pb-2 text-xs text-ink-secondary" role="status">{c.notice}</p>}
       {(c.prompt || c.cancellable) && <ConnectionDialog {...props} controls={c}/>}
     </div>

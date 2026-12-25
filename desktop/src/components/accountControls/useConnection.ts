@@ -15,6 +15,7 @@ export interface ConnectionProps {
   configured?: boolean;
   locked?: boolean;
   localOnly?: boolean;
+  onBusy?: (busy: boolean) => void;
   refresh: (id?: AgentId) => Promise<void>;
   verify: (id: AgentId, result: AgentSnapshot) => void;
   invalidate: (id: AgentId) => void;
@@ -43,12 +44,21 @@ export function useConnection(props: ConnectionProps) {
   const generation = useRef(0);
   const running = useRef<Action | undefined>(undefined);
   const legacy = useRef(false);
+  const revision = useRef(0);
   const current = useRef(props);
   current.current = props;
   const available = !!client.connectionAction;
   const cancellable = available && (busy === 'install' || busy === 'login');
-  const allowTest = !state.disabled && !props.localOnly && !!client.testAgent && !!state.state?.installed
-    && state.state.auth !== 'missing';
+  const allowTest = state.active && !props.localOnly && !!client.testAgent;
+  const [tested, setTested] = useState<AgentSnapshot>();
+  const namedResult = tested && tested.id !== id && statuses.includes(tested) ? tested.id : undefined;
+
+  // A test from a previous login must not verify a newly re-enabled connection.
+  useEffect(() => {
+    ++revision.current;
+    say('');
+    if (state.disabled) show(undefined);
+  }, [state.disabled, id, props.localOnly, config]);
 
   useEffect(() => {
     const focus = () => {
@@ -56,14 +66,14 @@ export function useConnection(props: ConnectionProps) {
       legacy.current = false;
       void current.current.refresh(id).catch(() => say(failures.inspect));
     };
-    window.addEventListener('focus', focus);
+    if (!available) window.addEventListener('focus', focus);
     return () => {
       ++generation.current;
       window.removeEventListener('focus', focus);
       if (running.current === 'install' || running.current === 'login')
         void client.connectionAction?.(provider, 'cancel').catch(() => {});
     };
-  }, [client, provider, id]);
+  }, [client, provider, id, available]);
 
   useEffect(() => {
     if (!cancellable || !client.connectionProgress) return;
@@ -85,12 +95,15 @@ export function useConnection(props: ConnectionProps) {
       if (!cancellable || running.current !== busy) return;
     } else if (running.current || props.locked || (action === 'test' && !allowTest)) return;
     const ticket = ++generation.current;
+    const account = revision.current;
+    props.onBusy?.(true);
     const live = () => ticket === generation.current;
     const start = (next: Action) => {
       running.current = next;
       setBusy(next);
     };
     start(action);
+    setTested(undefined);
     say('');
     show(undefined);
     setProgress(undefined);
@@ -99,10 +112,12 @@ export function useConnection(props: ConnectionProps) {
       if (action === 'test') {
         invalidate(target);
         const result = await client.testAgent!(target, props.dir);
-        if (!live() || current.current.config !== config || current.current.dir !== props.dir ||
-            connectionState(id, current.current.statuses).disabled || current.current.localOnly) return;
-        if (passed(result, target, config)) props.verify(target, result);
-        else say(failures.test);
+        if (!live() || account !== revision.current || current.current.config !== config || current.current.dir !== props.dir ||
+            !connectionState(id, current.current.statuses).active || current.current.localOnly) return;
+        if (passed(result, target, config)) {
+          props.verify(target, result);
+          setTested(result);
+        } else say(failures.test);
         return;
       }
       if (!client.connectionAction) {
@@ -128,6 +143,7 @@ export function useConnection(props: ConnectionProps) {
         if (!live()) return;
         if (!reply.ok) {
           if (next !== 'dshKey') failure = safeMessage(reply.message, failure);
+          else if (reply.message === '已取消。') failure = '已取消保存。';
           throw new Error();
         }
         if (reply.status && providerId(reply.status.id) !== provider) throw new Error();
@@ -141,15 +157,25 @@ export function useConnection(props: ConnectionProps) {
         const result = await send(action, key);
         if (!live()) return;
         if (action === 'inspect' && intent === 'check') {
-          say(result ? (!result.installed ? '未安装' : result.auth === 'ok' ? '已检测到可用连接' : '尚未连接') : '检测完成');
+          say(result ? '本机检测结果 · ' + connectionState(provider, [{ ...result, disabled: false }]).label : '检测完成');
         } else {
           if (action !== 'inspect') invalidate(id);
           const status = result ?? (action !== 'inspect' ? await send('inspect') : undefined);
           if (!live()) return;
           if (!status && props.configured === undefined) throw new Error();
           const next = status ? activation(provider, status) : 'enable';
-          if (next === 'install' || (next !== 'enable' && (action === 'inspect' || action === 'install'))) {
-            if (action === next) throw new Error();
+          if (revision.current !== account) return;
+          if (next !== 'enable') {
+            if (next === action || action === 'login' || action === 'dshKey') {
+              failure = action === 'login' && provider === 'kimi'
+                ? '请确认已在 Kimi Code 登录并选择默认模型，然后重新检测。' : failures[action];
+              throw new Error();
+            }
+            if (action === 'install') {
+              failure = '安装已完成，请重新检测后连接账号。';
+              await refresh();
+              if (!live() || revision.current !== account) return;
+            }
             show(next);
             return;
           }
@@ -157,8 +183,6 @@ export function useConnection(props: ConnectionProps) {
             show(provider === 'dsh' ? 'dshKey' : 'login');
             return;
           }
-          if (status && !status.installed && props.configured === undefined) throw new Error();
-          if (status?.auth === 'missing' && props.configured === undefined) throw new Error();
           await send('enable');
           if (!live()) return;
           invalidate(id);
@@ -166,10 +190,13 @@ export function useConnection(props: ConnectionProps) {
       }
       failure = '操作已完成，状态更新失败，请重新检测。';
       await refresh(action === 'disable' || action === 'cancel' || intent === 'check' ? undefined : id);
-    } catch {
-      if (live()) say(failure);
+    } catch (error) {
+      if (action === 'test' && error instanceof Error && error.message.includes('仅本地模式'))
+        failure = '当前项目仅允许使用本地模型，请检查项目的用量设置。';
+      if (live() && account === revision.current) say(failure);
     } finally {
       if (live()) {
+        props.onBusy?.(false);
         running.current = undefined;
         setBusy(undefined);
         setProgress(undefined);
@@ -181,7 +208,7 @@ export function useConnection(props: ConnectionProps) {
     if (available) void act('inspect', undefined, renew ? 'renew' : 'connect');
     else show(state.state?.installed ? 'login' : 'install');
   }
-  return { ...state, available, provider, prompt, show, busy, notice, progress, target, select,
+  return { ...state, available, provider, prompt, show, busy, notice, namedResult, progress, target, select,
     act, connect, cancellable, allowTest, blocked: !!busy || !!props.locked };
 }
 
