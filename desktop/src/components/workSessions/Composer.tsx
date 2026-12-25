@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, CircleHelp, Square } from 'lucide-react';
 import type { WorkSession, WorkState } from '../../shared/workSessions';
-import { guidanceProblem, liveRound, maxGuidance, receipts, steerCommand, supportsLive } from './guidance';
+import { guidanceProblem, liveRound, maxEntries, maxGuidance, receipts, steerCommand, supportsLive } from './guidance';
 import { EvidenceChip } from './EvidenceChip';
 import { groupOf, evidenceIssue, readEvidence, type Evidence } from './groups';
 import { Button } from '../ui/Button';
@@ -31,17 +31,20 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
   const target = useRef(false);
   const [optIn, requestLive] = useState(false);
   const [notice, notify] = useState('');
-  const stopping = useRef(false);
+  const interruption = useRef(0);
   const available = supportsLive(state, session);
   const steering = available && liveRound(last);
+  const remaining = maxEntries - (last?.guidance?.length ?? 0);
   const problem = last && steering ? guidanceProblem(last, text) : undefined;
   const canSend = steering && !problem && !actions.stopping && !locked && channel.ready && !evidence;
   useLayoutEffect(() => {
     requestLive(false);
     notify('');
-    stopping.current = false;
+    ++interruption.current;
   }, [last?.id, available]);
-  useLayoutEffect(() => { if (actions.stopping) stopping.current = true; }, [actions.stopping]);
+  useLayoutEffect(() => {
+    if (actions.stopping || !channel.ready || !steering) ++interruption.current;
+  }, [actions.stopping, channel.ready, steering]);
   const latest = useRef(evidence);
   useLayoutEffect(()=>{ latest.current = evidence; },[evidence]);
   const issue = evidence && (evidenceIssue(state,session,evidence) || (!onClearEvidence ? '请重新打开项目以核对截图。' : undefined));
@@ -81,11 +84,12 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
 
   function steer() {
     if (!canSend || !last) return;
+    const ticket = interruption.current;
     const guidanceId = crypto.randomUUID();
     notify('');
     actions.act(id, async () => {
       await drafts.flush(id);
-      if (!target.current || stopping.current || latest.current) return;
+      if (!target.current || interruption.current !== ticket || latest.current) return;
       if (drafts.error(id)) throw Error('草稿尚未保存，未发送补充。');
       const snapshot = channel.current.current;
       if (!snapshot) throw Error('请重新连接后核对本轮。');
@@ -124,10 +128,11 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
           onChange={e => requestLive(e.target.checked)}/>本轮允许实时补充
         <span className="text-ink-muted">需再次确认，可能额外计量</span>
       </label>}
-      {last?.guidance?.length ? <p role="status" className="text-ink-secondary px-1">
+      {last?.guidance?.length && !notice && !locked ? <p role="status" className="text-ink-secondary px-1">
         最近补充 · {receipts[last.guidance.at(-1)!.status]}
         {last.guidance.at(-1)!.status === 'unknown' && '，请核对记录，不会自动重发'}
       </p> : null}
+      {steering && locked && <p role="status" className="px-1 text-ink-secondary">正在核对本轮补充，请等待确认…</p>}
       {notice && <p role="status" className="px-1 text-warn">{notice}</p>}
       <div className="px-3 py-2 rounded-2xl border border-line bg-surface focus-within:border-line-strong">
         {evidence && <EvidenceChip evidence={evidence} issue={issue} disabled={locked} remove={onClearEvidence}/>}
@@ -145,10 +150,10 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
         <div className="flex gap-2 items-center mt-1">
           <span className="text-ink-secondary flex-1 min-w-0 text-[11px]">
             {steering ? (evidence ? '附图仅供下一轮使用' :
-              (text.trim() && problem) || '默认存入下一轮 · 补充本轮需确认，可能额外计量')
+              ((text.trim() || remaining <= 0) && problem) || '默认存入下一轮 · 补充需确认，可能额外计量')
               : working ? '仅存下一轮草稿，本轮不会收到' : locked ? '等待处理…' :
               (candidateId ? '保留候选，修改后重新检查' : '在隔离环境执行，开始前需确认')}
-            {steering ? ' · ' + text.length + '/' + maxGuidance : text.length > maxPrompt - 500 && ' · ' + text.length + '/' + maxPrompt}
+            {steering ? ' · ' + text.length + '/' + maxGuidance + ' 字 · 剩余 ' + Math.max(0, remaining) + ' 条' : text.length > maxPrompt - 500 && ' · ' + text.length + '/' + maxPrompt}
           </span>
           {last?.phase === 'waiting' && !/排队|等待名额|并发|前置任务/.test(last.message) && <Button size="sm" className="shrink-0" onClick={() => assist(last.id)}>
             <CircleHelp size={13}/>前往协助
@@ -157,9 +162,8 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
           {working && last
             ? <Button variant="danger" size="sm" className="shrink-0" disabled={actions.stopping || last.phase === 'stopping'}
               onClick={() => actions.act(id,async () => {
-                stopping.current = true;
-                try { await channel.change({type:'stop',projectKey:state.projectKey,id,requestId:last.id}); }
-                finally { stopping.current = false; }
+                ++interruption.current;
+                await channel.change({type:'stop',projectKey:state.projectKey,id,requestId:last.id});
               },true)}><Square size={11}/>{last.phase === 'stopping' ? '正在停止' : last.phase === 'waiting' && /排队|等待名额|并发/.test(last.message) ? '取消排队' : '停止本轮'}</Button>
             : <Button size="sm" variant="primary" className="shrink-0" disabled={!allowed} title="⌘ / Ctrl + Enter" onClick={run}>
               {candidateId ? '继续修改' : '开始工作'}<ArrowUp size={14}/>
