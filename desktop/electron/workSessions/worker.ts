@@ -393,7 +393,7 @@ export async function perform(input: Input) {
         calls++;
         if (!input.binding) {
           if (!dispatched) invalidateCheckout();
-        } else if (!dispatched) step('核对委托额度和本次授权');
+        } else if (!dispatched) step(resumeId ? '核对委托额度和本次授权' : '等待成员执行');
       };
       const stopWatch = trackEdits(cwd, (paths) => {
         if (!signal.aborted) {
