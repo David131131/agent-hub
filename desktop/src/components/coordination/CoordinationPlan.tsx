@@ -5,7 +5,7 @@ import type { AgentId } from '../../shared/types';
 import { Button } from '../ui/Button';
 import { AgentDot } from '../ui/Icons';
 import { GroupSurface } from '../workSessions/GroupSurface';
-import { changes, initialChoice, problem, required } from './model';
+import { changes, draftOnly, initialChoice, problem, required } from './model';
 
 type PlanProps = CoordinationProps & {
   setup: CoordinationSetup; pending: string; stale: boolean; refresh: () => void;
@@ -24,7 +24,7 @@ function materials(plan: CoordinationProps['plan'], item: TaskChoice) {
 }
 
 export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack}:PlanProps) {
-  const [choice, update] = useState(()=>initialChoice(setup));
+  const [choice, update] = useState(()=>initialChoice(setup,plan));
   const [screen, show] = useState<'edit'|'start'|'draft'>();
   const [original, reset] = useState(setup.suggested);
   const busy = !!pending;
@@ -34,12 +34,13 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
   const budget = setup.remaining != null && setup.remaining < choice.tasks.length;
   const dependency = pair && (setup.forcedSequence || (plan.tasks.some(t=>t.dependsOn.length) ? '原计划包含前置任务' : ''));
   const blocked = busy || stale || !!issue;
+  const noStart = budget || draftOnly(setup);
   const close = () => show(undefined);
   useLayoutEffect(() => {
     close();
     // Retain user edits, but never transfer a stale confirmation to another preflight.
     if (original !== setup.suggested) {
-      if (!changes({...setup,suggested:original},choice).length) update(initialChoice(setup));
+      if (!changes({...setup,suggested:original},choice).length) update(initialChoice(setup,plan));
       reset(setup.suggested);
     }
   }, [setup,stale]);
@@ -47,9 +48,11 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     update({...choice,tasks:choice.tasks.map(t=>t.taskId === task.taskId ? {...t,...change} : t)});
   }
   function send(type:'start'|'draft') {
-    if (blocked || (budget && type==='start')) return;
+    if (blocked || (noStart && type==='start')) return;
     close();
-    submit(type,{...choice,tasks:choice.tasks.map(item=>({...item,title:item.title.trim()}))});
+    submit(type,{...choice,tasks:choice.tasks.map(({taskId,title,member,sessionId,liveInput})=>({
+      taskId,title:title.trim(),member,...(sessionId?{sessionId}:{}),...(liveInput?{liveInput:true}:{}),
+    }))});
   }
   const calls = <span className="tabular-nums">
     预计至少新增 {choice.tasks.length} 次调用 · 上限 {choice.callLimit || '待填'} 次
@@ -92,25 +95,26 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     <div className="px-4 divide-y divide-line">{rows}</div>
     <div className="px-4 pb-3 space-y-1 text-ink-secondary">
       <p>{calls} · {choice.minutes || '待填'} 分钟</p>
-      <p>在隔离副本工作。追加、协助和 Hub 工具调用也会计量，采纳前保留原项目。</p>
+      <p>工作副本隔离 · {setup.permission}。追加、协助和 Hub 工具的模型请求也计入上限。</p>
       {!!diff.length && <details>
         <summary className="cursor-pointer text-ink">已调整 {diff.length} 项</summary>
         {diff.map((line,i)=><p key={i}>{line}</p>)}
       </details>}
       {issue && <p role="alert" className="text-warn">{issue}</p>}
-      {budget && <p role="status" className="text-warn">今日剩余额度不足，可仅生成草稿。</p>}
+      {draftOnly(setup) && <p role="status" className="text-warn">{setup.blocked || '暂时只能保存草稿。'}</p>}
+      {budget && !issue && <p role="status" className="text-warn">今日剩余额度不足，可仅生成草稿。</p>}
     </div>
     <footer className="px-3 py-2.5 bg-canvas border-t border-line flex flex-wrap gap-2 items-center">
       <Button size="sm" variant="ghost" disabled={busy} onClick={onBack}>返回原计划</Button>
       <Button size="sm" variant="ghost" disabled={busy || stale} onClick={()=>show('edit')}><Pencil size={13}/>调整分工</Button>
       <Button size="sm" disabled={blocked} className="ml-auto" onClick={()=>show('draft')}><FilePenLine size={13}/>仅生成草稿</Button>
-      <Button size="sm" variant="primary" disabled={blocked || budget} onClick={()=>show('start')}>
+      <Button size="sm" variant="primary" disabled={blocked || noStart} onClick={()=>show('start')}>
         <ShieldCheck size={14}/>{busy ? '核对中…' : '核对授权'}
       </Button>
     </footer>
 
     {screen==='edit' && <GroupSurface title="调整分工" close={close} footer={<>
-      <Button size="sm" variant="ghost" onClick={()=>update(initialChoice(setup))}><Undo2 size={14}/>恢复建议</Button>
+      <Button size="sm" variant="ghost" onClick={()=>update(initialChoice(setup,plan))}><Undo2 size={14}/>恢复建议</Button>
       <Button className="ml-auto" variant="primary" onClick={close}>返回计划</Button>
     </>}>
       <p className={hint}>调整仅保留在此计划中。更换负责人后，请重新选择会话。未确认前不会派发。</p>
@@ -172,16 +176,17 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     {(screen==='start' || screen==='draft') && <GroupSurface
       title={screen==='draft'?'核对分工草稿':'核对本次授权'} close={close} footer={<>
         <Button variant="ghost" onClick={close}>取消</Button>
-        <Button variant="primary" className="ml-auto" disabled={blocked || (screen==='start' && budget)}
+        <Button variant="primary" className="ml-auto" disabled={blocked || (screen==='start' && noStart)}
           onClick={()=>send(screen)}>{screen==='start'?'按此计划协调':'确认生成草稿'}</Button>
       </>}>
       <h3 className="font-semibold">{plan.goal}</h3>
       <div className="rounded-xl border border-line p-3 bg-surface space-y-1 text-xs">
-        <p>{setup.ref || '当前分支'} · <code className="select-text">{setup.base}</code></p>
+        {setup.base ? <p>{setup.ref || '当前分支'} · <code className="select-text">{setup.base}</code></p>
+          : <p className="text-warn">未取得项目基线，仅保存草稿。</p>}
         <p>{strategy} · {setup.permission}</p>
         {screen==='draft' ? <p>只将分工放入对应会话，保留已有草稿。不会发送或调用模型。</p> :
           <><p>{calls} · 授权 {choice.minutes} 分钟</p>
-            <p>授权仅限以下分工和项目基线。每次客户端调用可能包含多个模型请求。额外权限、登录及采纳仍需另行确认。</p></>}
+            <p>授权仅限以下分工和项目基线。追加、协助和 Hub 工具的模型请求也计入上限。额外权限、登录及采纳仍需另行确认。</p></>}
       </div>
       {!!diff.length && <div className={hint}><strong>与建议相比</strong>{diff.map((line,i)=><p key={i}>{line}</p>)}</div>}
       {choice.tasks.map(task=>{

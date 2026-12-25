@@ -4,13 +4,13 @@ import type {
   CoordinationAction, CoordinationProps, CoordinationRecord, CoordinationSetup,
 } from '../../shared/coordination';
 import { Button } from '../ui/Button';
-import { matchesRecord } from './model';
+import { matchesRecord, running } from './model';
 import { CoordinationPlan } from './CoordinationPlan';
 import { CoordinationProgress } from './CoordinationProgress';
 
 export function CoordinationCard(props: CoordinationProps) {
   const {dir, conversationId, messageId, coordinationId} = props;
-  return <Card key={JSON.stringify([dir,conversationId,messageId,coordinationId])} {...props}/>;
+  return <Card key={JSON.stringify([dir,conversationId,messageId,coordinationId,coordinationId ? null : props.plan])} {...props}/>;
 }
 
 function Card(props: CoordinationProps) {
@@ -26,6 +26,7 @@ function Card(props: CoordinationProps) {
   const mounted = useRef(false);
   const latest = useRef(props);
   const writing = useRef(false);
+  const reading = useRef(false);
   const dirty = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -42,7 +43,7 @@ function Card(props: CoordinationProps) {
   // Event-driven reads only. A control action takes precedence over any pending read.
   function schedule() {
     if (!mounted.current || !id.current) return;
-    if (writing.current) { dirty.current = true; return; }
+    if (writing.current || reading.current) { dirty.current = true; return; }
     if (timer.current !== undefined) return;
     timer.current = setTimeout(() => {
       timer.current = undefined;
@@ -60,6 +61,7 @@ function Card(props: CoordinationProps) {
     }
     const read = command.type === 'prepare' || command.type === 'status';
     if (!read) writing.current = true;
+    reading.current = read;
     const ticket = ++version.current;
     const valid = () => mounted.current && version.current === ticket;
     if (!quiet) { wait(command.type); fail(''); }
@@ -89,6 +91,7 @@ function Card(props: CoordinationProps) {
       }
     } finally {
       if (valid()) {
+        reading.current = false;
         writing.current = false;
         wait('');
         if (dirty.current) { dirty.current = false; schedule(); }
@@ -102,12 +105,20 @@ function Card(props: CoordinationProps) {
     void Promise.resolve().then(() => { if (live) void refresh(); });
     return () => { live = false; };
   }, []);
-  useEffect(() => client.onWorkSessions(path => {
-    if (path === dir && (id.current || writing.current)) {
+  const watch = !record || (!record.ended && running(record));
+  useEffect(() => {
+    if (!watch) return;
+    const unsubscribe = client.onWorkSessions(path => {
+      if (path !== dir) return;
       if (writing.current) dirty.current = true;
       else schedule();
-    }
-  }), [dir,client]);
+    });
+    return () => {
+      unsubscribe();
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    };
+  }, [dir,client,watch]);
 
   const busy = !!pending;
   return <section data-coordination="" aria-label="Lead 协调"

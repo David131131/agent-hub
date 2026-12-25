@@ -72,12 +72,12 @@ export function Evidence({result, title, close, prompt, acceptance}:{
 export function Consult({record,reviewers,onConsultDraft,close}: Pick<CoordinationProps,'reviewers'|'onConsultDraft'> & {
   record:CoordinationRecord; close:()=>void;
 }) {
-  const [selected, select] = useState('');
+  const [selected, select] = useState<CoordinationProps['reviewers'][number]>();
   const [text, write] = useState(()=>reviewText(record));
   const [error, fail] = useState('');
   const [pending, wait] = useState(false);
   const locked = useRef(false);
-  const reviewer = reviewers.find(m=>JSON.stringify([m.id,m.fingerprint])===selected);
+  const reviewer = reviewers.find(m=>m.id===selected?.id && m.fingerprint===selected.fingerprint);
   const valid = reviewer && !reviewer.blocked && !!reviewer.fingerprint && !!text.trim() && text.length<=8000;
   async function send() {
     if (locked.current || !valid || !reviewer) return;
@@ -100,9 +100,10 @@ export function Consult({record,reviewers,onConsultDraft,close}: Pick<Coordinati
   </>}>
     <p>仅把下方文字交给所选成员的只读咨询草稿。请移除敏感内容。不会附带私聊、项目文件或截图，也不会自动发送。</p>
     <label className="block">评审成员
-      <select className={field} aria-label="评审成员" value={selected} disabled={pending} onChange={e=>select(e.target.value)}>
+      <select className={field} aria-label="评审成员" value={reviewer?.id ?? ''} disabled={pending}
+        onChange={e=>select(reviewers.find(m=>m.id===e.target.value))}>
         <option value="">请选择一位成员</option>
-        {reviewers.map(m=><option key={m.id} value={JSON.stringify([m.id,m.fingerprint])} disabled={!!m.blocked}>
+        {reviewers.map(m=><option key={m.id} value={m.id} disabled={!!m.blocked}>
           {m.name} · {m.id}{m.model && ' · '+m.model}{m.blocked && ' · '+m.blocked}
         </option>)}
       </select>
