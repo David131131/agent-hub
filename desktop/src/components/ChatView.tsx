@@ -1,7 +1,7 @@
 import { pageSize, transcriptPage } from '../shared/desktop';
 import { CoordinationContext, LeadPlan } from './LeadPlan';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BookmarkPlus, AlertCircle, ArrowUp, CheckCircle2, Loader2, Terminal, UsersRound, X } from 'lucide-react';
+import { BookmarkPlus, AlertCircle, ArrowUp, ClipboardList, Loader2, Terminal, UsersRound, X } from 'lucide-react';
 import { useUsage } from './UsageControls';
 import { applyUsageSettings, DEFAULT_USAGE } from '../../../src/core/usage';
 import { canWork, DEFAULT_LEAD, DEFAULT_REVIEWER, providerId, supportsRole } from '../shared/types';
@@ -22,6 +22,7 @@ import type { RoutingSignals } from '../shared/routing';
 import { PlanCard } from './PlanCard';
 import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
+import { WorkReply } from './briefs/Brief';
 import { RichText } from './ui/RichText';
 import { AgentSprite } from './pixel/AgentSprite';
 import { PixelWelcomeRow } from './pixel/PixelStage';
@@ -510,10 +511,10 @@ export function ChatView({
                       {mascotMode === 'always' ? (
                         <AgentSprite agent={who} state="done" size={28} />
                       ) : (
-                        <CheckCircle2 className="w-4 h-4 text-ok" />
+                        <ClipboardList className="w-4 h-4 text-ink-secondary" />
                       )}
                       <span className="text-[12px] font-semibold text-ink">
-                        {agentMeta(who).shortName} 工作总结（做了什么 / 还没做什么）
+                        {agentMeta(who).shortName} 工作总结
                       </span>
                       {msg.runId ? (
                         <span className="font-mono text-[10px] text-ink-muted bg-hover px-1.5 py-0.5 rounded">
@@ -527,7 +528,7 @@ export function ChatView({
                         打开看板 →
                       </button>
                     </div>
-                    <RichText text={msg.content} />
+                    <WorkReply text={msg.content} alwaysShow={msg.isError || !!msg.assistance} />
                   </div>
                 );
               }

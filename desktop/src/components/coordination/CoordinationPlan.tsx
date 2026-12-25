@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from 'react';
 import { FilePenLine, ListChecks, Pencil, RefreshCw, ShieldCheck, Undo2, X } from 'lucide-react';
 import type { CoordinationChoice, CoordinationProps, CoordinationSetup, TaskChoice } from '../../shared/coordination';
 import type { AgentId } from '../../shared/types';
+import { alertLabel, alertLimit, alertNote } from '../briefs/usage';
 import { Button } from '../ui/Button';
 import { AgentDot } from '../ui/Icons';
 import { GroupSurface } from '../workSessions/GroupSurface';
@@ -97,7 +98,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     </header>
     <div className="px-4 divide-y divide-line">{rows}</div>
     <div className="px-4 pb-3 space-y-1 text-ink-secondary">
-      <p>{calls} · {choice.minutes || '待填'} 分钟</p>
+      <p>{calls} · {choice.minutes || '待填'} 分钟 · {alertLabel(choice.tokenAlert)}</p>
       <p>工作副本隔离 · {setup.permission}。追加、协助和 Hub 工具的模型请求也计入上限。</p>
       {!!diff.length && <details>
         <summary className="cursor-pointer text-ink">已调整 {diff.length} 项</summary>
@@ -173,6 +174,12 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
         <label>授权时长（分钟）<input type="number" min={5} max={180} className={field} aria-label="授权分钟"
           value={choice.minutes || ''} onChange={e=>update({...choice,minutes:Number(e.target.value)})}/></label>
       </div>
+      <label className="block">本次委托 Token 提醒
+        <input type="number" aria-label="本次委托 Token 提醒" className={field} min={0} max={alertLimit}
+          value={choice.tokenAlert || ''} placeholder="留空或填 0 关闭"
+          onChange={e=>update({...choice,tokenAlert:Number(e.target.value)})}/>
+        <span className={hint}>{alertNote}</span>
+      </label>
       {issue && <p role="alert" className="text-warn">{issue}</p>}
     </GroupSurface>}
 
@@ -189,6 +196,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
         <p>{strategy} · {setup.permission}</p>
         {screen==='draft' ? <p>只将分工放入对应会话，保留已有草稿。不会发送或调用模型。</p> :
           <><p>{calls} · 授权 {choice.minutes} 分钟</p>
+            <p>{alertLabel(choice.tokenAlert)}{choice.tokenAlert ? '。'+alertNote : ''}</p>
             <p>所选成员可读取项目，相关内容可能发送至其服务。不会自动采纳。</p>
             <p>授权仅限以下分工和项目基线。追加、协助和 Hub 工具的模型请求也计入上限。额外权限、登录及采纳仍需另行确认。</p></>}
       </div>

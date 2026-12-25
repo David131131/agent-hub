@@ -2,6 +2,7 @@ import type {
   CoordinatedTask, CoordinationChoice, CoordinationProps, CoordinationRecord, CoordinationSetup, TaskChoice,
 } from '../../shared/coordination.js';
 import type { Plan } from '../../shared/types.js';
+import { alertLabel, validAlert } from '../briefs/usage.js';
 import { phaseName, verificationName } from '../workSessions/model.js';
 
 export const recordLabel = {
@@ -19,7 +20,7 @@ export function initialChoice(setup: CoordinationSetup, plan?: Plan): Coordinati
   return { tasks: tasks.map(({taskId,title,member,sessionId}) => ({
     taskId, title, member, ...(sessionId ? {sessionId} : {}),
   })), afterFirst: tasks.length === 2 && (!!setup.forcedSequence || afterFirst || !!plan?.tasks.some(t=>t.dependsOn.length)),
-    combine: tasks.length === 2 && combine, callLimit, minutes };
+    combine: tasks.length === 2 && combine, callLimit, minutes, tokenAlert:setup.suggested.tokenAlert ?? 0 };
 }
 
 export function required(plan: Plan, choice: CoordinationChoice, task: TaskChoice) {
@@ -35,6 +36,7 @@ export function problem(plan: Plan, setup: CoordinationSetup, choice: Coordinati
   if (!setup.revision || (!setup.base && !draftOnly(setup)) || !setup.projectKey) return '缺少项目或基线信息，请重新核对。';
   const {tasks,callLimit,minutes} = choice;
   if (plan.tasks.length > 2 || !tasks.length || tasks.length > 2) return '自动协调支持一到两项任务，请返回原计划调整。';
+  if (!validAlert(choice.tokenAlert ?? 0)) return 'Token 提醒应为 0 至 10 亿的整数。';
   if (!Number.isInteger(callLimit) || callLimit < tasks.length || callLimit > 12)
     return '调用上限必须是 ' + tasks.length + ' 至 12 的整数。';
   if (!Number.isInteger(minutes) || minutes < 5 || minutes > 180) return '授权时长应为 5 至 180 分钟的整数。';
@@ -83,6 +85,8 @@ export function changes(setup: CoordinationSetup, choice: CoordinationChoice) {
   if (choice.tasks.length > 1 && choice.afterFirst !== initial.afterFirst)
     result.push(choice.afterFirst ? '改为依次执行' : '改为允许并行');
   if (choice.combine !== initial.combine) result.push(choice.combine ? '加入组合检查' : '取消组合检查');
+  if ((choice.tokenAlert ?? 0) !== initial.tokenAlert)
+    result.push('本次委托 · ' + alertLabel(initial.tokenAlert) + ' → ' + alertLabel(choice.tokenAlert));
   if (choice.callLimit !== initial.callLimit) result.push('调用上限由 ' + initial.callLimit + ' 改为 ' + choice.callLimit);
   if (choice.minutes !== initial.minutes) result.push('授权由 ' + initial.minutes + ' 分钟改为 ' + choice.minutes + ' 分钟');
   return result;

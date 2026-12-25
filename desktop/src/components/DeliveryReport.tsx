@@ -1,3 +1,5 @@
+import { EvidenceBrief } from './briefs/Brief';
+import { deliveryNext } from './briefs/model';
 import { agentShortName } from '../shared/routing';
 import { useReviewRecovery } from './useReviewRecovery';
 import { ReviewDialog } from './ReviewDialog';
@@ -105,7 +107,6 @@ export function DeliveryReport({
     ) : null;
   return (
     <section className="surface-card rounded-xl p-4 space-y-2 text-[12px] min-w-0">
-      {inline && runId && <InlineResults runId={runId} delivery={d} onReady={setHasPreview}/>}
       <div className="flex items-center gap-2 flex-wrap">
         <Icon className={`w-4 h-4 ${tone}`} />
         <b className="text-[13px] text-ink">
@@ -175,7 +176,8 @@ export function DeliveryReport({
       )}
       <div className="flex gap-3 text-ink-muted items-center flex-wrap tabular-nums">
         {canUndo && !undoKey && !d.cleanupWarning && <span className="text-warn">没有完整恢复点，无法安全撤销。</span>}
-        <span>改动 {v.files.length} 个文件</span>
+        {d.comparison?.head && <code title={d.comparison.head}>版本 {d.comparison.head.slice(0,10)}</code>}
+        <span>{v.files.length ? '改动 ' + v.files.length + ' 个文件' : '未记录文件改动'}</span>
         {v.added !== undefined && (
           <span className="font-mono">
             <span className="text-ok">+{v.added}</span> <span className="text-err">−{v.removed}</span>
@@ -183,6 +185,10 @@ export function DeliveryReport({
         )}
         {v.repairs.length > 0 && <span>自动修复 {v.repairs.length} 轮</span>}
       </div>
+      {d.error && <div role="alert" className="text-err break-words select-text">{d.error}</div>}
+      {d.cleanupWarning && <div role="alert" className="text-warn break-all select-text">{d.cleanupWarning}</div>}
+      <EvidenceBrief files={v.files} checks={v.checks} next={recovery ? undefined : deliveryNext(d)}/>
+      {inline && runId && <InlineResults runId={runId} delivery={d} onReady={setHasPreview}/>}
       {!recovery && pending && d.comparison && (
         <p className="text-ink-secondary">
           {d.comparison.incomplete ? '部分任务未完成，请检查可交付的改动。' : '采纳或丢弃前，候选版本会保存在本机。'}
@@ -201,12 +207,6 @@ export function DeliveryReport({
           onChanged={onChanged}
         />
       )}
-      {d.cleanupWarning && (
-        <div role="alert" className="text-warn break-all select-text">
-          {d.cleanupWarning}
-        </div>
-      )}
-      {d.error && <div className="text-err break-words select-text">{d.error}</div>}
       {d.candidateDir && (
         <button
           className="flex items-center gap-2 text-ink-secondary hover:text-ink cursor-pointer"
@@ -226,9 +226,10 @@ export function DeliveryReport({
         </div>
       )}
       {!!v.checks.length && (
-        <div>
+        <details open={v.status==='failed'}>
+          <summary className="cursor-pointer text-ink-secondary">检查记录 · {v.checks.length} 项</summary>
           <Checks checks={v.checks} />
-        </div>
+        </details>
       )}
       {!!v.repairs.length && (
         <div className="space-y-1 text-ink-secondary">
@@ -248,6 +249,7 @@ export function DeliveryReport({
       {!!v.files.length && (
         <details>
           <summary className="text-ink-muted cursor-pointer">文件清单</summary>
+          {d.comparison && <p className="break-all select-text">起点 {d.comparison.base} · 版本 {d.comparison.head}</p>}
           <pre className="font-mono text-[11px] text-ink-secondary whitespace-pre-wrap break-all select-text">
             {v.files.join('\n')}
           </pre>

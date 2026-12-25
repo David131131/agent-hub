@@ -6,7 +6,7 @@ import { Button } from '../ui/Button';
 import { Panel } from '../deliverables/Panel';
 import { AgentSprite } from '../pixel/AgentSprite';
 import { shouldShowMascot, useMascotMode } from '../pixel/registry';
-import { active, findWork, matching, modelLabel } from './model';
+import { active, findWork, matching, modelLabel, forkRequest } from './model';
 import { failure, type Channel } from './useWorkState';
 import { useWorkDrafts } from './useWorkDrafts';
 import { GroupBar } from './GroupBar';
@@ -127,6 +127,28 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
     });
   }
 
+  function fork(command:NonNullable<ReturnType<typeof forkRequest>>) {
+    const version=intent.current;
+    act(command.id,async()=>{
+      await drafts.flush(command.id);
+      if (version!==intent.current) return;
+      if (drafts.error(command.id)) throw Error('原草稿尚未保存，请先重新保存。');
+      const latest=channel.current.current;
+      const source=latest?.sessions.find(s=>s.id===command.id);
+      const pin=latest && source && forkRequest(latest,source);
+      if (!pin || pin.projectKey!==command.projectKey || pin.candidateId!==command.candidateId ||
+        pin.head!==command.head || pin.fingerprint!==command.fingerprint) throw Error('原候选已变化，请重新核对。');
+      const next=await channel.change(command);
+      if (version!==intent.current) return;
+      const first=next.sessions[0];
+      const from=first?.forkedFrom;
+      if (!from || first.member.fingerprint!==command.fingerprint || first.member.id!==source?.member.id ||
+        from.sessionId!==command.id || from.head!==command.head || from.candidateId!==command.candidateId ||
+        sessions.some(s=>s.id===first.id)) throw Error('无法确认新会话来源，请刷新工作会话。');
+      go(first.id);
+    });
+  }
+
   function review(id:string) {
     if (!channel.ready) return fail('请重新连接并核对工作版本。');
     try { onReview(id); } catch (e) { fail(failure(e)); }
@@ -175,8 +197,13 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
         })}/>
         <GroupBar key={groupOf(state,session.id)?.id ?? 'solo'} {...{session,state,channel,drafts,go,review,
           reviewers,onConsultDraft,onLeadDraft,onPreview,focus,dock,act,stoppingRound}} actionError={error}/>
+        {session.forkedFrom && <div className="px-4 py-1.5 flex items-center gap-2 text-ink-secondary bg-hover">
+          <span className="min-w-0 truncate" title={session.forkedFrom.head}>从摘要新开 · {session.forkedFrom.candidateId} · {session.forkedFrom.head.slice(0,10)}</span>
+          {sessions.some(s=>s.id===session.forkedFrom?.sessionId) && <Button size="sm" variant="ghost"
+            onClick={()=>go(session.forkedFrom!.sessionId)}>查看原会话</Button>}
+        </div>}
         <History session={session} review={review}/>
-        <Composer session={session} state={state} drafts={drafts} channel={channel} actions={{act,pending,stopping}}
+        <Composer fork={fork} session={session} state={state} drafts={drafts} channel={channel} actions={{act,pending,stopping}}
           review={review} assist={onAssistance} onClearEvidence={onClearEvidence}
           evidence={evidence?.id===session.id && evidence.projectKey===projectKey ? evidence : undefined}/>
       </div> : <div className="overflow-auto min-h-0 flex-1">
@@ -281,11 +308,12 @@ function History({session,review}:{session:WorkSession;review:(id:string)=>void}
     <div className="mx-auto max-w-3xl space-y-3">
       {!rounds.length && <div className="space-y-2 pt-3 text-ink-secondary leading-relaxed break-all">
         <h3 className="text-[14px] font-medium text-ink">由 {session.member.label} 执行</h3>
+        {session.forkedFrom && <p>已生成接续草稿，尚未发送。请核对候选来源和草稿。</p>}
         <p>只交给这位成员。先在隔离环境修改并检查，审阅后再决定是否采纳。</p>
         {session.member.note && <p>{session.member.note}</p>}
       </div>}
       {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>查看更早轮次</Button>}
-      {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round}
+      {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round} member={session.member.label}
         index={Math.max(0, rounds.length-limit)+i+1} current={last?.id === round.id} candidate={session.candidateId === round.id} review={review}/>)}
     </div>
   </div>;

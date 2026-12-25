@@ -3,21 +3,27 @@ import type { HubClient } from '../shared/client';
 import type { HistoricalRunDetail } from '../shared/types';
 import { Panel } from './deliverables/Panel';
 import { DeliveryReport } from './DeliveryReport';
-import { RichText } from './ui/RichText';
+import { WorkReply } from './briefs/Brief';
 
-export function ResultReview({
-  client,
-  dir,
-  id,
-  close,
-  changed,
-}: {
+export function ResultReview(props: ReviewProps) {
+  return <Review key={JSON.stringify([props.dir,props.id])} {...props}/>;
+}
+
+type ReviewProps = {
   client: HubClient;
   dir: string;
   id: string;
   close: () => void;
   changed: () => void;
-}) {
+};
+
+function Review({
+  client,
+  dir,
+  id,
+  close,
+  changed,
+}: ReviewProps) {
   const [detail, set] = useState<HistoricalRunDetail>();
   const [error, fail] = useState('');
   useEffect(() => {
@@ -48,7 +54,7 @@ export function ResultReview({
           <>
             <h3 className="font-semibold break-words">{detail.meta.goal}</h3>
             <DeliveryReport runId={id} delivery={detail.result.delivery} onChanged={changed} />
-            {detail.review && <RichText text={detail.review} />}
+            {detail.review && <WorkReply text={detail.review} />}
           </>
         ) : (
           <p role="status">正在读取验收记录…</p>
