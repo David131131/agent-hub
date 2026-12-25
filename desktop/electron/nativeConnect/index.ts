@@ -4,7 +4,7 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { runCommand } from '../../../src/core/exec.js';
 import { PROVIDERS } from '../../../src/core/registry.js';
-import type { runtimeSetup } from '../nodeRuntime.js';
+import type { Runtime, runtimeSetup } from '../nodeRuntime.js';
 import { install } from './install.js';
 
 export interface NativeSetupOptions {
@@ -102,8 +102,7 @@ async function login(opts: NativeSetupOptions, path: string, cwd: string): Promi
   const { signal, id, bin } = opts;
   if (id === 'dsh') return denied;
   const args = loginArgs[id];
-  const command = [bin, ...args].join(' ');
-  const hint = '若未打开网页，请检查系统默认浏览器后重试，或在终端手动运行 ' + command + '。';
+  const hint = '若网页没有打开，请检查系统默认浏览器后重试。';
   const onOutput =
     id === 'kimi'
       ? deviceCode((code) => {
@@ -124,9 +123,37 @@ async function login(opts: NativeSetupOptions, path: string, cwd: string): Promi
   });
   if (signal.aborted || result.aborted) return cancelled;
   if (result.timedOut) return { ok: false, message: '等待授权超时。' + hint };
-  if (result.spawnError) return { ok: false, message: '未能启动 ' + bin + '，请检查官方客户端是否已安装。' };
+  if (result.spawnError) return { ok: false, message: '未能启动官方客户端，请检查是否已安装。' };
   if (result.exitCode !== 0) return { ok: false, message: '官方客户端未完成登录。' + hint };
   return { ok: true, message: '官方登录流程已结束，请查看重新检测后的连接状态。' };
+}
+
+// Runtime discovery is shared by the whole app. Stop waiting without
+// cancelling a different caller's initialization or dispatching after abort.
+async function waitForRuntime(pending: Promise<Runtime>, signal: AbortSignal) {
+  let cancel!: () => void;
+  const stopped = new Promise<never>((_, reject) => {
+    cancel = () => reject(signal.reason);
+    signal.addEventListener('abort', cancel, { once: true });
+    if (signal.aborted) cancel();
+  });
+  try {
+    return await Promise.race([pending, stopped]);
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+async function searchPath(path: string) {
+  const local = /[\\/]node_modules[\\/]\.bin(?:[\\/]|$)/i;
+  const dirs = await Promise.all(
+    path.split(delimiter).map(async (dir) => {
+      if (!isAbsolute(dir) || local.test(dir)) return;
+      const resolved = await realpath(dir).catch(() => undefined);
+      if (resolved && !local.test(resolved)) return dir;
+    }),
+  );
+  return dirs.filter(Boolean).join(delimiter);
 }
 
 export async function runNativeSetup(opts: NativeSetupOptions): Promise<Feedback> {
@@ -142,7 +169,7 @@ export async function runNativeSetup(opts: NativeSetupOptions): Promise<Feedback
   if (action === 'login' && id === 'dsh')
     return { ok: false, message: 'DSH 需要单独配置 DeepSeek 密钥，请返回连接设置。' };
   if (action === 'install' && id === 'gemini')
-    return { ok: false, message: '请按 Google Antigravity 官网的 CLI 安装指南安装 agy，完成后重新检测。' };
+    return { ok: false, message: '请按 Google Antigravity 官网的安装指南完成安装，然后重新检测。' };
   let cwd: string | undefined;
   const progress: NativeSetupOptions['progress'] = (message, code) => {
     if (!signal.aborted) {
@@ -154,12 +181,11 @@ export async function runNativeSetup(opts: NativeSetupOptions): Promise<Feedback
     }
   };
   try {
-    const node = id === 'dsh' || id === 'kimi' ? await runtime.forDsh(action === 'install') : await runtime.ensure();
+    const pending = id === 'dsh' || id === 'kimi' ? runtime.forDsh(action === 'install') : runtime.ensure();
+    const node = await waitForRuntime(pending, signal);
     signal.throwIfAborted();
-    const path = node.path
-      .split(delimiter)
-      .filter((dir) => isAbsolute(dir) && !/[\\/]node_modules[\\/]\.bin(?:[\\/]|$)/i.test(dir))
-      .join(delimiter);
+    const path = await searchPath(node.path);
+    signal.throwIfAborted();
     if (!path) return { ok: false, message: '找不到可信的客户端目录，请重新检测运行环境。' };
     cwd = await mkdtemp(join(await realpath(tmpdir()), 'hub-connect-'));
     signal.throwIfAborted();
