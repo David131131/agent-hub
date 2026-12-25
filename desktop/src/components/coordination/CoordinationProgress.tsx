@@ -1,0 +1,161 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { ArrowUpRight, CheckCircle2, CircleHelp, FileDiff, RefreshCw, Square, Users } from 'lucide-react';
+import type { CoordinatedTask, CoordinationAction, CoordinationProps, CoordinationRecord } from '../../shared/coordination';
+import type { WorkRound, WorkCombination } from '../../shared/workSessions';
+import { AgentDot } from '../ui/Icons';
+import { Button } from '../ui/Button';
+import { GroupSurface } from '../workSessions/GroupSurface';
+import { usage } from '../workSessions/model';
+import { canRepair, combinationLabel, recordLabel, running, taskLabel } from './model';
+import { Consult, Evidence, outdated, verification } from './Details';
+
+interface ProgressProps extends CoordinationProps {
+  record:CoordinationRecord; pending:string; stale:boolean; refresh:()=>void;
+  act:(command:CoordinationAction)=>Promise<CoordinationRecord|undefined>;
+}
+type Screen = {type:'evidence';taskId?:string} | {type:'stop';taskId?:string} |
+  {type:'repair';taskId:string} | {type:'consult'};
+
+const stoppable = (task: CoordinatedTask) =>
+  ['queued','running','waiting','checking','confirming'].includes(task.phase);
+
+export function CoordinationProgress(props: ProgressProps) {
+  const { record, pending, stale, plan, act, refresh, onOpenWork, onReview, onPreview, onAssistance } = props;
+  const {grant, phase, tasks, combination, calls} = record;
+  const active = running(record);
+  const locked = !!pending && pending!=='status';
+  const [screen, show] = useState<Screen>();
+  const [repaired, mark] = useState<string[]>([]);
+  const mounted = useRef(false);
+  const close = () => show(undefined);
+  const taskId = screen && 'taskId' in screen ? screen.taskId : undefined;
+  const target = tasks.find(t=>t.taskId===taskId);
+  const selected = grant.tasks.find(t=>t.taskId===taskId);
+  const result = taskId ? target?.round : combination;
+  const stamp = JSON.stringify([grant.id,phase,tasks.map(t=>[t.taskId,t.sessionId,t.phase,t.round?.id,t.round?.head]),
+    combination?.id,combination?.phase,combination?.head,combination?.stale,stale]);
+  useLayoutEffect(()=>{ close(); },[stamp]);
+  useLayoutEffect(()=>{ mounted.current=true;return ()=>{mounted.current=false;}; },[]);
+
+  function buttons(output: WorkRound|WorkCombination, id?:string) {
+    const live = !outdated(output) && !stale;
+    const hasPreview = !!output.head && ['pending','failed'].includes(output.phase) &&
+      ('inputs' in output || output.canReview);
+    return <>
+      <Button size="sm" variant="ghost" onClick={()=>show({type:'evidence',taskId:id})}><FileDiff size={13}/>查看证据</Button>
+      {output.canReview && live && <Button size="sm" disabled={locked} onClick={()=>onReview(output.id)}>审阅候选</Button>}
+      {hasPreview && live && <Button size="sm" disabled={locked} onClick={()=>onPreview(output.id)}>预览版本</Button>}
+    </>;
+  }
+
+  async function confirm() {
+    if (locked || !screen) return;
+    close();
+    if (screen.type==='stop' && active && (!taskId || (target && stoppable(target)))) {
+      await act({type:'stop',id:grant.id,...(taskId?{taskId}:{})});
+    } else if (screen.type==='repair' && !stale && target && canRepair(record,target) && !repaired.includes(screen.taskId)) {
+      const updated = await act({type:'repair',id:grant.id,taskId:screen.taskId});
+      if (!mounted.current || !updated) return;
+      const changed = updated.tasks.find(t=>t.taskId===screen.taskId);
+      mark(prev=>[...prev,screen.taskId]);
+      if (changed?.sessionId && changed.sessionId===target.sessionId) onOpenWork(changed.sessionId);
+    }
+  }
+
+  return <>
+    <header className="px-4 py-3 space-y-1 border-b border-line">
+      <div className="flex items-center gap-2">
+        <Users size={14}/><strong className="text-[13px]">Lead 协调</strong>
+        <span role="status" className={phase==='failed'||phase==='interrupted'?'text-warn':'text-ink-secondary'}>{recordLabel[phase]}</span>
+        <Button size="sm" variant="ghost" className="ml-auto" disabled={!!pending} onClick={refresh}>
+          <RefreshCw className={pending==='status'?'animate-spin':''} size={13}/>查看进度</Button>
+      </div>
+      <h4 className="font-semibold text-sm">{grant.goal}</h4>
+      <p className="text-ink-secondary">{record.message}</p>
+      <p className="text-ink-secondary tabular-nums">已调用 {calls} / {grant.callLimit} 次 ·
+        {phase==='draft'?' 仅生成草稿，未派发':' 授权截止 ' + new Date(grant.expiresAt).toLocaleString()}</p>
+      {phase==='interrupted' && <p className="text-warn">请到原会话核对已送达的任务和工作版本。不会自动重做。</p>}
+      {phase==='failed' && <p className="text-warn">请先核对失败项与检查记录。需要修改时，在对应会话确认后再执行。</p>}
+      <details className="text-ink-secondary">
+        <summary className="cursor-pointer">查看委托范围</summary>
+        <div className="space-y-1.5 mt-2 select-text">
+          <p>{grant.ref} · 基线 {grant.base}</p>
+          <p>委托号　{grant.id} · 授权时长 {grant.minutes} 分钟</p>
+          <p>{grant.tasks.length===1?'单人执行':grant.afterFirst?'依次执行':'允许并行'}{grant.combine && ' · 组合检查'}</p>
+          {grant.tasks.map(row=><details key={row.taskId}>
+            <summary className="cursor-pointer">{row.label} · {row.title}</summary>
+            <p>{row.member} · {row.reason} {row.liveInput && ' · 申请实时补充'}</p>
+            <p className="whitespace-pre-wrap">{row.prompt}</p>
+          </details>)}
+        </div>
+      </details>
+    </header>
+
+    <div className="divide-y divide-line px-4">
+      {grant.tasks.map(item=>{
+        const task = tasks.find(t=>t.taskId===item.taskId);
+        const round = task?.round;
+        const session = task?.sessionId;
+        return <div key={item.taskId} className="space-y-1.5 py-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            <AgentDot agent={item.member}/><strong>{item.label}</strong>
+            <span className="flex-1 min-w-0 text-[13px]">{item.title}</span>
+            <span className={task && ['failed','blocked','waiting','interrupted'].includes(task.phase)?'text-warn':'text-ink-secondary'}>
+              {task ? taskLabel[task.phase] : '尚无任务记录'}
+            </span>
+          </div>
+          {task?.message && <p className="text-ink-secondary">{task.message}</p>}
+          {round && <>
+            {!!round.activity.length && <p className="text-ink-secondary truncate" title={round.activity.at(-1)}>最近活动 · {round.activity.at(-1)}</p>}
+            <p className="flex gap-x-2 flex-wrap items-center text-ink-muted">
+              {round.head && <code title={round.head}>{round.head.slice(0,10)}</code>}
+              <span>{round.files.length} 个变更文件</span><span>{verification(round)}</span><span>{usage(round)}</span>
+            </p>
+          </>}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {session && <Button size="sm" onClick={()=>onOpenWork(session)}>原会话<ArrowUpRight size={13}/></Button>}
+            {task?.phase==='waiting' && round && <Button size="sm" onClick={()=>onAssistance(round.id)}><CircleHelp size={13}/>前往协助</Button>}
+            {round && buttons(round,item.taskId)}
+            {task && active && stoppable(task) && <Button size="sm" variant="ghost" className="ml-auto"
+              disabled={locked} aria-label={'停止 ' + item.title} onClick={()=>show({type:'stop',taskId:item.taskId})}>停止此项</Button>}
+            {task && canRepair(record,task) && <Button size="sm" disabled={stale || locked || repaired.includes(item.taskId)}
+              onClick={()=>show({type:'repair',taskId:item.taskId})}>
+              {repaired.includes(item.taskId)?'已生成修复草稿':'起草修复'}</Button>}
+          </div>
+        </div>;
+      })}
+    </div>
+    {grant.combine && <div className="border-t border-line px-4 py-3 space-y-1.5">
+      <div className="flex items-center gap-2">
+        <CheckCircle2 size={14}/><strong>组合版本</strong>
+        <span>{combination ? combinationLabel[combination.phase] : '未取得组合结果'}</span>
+        {combination?.head && <code className="text-ink-muted" title={combination.head}>{combination.head.slice(0,10)}</code>}
+      </div>
+      {combination ? <>
+        <p className={combination.stale || combination.phase==='conflict' ? 'text-warn':'text-ink-secondary'}>
+          {verification(combination)} · {combination.message}</p>
+        <div className="flex flex-wrap gap-2">{buttons(combination)}</div>
+      </> : <p className="text-ink-muted">个人检查不代表最终版本已通过验收。</p>}
+    </div>}
+    <footer className="px-4 py-2.5 bg-canvas border-t border-line flex flex-wrap items-center gap-2">
+      {!!props.reviewers.length && <Button size="sm" disabled={stale||locked} onClick={()=>show({type:'consult'})}>起草独立评审</Button>}
+      {active && <Button size="sm" variant="danger" className="ml-auto" disabled={locked}
+        onClick={()=>show({type:'stop'})}><Square size={11}/>停止全部</Button>}
+      {!active && record.ended && <span className="text-ink-muted ml-auto">结束于 {new Date(record.ended).toLocaleString()}</span>}
+    </footer>
+
+    {screen?.type==='evidence' && result && <Evidence result={result} close={close} title={selected?.title || '组合版本'}
+      prompt={selected?.prompt} acceptance={plan.tasks.find(t=>t.id===taskId)?.acceptance}/>}
+    {screen?.type==='consult' && <Consult {...props} close={close}/>}
+    {(screen?.type==='stop' || screen?.type==='repair') && <GroupSurface close={close}
+      title={screen.type==='repair'?'追加修复草稿？':taskId?'停止这项任务？':'停止全部协调任务？'}
+      footer={<><Button variant="ghost" onClick={close}>取消</Button>
+        <Button className="ml-auto" variant={screen.type==='repair'?'primary':'danger'} disabled={locked} onClick={()=>void confirm()}>
+          {screen.type==='repair'?'追加并打开会话':'确认停止'}
+        </Button></>}>
+      <strong>{selected ? selected.label + ' · ' + selected.title : grant.goal}</strong>
+      {screen.type==='repair' ? <p>仅将修复要求追加到这项任务的原会话。不会自动发出。每项只能生成一次，实际执行需要手动确认并另计调用。</p> :
+        <p>{taskId?'停止此项后，依赖它的任务可能无法继续。':'将停止后续派发并请求停止在途工作。'}已执行的操作不会自动撤销，请根据实际回执核对。</p>}
+    </GroupSurface>}
+  </>;
+}
