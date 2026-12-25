@@ -150,8 +150,8 @@ app.once('browser-window-created', (_, win) => {
         return { response: 0 };
       };
       if (browserChecks) win.show();
-      await until("button('执行计划')");
-      await run("button('执行计划').click()");
+      await until("button('交给 Lead 协调') && button('批量执行') && !button('批量执行').disabled");
+      await run("button('批量执行').click()");
       if (browserChecks) {
         await until("button('验收与总结') && !button('验收与总结').disabled && (document.querySelector('button [aria-label=待审阅]') || document.body.innerText.includes('异常'))");
         if (!await run("!!document.querySelector('button [aria-label=待审阅]')")) {
