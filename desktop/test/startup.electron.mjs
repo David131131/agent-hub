@@ -128,7 +128,7 @@ app.once('browser-window-created', (_, win) => {
       await run("button('开始测试').click()");
       await until("localStorage.getItem('agent-hub-setup')==='done'");
       assert.deepEqual(JSON.parse(await run("localStorage.getItem('agent-hub-quota-providers')")), ['codex']);
-      await run("button('对话').click()");
+      await run("button('工作台').click()");
       await until("document.querySelector('textarea:not(:disabled)')");
       await run(
         "const box=document.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(box,'first message');box.dispatchEvent(new Event('input',{bubbles:true}))",
@@ -153,8 +153,8 @@ app.once('browser-window-created', (_, win) => {
       await until("button('交给 Lead 协调') && button('批量执行') && !button('批量执行').disabled");
       await run("button('批量执行').click()");
       if (browserChecks) {
-        await until("button('验收与总结') && !button('验收与总结').disabled && (document.querySelector('button [aria-label=待审阅]') || document.body.innerText.includes('异常'))");
-        if (!await run("!!document.querySelector('button [aria-label=待审阅]')")) {
+        await until("button('审阅改动') || document.body.innerText.includes('异常')");
+        if (!await run("!!button('审阅改动')")) {
           const [last] = await run('agentHub.listRuns('+target+')');
           const history = await run('agentHub.getRunDetail('+JSON.stringify(last.runId)+')');
           console.log('FAILED REPAIR',history.result?.delivery?.verification.repairs);
@@ -162,9 +162,9 @@ app.once('browser-window-created', (_, win) => {
           throw Error('No verified candidate');
         }
       }
-      await until("document.querySelector('button [aria-label=待审阅]') && !button('验收与总结').disabled");
-      await run("button('验收与总结').click()");
-      await until("button('审阅改动')");
+      await until("button('审阅改动') && !button('审阅改动').disabled");
+      await run("button('审阅改动').click()");
+      await until("document.querySelector('[data-inspector] select[aria-label=检查版本]')?.value==='run' && document.querySelector('[data-inspector]')?.innerText.includes('待采纳版本')");
       const file = join(sample.path, 'bridge.txt');
       assert.equal(existsSync(file), false);
       const [record] = await run('agentHub.listRuns(' + target + ')');
@@ -183,6 +183,9 @@ app.once('browser-window-created', (_, win) => {
         assert.equal(proof.steps.filter(s=>s.kind==='page' && s.shot).length,4);
         assert.equal(proof.steps.filter(s=>s.kind==='repair' && s.shot).length,4);
         assert.equal(existsSync(join(sample.path,'index.html')),false);
+        await run("[...document.querySelectorAll('[data-inspector] [aria-label=检查栏内容] button')].find(b=>b.innerText.trim()==='检查').click()");
+        await until("button('查看完整记录')");
+        await run("button('查看完整记录').click()");
         await until("button('网页验收报告')");
         await run("button('网页验收报告').click()");
         await until("document.querySelector('[aria-label=网页验收报告]').innerText.includes('计数按钮')");
@@ -261,8 +264,18 @@ app.once('browser-window-created', (_, win) => {
         assert.equal(await run('typeof agentHub.' + method), 'function');
       }
       writeFileSync(join(sample.path, 'index.html'), '<!doctype html><h1>preview fixture</h1>');
-      await until("document.querySelector('button[title^=预览项目]')");
-      await run("document.querySelector('button[title^=预览项目]').click()");
+      const inspect = "[...document.querySelectorAll('button[aria-expanded]')].find(b=>b.innerText.trim()==='检查')";
+      await until(inspect);
+      await run(inspect + '.click()');
+      await until("document.querySelector('[data-inspector] select[aria-label=检查版本]')");
+      await run(`(()=>{
+        const versions=document.querySelector('[data-inspector] select[aria-label=检查版本]');
+        versions.value='current';
+        versions.dispatchEvent(new Event('change',{bubbles:true}));
+      })()`);
+      const preview="[...document.querySelectorAll('[data-inspector] button')].find(b=>b.innerText.trim()==='打开项目预览')";
+      await until(preview);
+      await run(preview + '.click()');
       await until("document.querySelector('button[title^=截图附到]')");
       await run("document.querySelector('button[title^=截图附到]').click()");
       await until("!document.querySelector('dialog[open]') && document.querySelector('button[title^=移除][title$=png]')");
@@ -271,12 +284,16 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(afterShot.messages.length, prior.messages.length);
       assert.equal(afterShot.activity, 'idle');
       console.log('PASS real preview capture attached to the active draft without sending');
-      await run("window.button=t=>[...document.querySelectorAll('button')].find(b=>b.innerText.startsWith(t));button('账号').click()");
+      await run("document.querySelector('button[aria-label=关闭检查栏]')?.click()");
+      await run("document.querySelector('button[aria-label=设置]').click()");
+      await until("document.querySelector('[data-project-tools] button') && getComputedStyle(document.querySelector('[data-project-tools]')).visibility==='visible'");
+      await run("[...document.querySelectorAll('[data-project-tools] button')].find(b=>b.innerText.startsWith('账号与工具')).click()");
       const toggle = "document.querySelector('#connection-codex [role=switch]')";
       await until(toggle + "?.ariaChecked==='true'");
       await run(toggle + '.click()');
-      await until("button('确认关闭')");
-      await run("button('确认关闭').click()");
+      const confirmDisable = "[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='确认关闭' && !b.disabled)";
+      await until(confirmDisable);
+      await run(confirmDisable + '.click()');
       await until(toggle + "?.ariaChecked==='false' && !"+toggle+".disabled");
       assert.equal((await open()).leadReady, false);
       assert.equal(await run('agentHub.getQuotas(true,'+target+',["codex"]).then(q=>q.length)'),0);

@@ -62,8 +62,8 @@ app.once('browser-window-created', (_, win) => {
   win.webContents.once('did-finish-load', async () => {
     try {
       await until("localStorage.getItem('agent-hub-last-project') === " + JSON.stringify(project));
-      await until("document.querySelector('nav[aria-label=主导航]')");
-      await run("[...document.querySelectorAll('nav button')].find(b => b.innerText.startsWith('项目')).click()");
+      await until("document.querySelector('button[title=项目管理]')");
+      await run("document.querySelector('button[title=项目管理]').click()");
       await until("document.querySelector('button[aria-current=true]')?.title.includes('2 次运行')");
       await until(
         "document.body.innerText.includes('最近运行') && document.body.innerText.includes('result.json 无法读取')",

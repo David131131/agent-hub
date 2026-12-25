@@ -27,7 +27,8 @@ export async function checkDelivery({ run, until, open, record, dir }) {
   );
   assert.equal(other.conversationId, prior.conversationId);
   assert.equal(other.items[0].revision, file.revision);
-  await run("button('查看成果').click()");
+  await until("document.querySelector('[data-inspector] button[aria-label=全部成果与历史]')");
+  await run("document.querySelector('[data-inspector] button[aria-label=全部成果与历史]').click()");
   await until('document.querySelector(\'button[data-file="bridge.txt"]\')');
   assert.equal(await run("document.querySelector('select[aria-label=历史版本]').value"), runId);
   await run("button('继续修改').click()");
