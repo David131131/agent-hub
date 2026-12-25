@@ -1,3 +1,5 @@
+import { SourceReceiver } from '../inspection/SourceDraft';
+import { maxPrompt as sourceLimit } from './model';
 import { tr } from '../../i18n/index.js';
 import { useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { WorkDraftAction } from '../inspection/ContinueHere';
@@ -222,6 +224,8 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
       </div>}
       {error && <p role="alert" className="shrink-0 max-h-16 overflow-auto text-err break-all px-4 py-2">{error}</p>}
       {session ? <div className="flex flex-col flex-1 min-h-0" key={session.id}>
+        {visible && shell?.dir && channel.ready && !pending && <SourceReceiver dir={shell.dir} kind="work"
+          id={session.id} draft={drafts.text(session)} limit={sourceLimit} update={value=>drafts.update(session.id,value)}/>}
         <TitleSlot><SessionHeader session={session}
           currentMember={state.members.some(m=>m.id===session.member.id && m.fingerprint===session.member.fingerprint)}
           files={<ProjectFiles member={session.member.label} disabled={!channel.ready || !!pending}
@@ -357,6 +361,7 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
   const shell=useWorkbench();
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const revealCheck = useRef<string|undefined>(undefined);
   const [limit, show] = useState(8);
   const {rounds} = session;
   const last = rounds.at(-1);
@@ -367,6 +372,7 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
   const restored = appendRecovery(draft, source);
   function startCheck(exact = false) {
     if (!last?.head) return;
+    revealCheck.current=exact ? undefined : last.id;
     follow.current = true;
     const node = scroll.current;
     if (node) node.scrollTop = node.scrollHeight;
@@ -379,8 +385,19 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
   }, [last?.id]);
   useLayoutEffect(() => {
     const node = scroll.current;
-    if (node && follow.current && last?.recheck) node.scrollTop = node.scrollHeight;
-  }, [last?.recheck?.at]);
+    if (!node || !last?.recheck) return;
+    if (follow.current || revealCheck.current===last.id) {
+      node.scrollTop=node.scrollHeight;
+      // A recheck can change the height again when its progress card unmounts.
+      const frame=requestAnimationFrame(()=>{
+        if(revealCheck.current===last.id){
+          node.scrollTop=node.scrollHeight;
+          revealCheck.current=undefined;
+        }
+      });
+      return ()=>cancelAnimationFrame(frame);
+    }
+  }, [last?.recheck?.at,last?.id]);
   useLayoutEffect(() => {
     const node = scroll.current!;
     const observer = new ResizeObserver(() => {
@@ -424,7 +441,7 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
           </div> : <p>{tr("这份旧记录缺少原检查参数，只能补充复验或继续修改。")}</p>)}
         </div>}
   </>;
-  return <div ref={scroll} onScroll={event => {
+  return <div ref={scroll} onWheel={e=>{if(e.deltaY<0)revealCheck.current=undefined;}} onScroll={event => {
     const node = event.currentTarget;
     if (node.clientHeight) follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 40;
   }} className="overflow-auto flex-1 min-h-0 px-4 py-3">

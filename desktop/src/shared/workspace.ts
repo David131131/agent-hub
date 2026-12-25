@@ -217,6 +217,16 @@ export class ProjectWorkspace {
     });
   }
 
+  // An unsent first message already needs a stable conversation id. Persist
+  // only the identity here, never the draft body in the searchable transcript.
+  private retainedDraftId?:string;
+  retainDraftConversation() {
+    const {conversationId,messages,runId,conversationTitle}=this.current;
+    if(this.retainedDraftId===conversationId || messages.length || runId || conversationTitle)return;
+    this.save(this.snapshot());
+    this.retainedDraftId=conversationId;
+  }
+
   // An otherwise empty project may never have produced a persisted chat.
   // Keep its ID across restarts and archiving when a repair is confirmed.
   retainRepairConversation() {

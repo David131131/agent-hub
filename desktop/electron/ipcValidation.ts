@@ -101,8 +101,8 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   deleteProject: [path, z.boolean().optional()],
   workspaceSearch: [z.object({
     query:z.string().max(512), member:z.string().max(256).optional(), projectKey:z.string().regex(/^[a-f0-9]{64}$/).optional(),
-    kind:z.enum(['project','lead','work','consult']).optional(), attention:z.boolean().optional(),
-    status:z.enum(['waiting','review','interrupted','running','failed','idle']).optional(),
+    kind:z.enum(['project','lead','work','consult']).optional(),
+    status:z.enum(['waiting','queued','review','interrupted','running','failed','idle']).optional(),
     since:z.number().int().min(0).safe().optional(),offset:z.number().int().min(0).safe().optional(),
   }).strict()],
   openProject: [path, z.boolean().optional(), z.string().regex(/^[a-f0-9]{64}$/).optional()],

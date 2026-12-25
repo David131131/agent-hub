@@ -110,6 +110,7 @@ const round = z.object({
   calls: count.optional(),
   tokens: count.optional(),
   includedCacheRead: count.optional(),
+  inputTokens: count.optional(),
   liveInput: z.boolean().optional(),
   guidance: z.array(z.object({
     id: uuid, text: z.string().max(4000), at: count,

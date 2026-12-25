@@ -1,3 +1,5 @@
+import { DraftAttachments } from '../DraftAttachments';
+import { SourceReceiver } from '../inspection/SourceDraft';
 import { tr } from '../../i18n/index.js';
 import { TitleSlot, useWorkbench } from '../workbench';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -156,6 +158,8 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
     onBringBack(part);
   }
   return <section className="flex flex-col min-h-0 flex-1" aria-label={tr("独立话题")}>
+    {visible && !obsolete && !pending && <SourceReceiver dir={session.dir} kind="consult" id={id}
+      draft={text} limit={textLimit} update={value=>drafts.update(id,value)}/>}
     <TitleSlot>
     <div className={shell?'flex items-center min-w-0 gap-1.5 w-full':'flex items-center gap-1 px-4 py-2.5 border-b border-line shrink-0'}>
       {shell && <span className="shrink-0 text-ink-muted">{tr("单独讨论")}</span>}
@@ -227,6 +231,7 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
         {other && <button onClick={() => jump(other.id)} className="text-activity text-left px-1 cursor-pointer hover:underline break-all">
           {other.member.name}{tr(" 正在处理「")}{other.title}{tr("」，完成或停止后可发送。查看咨询")}
         </button>}
+        <DraftAttachments key={projectKey+id} scope={projectKey+':consult:'+id} count={attachments.length}/>
         {fileError && <p role="alert" className="text-err break-all">{fileError}</p>}
         {edit?.error && <p role="alert" className="text-err break-all">{tr("草稿未保存 · ")}{edit.error}
           <Button size="sm" variant="ghost" onClick={() => void drafts.flush(id)}>{tr("重新保存")}</Button></p>}

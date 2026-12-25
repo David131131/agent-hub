@@ -1,5 +1,5 @@
 export type SearchKind = 'project'|'lead'|'work'|'consult';
-export type SearchStatus = 'waiting'|'review'|'interrupted'|'running'|'failed'|'idle';
+export type SearchStatus = 'waiting'|'queued'|'review'|'interrupted'|'running'|'failed'|'idle';
 export interface WorkspaceHit {
   dir: string;
   projectKey: string;
@@ -16,7 +16,6 @@ export interface WorkspaceHit {
 export interface WorkspaceQuery {
   query: string;
   projectKey?: string;
-  attention?: boolean;
   kind?: SearchKind;
   member?: string;
   status?: SearchStatus;

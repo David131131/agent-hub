@@ -150,7 +150,7 @@ export class ConsultationBook {
     this.revision++;
   }
 
-  // Only Lead drafts containing an explicitly transferred quotation are persisted.
+  // Lead drafts stay in the project identity directory and are excluded from search.
   leadDraft(conversationId: string, value?: string) {
     const file = join(this.folder, 'lead-' + uuid.parse(conversationId) + '.json');
     if (value === undefined && !existsSync(file)) return '';

@@ -10,7 +10,7 @@ const kinds=():Record<SearchKind,string>=>({
   project:tr("项目"), lead:tr("主线"), work:tr("工作会话"), consult:tr("单独讨论"),
 });
 const statuses=():Record<SearchStatus,string>=>({
-  waiting:tr("等你处理"), review:tr("待审阅"), interrupted:tr("已中断"),
+  waiting:tr("等你处理"), queued:tr("排队中"), review:tr("待审阅"), interrupted:tr("已中断"),
   running:tr("进行中"), failed:tr("失败"), idle:tr("空闲"),
 });
 

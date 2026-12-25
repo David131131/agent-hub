@@ -52,6 +52,7 @@ export interface WorkRound {
   calls?: number;
   tokens?: number;
   includedCacheRead?: number;
+  inputTokens?: number;
   canReview?: boolean;
   liveInput?: boolean; // explicitly requested for this round
   canSteer?: boolean; // ephemeral, only while the exact native turn is active

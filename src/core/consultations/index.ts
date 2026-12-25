@@ -31,11 +31,16 @@ function validImage(file: string) {
 // Project just two fields, including when the store has extra metadata or
 // former attachment names. Give recent messages priority and bound the JSON.
 function context(history: ConsultationTurn['history']) {
+  // Preserve every user turn and the newest complete reply. A long, byte-for-byte
+  // repeated assistant answer needs only one copy in a portable transcript.
+  const replies = new Set<string>();
   const lines: string[] = [];
   let remaining = 12000;
   for (const { role, text } of history.slice(-12).reverse()) {
     if ((role !== 'user' && role !== 'assistant') || typeof text !== 'string' || !text.trim()) continue;
-    const excerpt = text.length > 4000 ? text.slice(0, 4000) + '…（已截断）' : text;
+    const repeated = role==='assistant' && text.length>=256 && replies.has(text);
+    if(role==='assistant' && text.length>=256) replies.add(text);
+    const excerpt = repeated ? '（此回复与后文同一条回复重复，内容仅保留一次）' : text.length > 4000 ? text.slice(0, 4000) + '…（已截断）' : text;
     const line = JSON.stringify({ role, text: excerpt });
     if (line.length + 1 > remaining) break;
     lines.unshift(line);
@@ -81,7 +86,8 @@ export const runConsultation: RunConsultation = async ({
   if (images?.length && (!member.supportsImages || images.length > 5 || !images.every(validImage)))
     return failure('该成员或所选图片不支持本次咨询。请检查图片或改用文字。');
 
-  const prompt = (resumeId ? '' : context(history)) + '当前问题\n' + (text.trim() ? text : '请分析本轮选中的图片。');
+  const previous = resumeId ? '' : context(history);
+  const prompt = previous + '当前问题\n' + (text.trim() ? text : '请分析本轮选中的图片。');
   const raw = await adapter.run(prompt, {
     cwd,
     mode: 'readonly',
@@ -90,7 +96,10 @@ export const runConsultation: RunConsultation = async ({
     systemPrompt: providerId(agent) === 'gemini'
       ? instructions + '\n本次咨询不能接收交互确认。只用允许的内置只读工具，不要运行终端命令。材料不足时请明确哪些内容未能核实，告诉用户需要补充哪些片段。'
       : instructions,
-    usageTag: { kind: 'consultation', taskId: topicId },
+    usageTag: { kind: 'consultation', taskId: topicId,
+      continuation:resumeId?'native':previous?'history':'fresh',
+      contextChars:{summary:previous.length},
+    },
     ...(resumeId ? { resumeId } : {}),
     ...(images?.length ? { images: [...images] } : {}),
   });

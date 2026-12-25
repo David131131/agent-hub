@@ -190,3 +190,21 @@ it('propagates budget errors without fallback or re-dispatch', async () => {
   await expect(send()).rejects.toBe(err);
   expect(run).toHaveBeenCalledTimes(1);
 });
+
+it('retains questions and the latest exact reply once without an extra model request',async()=>{
+  const {send,adapter}=turn('codex');
+  const long='Distinctive long answer. '.repeat(120);
+  const similar=long+'Correction at end.';
+  await send({history:[{role:'user',text:long},{role:'assistant',text:long},
+    {role:'user',text:'Question 2'},{role:'assistant',text:similar},
+    {role:'user',text:'Question 3'},{role:'assistant',text:long}],text:'Keep current text in full.'});
+  expect(adapter.calls).toHaveLength(1);
+  const {prompt,opts}=adapter.calls[0];
+  expect(prompt.split(long)).toHaveLength(4);
+  expect(prompt).toContain(similar);
+  expect(prompt).toContain('Question 2');
+  expect(prompt).toContain('Question 3');
+  expect(prompt.endsWith('Keep current text in full.')).toBe(true);
+  expect(opts.usageTag?.continuation).toBe('history');
+  expect(opts.usageTag?.contextChars?.summary).toBe(prompt.indexOf('当前问题'));
+});

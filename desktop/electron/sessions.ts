@@ -173,7 +173,11 @@ export class ProjectSessions {
   }
 
   leadDraft(dir:string,cid:string,value?:string) {
-    this.get(dir).workspace.assertConversation(cid);
+    const {workspace}=this.get(dir);
+    // Navigation can overtake the initial read. Never return a different draft.
+    if(value===undefined && workspace.state.conversationId!==cid)return '';
+    workspace.assertConversation(cid);
+    if(value)workspace.retainDraftConversation();
     return this.consultations.leadDraft(dir,cid,value);
   }
 
@@ -185,6 +189,13 @@ export class ProjectSessions {
     private readonly saveArtifacts?: (dir:string, runId:string, conversationId?:string)=>Promise<void>,
     private readonly verifyPage?: (project: string) => ExecuteOptions['browserChecks'],
   ) {}
+
+  // WorkspaceIndex passes an already resolved project path. Avoid rebuilding
+  // the array of open workspaces for each archived conversation in search.
+  searchLead(path:string,cid:string){
+    const state=this.sessions.get(path)?.workspace.state;
+    return state?.conversationId===cid?state:undefined;
+  }
 
   get states() {
     return [...this.sessions.values()].map((s) => s.workspace.state);

@@ -14,10 +14,10 @@ type Kind = Exclude<WorkspaceHit['kind'],'project'>;
 type Item = { id:string; kind:Kind; title:string; member?:string; status:SearchStatus; updatedAt:number; request?:string };
 type Doc = { item:Item; chunks:{id?:string;text:string;normalized:string}[]; length:number; limited:boolean };
 type Entry = {stamp:string; doc:Doc};
+type Scan = {docs:Doc[];incomplete:boolean};
 type Live = (dir:string, item:Item)=>SearchStatus|undefined;
 const MAX_TEXT=32_000_000, MAX_FILE=16*1024*1024, MAX_ENTRIES=12_000;
 const idPattern=/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}\.json$/;
-const order:Record<SearchStatus,number>={waiting:0,interrupted:1,failed:2,review:3,running:4,idle:5};
 const missing=(e:unknown)=>(e as NodeJS.ErrnoException)?.code==='ENOENT';
 
 // Index only displayed messages, changed file names and titles. Never copy drafts,
@@ -55,7 +55,7 @@ function extract(raw:string, kind:Kind, key:string, expected?:string):Doc {
     if(record.projectKey!==key||s.id!==expected)throw Error();
     const phase=last?.phase;
     item={id:s.id,kind,title:s.title,member:agentMeta(s.member.id).shortName,updatedAt:s.updated,
-      status:phase==='pending'?'review':phase==='failed'?'failed':
+      status:phase==='pending'?(last?.verification==='failed'?'failed':'review'):phase==='failed'?'failed':
         (phase==='interrupted'||(last&&!last.ended && ['confirming','running','waiting','checking','stopping'].includes(phase!)))?'interrupted':'idle'};
     for(const r of [...s.rounds].reverse()){
       add(r.answer); add(r.prompt); add(r.files.join(' '));
@@ -77,10 +77,10 @@ async function regular(file:string){
   if(!s.isFile()||s.nlink!==1n||s.size>BigInt(MAX_FILE))throw Error();
   return s;
 }
-async function records(dir:string, skipLead:boolean){
+async function records(dir:string){
   try {
     if(!(await lstat(dir)).isDirectory())throw Error();
-    return (await readdir(dir)).filter(name=>idPattern.test(name)&&(!skipLead||!name.startsWith('lead-')));
+    return (await readdir(dir)).filter(name=>idPattern.test(name));
   }catch(e){if(missing(e))return [];throw e;}
 }
 
@@ -88,14 +88,15 @@ async function records(dir:string, skipLead:boolean){
 // which transcripts need reparsing. Concurrent keystrokes share a single scan.
 export class WorkspaceIndex {
   private files=new Map<string,Entry>();
-  private pending=new Map<string,Promise<{docs:Doc[];incomplete:boolean}>>();
+  private pending=new Map<string,{key:string; task:Promise<Scan>}>();
   private generation=0;
   private chars=0;
   private recent=new Map<string,{at:number;key:string;docs:Doc[];incomplete:boolean}>();
   constructor(private live:Live=()=>undefined,private projects=()=>listProjects([], 'index')){}
   invalidate(dir:string){
     this.generation++;
-    for(const id of [dir+'|all',dir+'|recent']){this.recent.delete(id);for(const k of this.pending.keys()) if(k.endsWith(id))this.pending.delete(k);}
+    this.recent.delete(dir);
+    this.pending.delete(dir);
   }
   private async read(path:string,kind:Kind,key:string,expected?:string){
     const s=await regular(path);
@@ -119,36 +120,39 @@ export class WorkspaceIndex {
       return doc;
     }finally{await h.close();}
   }
-  private load(p:ProjectEntry,attention:boolean){
-    const id=p.path+(attention?'|recent':'|all');
+  private load(p:ProjectEntry){
+    const id=p.path;
     const cached=this.recent.get(id);
     const key=p.projectKey!;
     if(cached && Date.now()-cached.at<1200 && cached.key===key)return Promise.resolve(cached);
-    const request=key+id;
-    const running=this.pending.get(request);
-    if(running)return running;
+    const running=this.pending.get(id);
+    if(running?.key===key)return running.task;
     const generation=this.generation;
-    const task=this.scan(p.path,key,attention).then(result=>{
-      if(generation===this.generation && this.recent.size<256 && !result.incomplete) this.recent.set(id,{...result,key,at:Date.now()});
+    const task:Promise<Scan>=this.scan(p.path,key).then(result=>{
+      if(generation===this.generation && this.pending.get(id)?.task===task){
+        if(this.recent.size>=256)this.recent.delete(this.recent.keys().next().value!);
+        this.recent.set(id,{...result,key,at:Date.now()});
+      }
       return result;
-    }).finally(()=>{if(this.pending.get(request)===task)this.pending.delete(request);});
-    this.pending.set(request,task);
+    }).finally(()=>{if(this.pending.get(id)?.task===task)this.pending.delete(id);});
+    this.pending.set(id,{key,task});
     return task;
   }
-  private async scan(dir:string,key:string,attention:boolean){
-    const paths=workspacePaths(dir);
+  private async scan(dir:string,key:string):Promise<Scan>{
+    let paths;
     const docs:Doc[]=[];
     let length=0;
     let incomplete=false;
     try{
-      if(!(await lstat(dirname(paths.current))).isDirectory()||projectKey(dir)!==key)throw Error();
+      if(projectKey(dir)!==key)throw Error();
+      paths=workspacePaths(dir);
+      if(!(await lstat(dirname(paths.current))).isDirectory())throw Error();
     }catch(e){return {docs,incomplete:!missing(e)};}
     try{docs.push(await this.read(paths.current,'lead',key));}catch(e){if(!missing(e))incomplete=true;}
     for(const [folder,kind] of [[paths.workSessions,'work'],[paths.consultations,'consult'],[paths.archive,'lead']] as const){
       if(length>=MAX_TEXT)break;
-      if(attention&&kind==='lead')continue;
       try{
-        const names=await records(folder,kind==='consult');
+        const names=await records(folder);
         const count=Math.min(names.length,MAX_ENTRIES-docs.length);
         if(count<names.length)incomplete=true;
         for(let i=0;i<count;i+=8){
@@ -168,7 +172,7 @@ export class WorkspaceIndex {
     const seen=new Set<string>();
     const accept=(hit:WorkspaceHit)=>{
       if(hit.member)members.add(hit.member);
-      if((q.attention&&hit.status==='idle')||(q.status&&q.status!==hit.status)||(q.member&&q.member!==hit.member)||
+      if((q.status&&q.status!==hit.status)||(q.member&&q.member!==hit.member)||
         (q.kind&&q.kind!==hit.kind)||(q.since&&hit.updatedAt<q.since))return;
       rows.push(hit);
     };
@@ -177,7 +181,7 @@ export class WorkspaceIndex {
       if(!key||seen.has(key)||(q.projectKey && q.projectKey!==key))continue;
       seen.add(key);
       const prefix={projectName:p.name,projectKey:key,dir:p.path};
-      const data=q.kind==='project'?{docs:[],incomplete:false}:await this.load(p,!!q.attention);
+      const data=q.kind==='project'?{docs:[],incomplete:false}:await this.load(p);
       try{if(projectKey(p.path)!==key)throw Error();}catch{incomplete=true;continue;}
       incomplete ||= data.incomplete;
       const projectMatch=p.name.toLowerCase().includes(needle);
@@ -192,13 +196,12 @@ export class WorkspaceIndex {
         const found=needle?chunks.find(c=>c.normalized.includes(needle)):undefined;
         if(!found&&!projectMatch&&!item.title.toLowerCase().includes(needle)&&!item.member?.toLowerCase().includes(needle))continue;
         const start=found?Math.max(0,found.normalized.indexOf(needle)-24):0;
-        const snippet=q.attention?undefined:(found??chunks[0])?.text.slice(start,start+140);
+        const snippet=(found??chunks[0])?.text.slice(start,start+140);
         accept({...prefix,...safe,snippet,matchId:found?.id,status:this.live(p.path,item)??item.status});
       }
     }
-    rows.sort((a,b)=>(q.attention?order[a.status]-order[b.status]:0)||b.updatedAt-a.updatedAt||a.id.localeCompare(b.id));
+    rows.sort((a,b)=>b.updatedAt-a.updatedAt||a.id.localeCompare(b.id));
     const start=q.offset??0;
     return {rows:rows.slice(start,start+50),total:rows.length,members:[...members].sort(),incomplete};
   }
 }
-

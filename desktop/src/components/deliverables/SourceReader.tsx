@@ -21,7 +21,7 @@ function JsonValue({ value, name, depth = 0 }: { value: unknown; name: string; d
 }
 
 // Tokens are rendered as text only. Don't parse markup from a source file.
-function highlight(line: string) {
+export function highlight(line: string) {
   if (line.length > 600) return line;
   return line.split(/(\/\/.*|#[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\b(?:const|let|function|export|import|async|await|from|return|class|extends|def|if|else|for|true|false|null|in|interface|type|\d+)\b)/g)
     .map((part, i) => i % 2 === 0 ? part :

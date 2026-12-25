@@ -1,3 +1,4 @@
+import { DraftAttachments } from './DraftAttachments';
 import { tr } from '../i18n/index.js';
 import { pairedReviews } from './inspection/chatResults';
 import { DirectAction } from './DirectAction';
@@ -33,6 +34,7 @@ import { PixelWelcomeRow } from './pixel/PixelStage';
 import { shouldShowMascot, useMascotMode } from './pixel/registry';
 
 interface ChatViewProps {
+  draftProjectKey?: string;
   onRemember?: (text: string) => void;
   assistance?: React.ReactNode;
   input: string;
@@ -107,6 +109,7 @@ function MemoryBookmark({ msg, save }: { msg: ChatMessage; save?: (text: string)
 }
 
 export function ChatView({
+  draftProjectKey,
   onRemember,
   assistance,
   input,
@@ -686,6 +689,8 @@ export function ChatView({
 
       {assistance ?? <div className="shrink-0 bg-canvas px-6 pt-2 pb-3">
         <div className="max-w-[780px] mx-auto">
+          {draftProjectKey && <DraftAttachments key={draftProjectKey+conversation.id}
+            scope={draftProjectKey+':lead:'+conversation.id} count={files.length}/>}
           <div className="relative surface-card rounded-2xl p-2 flex flex-wrap items-end gap-1.5 focus-within:ring-1 focus-within:ring-line-strong transition-shadow">
             {enabled && (
               <MediaControls

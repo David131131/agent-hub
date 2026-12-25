@@ -9,12 +9,22 @@ type Draft = {
   error?: string;
 };
 
+// Keep a small, window-local set of picked files when switching projects.
+// Eviction or a restart leaves only the re-selection notice, never a disk copy.
+const selections=new Map<string,Map<string,File[]>>();
+function retain(projectKey:string,files:Map<string,File[]>) {
+  if(!files.size){ selections.delete(projectKey); return; }
+  selections.delete(projectKey);
+  selections.set(projectKey,files);
+  while(selections.size>6)selections.delete(selections.keys().next().value!);
+}
+
 // Serialize writes per topic so a late autosave cannot reinstate a sent draft.
 export function useDrafts(projectKey: string, change: Change) {
   const [, redraw] = useReducer(n => n + 1, 0);
   const edits = useRef(new Map<string, Draft>()).current;
   const pending = useRef(new Map<string, Promise<void>>()).current;
-  const files = useRef(new Map<string, File[]>()).current;
+  const files = useRef(selections.get(projectKey) ?? new Map<string, File[]>()).current;
   const alive = useRef(false);
 
   function flush(id: string): Promise<void> | undefined {
@@ -50,6 +60,7 @@ export function useDrafts(projectKey: string, change: Change) {
     clearTimeout(edits.get(id)?.timer);
     edits.delete(id);
     files.delete(id);
+    retain(projectKey,files);
     if (alive.current) redraw();
   }
 
@@ -67,6 +78,7 @@ export function useDrafts(projectKey: string, change: Change) {
     attach(id: string, selection: File[]) {
       if (selection.length) files.set(id, selection);
       else files.delete(id);
+      retain(projectKey,files);
       redraw();
     },
   };

@@ -1,6 +1,8 @@
 import { tr } from '../../i18n/index.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Activity, BookOpen, CheckCircle2, FileDiff, History, RefreshCw, X } from 'lucide-react';
+import { Browser as ProjectBrowser } from "../workSessions/ProjectFiles";
+import { useSourceQuote } from "./SourceDraft";
+import { FolderTree, Activity, BookOpen, CheckCircle2, FileDiff, History, RefreshCw, X } from 'lucide-react';
 import type { Delivery } from '../../shared/types';
 import { Button } from '../ui/Button';
 import { selectStyle } from '../deliverables/Panel';
@@ -17,7 +19,7 @@ export function Inspector(props: InspectionProps) {
   const { target, client, close, history } = props;
   const isWork=target.kind==='work' && !target.group && !target.tab && !!target.runId;
   const hasProgress=isWork || (target.live && target.kind==='lead');
-  const [tab, choose] = useState<Section|'progress'>(target.tab ?? (hasProgress && (target.live || !target.head) ? 'progress' : target.runId ? 'changes' : 'preview'));
+  const [tab, choose] = useState<Section|'progress'|'files'>(target.tab ?? (hasProgress && (target.live || !target.head) ? 'progress' : target.runId ? 'changes' : 'preview'));
   const [current, project] = useState(!target.runId);
   const wasRunning = useRef(target.live);
   useEffect(()=>{
@@ -35,7 +37,13 @@ export function Inspector(props: InspectionProps) {
     props.progressDock({id:target.id,runId:id,node:slot.current,close});
     return ()=>props.progressDock?.(null);
   },[isWork,tab,props.progressDock,id,target.id,close]);
-  const entries=hasProgress && !current ? [['progress', tr("进度"), Activity] as const, ...sections] : sections;
+  const quote = useSourceQuote(target,props.leadDraft,close);
+  const [visitedFiles,visitFiles]=useState(false);
+  const entries=[
+    ...(hasProgress && (!current || !id) ? [['progress', '进度', Activity] as const] : []),
+    ...(target.live && !id ? [] : sections),
+    ...(client.listArtifacts && client.getArtifact ? [['files','文件',FolderTree] as const] : []),
+  ];
   const live = useMemo(() => ({ ...target, runId: undefined, head: undefined }), [target]);
   const ref = useRef<HTMLDialogElement>(null);
   const [drawer, setDrawer] = useState(() => matchMedia('(max-width: 1219px)').matches);
@@ -56,7 +64,7 @@ export function Inspector(props: InspectionProps) {
     };
   }, [drawer]);
   useEffect(() => {
-    if (!id || current || target.live || tab==="progress") return;
+    if (!id || current || target.live || tab==="progress" || tab==="files") return;
     let alive = true;
     client.getRunDetail(id).then(
       (detail) => {
@@ -71,7 +79,7 @@ export function Inspector(props: InspectionProps) {
     return () => {
       alive = false;
     };
-  }, [client, target, id, current, tick, tab==='progress']);
+  }, [client, target, id, current, tick, tab==='progress'||tab==='files']);
   const d = version?.d;
   const reload = () => {
     set(undefined);
@@ -117,7 +125,7 @@ export function Inspector(props: InspectionProps) {
             <X size={16} />
           </button>
         </header>
-        {!(tab==='progress' && !id) && <div className="flex gap-1 items-center px-4 pb-3">
+        {tab!=='files' && !(tab==='progress' && !id) && <div className="flex gap-1 items-center px-4 pb-3">
           <select
             aria-label={tr("检查版本")}
             value={current ? 'current' : 'run'}
@@ -155,12 +163,12 @@ export function Inspector(props: InspectionProps) {
           </Button>
         </div>}
         <div className="flex gap-1 px-4 pb-2 border-b border-line" role="group" aria-label={tr("检查栏内容")}>
-          {!(tab==='progress' && !id) && entries.map(([key, name, Icon]) => (
+          {entries.map(([key, name, Icon]) => (
             <button
               key={key}
               type="button"
               aria-pressed={tab === key}
-              onClick={() => choose(key)}
+              onClick={() => { if(key==='files')visitFiles(true); choose(key); }}
               className={
                 'flex-1 flex justify-center items-center gap-1.5 py-1.5 rounded-lg cursor-pointer ' +
                 (tab === key ? 'bg-active font-medium' : 'hover:bg-hover text-ink-secondary')
@@ -171,7 +179,10 @@ export function Inspector(props: InspectionProps) {
             </button>
           ))}
         </div>
-        {tab==='progress' ? (
+        {visitedFiles && <div className={tab==='files'?'flex flex-1 min-h-0 flex-col gap-3 p-3':'hidden'}>
+          <ProjectBrowser inline client={client} dir={target.dir} close={close} add={quote} member="" disabled={false}/>
+        </div>}
+        {tab==='files' ? null : tab==='progress' ? (
           target.kind==='lead' ? props.leadProgress : <div className="flex-1 min-h-0" ref={slot} data-progress-dock=""/>
         ) : current ? (
           tab === 'preview' ? (

@@ -122,6 +122,31 @@ export function LanguagePicker() {
   </div>;
 }
 
+const keepDraftsKey='agent-hub:save-new-lead-drafts';
+export function saveNewLeadDrafts(){
+  try{return localStorage.getItem(keepDraftsKey)==='1';}catch{return false;}
+}
+
+export function DraftPreference(){
+  const [enabled,set]=useState(saveNewLeadDrafts);
+  const [failed,fail]=useState(false);
+  const label=tr("本机保存新主线草稿");
+  return <div className="px-2 pb-2">
+    <div className="flex gap-2 items-center justify-between text-ink-secondary"
+      title={tr("仅保存文字，发送或清空后删除。已保存的草稿继续保留至发送或清空。")}>
+      <span>{label}</span>
+      <Toggle label={label} enabled={enabled} disabled={false} click={()=>{
+        try {
+          localStorage.setItem(keepDraftsKey,enabled?'0':'1');
+          set(!enabled);
+          fail(false);
+        } catch {fail(true);}
+      }}/>
+    </div>
+    {failed && <p className="text-xs text-err" role="alert">{tr("无法保存草稿偏好")}</p>}
+  </div>;
+}
+
 function Toggle({
   label,
   enabled,

@@ -1,3 +1,4 @@
+import { ResumeCard } from './ResumeCard';
 import { conversationTitle } from '../../shared/conversations';
 import { language, tr } from '../../i18n/index.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -219,6 +220,7 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
     cache?.(JSON.parse(snapshot),{total:entries.length,unread:unreadCount,hasPrevious});
   },[snapshot,cache,entries.length,unreadCount,hasPrevious]);
   if (shell) return <>
+    {ready && shell.globalSearch && <ResumeCard {...{entries,prefs,current,workspace,state,work,choose}}/>}
     {dock && createPortal(<div data-session-dock="" data-session-switcher=""
       onPointerEnter={()=>hold(liveOrder.map(e=>e.key))} onPointerLeave={()=>hold([])} className="app-no-drag pl-2 py-1 text-xs">
       {quick.map(e=>row(e,true))}

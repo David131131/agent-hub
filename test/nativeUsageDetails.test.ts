@@ -298,7 +298,7 @@ it('persists the verified exec baseline over a new WorkCenter without exposing i
     };
     const file = join(workspacePaths(dir).workSessions, id + '.json');
     const first = await run(center, 'REQ_ONE');
-    expect(first.tokens).toBe(108);
+    expect(first).toMatchObject({tokens:108,inputTokens:100,includedCacheRead:30});
     expect(JSON.parse(readFileSync(file, 'utf8')).checkout.codexUsage).toMatchObject({
       tokens: 108,
       input: 100,
@@ -355,7 +355,7 @@ it('persists the verified exec baseline over a new WorkCenter without exposing i
       nativeId: thread,
       codexUsage: { tokens: 108 },
     });
-    expect(await run(await open(), 'REQ_TWO')).toMatchObject({ tokens: 216, continuity: 'verified' });
+    expect(await run(await open(), 'REQ_TWO')).toMatchObject({ tokens: 216, inputTokens: 200, includedCacheRead: 60, continuity: 'verified' });
     expect(JSON.parse(readFileSync(file, 'utf8')).checkout.codexUsage.tokens).toBe(324);
     expect(mock.calls.map((c) => c.opts.usageTag?.continuation)).toEqual(['fresh', 'native']);
     expect(mock.calls[1].opts.usageTag?.contextChars?.summary).toBe(0);

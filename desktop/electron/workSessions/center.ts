@@ -139,8 +139,14 @@ export class WorkCenter {
   }
   searchStatus(dir:string,id:string){
     for(const job of this.jobs.values()) if(job.dir===dir && job.id===id){
-      const phase=job.session.rounds.at(-1)?.phase;
-      return phase==='waiting'||phase==='confirming'?'waiting' as const:'running' as const;
+      const round=job.session.rounds.at(-1);
+      if(round?.phase==='confirming')return 'waiting' as const;
+      if(round?.phase==='waiting'){
+        // Waiting on the native concurrency limit does not require user action.
+        const request=this.projects.states.find(s=>s.path===dir)?.requests?.find(r=>r.repairId===round.id);
+        return !request?'queued' as const:request.phase==='waiting'?'waiting' as const:'running' as const;
+      }
+      return 'running' as const;
     }
   }
   progress() {
@@ -660,6 +666,11 @@ export class WorkCenter {
         if (!usage.incomplete) {
           round.calls = totals.calls;
           round.tokens = totals.reported === totals.calls ? totals.tokens : undefined;
+          if (reports.length && reports.every(r => r.result==='ok' && r.tokenUsage?.input!=null &&
+              r.tokenUsage.scope!=='unknown' && Number.isSafeInteger(r.tokenUsage.input))) {
+            const input = reports.reduce((n,r)=>n+r.tokenUsage!.input!,0);
+            if (Number.isSafeInteger(input)) round.inputTokens = input;
+          }
           if (round.tokens && reports.every(r => r.tokenUsage?.cacheInInput === true &&
               r.tokenUsage.scope !== 'unknown' && r.tokenUsage.cacheRead != null &&
               r.tokenUsage.cacheRead <= (r.tokenUsage.input ?? -1) && r.tokenUsage.cacheRead <= r.tokens!)) {

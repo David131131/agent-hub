@@ -336,8 +336,10 @@ const coordinator=new LeadCoordinator(sessions,work,async (detail,signal)=>{
 const library=new WorkspaceIndex((dir,item)=>{
   if(item.kind==='work') return work.searchStatus(dir,item.id);
   if(item.kind==='consult') return item.request && sessions.consultations.hasRequest(item.request) ? 'running' : undefined;
-  const state=sessions.states.find(s=>s.path===dir && s.conversationId===item.id);
-  if(state?.requests?.length) return state.requests.some(r=>r.phase!=='interrupted')?'waiting':'interrupted';
+  const state=sessions.searchLead(dir,item.id);
+  const requests=state?.requests?.filter(r=>!r.repairId);
+  if(requests?.some(r=>r.phase==='waiting'))return 'waiting';
+  if(requests?.some(r=>r.phase==='interrupted'))return 'interrupted';
   if(state && state.activity!=='idle')return 'running';
 });
 sessions.coordinating=dir=>work.isCoordinating(dir);

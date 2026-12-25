@@ -271,6 +271,7 @@ it('release on assistance lets the peer finish, and the answer returns only to i
   await vi.waitFor(() => expect(projects.states[0].requests?.length).toBe(1), { timeout: 16000 });
   const card = projects.states[0].requests![0];
   expect(card.repairId).toBe(session(a).rounds[0].id);
+  expect(center.searchStatus(dir,a)).toBe('waiting');
   run(b, 'tests B');
   await vi.waitFor(() => expect(session(b).rounds.at(-1)?.ended).toBeTruthy(), { timeout: 16000 });
   expect(session(b).rounds[0].phase).toBe('pending');
@@ -308,6 +309,7 @@ it('cancels a queued writer without a second reservation when concurrency is one
     await vi.waitFor(() => expect(codex.calls).toHaveLength(1), { timeout: 14000 });
     run(b, 'tests B');
     await vi.waitFor(() => expect(session(b).rounds[0].phase).toBe('waiting'), { timeout: 14000 });
+    expect(center.searchStatus(dir,b)).toBe('queued');
     stop(b);
     await vi.waitFor(() => expect(session(b).rounds[0].calls).toBe(0), { timeout: 8000 });
     expect(codex.calls).toHaveLength(1);

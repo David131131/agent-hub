@@ -1,3 +1,4 @@
+import { InputSeries } from './briefs/InputTrendPanel';
 import { tr, language } from '../i18n/index.js';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChartNoAxesColumn, Clock3, Coins, Repeat2, X, Settings2, RefreshCw } from 'lucide-react';
@@ -648,6 +649,7 @@ function UsageDialog({
               <span>{tr("暂无可比较的用量")}</span>}
             <span>{tr("有分项数据 ")}{detailed} / {rows.length}{tr(" 次")}</span>
           </p>}
+          <InputSeries records={rows} period={period}/>
           <Statistics tab={tab} setTab={setTab} key={dir} dir={dir} projects={report.projects} records={rows} />
           {repeated.calls > 0 && (
             <p className="text-[11px] text-ink-muted">

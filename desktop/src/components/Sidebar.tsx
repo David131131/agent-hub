@@ -28,7 +28,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { PermissionPicker } from './PermissionPicker';
-import { LanguagePicker } from './DesktopPreferences';
+import { DraftPreference, LanguagePicker } from './DesktopPreferences';
 import { AppUpdate } from './AppUpdate';
 import { MASCOT_MODE_LABELS, type MascotMode } from './pixel/registry';
 import { formatUsd } from '../shared/routing';
@@ -775,6 +775,7 @@ export function Sidebar({
                     <span className="ml-auto text-ink-muted text-[10px]">{keys}</span>
                   </button>)}
                 <div className="p-2"><LanguagePicker /></div>
+                {typeof window!=='undefined' && !!window.agentHub?.leadDraft && <DraftPreference/>}
                 {currentProject && <p className="border-t border-line mt-1 pt-2 px-2 text-ink-muted truncate">{tr("当前项目 · ")}{currentProject.name}</p>}
                 <button type="button" className="flex items-center gap-2 w-full p-2 hover:bg-hover rounded-lg cursor-pointer"
                   onClick={()=>{showMenu(false);onSelectTab('deliverables');}}>

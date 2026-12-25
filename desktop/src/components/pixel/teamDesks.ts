@@ -65,7 +65,7 @@ export function teamDesks(config: Pick<HubConfig,'enabledAgents'|'lead'|'reviewe
       activeCount, doneCount:0, totalTasks:0,
     });
   }
-  const forRun = (id:string) => id ? preferred(requests.filter(r=>r.runId===id)) : undefined;
+  const forRun = (id:string) => id ? preferred(requests.filter(r=>(r.repairId??r.runId)===id)) : undefined;
   for (const s of sessions ?? []) {
     const round = s.rounds.at(-1);
     if (!round || !active(round)) continue;
