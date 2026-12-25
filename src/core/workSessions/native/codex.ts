@@ -2,7 +2,7 @@ import type { NativeTurn } from '../contract.js';
 import type { AgentRunOptions } from '../../types.js';
 
 // A bound work turn opts into Codex thread handling. A resumeId alone is
-// insufficient: ordinary jobs, consultations and Lead calls keep exec semantics.
+// insufficient. Read-only consultation uses its own private meter marker.
 const work = Symbol('codex-work-turn');
 const steering = Symbol('codex-live-turn');
 export function codexWorkOptions(options: AgentRunOptions, onSteer?: NativeTurn['onSteer']) {
@@ -26,14 +26,31 @@ export function uuid(value: unknown): value is string {
   );
 }
 
-export function codexReceipt(expected: string | undefined) {
+export function codexReceipt(expected: string | undefined, consultation = false) {
   const controller = new AbortController();
+  let activity = false,
+    started = false;
   let id: string | undefined,
     completed = false,
     failed = false;
   return {
     signal: controller.signal,
     observe(type: string, value: unknown) {
+      // For an opted-in consultation, the ID must precede any output we
+      // associate with it. A first answer with no ID at all remains unbound.
+      if (consultation) {
+        const turnEvent = type.startsWith('turn.') || type.startsWith('item.');
+        if (
+          (type === 'thread.started' && activity) ||
+          (turnEvent && (completed || (expected && !id) || (value !== undefined && value !== id))) ||
+          (type === 'turn.started' && started)
+        ) {
+          controller.abort();
+          return;
+        }
+        if (turnEvent) activity = true;
+        if (type === 'turn.started') started = true;
+      }
       if (type === 'thread.started') {
         if (id !== undefined || completed || !uuid(value) || (expected !== undefined && value !== expected)) {
           controller.abort();

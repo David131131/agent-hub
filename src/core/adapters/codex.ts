@@ -112,6 +112,25 @@ export class CodexAdapter extends CliAdapter {
   }
 
   async run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
+    const consultation = isCodexConsultation(opts);
+    if (
+      opts.mode === 'readonly' &&
+      opts.usageTag?.kind === 'consultation' &&
+      opts.resumeId !== undefined &&
+      !consultation
+    ) {
+      // A wrapper that strips private options must not start a replacement thread.
+      return {
+        ok: false,
+        dispatched: false,
+        text: '',
+        stdout: '',
+        stderr: '',
+        durationMs: 0,
+        exitCode: null,
+        error: 'Codex 原生会话绑定已失效，未派发咨询。',
+      };
+    }
     const dir = mkdtempSync(join(tmpdir(), 'agent-hub-codex-'));
     const files = { lastMessage: join(dir, 'last-message.txt'), schema: undefined as string | undefined };
     try {
@@ -140,8 +159,7 @@ export class CodexAdapter extends CliAdapter {
       const args = this.buildArgs(prompt, opts, files);
       // Windows limits the entire command line to 32K UTF-16 characters.
       const input = process.platform === 'win32' ? args.splice(-1, 1, '-')[0] : undefined;
-      const consultation = isCodexConsultation(opts);
-      const receipt = isCodexWork(opts) || consultation ? codexReceipt(opts.resumeId) : undefined;
+      const receipt = isCodexWork(opts) || consultation ? codexReceipt(opts.resumeId, consultation) : undefined;
       const stream = codexEvents(opts.onOutput, receipt?.observe);
       const exec = await runCommand(this.bin, args, {
         input,
@@ -171,7 +189,9 @@ export class CodexAdapter extends CliAdapter {
           (succeeded && (receipt.contradicted() || (opts.resumeId && sessionId !== opts.resumeId))));
       const ok = succeeded && !mismatch && !!text && (!opts.schema || !!structured);
       const error = mismatch
-        ? consultation ? 'Codex 未能核对原生会话或结束状态，没有自动重试。' : 'Codex 未能核对原生线程或结束状态，已停止本次执行。'
+        ? consultation
+          ? 'Codex 未能核对原生会话或结束状态，没有自动重试。'
+          : 'Codex 未能核对原生线程或结束状态，已停止本次执行。'
         : succeeded
           ? 'Codex 返回格式异常或内容为空'
           : this.failure(exec, 'Codex 运行失败');
