@@ -80,6 +80,12 @@ function memberFor(config: HubConfig, id: AgentId, project: OpenProject, localOn
   return member;
 }
 
+function selectedReply(topic: ConsultationTopic, messageId: string, text: string) {
+  const message = topic.messages.find(m => m.id === messageId);
+  if (message?.role !== 'assistant' || !message.text.replace(/\r\n?/g, '\n').includes(text))
+    throw Error('未找到原回复中的选段，请重新选取。');
+}
+
 export class ConsultationCenter {
   checkReviewSource?: (dir: string, source: ReviewSource) => void;
 
@@ -93,9 +99,7 @@ export class ConsultationCenter {
         source.candidateId !== action.candidateId || source.head !== action.head ||
         source.fingerprint !== action.fingerprint || source.member === topic.member.id) throw Error(changed);
     this.recipient(this.recipients(dir, key).members, topic.member.id, topic.member.fingerprint);
-    const message = topic.messages.find(m => m.id === action.messageId);
-    if (message?.role !== 'assistant' || !message.text.replace(/\r\n?/g, '\n').includes(action.text))
-      throw Error('未找到原回复中的选段，请重新选取。');
+    selectedReply(topic, action.messageId, action.text);
     return source;
   }
 
@@ -215,6 +219,13 @@ export class ConsultationCenter {
 
     const { topic, resumeId } = book.get(action.id);
     switch (action.type) {
+      case 'verifyReviewQuote':
+        // A version mismatch prevents returning to the worker. A deliberate
+        // quote to the current lead still requires the original project and author.
+        if (topic.reviewSource?.projectKey !== key) throw Error(changed);
+        this.recipient(members, topic.member.id, topic.member.fingerprint);
+        selectedReply(topic, action.messageId, action.text);
+        break;
       case 'stop':
         if (topic.requestId === action.requestId && this.jobs.has(action.requestId))
           book.save({ ...topic, phase: 'stopping', note: '正在停止本次咨询' }, resumeId);

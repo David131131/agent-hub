@@ -61,6 +61,7 @@ export function ReviewReturn({
   close,
   recipient,
   lead,
+  verifyLead,
   blocked,
   live,
 }: {
@@ -73,6 +74,7 @@ export function ReviewReturn({
   close: () => void;
   recipient: string;
   lead: (text: string) => void;
+  verifyLead: (text: string) => Promise<void>;
   blocked?: string;
   live: () => boolean;
 }) {
@@ -90,7 +92,7 @@ export function ReviewReturn({
       issue = failure(error);
     }
   }
-  const label = target ? target.member.label + ' · ' + target.title : '原工作';
+  const label = original ? original.member.label + ' · ' + original.title : '原工作';
   return (
     <Excerpt
       sources={[source]}
@@ -99,9 +101,17 @@ export function ReviewReturn({
       credit={source.name}
       limit={16000}
       close={close}
-      accept={lead}
+      accept={(text) => {
+        if (!live()) return;
+        void action.run(
+          () => verifyLead(text),
+          () => {
+            if (live()) lead(text);
+          },
+        );
+      }}
       work={{
-        label: '带回 ' + label,
+        label: original ? '带回 ' + label : '带回原工作',
         blocked: !target || !!issue,
         pending: action.pending,
         info: (
@@ -121,7 +131,7 @@ export function ReviewReturn({
             {issue === olderVersion && original && channel && (
               <Versions session={original} origin={origin} channel={channel} />
             )}
-            {action.error && (
+            {action.error && action.error !== issue && (
               <p role="alert" className="text-err">
                 {action.error}
               </p>
@@ -132,7 +142,13 @@ export function ReviewReturn({
           if (!target || !channel || !onOpenWork || !live()) return;
           const valid = () => action.alive.current && live();
           void action.run(async () => {
-            await returnToDraft(channel, origin, topic.id, source.id, part, valid);
+            try {
+              await returnToDraft(channel, origin, topic.id, source.id, part, valid);
+            } catch (error) {
+              // Catch a candidate switch for which the renderer hasn't received the notification yet.
+              if (valid()) void channel.refresh();
+              throw error;
+            }
             if (!valid()) return;
             const snapshot = channel.current.current;
             if (!snapshot) throw Error('已保存到草稿，请重新打开原工作。');

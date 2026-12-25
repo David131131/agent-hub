@@ -5,7 +5,6 @@ import { atomicJson } from '../../src/core/configFiles.js';
 import { agentIdSchema } from '../../src/core/agentSchema.js';
 import { workspacePaths } from './workspaces.js';
 import type { ConsultationTopic } from '../src/shared/consultations.js';
-
 import { objectId } from '../../src/core/review.js';
 
 const uuid = z.string().uuid();
@@ -24,6 +23,8 @@ const reviewSource = z.object({
 export const consultationCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('list') }).strict(),
   z.object({ type: z.literal('create'), projectKey, member: agentIdSchema, fingerprint, reviewSource }).strict(),
+  z.object({ type: z.literal('verifyReviewQuote'), projectKey, id, messageId: id,
+    text: text.refine(t => !!t.trim() && !t.includes('\0')) }).strict(),
   z.object({ type: z.literal('rename'), projectKey, id, title }).strict(),
   z.object({ type: z.literal('delete'), projectKey, id }).strict(),
   z.object({ type: z.literal('draft'), projectKey, id, text }).strict(),
