@@ -67,7 +67,7 @@ import { DeleteProjectModal, EditProjectModal } from './components/ProjectModals
 import { ProjectsView } from './components/ProjectsView';
 import { Sidebar, type ProjectAnchor } from './components/Sidebar';
 import { LiveActivity } from './components/LiveActivity';
-import { TeamPicker, projectSettings } from './components/TeamPicker';
+import { TeamButton, TeamPicker, projectSettings } from './components/TeamPicker';
 import {ProjectPreviewDialog} from './components/ProjectPreview';
 import { TitleBar } from './components/TitleBar';
 import {
@@ -135,6 +135,7 @@ export function App() {
   const [mascotMode, setMascotMode] = useState<MascotMode>(() => loadMascotMode());
   const [dismissedTeamHints, setDismissedTeamHints] = useState<Record<string, true>>(loadDismissedTeamHints);
   const [teamOpenSignal, setTeamOpenSignal] = useState(0);
+  const openTeam = () => setTeamOpenSignal((n) => n + 1);
   const [teamHighlighted, setTeamHighlighted] = useState(false);
   const [teamFreshProjectPath, setTeamFreshProjectPath] = useState<string | null>(null);
 
@@ -1138,7 +1139,6 @@ export function App() {
               statuses={statuses}
               busy={isRunning || isThinking}
               openSignal={teamOpenSignal}
-              highlighted={teamHighlighted || teamFreshProjectPath === path}
               onOpen={() => {
                 setTeamHighlighted(false);
                 setTeamFreshProjectPath(null);
@@ -1197,6 +1197,9 @@ export function App() {
           <MemoryDialog dir={path} client={client} name={currentProject.name} seed={memory.text}
             busy={isRunning || isThinking} close={() => setMemory(undefined)} />}
         <TitleBar
+          team={configSnap && path && (activeTab === 'chat' || activeTab === 'board') ?
+            <TeamButton lead={configSnap.effective.lead} highlighted={teamHighlighted || teamFreshProjectPath === path}
+              onClick={openTeam} /> : undefined}
           onPreview={path && openPreview && (activeTab==='chat'||activeTab==='board')?()=>openPreview():undefined}
           activeTab={activeTab}
           project={currentProject}
@@ -1376,11 +1379,7 @@ export function App() {
               onCancelPlan={(id) => act({ type: 'cancel-plan', messageId: id })}
               onOpenBoard={() => setActiveTab('board')}
               onOpenAccounts={() => client.testAgent ? setGuide(true) : setActiveTab('accounts')}
-              onOpenTeam={() => {
-                setTeamHighlighted(false);
-                setTeamFreshProjectPath(null);
-                setTeamOpenSignal((n) => n + 1);
-              }}
+              onOpenTeam={openTeam}
               showTeamHint={!dismissedTeamHints[path]}
               onDismissTeamHint={() => dismissTeamHint(path)}
               onHighlightTeam={setTeamHighlighted}

@@ -5,6 +5,7 @@ import {useState} from 'react';
 import {WorkbenchProvider} from '../src/components/workbench';
 import {Sidebar} from '../src/components/Sidebar';
 import {TitleBar} from '../src/components/TitleBar';
+import {TeamButton,TeamPicker} from '../src/components/TeamPicker';
 import {ConversationBar} from '../src/components/ConversationBar';
 import {ModelPickerBar} from '../src/components/ModelPickerBar';
 import {MemberModel} from '../src/components/workbench/MemberModel';
@@ -105,6 +106,7 @@ function Host(){
   const [tab,to]=useState('chat'),[dir,move]=useState('A');
   const [theme,setTheme]=useState('light'),[lead,select]=useState(main);
   const [meeting,toggle]=useState(false);
+  const [teamSignal,openTeam]=useState(0);
   const [gitState,setGit]=useState('unchecked');
   const project={...projects.find(p=>p.path===dir),gitState};
   const workspace={path:dir,conversationId:dir==='A'?lead.id:'lead-B',conversationTitle:dir==='A'?lead.title:'工作日志',
@@ -127,9 +129,12 @@ function Host(){
       <Sidebar activeTab={tab} onSelectTab={to} currentProject={project} projects={projects} projectActivities={{}}
         sessions={{[dir]:workspace}} onSelectProject={p=>{move(p);to('chat');}} updateBlocker="" opening=""
         onSessionDock={setDock}
+        projectTools={<TeamPicker key={dir} snapshot={{effective:config}} statuses={[]} busy={false} openSignal={teamSignal}
+          save={async team=>actions.push({type:'saveTeam',team})}/>}
         quotas={[]} runningCount={0} totalCostUsd={0} theme={theme} mascotMode="always"/>
       <main className="flex-1 flex flex-col min-h-0 min-w-0">
-        <TitleBar project={project} activeTab={tab} projectActivity="idle" helpLabel="" />
+        <TitleBar project={project} activeTab={tab} projectActivity="idle" helpLabel=""
+          team={(tab==='chat'||tab==='board') && <TeamButton lead={config.lead} onClick={()=>openTeam(n=>n+1)}/>} />
         {tab==='chat'?<div className="flex flex-1 min-h-0">
           <div className="flex-1 min-w-0">
 

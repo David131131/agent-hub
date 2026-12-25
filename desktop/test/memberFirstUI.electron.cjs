@@ -62,7 +62,8 @@ app.whenReady().then(async()=>{
     fs.writeFileSync(path.join(output,name+'.png'),(await w.capturePage()).resize({width:w.getContentSize()[0]}).toPNG());
   };
 
-  await wait("el('[data-session-dock]') && btn('搜索全部会话') && has('Sonnet · 高')");
+  await wait("el('[data-session-dock]') && btn('搜索全部会话') && btn('主线成员设置')?.innerText.includes('讨论与规划')");
+  await check("btn('主线成员设置').title.includes('Sonnet · 高') && btn('团队')?.closest('header')");
   await check("btn('尚未检查 Git 状态') && row('成果').innerText.includes('6')");
   await step("setGit('checking')");
   await check("!!btn('正在检查 Git 状态')");
@@ -74,6 +75,22 @@ app.whenReady().then(async()=>{
   await wait(studio+".querySelectorAll('.studio-character img').length===5");
   await check("document.querySelectorAll('[aria-label=像素工位]').length===1 && btn('找 Codex')");
   await shot('welcome');
+  await click('团队');
+  await wait("btn('关闭项目团队') && btn('保存团队') && has('已启用 5 位成员')");
+  await check("document.querySelectorAll('dialog[open]').length===1 && btn('添加成员')");
+  await shot('team');
+  await click('关闭项目团队');
+  await click('主线成员设置');
+  await click('全员评审');
+  await click('关闭主线成员设置');
+  await check("btn('主线成员设置').innerText.includes('全员评审') && !all('saveTeam').length");
+  await step("to('board')");
+  await wait("btn('团队')?.closest('header') && !btn('主线成员设置')");
+  await click('团队');
+  await wait("btn('关闭项目团队')");
+  await click('取消');
+  await step("to('chat')");
+  await wait("btn('找 Codex') && btn('主线成员设置')");
   await step(studio+".querySelector('.studio-character').click()");
   await wait(studio+".querySelector('[role=status]')");
   await check("!el('dialog[open]') && !all('create').length && !all('run').length && !all('send').length");
@@ -114,6 +131,7 @@ app.whenReady().then(async()=>{
   await click('检查');
   await step("row('成果').click()");
   await wait("has('deliverables') && row('搜索快捷键').innerText.includes('Codex')");
+  await check("!btn('团队')");
   await step("row('搜索快捷键').click()");
   await wait("target?.id==='second'");
   await step("patch((r,w)=>w.sessions.find(s=>s.id==='second').rounds.push({id:'running',phase:'running',started:Date.now()-8000,prompt:'给项目搜索添加快捷键。',message:'正在修改快捷键设置',activity:['读取项目列表'],files:[],checks:[]}))");

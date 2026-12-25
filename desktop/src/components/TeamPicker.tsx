@@ -38,6 +38,29 @@ export function projectSettings(snapshot: ConfigSnapshot): TeamSettings {
   };
 }
 
+export function TeamButton({ lead, highlighted, onClick }: {
+  lead: AgentId;
+  highlighted?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      data-highlighted={highlighted ? 'true' : undefined}
+      className={`app-no-drag flex items-center gap-1.5 rounded-lg text-xs px-2.5 h-7 whitespace-nowrap cursor-pointer transition-all ${
+        highlighted
+          ? 'bg-hover text-ink ring-2 ring-line-strong team-picker-highlight'
+          : 'text-ink-secondary hover:bg-hover hover:text-ink'
+      }`}
+      title={'项目团队 · ' + agentMeta(lead).shortName + ' 负责'}
+      onClick={onClick}
+    >
+      <UsersRound size={14} /> 团队
+    </button>
+  );
+}
+
 export function TeamPicker({
   snapshot,
   statuses,
@@ -190,18 +213,7 @@ export function TeamPicker({
   }, [openSignal]);
   return (
     <>
-      <button
-        data-highlighted={highlighted ? 'true' : undefined}
-        className={`app-no-drag flex items-center gap-1.5 rounded-lg text-xs px-2.5 h-7 whitespace-nowrap cursor-pointer transition-all ${
-          highlighted
-            ? 'bg-hover text-ink ring-2 ring-line-strong team-picker-highlight'
-            : 'text-ink-secondary hover:bg-hover hover:text-ink'
-        }`}
-        title={'项目团队 · ' + agentMeta(config.lead).shortName + ' 负责'}
-        onClick={openModal}
-      >
-        <UsersRound size={14} /> 团队
-      </button>
+      <TeamButton lead={config.lead} highlighted={highlighted} onClick={openModal} />
       {open && <dialog
         ref={dialog}
         onClose={(e) => { if (e.currentTarget === dialog.current && !e.currentTarget.open) setOpen(false); }}

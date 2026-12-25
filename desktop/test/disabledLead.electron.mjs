@@ -25,12 +25,15 @@ case "$1" in
 esac
 `, {mode:0o755});
 const saved = [];
-let releaseProbe;
+let releaseProbe, refresh;
 const probeGate = new Promise(resolve => { releaseProbe = resolve; });
 const handle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (name, listener) => handle(name, (...args) => {
   if (name === 'hub:saveTeam') saved.push(args[2].lead);
-  if (name === 'hub:detectAgents' && saved.length) return probeGate.then(() => listener(...args));
+  if (name === 'hub:detectAgents' && saved.length) {
+    refresh = probeGate.then(() => listener(...args));
+    return refresh;
+  }
   return listener(...args);
 });
 const timer = setTimeout(() => app.exit(1),45000);
@@ -67,11 +70,15 @@ app.once('browser-window-created', (_, win) => {
       await run('quick().click()');
       await until("quick()?.getAttribute('aria-pressed')==='true'");
       await run("buttonByText('保存团队').click()");
-      await until("!teamDialog() && document.body.innerText.includes('正在核对 Codex 的连接')");
+      // The quick pick already verified Codex. The header should update without waiting for a second probe.
+      const switched = `!teamDialog() && document.querySelector('header button[title^=项目团队]')?.title.includes('Codex')
+        && document.querySelector('header [aria-label=主线成员设置]')?.innerText.includes('Codex') && !buttonByText('更换负责人')`;
+      await until(switched);
+      assert.ok(refresh, 'the team refresh should run in the background');
       assert.equal(await run("document.body.innerText.includes('暂未就绪')"), false);
       releaseProbe();
-      await until("!document.body.innerText.includes('正在核对 Codex 的连接')");
-      await until("!teamDialog() && document.querySelector('button[title^=项目团队]')?.title.includes('Codex') && !buttonByText('更换负责人')");
+      await refresh;
+      await until(switched + " && !document.body.innerText.includes('正在核对 Codex 的连接')");
       assert.deepEqual(saved,['codex']);
       assert.equal(readFileSync(controls,'utf8'),disabled);
       assert.equal(JSON.parse(readFileSync(configFile)).lead,'claude');

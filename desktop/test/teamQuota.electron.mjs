@@ -96,7 +96,8 @@ app.once('browser-window-created', (_, win) => {
     throw Error('Timed out: ' + expression);
   };
   const summary = "document.querySelector('button[aria-label^=团队状态和剩余额度]')?.ariaLabel";
-  const team = "document.querySelector('button[title^=项目团队]')";
+  const team = "document.querySelector('[data-project-tools] button[title^=项目团队]')";
+  const headerTeam = "document.querySelector('header button[title^=项目团队]')";
   const dialog = "document.querySelector('dialog[aria-label=项目团队][open]')";
   const hasClaude = summary + "?.includes('Claude')";
   const select = async path => {
@@ -122,9 +123,10 @@ app.once('browser-window-created', (_, win) => {
       await run("[..." + dialog + ".querySelectorAll('button')].find(b=>b.innerText.trim()==='取消').click()");
       await until('!' + dialog);
       assert.ok(await run(hasClaude));
-      await run("document.querySelector('button[aria-label=设置][aria-expanded=false]')?.click()");
-      await run(team + '.click()');
+      await until("document.querySelector('button[aria-label=设置][aria-expanded=false]') && " + headerTeam);
+      await run(headerTeam + '.click()');
       await until(dialog);
+      assert.equal(await run("document.querySelectorAll('dialog[aria-label=项目团队][open]').length"), 1);
       await run(dialog + ".querySelector('button[title^=Claude][aria-pressed=true]').click()");
       rejectSave = true;
       await run("[..." + dialog + ".querySelectorAll('button')].find(b=>b.innerText.trim()==='保存团队').click()");
