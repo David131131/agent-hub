@@ -118,7 +118,11 @@ export function readLedger(book: WorkBook, token: string): Ledger {
     r.grant.id !== token ||
     r.grant.projectKey !== book.projectKey ||
     r.tasks.length !== r.grant.tasks.length ||
-    r.tasks.some((t, i) => t.taskId !== r.grant.tasks[i].taskId) ||
+    r.tasks.some(
+      (t, i) =>
+        t.taskId !== r.grant.tasks[i].taskId ||
+        (r.grant.tasks[i].sessionId && r.grant.tasks[i].sessionId !== t.sessionId),
+    ) ||
     r.calls > r.grant.callLimit
   )
     throw invalid();
@@ -139,7 +143,7 @@ export function snapshot(ledger: Ledger, view: WorkState): CoordinationRecord {
       const round = s?.rounds.find((r) => r.id === roundId);
       if (
         (t.sessionId && (!s || s.member.id !== task.member || s.member.fingerprint !== task.fingerprint)) ||
-        (roundId && !round)
+        (roundId && (!round || round.prompt !== task.prompt))
       )
         return { ...t, phase: 'blocked', message: '未能核对原工作会话或轮次。' };
       if (round) return { ...t, round, phase: round.phase, message: round.message };
@@ -156,5 +160,6 @@ export function snapshot(ledger: Ledger, view: WorkState): CoordinationRecord {
         ? current
         : { ...combo, canReview: false, stale: true, message: '组合已改变，请在工作会话中核对。' };
   }
+  if (result.combination?.stale) result.combination = { ...result.combination, canReview: false };
   return structuredClone(result);
 }

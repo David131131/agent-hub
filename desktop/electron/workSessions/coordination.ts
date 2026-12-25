@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { inspectRepairSource, type RepairSource } from '../../../src/core/desktopRepair.js';
 import { assertProject } from '../../../src/core/projectIdentity.js';
-import type { TurnLimit } from '../../../src/core/usageStore.js';
+import { BudgetExceeded, type TurnLimit } from '../../../src/core/usageStore.js';
 import type { CoordinationGrant, CoordinationRecord, TaskGrant } from '../../src/shared/coordination.js';
 import type { WorkCommand, WorkState, WorkRound, WorkCombination } from '../../src/shared/workSessions.js';
 import type { ProjectSessions } from '../sessions.js';
@@ -53,22 +53,23 @@ export class Coordinations {
     const job = new Job(this.host, book, grant, hooks);
     this.running.set(dir, job);
     const release = () => {
+      if (this.running.get(dir) !== job) return;
       this.running.delete(dir);
       this.host.notify(dir);
     };
     try {
       await job.prepare(draft);
-      if (draft) release();
-      else void job.run().finally(release);
-      return job.view();
     } catch (error) {
       release();
       throw error;
     }
+    if (draft) release();
+    else void job.run().finally(release);
+    return job.view();
   }
   status(dir: string, id: string): CoordinationRecord {
     const job = this.running.get(dir);
-    if (job?.ledger.grant.id === id) return job.view();
+    if (job?.ledger.grant.id === id && job.registered) return job.view();
     const state = this.host.execute(dir, { type: 'list' });
     const ledger = readLedger(this.host.book(state.projectKey), id);
     return snapshot(ledger, state);
@@ -76,7 +77,9 @@ export class Coordinations {
   stop(dir: string, id: string, taskId?: string) {
     const job = this.running.get(dir);
     if (job?.ledger.grant.id === id) job.stop(taskId);
-    return this.status(dir, id);
+    const result = this.status(dir, id);
+    if (taskId !== undefined && !result.tasks.some((t) => t.taskId === taskId)) throw Error('找不到该委托任务。');
+    return result;
   }
   stopAll() {
     for (const job of this.running.values()) job.stop();
@@ -90,6 +93,9 @@ class Job {
   private expired = false;
   private timer?: ReturnType<typeof setTimeout>;
   private persisted = false;
+  get registered() {
+    return this.persisted;
+  }
   private groupId?: string;
   private get dir() {
     return this.book.dir;
@@ -160,6 +166,7 @@ class Job {
     assertProject(this.dir, this.grant.projectKey);
     if (this.host.projects.states.find((s) => s.path === this.dir)?.conversationId !== this.grant.conversationId)
       throw changed();
+    if (this.grant.expiresAt > this.ledger.started + this.grant.minutes * 60000) throw changed();
     if (Date.now() >= this.grant.expiresAt) throw Error('委托已到期，请重新确认。');
   }
   private checkSource = (source: RepairSource) => {
@@ -167,6 +174,7 @@ class Job {
       throw changed();
   };
   private rows(state: WorkState, draft: boolean) {
+    const group = groupOwner(this.book)?.group;
     const rows = this.grant.tasks.map((task, i): StoredWork => {
       const member = state.members.find((m) => m.id === task.member && m.fingerprint === task.fingerprint);
       if (!member || member.blocked || (!draft && task.liveInput && !member.liveInput))
@@ -192,7 +200,8 @@ class Job {
         s.rounds.find((r) => r.id === s.candidateId)?.head !== task.candidateHead ||
         (last && active(last)) ||
         (!draft &&
-          (state.sessions.find((t) => t.id === id)?.blocked ||
+          ((state.sessions.find((t) => t.id === id)?.blocked &&
+            !(i === 1 && this.grant.afterFirst && group?.ids[1] === id && !s.candidateId)) ||
             (row.base && (row.base !== this.grant.base || row.ref !== this.grant.ref))))
       )
         throw changed();
@@ -201,7 +210,6 @@ class Job {
       return row;
     });
     if (!draft) {
-      const group = groupOwner(this.book)?.group;
       if (rows.length === 2 && group) {
         if (
           group.ids.some((id, i) => rows[i].session.id !== id) ||
@@ -315,12 +323,23 @@ class Job {
       checkSource: this.checkSource,
       validate: async () => {
         guard();
-        await this.hooks.validate();
-        guard();
+        // Validation is read-only. Stop waiting for it immediately on exit or
+        // cancellation. A late reply must never wake an old grant.
+        let stop!: () => void;
+        const cancelled = new Promise<never>((_, reject) => {
+          stop = () => reject(signal.reason);
+          signal.addEventListener('abort', stop, { once: true });
+        });
+        try {
+          await Promise.race([this.hooks.validate(), cancelled]);
+          guard();
+        } finally {
+          signal.removeEventListener('abort', stop);
+        }
       },
       reserve: () => {
         guard();
-        if (ledger.calls >= grant.callLimit) throw Error('本次委托的调用额度已用完，未派发额外请求。');
+        if (ledger.calls >= grant.callLimit) throw new BudgetExceeded(grant.callLimit, 0, 'grant');
         ledger.calls++;
         // A durable reservation must precede the call. Do not invoke UI callbacks
         // between the final signal check and handing control to the adapter.
@@ -330,6 +349,7 @@ class Job {
           ledger.calls--;
           throw e;
         }
+        queueMicrotask(() => this.host.notify(this.dir));
         return () => {
           ledger.calls--;
           this.save();
