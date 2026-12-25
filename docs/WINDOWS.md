@@ -17,7 +17,7 @@ Get-Content .\SHA256SUMS
 
 - 在「账号」检查 Node.js 和 npm。缺少可用环境时，应用会从安装包解压校验过的 Windows 版本到 `%APPDATA%\Agent Hub\runtime`。应用内安装的 Codex 位于同级 `tools` 目录。首次安装官方 CLI 和登录仍需要网络。
 - 需要在项目中并行修改、审阅和撤销时，先通过向导安装 Git for Windows，再点「重新检测」。没有 winget 时会打开 Git 下载页。安装在自定义目录时请将 Git 的 cmd 目录加入 PATH，再重启应用。
-- 在 v0.8.7 开发版中，选一个 Agent，打开开关并按提示完成安装。在系统浏览器中授权，再返回点击「测试连接」。可以继续添加 Claude Code、Codex 和 Antigravity（Gemini）。测试连接会发送简短请求，可能消耗额度。
+- 在 v0.8.7 中，选一个 Agent，打开开关并按提示完成安装。在系统浏览器中授权，再返回点击「测试连接」。可以继续添加 Claude Code、Codex 和 Antigravity（Gemini）。测试连接会发送简短请求，可能消耗额度。
 - 应用只调用本机工具，不自动放宽代理的权限或系统执行策略。Claude 的编辑权限和 Git 副本不能替代操作系统沙盒。仅在信任项目及其脚本时允许执行命令。
 - 自定义命令支持绝对路径下的 `.exe` 或 Node.js 入口文件。常用 npm 启动脚本会解析到对应的 JS 入口。任意批处理文件、PowerShell 脚本和整段 shell 表达式不能直接填到程序路径里。
 
