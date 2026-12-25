@@ -1,4 +1,5 @@
 import { tr } from '../i18n/index.js';
+import { SearchWithoutProject } from './workbench/SearchScope';
 import { SessionLabel } from './workbench/SessionLabel';
 import { useWorkbench } from './workbench';
 import { Settings, ChevronRight, ChevronDown } from 'lucide-react';
@@ -412,7 +413,9 @@ export function Sidebar({
       document.removeEventListener('keydown',escape);
     };
   },[menu]);
+  const [standalone,showStandalone]=useState(false);
   const summary=shell?.summary;
+  useEffect(()=>{if (currentProject) showStandalone(false);},[currentProject?.path]);
   const showSessions=(type:'new'|'search'|'last')=>{
     if (type==='new') {
       setSearch('');
@@ -422,11 +425,12 @@ export function Sidebar({
     shell?.request(type);
   };
   useEffect(()=>{
-    if (!shell || !currentProject || activeTab==='chat') return;
+    if (!shell || (currentProject ? activeTab==='chat' : !shell.globalSearch)) return;
     const keys=(e:KeyboardEvent)=>{
       if ((!e.ctrlKey && !e.metaKey) || e.code!=='KeyK' || e.isComposing || e.defaultPrevented || e.repeat ||
           document.querySelector('dialog[open]')) return;
       e.preventDefault();
+      if (!currentProject) { showStandalone(true);return; }
       onSelectTab('chat');
       shell.request(e.shiftKey?'last':e.altKey?'history':'search');
     };
@@ -489,13 +493,20 @@ export function Sidebar({
         <span className="text-[14px] font-semibold tracking-[-0.015em] text-ink">Agent Hub</span>
       </div>
 
+      {shell?.globalSearch && !currentProject && <>
+        <button className="app-no-drag flex items-center text-xs gap-2 mx-2.5 px-2 mb-2 h-8 rounded-lg bg-surface border border-line cursor-pointer"
+          onClick={()=>showStandalone(true)} aria-haspopup="dialog"><Search size={14}/>{tr("搜索所有项目")}
+          <kbd className="ml-auto text-ink-muted">{shortcut}K</kbd>
+        </button>
+        {standalone && <SearchWithoutProject api={shell.globalSearch} close={()=>showStandalone(false)}/>}
+      </>}
       {shell && currentProject && (
         <div className="app-no-drag shrink-0 flex items-center gap-1 mx-2.5 mb-2">
           <button
             type="button"
             aria-label={tr("搜索全部会话")}
             aria-haspopup="dialog"
-            title={tr("搜索「{0}」的全部会话", currentProject.name) + (summary ? tr(" · 共 {0} 条，{1} 条未读", summary.total, summary.unread) : '')}
+            title={shell.globalSearch ? tr("搜索本项目或所有项目，打开快捷操作") : tr("搜索「{0}」的全部会话", currentProject.name) + (summary ? tr(" · 共 {0} 条，{1} 条未读", summary.total, summary.unread) : '')}
             onClick={() => showSessions('search')}
             className="flex flex-1 min-w-0 h-8 items-center gap-1.5 px-2 rounded-lg border border-line bg-surface text-ink-secondary hover:text-ink hover:border-line-strong cursor-pointer"
           >
