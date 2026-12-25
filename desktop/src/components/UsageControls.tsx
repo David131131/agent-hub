@@ -541,6 +541,13 @@ function Budget({ config }: { config: HubConfig }) {
           {tr("请输入 1 到 10000 的整数，留空取消限制。")}
         </p>
       )}
+      <label className="flex items-start gap-2 text-xs leading-relaxed">
+        <input type="checkbox" className="mt-1" checked={!!settings.localReport} disabled={busy || saving || !!report?.settingsInvalid}
+          onChange={event=>void save({localReport:event.target.checked})}/>
+        <span><span className="font-medium">{tr("单项计划通过后直接显示报告")}</span>
+          <span className="block text-ink-muted">{tr("仅在单项任务顺利完成且所有检查均通过时，省去单独的模型总结。保留验收和采纳步骤。")}</span>
+        </span>
+      </label>
       <AlertSetting key={settings.tokenAlert ?? 0}/>
     </section>
   );

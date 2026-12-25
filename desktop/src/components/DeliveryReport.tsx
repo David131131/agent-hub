@@ -128,6 +128,7 @@ export function DeliveryReport({
     ) : null;
   return (
     <section className="surface-card rounded-xl p-4 space-y-2 text-[12px] leading-relaxed min-w-0 [overflow-wrap:anywhere]">
+      {d.localReport===true && !author && <p className="text-xs text-ink-muted">{tr("本机验收报告 · 已省去一次模型总结")}</p>}
       <div className="flex items-center gap-x-2 gap-y-1 flex-wrap select-text">
         <Icon aria-hidden className={`w-4 h-4 ${tone}`} />
         <b className="text-[13px] text-ink">

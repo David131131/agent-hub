@@ -1,3 +1,5 @@
+import { bindConsultation, clientVersion, matchesThread, selectContext, type Selection } from './consultationContext.js';
+import type { CodexMeter } from '../../src/core/workSessions/native/codexUsage.js';
 import { sessionTitle } from '../src/shared/sessionTitle.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { loadConfig, type HubConfig } from '../../src/core/config.js';
@@ -26,7 +28,7 @@ interface OpenProject {
   key: string;
   statuses: AgentStatus[];
 }
-interface Pending {
+interface Pending extends Selection {
   dir: string;
   topicId: string;
   key: string;
@@ -72,6 +74,7 @@ function memberFor(config: HubConfig, id: AgentId, project: OpenProject, localOn
       .update(JSON.stringify([project.key, recipient.fingerprint, api?.key]))
       .digest('hex');
     const status = project.statuses.find((s) => s.id === id) ?? project.statuses.find((s) => s.id === provider);
+    if (clientVersion(project.statuses,id)) member.canStartNative = true;
     if (isApiProvider(provider) && !api) member.blocked = '请先配置模型接口';
     else if (!status?.installed || status.auth === 'missing') member.blocked = '请先检查账号连接并刷新团队状态';
   } catch {
@@ -169,13 +172,20 @@ export class ConsultationCenter {
     if (member.blocked) throw Error(member.blocked);
     return member;
   }
-  private state(book: ConsultationBook, members: ConsultationMember[]): ConsultationState {
+  private state(book: ConsultationBook, members: ConsultationMember[], statuses: AgentStatus[]): ConsultationState {
     return {
       projectKey: book.key,
       members,
       revision: book.revision,
       warning: book.warning,
-      topics: Array.from(book.entries.values(), (entry) => entry.topic).sort((a, b) => b.updated - a.updated),
+      topics: Array.from(book.entries.values(), (entry) => {
+        // A malformed or legacy binding can leave an ID without verifiable counters.
+        // Show the reset notice instead of offering to start on top of that ID.
+        if (!entry.resumeId || providerId(entry.topic.member.id) !== 'codex') return entry.topic;
+        const member = members.find(m=>m.id===entry.topic.member.id && m.fingerprint===entry.topic.member.fingerprint);
+        const ready=member?.canStartNative && matchesThread(entry, clientVersion(statuses,member.id));
+        return {...entry.topic, nativeReady:!!ready};
+      }).sort((a, b) => b.updated - a.updated),
     };
   }
   command(dir: string, input: ConsultationCommand): ConsultationState {
@@ -198,7 +208,7 @@ export class ConsultationCenter {
       warning = '暂时无法读取配置或预算，仍可查看历史和保存草稿。请检查设置。';
     }
     const snapshot = () => {
-      const current = this.state(book, members);
+      const current = this.state(book, members, this.opened(dir).statuses);
       if (warning) current.warning = [current.warning, warning].filter(Boolean).join(' ');
       return current;
     };
@@ -224,7 +234,7 @@ export class ConsultationCenter {
         messages: [],
       };
       book.save(topic);
-      const state = this.state(book, members);
+      const state = snapshot();
       state.topics = [topic, ...state.topics.filter((t) => t.id !== topic.id)];
       return state;
     }
@@ -256,6 +266,10 @@ export class ConsultationCenter {
         if (topic.requestId) throw Error('本话题已有问题正在处理。');
         if (topic.member.fingerprint !== action.fingerprint) throw Error(changed);
         const member = this.recipient(members, topic.member.id, action.fingerprint);
+        if (action.after!==undefined && action.after!==(topic.messages.at(-1)?.id ?? null))
+          throw Error('话题状态已变化，请核对后再发送。');
+        const version = clientVersion(this.opened(dir).statuses,member.id);
+        selectContext(book.get(action.id), version, action.context);
         const files = action.files ?? [];
         for (const file of files) {
           const kind = inputKind(file.name);
@@ -289,7 +303,7 @@ export class ConsultationCenter {
         if (next.messages.length > 1999 || Buffer.byteLength(JSON.stringify(next, null, 2)) > 3 * 1024 * 1024)
           throw Error('话题过长，请另开话题。');
         book.save(next, resumeId);
-        const job = { dir, key, topicId: topic.id, controller: new AbortController() };
+        const job = { dir, key, topicId: topic.id, version, context:action.context, controller: new AbortController() };
         this.jobs.set(requestId, job);
         void this.run(book, job, requestId, files);
         break;
@@ -301,9 +315,12 @@ export class ConsultationCenter {
   private async run(book: ConsultationBook, job: Pending, requestId: string, files: Upload[]) {
     const { dir, key, topicId, controller } = job;
     const signal = controller.signal;
-    const { topic: initial, resumeId } = book.get(topicId);
+    const entry = book.get(topicId);
+    const { topic: initial, resumeId } = entry;
+    let meter:CodexMeter|undefined;
+    let detail:NonNullable<ConsultationTopic['messages'][number]['usage']>|undefined;
     const { id: agent, fingerprint } = initial.member;
-    const history = initial.messages
+    const history = job.context==='current' ? [] : initial.messages
       .slice(0, -1)
       .filter((message, i, all) => message.role === 'assistant' || all[i + 1]?.role === 'assistant');
     let dispatched = false;
@@ -332,15 +349,20 @@ export class ConsultationCenter {
               signal.throwIfAborted();
               const { config, members } = this.recipients(dir, key);
               this.recipient(members, agent, fingerprint);
+              const version = clientVersion(this.opened(dir).statuses,agent);
+              if ((job.context==='resume' || job.context==='native') && job.version!==version) throw Error(changed);
+              const selected = selectContext(book.get(topicId),version,job.context);
+              meter = selected.meter;
               const base = requireAdapter(this.adapters(config), agent);
               checkBudget(dir);
-              update('running', resumeId ? '正在续接本话题的原生会话' : '正在独立咨询');
+              update('running', selected.resumeId ? '正在续接本话题的原生会话' : '正在独立咨询');
               result = await runConsultation({
                 agent,
                 cwd: dir,
                 topicId,
                 history,
-                resumeId,
+                resumeId: selected.resumeId,
+                codexMeter: meter,
                 signal,
                 images,
                 text: initial.messages.at(-1)!.text + context,
@@ -353,10 +375,22 @@ export class ConsultationCenter {
                   loginCommand: () => base.loginCommand(),
                   detect: (opts) => base.detect(opts),
                   run: (prompt, opts) =>
-                    meterTurn(dir, agent, { kind: 'consultation', taskId: topicId }, signal, async () => {
+                    meterTurn(dir, agent, {
+                      kind: 'consultation', taskId: topicId,
+                      continuation:opts.usageTag?.continuation,
+                      contextChars: { ...opts.usageTag?.contextChars, prompt:prompt.length,
+                        system:opts.systemPrompt?.length, attachments:context.length },
+                    }, signal, async () => {
                       dispatched = true;
                       const raw = await base.run(prompt, opts);
                       dispatched = raw.dispatched !== false;
+                      const stats = raw.tokenUsage?.scope==='unknown' ? undefined : raw.tokenUsage;
+                      const valid = (n?:number) => typeof n==='number' && Number.isSafeInteger(n) && n>=0 ? n : undefined;
+                      detail = {
+                        elapsedMs:valid(Math.round(raw.durationMs)) ?? 0, input:valid(stats?.input),
+                        output:valid(stats?.output), cacheRead:valid(stats?.cacheRead),
+                        context:selected.resumeId?'native':history.length?'history':'fresh',
+                      };
                       if (dispatched && raw.tokens !== undefined && Number.isSafeInteger(raw.tokens) && raw.tokens >= 0)
                         tokens = raw.tokens;
                       return raw;
@@ -395,17 +429,20 @@ export class ConsultationCenter {
           response.text.length > 100_000 ? response.text.slice(0, 99_980) + '…（答复过长，已截断）' : response.text;
         next.messages = [
           ...topic.messages,
-          { id: randomUUID(), role: 'assistant', text: answer, at: next.updated, tokens },
+          { id: randomUUID(), role: 'assistant', text: answer, at: next.updated, tokens, usage:detail },
         ];
-        if (next.member.continuation === 'native' && !response.sessionId)
+        if ((meter || next.member.continuation === 'native') && !response.sessionId)
           next.note = '本次没有可续接的原生标识，后续将使用本话题近期文字。';
       }
       // Never resume a session after an ambiguous cancellation or partial failure.
       const session = success ? response?.sessionId : dispatched ? undefined : resumeId;
+      const codex = success && session && meter?.version && meter.thread===session
+        ? bindConsultation(key,topic,meter.version,session,meter.total)
+        : (!dispatched ? entry.codex : undefined);
       try {
-        book.save(next, session);
+        book.save(next, session, codex);
       } catch {
-        book.entries.set(topicId, { projectKey: key, topic: next, resumeId: session });
+        book.entries.set(topicId, { projectKey: key, topic: next, resumeId: session, codex });
         book.revision++;
         book.warning = '本次结果只保留在内存中，请检查本地存储。';
       }

@@ -776,6 +776,7 @@ export class ProjectSessions {
         const conversationId = workspace.state.conversationId;
         let archive: Promise<void> | undefined;
         const result = await hub.execute(plan, {
+          localReport: usageSettings(hub.cwd).localReport,
           controls,
           conversationId,
           isolation,

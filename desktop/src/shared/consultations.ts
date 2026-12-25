@@ -11,6 +11,8 @@ export interface ConsultationMember {
   continuation: 'native' | 'transcript';
   images: boolean;
   blocked?: string;
+  /** Available only on a verified native Codex client. */
+  canStartNative?: boolean;
 }
 export interface ConsultationMessage {
   id: string;
@@ -18,6 +20,7 @@ export interface ConsultationMessage {
   text: string;
   at: number;
   tokens?: number;
+  usage?: { input?: number; output?: number; cacheRead?: number; elapsedMs: number; context: 'native'|'fresh'|'history' };
   files?: string[];
 }
 // Kept locally with the discussion. Never part of the member's prompt or session.
@@ -30,6 +33,8 @@ export interface ReviewSource {
   head: string;
 }
 export interface ConsultationTopic {
+  /** Opaque UI state. Never expose CLI handles or meter baselines. */
+  nativeReady?: boolean;
   reviewSource?: ReviewSource;
   id: string;
   title: string;
@@ -58,7 +63,7 @@ export type ConsultationCommand =
     | {type:'rename'; id:string; title:string}
     | {type:'delete'; id:string}
     | {type:'draft'; id:string; text:string}
-    | {type:'send'; id:string; fingerprint:string; text:string; files?:Upload[]}
+    | {type:'send'; id:string; fingerprint:string; text:string; files?:Upload[]; context?: 'native'|'resume'|'recent'|'current'; after?:string|null}
     | {type:'stop'; id:string; requestId:string}
   ));
 export interface ConsultationClient {

@@ -1,0 +1,17 @@
+case,version,agent,model,trial,stage,chars,ms,tokens,input,output,cacheRead,reasoning,scope,score,numeric,max
+ledger,95,codex,gpt-6.3-astra,1,1,1512,13500,13605,13574,31,8704,0,turn,3,3,15
+ledger,95,codex,gpt-6.3-astra,1,2,2358,13953,13920,13828,92,8704,49,turn,15,15,15
+ledger,95,codex,gpt-6.3-astra,2,1,1512,11785,13607,13576,31,0,0,turn,3,3,15
+ledger,95,codex,gpt-6.3-astra,2,2,2358,30869,14717,13830,887,0,55,turn,0,15,15
+ledger,95,gemini,gemini-helium-low,1,1,1512,15598,14708,13729,979,,,turn,3,3,15
+ledger,95,gemini,gemini-helium-low,1,2,2358,25194,17965,14055,3910,,,turn,15,15,15
+ledger,95,gemini,gemini-helium-low,2,1,1512,12126,14776,13729,1047,,,turn,3,3,15
+ledger,95,gemini,gemini-helium-low,2,2,2358,22462,17990,14052,3938,,,turn,15,15,15
+ledger,96,codex,gpt-6.3-astra,1,1,2112,13135,13839,13749,90,8704,47,turn,15,15,15
+ledger,96,codex,gpt-6.3-astra,2,1,2112,16350,13840,13747,93,8704,50,turn,15,15,15
+ledger,96,gemini,gemini-helium-low,1,1,2112,28321,18175,13948,4227,,,turn,15,15,15
+ledger,96,gemini,gemini-helium-low,2,1,2112,21479,17324,13948,3376,,,turn,15,15,15
+queue,95,codex,gpt-6.3-astra,1,1,699,11292,13314,13193,121,12416,70,turn,20,20,20
+queue,95,gemini,gemini-helium-low,1,1,699,17808,15470,13289,2181,,,turn,20,20,20
+queue,96,codex,gpt-6.3-astra,1,1,833,13981,12793,12699,94,0,43,turn,20,20,20
+queue,96,gemini,gemini-helium-low,1,1,833,16470,15617,13322,2295,,,turn,20,20,20

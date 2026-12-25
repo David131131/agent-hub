@@ -18,6 +18,8 @@ export interface TokenUsage {
 export interface UsageSettings {
   /** Default alert for a single Lead delegation, zero disables the alert. */
   tokenAlert?: number;
+  /** Desktop opt-in. Use the verified report for clean single-task deliveries. */
+  localReport?: boolean;
   mode: WorkMode;
   dailyLimit: number;
   lightAgent?: AgentId;

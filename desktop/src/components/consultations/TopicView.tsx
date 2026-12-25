@@ -1,3 +1,4 @@
+import { ContextPicker, ContextNote, LastAnswer, TurnUsage, type ContextChoice } from './ContextPicker';
 import { DraftAttachments } from '../DraftAttachments';
 import { SourceReceiver } from '../inspection/SourceDraft';
 import { tr } from '../../i18n/index.js';
@@ -47,6 +48,10 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
   const { change } = session;
   const { member, obsolete, reason } = binding(topic, state);
   const active = busy(topic);
+  const after = messages.at(-1)?.id ?? null;
+  const [selectionMode, setSelectionMode] = useState<{id:string; after:string|null; value:ContextChoice}>();
+  const context:ContextChoice = selectionMode?.id===id && selectionMode.after===after
+    ? selectionMode.value : topic.nativeReady ? 'resume' : 'recent';
   const other = state.topics.find(t => t.id !== id && busy(t));
   const shell=useWorkbench();
   const [dialog, modal] = useState<'rename' | 'delete' | 'quote' | 'return' | 'start'>();
@@ -94,9 +99,11 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
       if (!live.current) return;
       const latest = session.current.current;
       const row = latest?.topics.find(t => t.id === id);
-      if (!latest || latest.projectKey !== projectKey || !row || row.member.fingerprint !== recipient.fingerprint ||
+      if (!latest || latest.projectKey !== projectKey || !row || (row.messages.at(-1)?.id ?? null)!==after ||
+        row.nativeReady!==topic.nativeReady || row.member.fingerprint !== recipient.fingerprint ||
         binding(row, latest).reason || latest.topics.some(busy)) throw Error(tr("话题状态已变化，请核对后再发送。"));
-      await change({ type: 'send', projectKey, id, fingerprint: recipient.fingerprint, text,
+      await change({ type: 'send', projectKey, id, fingerprint: recipient.fingerprint, text, after,
+        ...(recipient.continuation==='transcript' ? {context} : {}),
         ...(files.length ? { files } : {}) });
       drafts.clear(id);
     });
@@ -231,6 +238,10 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
         {other && <button onClick={() => jump(other.id)} className="text-activity text-left px-1 cursor-pointer hover:underline break-all">
           {other.member.name}{tr(" 正在处理「")}{other.title}{tr("」，完成或停止后可发送。查看咨询")}
         </button>}
+        {!blocked && <>
+          <LastAnswer topic={topic} text={text} hasFiles={!!attachments.length}/>
+          <ContextNote topic={topic} choice={context}/>
+        </>}
         <DraftAttachments key={projectKey+id} scope={projectKey+':consult:'+id} count={attachments.length}/>
         {fileError && <p role="alert" className="text-err break-all">{fileError}</p>}
         {edit?.error && <p role="alert" className="text-err break-all">{tr("草稿未保存 · ")}{edit.error}
@@ -259,6 +270,8 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
               disabled={obsolete || pending === id || attachments.length >= 4} onClick={() => input.current?.click()}><Paperclip size={15}/></Button>
             <Button size="sm" variant="ghost" className="shrink-0" disabled={obsolete || pending === id}
               onClick={() => modal('quote')}><Quote size={13}/>{tr("引用主对话")}</Button>
+            {!active && <ContextPicker topic={topic} value={context} disabled={blocked} canStart={!!member?.canStartNative}
+              onChange={value=>setSelectionMode({id,after,value})}/>}
             {text.length > textLimit - 500 && <span className="truncate text-ink-muted">{text.length}/{textLimit}</span>}
             {active ? shell ? <span role="status" className="ml-auto">{phaseLabel[phase]}</span> : <Button size="sm" className="ml-auto shrink-0" variant="danger"
               disabled={stopping || phase === 'stopping' || !requestId} onClick={() => requestId && act(id, async () => {
@@ -272,7 +285,9 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
         <div className="flex gap-x-2 gap-y-1 flex-wrap justify-between text-[11px] text-ink-secondary px-1">
           <span>{recipient.engine === 'native' ? tr("只读 · 可按权限查看当前项目") : recipient.engine === 'api' ? tr("云端只读 · 发送本话题与所选材料") : tr("本机只读 · 本话题与所选材料")}</span>
           <details className="text-right"><summary className="cursor-pointer">{tr("用量")}</summary>
-            {topic.calls}{tr(" 次调用 · ")}{topic.tokens == null ? tr("Token 未上报") : topic.tokens.toLocaleString() + ' Token'}</details>
+            {topic.calls}{tr(" 次调用 · ")}{topic.tokens == null ? tr("Token 未上报") : topic.tokens.toLocaleString() + ' Token'}
+            <TurnUsage message={messages.at(-1)}/>
+          </details>
         </div>
       </div>
     </footer>

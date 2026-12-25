@@ -24,6 +24,7 @@ import { canHostHub, canWork, isLocalAgent, providerId } from './registry.js';
 import { withPriorFiles } from './recovery.js';
 
 export interface Delivery {
+  localReport?: boolean;
   outcome: 'completed' | 'partial' | 'failed' | 'cancelled' | 'interrupted' | 'pending' | 'discarded' | 'reverted';
   comparison?: { mode: 'worktree' | 'snapshot'; base: string; head: string; incomplete?: boolean };
   cleanupWarning?: string;

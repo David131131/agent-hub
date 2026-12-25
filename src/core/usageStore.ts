@@ -30,6 +30,7 @@ export const settingsSchema = z
     mode: z.enum(WORK_MODES),
     dailyLimit: z.number().int().min(0).max(10000),
     lightAgent: member.optional(),
+    localReport: z.boolean().optional(),
     tokenAlert: z.number().int().min(0).max(1_000_000_000).optional(),
   })
   .strict();

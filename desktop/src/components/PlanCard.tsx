@@ -87,11 +87,13 @@ export function PlanCard({
   const preview = proposal ? previewAssignments(waves, runtime, available, signals, proposal, slots) : automatic;
   const conflicts = plan.tasks.filter(t => !overrideFor(overrides, t.id) && t.agent &&
     (t.agent !== automatic.get(t.id)?.agent || automatic.get(t.id)?.noneAvailable));
+  const maySkipSummary = !!usage?.settings.localReport && runtime.review && plan.tasks.length===1 && !onCoordinate;
   const estimate = decision === 'pending' && forecastPlan(
     waves, slots,
     id => preview.get(id)?.noneAvailable ? undefined : preview.get(id)?.agent,
     usage?.report?.records ?? [], runtime, adaptive && !inPlace, usage?.report?.modelKeys ?? {},
   );
+  if (estimate && maySkipSummary) estimate.calls[0] = Math.max(1, estimate.calls[0]-1);
   const hubCount = [...preview.values()].filter(a => !a.noneAvailable && canHostHub(a.agent)).length;
   const minimumCalls = plan.tasks.length + hubCount;
   const budgetBlocked =
@@ -122,6 +124,7 @@ export function PlanCard({
             </span>
           </div>
           <h4 className="text-[14px] font-semibold text-ink leading-snug">{plan.summary || plan.goal}</h4>
+          {decision==='pending' && maySkipSummary && <p className="text-xs text-ink-muted mt-1">{tr("顺利通过全部检查后可省一次总结调用")}</p>}
         </div>
         {decision === 'executed' ? (
           <span

@@ -20,6 +20,7 @@ import { LeadSession, type LeadTurn, type SerializedLeadState } from './lead.js'
 import { runKickoffMeeting, type MeetingEvent, type MeetingResult } from './meeting.js';
 import { leadSystemPrompt, reviewPrompt } from './prompts.js';
 import { remainingQuota } from './quotaCache.js';
+import { reportSuffices } from './localReport.js';
 import { pickNextAgent } from './quota.js';
 import { availableAgents } from './router.js';
 import {
@@ -248,6 +249,7 @@ export class Hub {
     plan: Plan,
     opts: Omit<ExecuteOptions, 'cwd' | 'config' | 'adapters' | 'available' | 'planningAgent'> & {
       review?: boolean;
+      localReport?: boolean;
     } = {},
   ): Promise<{ run: RunResult; review?: string; reviewer?: AgentId }> {
     const available = this.available();
@@ -278,6 +280,10 @@ export class Hub {
     this.lead.rememberDelivery(run);
     const wantReview = opts.review ?? this.config.review;
     if (!wantReview || opts.signal?.aborted) return { run };
+    if (opts.localReport && opts.review === undefined && !opts.retryRunId && !opts.resumeRunId &&
+        run.delivery && reportSuffices(plan, run)) {
+      return { run: { ...run, delivery: { ...run.delivery, localReport: true } } };
+    }
 
     const latest = remainingQuota(this.config);
     for (const id of available) if (latest[id] === 0 || !supportsRole(id, 'review')) available.delete(id);

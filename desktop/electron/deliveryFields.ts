@@ -14,6 +14,7 @@ const checkFields = z.object({
 export const deliveryFields = z.object({
   outcome: z.enum(['completed', 'partial', 'failed', 'cancelled', 'interrupted', 'pending', 'discarded', 'reverted']),
   published: z.boolean().optional(),
+  localReport: z.boolean().optional(),
   error: z.string().optional(),
   cleanupWarning: z.string().optional(),
   candidate: z.string().optional(),

@@ -36,13 +36,23 @@ export const consultationCommand = z.discriminatedUnion('type', [
       id,
       fingerprint,
       text: text.refine((v) => !!v.trim()),
+      context: z.enum(['native','resume','recent','current']).optional(),
+      after: uuid.nullable().optional(),
       files: z.array(file).max(4).optional(),
     })
     .strict(),
 ]);
 
 const count = z.number().int().nonnegative().safe();
+const baseline = z.object({
+  version: z.string().max(80), binding: fingerprint,
+  total: z.object({
+    tokens:count, input:count.optional(), output:count.optional(), cacheRead:count.optional(), reasoning:count.optional(),
+  }).optional(),
+});
+export type NativeBaseline = z.infer<typeof baseline>;
 const saved = z.object({
+  codex: baseline.optional().catch(undefined),
   projectKey,
   resumeId: z.string().min(1).max(256).optional(),
   topic: z.object({
@@ -67,6 +77,10 @@ const saved = z.object({
           text: z.string().max(100_000),
           at: count,
           tokens: count.optional(),
+          usage: z.object({
+            input:count.optional(), output:count.optional(), cacheRead:count.optional(), elapsedMs:count,
+            context:z.enum(['native','fresh','history']),
+          }).optional().catch(undefined),
           files: z.array(z.string().max(255)).max(4).optional(),
         }),
       )
@@ -116,6 +130,7 @@ export class ConsultationBook {
           topic.requestId = undefined;
           record.resumeId = undefined;
         }
+        if (!record.resumeId) record.codex = undefined;
         this.entries.set(topic.id, record);
       } catch {
         this.warning = '部分咨询记录损坏，已跳过并保留原文件。';
@@ -135,8 +150,10 @@ export class ConsultationBook {
     if (!record) throw Error('未找到这个话题，请重新打开。');
     return record;
   }
-  save(topic: ConsultationTopic, resumeId?: string) {
-    const record = { projectKey: this.key, topic, resumeId };
+  save(topic: ConsultationTopic, resumeId?: string, baseline?: NativeBaseline) {
+    const prior = this.entries.get(topic.id);
+    const codex = resumeId ? baseline ?? (prior?.resumeId === resumeId ? prior.codex : undefined) : undefined;
+    const record = { projectKey: this.key, topic, resumeId, codex };
     this.checkDirectory();
     if (Buffer.byteLength(JSON.stringify(record, null, 2)) >= maxFile) throw Error('话题过长，请另开话题。');
     atomicJson(this.path(topic.id), record);

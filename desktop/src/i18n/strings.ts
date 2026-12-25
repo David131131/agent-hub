@@ -1,9 +1,11 @@
 import { workbench95 } from './workbench95.js';
 import { handoff95 } from './handoff95.js';
+import { handoff96 } from './handoff96.js';
+import { efficiency96 } from './efficiency96.js';
 import { workspace95 } from './workspace95.js';
 // English UI copy, keyed by the original Simplified Chinese message.
 export const english: Readonly<Record<string, string>> = {
-  ...workbench95, ...handoff95, ...workspace95,
+  ...workbench95, ...handoff95, ...workspace95, ...efficiency96, ...handoff96,
   "\n\n共 ": "\n\nTotal ",
   "\n\n已启用此接口的项目会使用这个服务，包括对话、评审、项目说明和选中的记忆。请确认服务可信，调用可能单独计费。": "\n\nProjects using this endpoint send chats, reviews, project notes and selected memories to this service. Verify that you trust it. Separate charges may apply.",
   "\n…共 ": "\n…total ",

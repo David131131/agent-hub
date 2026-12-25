@@ -86,7 +86,8 @@ function reconcileReviews(projectDir: string, ws: PersistedWorkspace) {
         /* Keep the report visible when the underlying project is offline. */
       }
     }
-    return lookup.get(id) ?? fallback;
+    const delivery = lookup.get(id) ?? fallback;
+    return fallback.localReport && delivery ? { ...delivery, localReport:true } : delivery;
   }
   const latest = current(ws.runId, ws.delivery);
   if (ws.lead && latest && ws.delivery?.outcome !== latest.outcome)
