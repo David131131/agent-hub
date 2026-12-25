@@ -32,8 +32,19 @@ export interface StudioSlot {
 
 // Project members have a desk even when they have no plan task. Never invent
 // a task ID, progress, or a log entry to render an idle member.
+export interface DeskActivity {
+  id: string;
+  source: 'work'|'consult'|'board'|'lead';
+  title: string;
+  label: string;
+  detail?: string;
+  waiting: boolean;
+  open: () => void;
+}
+
 export type MemberDesk = Omit<StudioSlot, 'task' | 'status'> & {
   task?: undefined;
+  activities?: DeskActivity[];
   status: 'idle' | 'running' | 'queued';
   label: string;
   open: () => void;

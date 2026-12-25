@@ -6,6 +6,7 @@ import { isWaiting, quietAfterMs } from '../taskProgress';
 import { requestSummary, type Card } from '../assistance/displayState';
 import { pickDialogue } from './dialogue';
 import { AgentSprite } from './AgentSprite';
+import { StudioActivities } from './StudioActivities';
 import { PixelDesk } from './PixelDesk';
 import { PixelHandoffCue } from './PixelStage';
 import { findNewlyCompletedAgents, findNewlyStartedAgents, studioSlotsForTasks, type DeskSlot, type MemberDesk } from './studioState';
@@ -111,7 +112,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
     const ts = Date.now();
     const prev = prevStatusesRef.current;
     prevStatusesRef.current = new Map(slots.map((s) => [s.agent, s.status]));
-    if (collapsed) return;
+    if (collapsed || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const newlyCompleted = findNewlyCompletedAgents(prev, slots);
     const newlyStarted = findNewlyStartedAgents(prev, slots);
 
@@ -248,7 +249,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
   const latestHandoff = slots.find((s) => s.status === 'running' && s.lastHandoff)?.lastHandoff;
   const headerSummary = team
     ? [team.length === 1 ? tr("1 位成员") : tr("{0} 位成员", team.length), activeWorkersCount && activeWorkersCount + tr(" 位工作中"),
-       team.some(s => s.status === 'queued') && tr("有成员等待中")].filter(Boolean).join(' · ')
+       team.some(s => s.status === 'queued' || s.activities?.some(row=>row.waiting)) && tr("有成员等待中")].filter(Boolean).join(' · ')
     : activeWorkersCount
     ? tr("{0} 位正在工位工作", activeWorkersCount)
     : doneWorkersCount === slots.length
@@ -271,18 +272,19 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
           <Sparkles className="w-3.5 h-3.5 text-ink-muted" />
           <span className="whitespace-nowrap">{tr("像素工位")}</span>
           {collapsed && team && <span className="flex items-center gap-1" aria-hidden="true">
-            {team.slice(0, 6).map(s => <AgentSprite key={s.agent} agent={s.agent} state={s.visualState} size={22}/>)}
+            {team.slice(0, compact ? 3 : 6).map(s => <AgentSprite key={s.agent} agent={s.agent} state={s.visualState} size={22}/>)}
           </span>}
         </button>
-        <span className="text-ink-muted truncate">{attention ? [attention, activeWorkersCount ? headerSummary : ''].filter(Boolean).join(' · ') : headerSummary}</span>
+        <span className="text-ink-muted truncate" title={headerSummary}>{attention ? [attention, activeWorkersCount ? headerSummary : ''].filter(Boolean).join(' · ') : headerSummary}</span>
         {latestHandoff && !collapsed ? (
           <div className="ml-2 hidden sm:flex items-center">
             <PixelHandoffCue fromAgent={latestHandoff.fromAgent} toAgent={latestHandoff.toAgent} size={24} />
           </div>
         ) : null}
-        {!collapsed && <span className="ml-auto text-[10.5px] text-ink-muted hidden sm:inline">
+        {!collapsed && !compact && <span className="ml-auto text-[10.5px] text-ink-muted truncate hidden sm:inline">
           {team ? tr("点击角色互动 · 选择成员名称开始会话") : tr("点击角色互动")}
         </span>}
+        {team && <StudioActivities team={team}/>}
       </div>
 
       {!collapsed && (
@@ -306,7 +308,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
                 pokeKind={activePoke?.kind}
                 pokeNonce={activePoke?.nonce ?? 0}
                 now={now}
-                onPoke={() => slot.task && (slot.request || slot.waitLabel)
+                onPoke={() => !slot.task && slot.status==='queued' ? slot.open() : slot.task && (slot.request || slot.waitLabel)
                   ? onSelectTask?.(slot.task.task.id) : handlePoke(slot.agent, slot.status)}
                 onOpenTask={() => slot.task ? onSelectTask?.(slot.task.task.id) : slot.open()}
               />
