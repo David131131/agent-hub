@@ -1,0 +1,160 @@
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { agentIdSchema } from '../../../src/core/agentSchema.js';
+import { atomicJson } from '../../../src/core/configFiles.js';
+import { objectId } from '../../../src/core/review.js';
+import type { CoordinationRecord } from '../../src/shared/coordination.js';
+import type { WorkState } from '../../src/shared/workSessions.js';
+import { combination, type WorkBook } from './store.js';
+
+const count = z.number().int().safe().nonnegative();
+const id = z.string().uuid();
+const key = z.string().regex(/^[a-f0-9]{64}$/);
+const name = z.string().min(1).max(256);
+const hash = z.string().regex(objectId);
+const run = z.string().regex(/^\d{8}-\d{6}-[a-f0-9]{4}$/);
+const task = z.object({
+  taskId: name,
+  title: z.string().trim().min(1).max(120),
+  member: agentIdSchema,
+  sessionId: id.optional(),
+  liveInput: z.boolean().optional(),
+  fingerprint: key,
+  label: name,
+  prompt: z.string().trim().min(1).max(16000),
+  lastId: run.optional(),
+  candidateId: run.optional(),
+  candidateHead: hash.optional(),
+  reason: z.string().max(4000),
+});
+export const coordinationGrant = z
+  .object({
+    id,
+    revision: name,
+    projectKey: key,
+    conversationId: name,
+    messageId: name,
+    base: hash.or(z.literal('')),
+    ref: z.string().startsWith('refs/heads/').max(1024).or(z.literal('')),
+    goal: z.string().max(32000),
+    tasks: z.array(task).min(1).max(2),
+    afterFirst: z.boolean(),
+    combine: z.boolean(),
+    callLimit: count.min(1).max(12),
+    minutes: count.min(5).max(180),
+    expiresAt: count,
+  })
+  .refine(
+    (g) =>
+      g.tasks.length <= g.callLimit &&
+      (g.tasks.length === 2 || (!g.afterFirst && !g.combine)) &&
+      new Set(g.tasks.map((t) => t.taskId)).size === g.tasks.length &&
+      (!g.tasks[0].sessionId || g.tasks[0].sessionId !== g.tasks[1]?.sessionId) &&
+      g.tasks.every((t) => !!t.candidateId === !!t.candidateHead && (t.sessionId || (!t.lastId && !t.candidateId))),
+    '任务或版本绑定无效，请刷新计划。',
+  );
+
+// Store only exact round references. The work book owns the authoritative
+// answers, receipts and recovered deliveries, including interrupted turns.
+const schema = z.object({
+  grant: coordinationGrant,
+  phase: z.enum(['running', 'combining', 'completed', 'stopped', 'failed', 'interrupted', 'draft']),
+  message: z.string().max(1000),
+  started: count,
+  ended: count.optional(),
+  calls: count.max(12),
+  tasks: z
+    .array(
+      z.object({
+        taskId: name,
+        sessionId: id.optional(),
+        roundId: run.optional(),
+        phase: z.enum(['queued', 'stopped', 'blocked']),
+        message: z.string().max(1000),
+      }),
+    )
+    .min(1)
+    .max(2),
+  combination: combination.optional(),
+});
+export type Ledger = z.infer<typeof schema>;
+const maxBytes = 8 * 1024 * 1024;
+const invalid = () => Error('委托记录不可用，请检查项目和工作会话。');
+function location(book: WorkBook, token: string, create = false) {
+  if (!id.safeParse(token).success) throw invalid();
+  const folder = join(book.storageFolder(), 'coordination');
+  if (create) mkdirSync(folder, { recursive: true, mode: 0o700 });
+  if (!lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw invalid();
+  return join(folder, token + '.json');
+}
+export function writeLedger(book: WorkBook, record: Ledger, create = false) {
+  const file = location(book, record.grant.id, create);
+  const data = schema.parse(record);
+  if (data.grant.projectKey !== book.projectKey || Buffer.byteLength(JSON.stringify(data, null, 2)) >= maxBytes)
+    throw invalid();
+  if (create) {
+    try {
+      writeFileSync(file, JSON.stringify(data), { flag: 'wx', mode: 0o600, flush: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST')
+        throw Error('该委托已登记，不能重复派发。请查看已有进度。');
+      throw error;
+    }
+  } else {
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1) throw invalid();
+    atomicJson(file, data);
+  }
+}
+export function readLedger(book: WorkBook, token: string): Ledger {
+  const file = location(book, token);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw invalid();
+  const parsed = schema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+  if (!parsed.success) throw invalid();
+  const r = parsed.data;
+  if (
+    r.grant.id !== token ||
+    r.grant.projectKey !== book.projectKey ||
+    r.tasks.length !== r.grant.tasks.length ||
+    r.tasks.some((t, i) => t.taskId !== r.grant.tasks[i].taskId) ||
+    r.calls > r.grant.callLimit
+  )
+    throw invalid();
+  // A different process may still own this file. Never turn a read into
+  // a write, a retry, or a claim on someone else's running operation.
+  if (r.phase === 'running' || r.phase === 'combining') {
+    r.phase = 'interrupted';
+    r.message = '协调中断，未自动重发。请先核对原会话、候选与用量。';
+  }
+  return r;
+}
+export function snapshot(ledger: Ledger, view: WorkState): CoordinationRecord {
+  const result: CoordinationRecord = {
+    ...ledger,
+    tasks: ledger.tasks.map(({ roundId, ...t }, i) => {
+      const s = view.sessions.find((s) => s.id === t.sessionId);
+      const task = ledger.grant.tasks[i];
+      const round = s?.rounds.find((r) => r.id === roundId);
+      if (
+        (t.sessionId && (!s || s.member.id !== task.member || s.member.fingerprint !== task.fingerprint)) ||
+        (roundId && !round)
+      )
+        return { ...t, phase: 'blocked', message: '未能核对原工作会话或轮次。' };
+      if (round) return { ...t, round, phase: round.phase, message: round.message };
+      if (ledger.phase === 'interrupted' && t.phase === 'queued')
+        return { ...t, phase: 'blocked', message: '上次协调中断，未重新派发。' };
+      return t;
+    }),
+  };
+  const combo = ledger.combination;
+  if (combo) {
+    const current = view.groups?.find((g) => g.combination?.id === combo.id)?.combination;
+    result.combination =
+      current && current.inputs.every((v, i) => v === combo.inputs[i] && current.heads[i] === combo.heads[i])
+        ? current
+        : { ...combo, canReview: false, stale: true, message: '组合已改变，请在工作会话中核对。' };
+  }
+  return structuredClone(result);
+}

@@ -135,6 +135,26 @@ function finishReservation(file: string, entry: UsageRecord, result: AgentRunRes
   }
 }
 
+// A coordination grant is process-local and bound to one real work round.
+// Steering can originate in a separate IPC callback, so we follow its exact
+// meter tag instead of relying on the async context of the original request.
+export interface TurnLimit {
+  validate(): Promise<void>;
+  reserve(): () => void; // refund only if dispatch definitely did not happen
+}
+const limits = new Map<string, { dir: string; agent: AgentId; limit: TurnLimit }>();
+export async function withTurnLimit<T>(
+  dir: string, agent: AgentId, runId: string, limit: TurnLimit, work: () => Promise<T>,
+): Promise<T> {
+  if (!runId || limits.has(runId)) throw Error('该轮次已经绑定了调用授权。');
+  limits.set(runId, { dir, agent, limit });
+  try {
+    return await work();
+  } finally {
+    limits.delete(runId);
+  }
+}
+
 /** One reservation per actual model turn, including verification. Hub tool
  * results are local operations, never billable model requests on their own. */
 export async function meterTurn<T extends AgentRunResult>(
@@ -157,9 +177,30 @@ export async function meterTurn<T extends AgentRunResult>(
       await recheckAfterQueue?.();
       signal?.throwIfAborted();
     }
+    const guard = tag.runId && tag.kind === 'task' ? limits.get(tag.runId) : undefined;
+    if (guard) {
+      if (guard.dir !== dir || guard.agent !== key) throw Error('委托项目或成员已经改变。');
+      await guard.limit.validate();
+      signal?.throwIfAborted();
+      if (limits.get(tag.runId!) !== guard) throw Error('委托轮次已结束。');
+    }
     // A provider may have been disabled while we were queued or awaiting consent.
     requireConnection(key);
-    return await dispatch(dir, key, tag, signal, send);
+    if (!guard) return await dispatch(dir, key, tag, signal, send);
+    // Both reservations are synchronous. Another ready task cannot spend
+    // the last grant between validation, the daily slot and the call.
+    const refund = guard.limit.reserve();
+    let started = false;
+    let response: T | undefined;
+    try {
+      response = await dispatch(dir, key, tag, signal, () => {
+        started = true;
+        return send();
+      });
+      return response;
+    } finally {
+      if (!started || response?.dispatched === false) refund();
+    }
   } finally {
     slot?.release();
   }

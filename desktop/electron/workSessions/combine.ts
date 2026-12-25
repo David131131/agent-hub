@@ -6,6 +6,7 @@ import { combineTrees, verifyInputs, type CombinationInput } from '../../../src/
 import type { WorkCombination } from '../../src/shared/workSessions.js';
 import { redact } from '../runtime/process.js';
 import type { ProjectSessions } from '../sessions.js';
+import type { Binding } from './coordination.js';
 import type { StoredWork, WorkBook } from './store.js';
 
 export function prepareCombination(book: WorkBook, group: NonNullable<StoredWork['group']>) {
@@ -39,6 +40,7 @@ export async function combine(
   combo: WorkCombination,
   inputs: CombinationInput[],
   notify: () => void,
+  binding?: Binding,
 ) {
   const { dir } = book;
   const { hub, approve } = projects.repairContext(dir, cid);
@@ -46,6 +48,8 @@ export async function combine(
   const source = await inspectRepairSource(dir, undefined, group.id);
   const validate = async () => {
     signal.throwIfAborted();
+    binding?.checkSource(source);
+    await binding?.validate();
     if (
       group.combination !== combo ||
       owner.group !== group ||

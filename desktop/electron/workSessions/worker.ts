@@ -12,7 +12,7 @@ import { assertProject, projectKey } from '../../../src/core/projectIdentity.js'
 import { checkedTaskTree } from '../../../src/core/recovery.js';
 import { agentMeta, canHostHub, providerId } from '../../../src/core/registry.js';
 import { workRoot } from '../../../src/core/review.js';
-import { checkBudget } from '../../../src/core/usageStore.js';
+import { checkBudget, withTurnLimit } from '../../../src/core/usageStore.js';
 import { checkStatus, discoverChecks, verify } from '../../../src/core/verification.js';
 import {
   nativeCapabilities,
@@ -25,6 +25,7 @@ import { recipients, type Recipient } from '../desktopChecks/repairWorker.js';
 import { redact } from '../runtime/process.js';
 import type { ProjectSessions } from '../sessions.js';
 import { guidanceBridge, type Guide } from './guidance.js';
+import type { Binding } from './coordination.js';
 import type { StoredWork } from './store.js';
 
 export type WorkTarget = { member: WorkMember; recipient: Recipient; version?: string };
@@ -65,6 +66,7 @@ type Input = {
   cid: string;
   item: StoredWork;
   grouped?: 'A' | 'B';
+  binding?: Binding;
   evidence?: { runId: string; head: string; bytes: Uint8Array };
   inherited?: { owner: string; runId: string; head: string };
   validateGroup: (source: RepairSource) => void;
@@ -135,6 +137,7 @@ export async function perform(input: Input) {
   checkMember();
   checkBudget(dir);
   if (
+    !input.binding &&
     !(await confirm(
       [
         input.grouped ? input.grouped + ' · ' + member.label + ' · ' + session.title : member.label,
@@ -161,6 +164,7 @@ export async function perform(input: Input) {
     ))
   )
     throw new Error('已取消本次工作，未调用成员。');
+  await input.binding?.validate();
   await validate();
   checkBudget(dir);
   round.approvedAt = Date.now();
@@ -468,7 +472,18 @@ export async function perform(input: Input) {
               },
             },
           );
-        const result = await (member.engine === 'hub' && input.grouped ? withHubCapacity(sharedSlot, work) : work());
+        const execute = () => member.engine === 'hub' && input.grouped ? withHubCapacity(sharedSlot, work) : work();
+        const binding = input.binding;
+        const result = await (binding
+          ? withTurnLimit(dir, member.id, round.id, {
+              validate: async () => {
+                await binding.validate();
+                await validate();
+                guard();
+              },
+              reserve: binding.reserve,
+            }, execute)
+          : execute());
         guard();
         if (!result.ok)
           throw Error(

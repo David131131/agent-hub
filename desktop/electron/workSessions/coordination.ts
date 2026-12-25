@@ -1,0 +1,455 @@
+import { randomUUID } from 'node:crypto';
+import { inspectRepairSource, type RepairSource } from '../../../src/core/desktopRepair.js';
+import { assertProject } from '../../../src/core/projectIdentity.js';
+import type { TurnLimit } from '../../../src/core/usageStore.js';
+import type { CoordinationGrant, CoordinationRecord, TaskGrant } from '../../src/shared/coordination.js';
+import type { WorkCommand, WorkState, WorkRound, WorkCombination } from '../../src/shared/workSessions.js';
+import type { ProjectSessions } from '../sessions.js';
+import { redact } from '../runtime/process.js';
+import { coordinationGrant, readLedger, snapshot, writeLedger, type Ledger } from './coordinationStore.js';
+import { active, type WorkBook, type StoredWork } from './store.js';
+import { groupOwner, inheritedSource } from './groups.js';
+
+export type CoordinationHooks = { validate: () => Promise<void>; claim: () => void };
+// Passed only by the coordinator, never parsed from WorkCommand or stored.
+export interface Binding extends TurnLimit {
+  controller: AbortController;
+  checkSource: (source: RepairSource) => void;
+  round: (r: WorkRound) => void;
+  combination: (c: WorkCombination) => void;
+  done?: Promise<void>;
+}
+interface Host {
+  projects: ProjectSessions;
+  book: (projectKey: string) => WorkBook;
+  execute: (dir: string, input: WorkCommand, binding?: Binding) => WorkState;
+  notify: (dir: string) => void;
+}
+const changed = () => Error('项目、授权或绑定版本已改变，请重新核对计划。');
+const reason = (error: unknown) =>
+  error instanceof Error ? redact(error.message).slice(0, 500) : '协调未完成，请检查工作会话。';
+
+export class Coordinations {
+  private running = new Map<string, Job>();
+  constructor(private readonly host: Host) {}
+  has(dir: string) {
+    return this.running.has(dir);
+  }
+  async start(
+    dir: string,
+    input: CoordinationGrant,
+    hooks: CoordinationHooks,
+    draft = false,
+  ): Promise<CoordinationRecord> {
+    const parsed = coordinationGrant.safeParse(input);
+    if (!parsed.success) throw Error('请核对任务、工作版本、调用上限及委托时长。');
+    const grant = parsed.data;
+    const state = this.host.execute(dir, { type: 'list' });
+    const book = this.host.book(state.projectKey);
+    if (book.dir !== dir || grant.projectKey !== state.projectKey) throw changed();
+    if (this.has(dir) || [...this.running.values()].some((j) => j.book.projectKey === grant.projectKey))
+      throw Error('项目已有委托正在执行，请先结束本轮。');
+    this.host.projects.assertFree(dir);
+    const job = new Job(this.host, book, grant, hooks);
+    this.running.set(dir, job);
+    const release = () => {
+      this.running.delete(dir);
+      this.host.notify(dir);
+    };
+    try {
+      await job.prepare(draft);
+      if (draft) release();
+      else void job.run().finally(release);
+      return job.view();
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+  status(dir: string, id: string): CoordinationRecord {
+    const job = this.running.get(dir);
+    if (job?.ledger.grant.id === id) return job.view();
+    const state = this.host.execute(dir, { type: 'list' });
+    const ledger = readLedger(this.host.book(state.projectKey), id);
+    return snapshot(ledger, state);
+  }
+  stop(dir: string, id: string, taskId?: string) {
+    const job = this.running.get(dir);
+    if (job?.ledger.grant.id === id) job.stop(taskId);
+    return this.status(dir, id);
+  }
+  stopAll() {
+    for (const job of this.running.values()) job.stop();
+  }
+}
+
+class Job {
+  readonly ledger: Ledger;
+  private readonly controllers: AbortController[];
+  private readonly combining = new AbortController();
+  private expired = false;
+  private timer?: ReturnType<typeof setTimeout>;
+  private persisted = false;
+  private groupId?: string;
+  private get dir() {
+    return this.book.dir;
+  }
+  constructor(
+    private readonly host: Host,
+    readonly book: WorkBook,
+    private readonly grant: CoordinationGrant,
+    private readonly hooks: CoordinationHooks,
+  ) {
+    this.ledger = {
+      grant,
+      phase: 'running',
+      message: '正在核对计划与会话',
+      calls: 0,
+      started: Date.now(),
+      tasks: grant.tasks.map((t, i) => ({
+        taskId: t.taskId,
+        sessionId: t.sessionId ?? randomUUID(),
+        phase: 'queued',
+        message: i === 1 && grant.afterFirst ? '等待上游新候选' : '等待派发',
+      })),
+    };
+    this.controllers = grant.tasks.map(() => new AbortController());
+  }
+  private state() {
+    const state = this.host.execute(this.dir, { type: 'list' });
+    if (state.projectKey !== this.book.projectKey || this.host.book(state.projectKey) !== this.book) throw changed();
+    return state;
+  }
+  view() {
+    return snapshot(this.ledger, this.state());
+  }
+  private save() {
+    writeLedger(this.book, this.ledger);
+    this.host.notify(this.dir);
+  }
+  private finish(phase: Ledger['phase'], message: string) {
+    clearTimeout(this.timer);
+    Object.assign(this.ledger, { phase, message, ended: Date.now() });
+    try {
+      this.save();
+    } catch {
+      this.book.warning = '未能保存协调结果，请核对本机工作会话和用量。';
+    }
+  }
+  stop(taskId?: string) {
+    const index = taskId === undefined ? -1 : this.grant.tasks.findIndex((t) => t.taskId === taskId);
+    if (taskId !== undefined && index < 0) throw Error('找不到该委托任务。');
+    if (index >= 0 && this.round(index)?.ended) return;
+    if (index < 0) this.combining.abort();
+    this.controllers.forEach((controller, i) => {
+      if (index >= 0 && i !== index) return;
+      controller.abort();
+      const t = this.ledger.tasks[i];
+      if (!t.roundId) {
+        t.phase = 'stopped';
+        t.message = '已停止，未派发。';
+      }
+    });
+    if (this.persisted) this.host.notify(this.dir);
+  }
+  private round(i: number) {
+    const { sessionId, roundId } = this.ledger.tasks[i];
+    return this.book.entries.get(sessionId!)?.session.rounds.find((r) => r.id === roundId);
+  }
+  private check() {
+    assertProject(this.dir, this.grant.projectKey);
+    if (this.host.projects.states.find((s) => s.path === this.dir)?.conversationId !== this.grant.conversationId)
+      throw changed();
+    if (Date.now() >= this.grant.expiresAt) throw Error('委托已到期，请重新确认。');
+  }
+  private checkSource = (source: RepairSource) => {
+    if (source.key !== this.grant.projectKey || source.base !== this.grant.base || source.ref !== this.grant.ref)
+      throw changed();
+  };
+  private rows(state: WorkState, draft: boolean) {
+    const rows = this.grant.tasks.map((task, i): StoredWork => {
+      const member = state.members.find((m) => m.id === task.member && m.fingerprint === task.fingerprint);
+      if (!member || member.blocked || (!draft && task.liveInput && !member.liveInput))
+        throw Error('成员、模型或能力已改变，请重新选择。');
+      const id = this.ledger.tasks[i].sessionId!;
+      const row = this.book.entries.get(id);
+      if (!task.sessionId) {
+        if (row) throw changed();
+        return {
+          projectKey: this.book.projectKey,
+          session: { id, member, title: task.title.slice(0, 80), draft: '', rounds: [], updated: Date.now() },
+        };
+      }
+      const s = row?.session;
+      const last = s?.rounds.at(-1);
+      if (
+        !row ||
+        !s ||
+        s.member.id !== task.member ||
+        s.member.fingerprint !== task.fingerprint ||
+        last?.id !== task.lastId ||
+        s.candidateId !== task.candidateId ||
+        s.rounds.find((r) => r.id === s.candidateId)?.head !== task.candidateHead ||
+        (last && active(last)) ||
+        (!draft &&
+          (state.sessions.find((t) => t.id === id)?.blocked ||
+            (row.base && (row.base !== this.grant.base || row.ref !== this.grant.ref))))
+      )
+        throw changed();
+      if (!draft && i === 1 && this.grant.afterFirst && (s.candidateId || row.checkout))
+        throw Error('依赖任务需要没有候选和原生线程的接收会话。');
+      return row;
+    });
+    if (!draft) {
+      const group = groupOwner(this.book)?.group;
+      if (rows.length === 2 && group) {
+        if (
+          group.ids.some((id, i) => rows[i].session.id !== id) ||
+          group.transfer ||
+          group.afterFirst !== this.grant.afterFirst ||
+          (!group.afterFirst && inheritedSource(this.book, group, rows[1].session))
+        )
+          throw Error('请先结束已有协作组，或选用相同顺序与依赖的两位成员。');
+        this.groupId = group.id;
+      }
+      if (rows.length === 1 && group?.ids.includes(rows[0].session.id)) {
+        if (group.transfer || inheritedSource(this.book, group, rows[0].session))
+          throw Error('此会话存在未处理的转交或依赖，请先在组内核对。');
+        this.groupId = group.id;
+      }
+    }
+    return rows;
+  }
+  async prepare(draft: boolean) {
+    const { grant, ledger, book } = this;
+    this.check();
+    if (!draft) {
+      this.checkSource(await inspectRepairSource(this.dir, undefined, 'coordination'));
+      for (const task of grant.tasks)
+        if (task.candidateId) {
+          const source = await inspectRepairSource(this.dir, task.candidateId, task.sessionId);
+          this.checkSource(source);
+          if (
+            source.head !== task.candidateHead ||
+            source.candidateKey !== book.entries.get(task.sessionId!)?.candidateKey
+          )
+            throw changed();
+        }
+    }
+    this.combining.signal.throwIfAborted();
+    this.check();
+    this.host.projects.assertFree(this.dir);
+    const rows = this.rows(this.state(), draft);
+    const drafts = rows.map((r, i) => [r.session.draft, grant.tasks[i].prompt].filter(Boolean).join('\n\n'));
+    if (draft && drafts.some((t) => t.length > 16000)) throw Error('追加后草稿超出 16000 字，请先整理原草稿。');
+    // The exclusive record precedes the shared plan claim. A crash or exception
+    // at either boundary can leave an interrupted plan, never a second writer.
+    writeLedger(book, ledger, true);
+    this.persisted = true;
+    try {
+      this.hooks.claim();
+      for (const [i, row] of rows.entries()) {
+        if (draft) {
+          const before = row.session.draft;
+          row.session.draft = drafts[i];
+          try {
+            book.save(row);
+          } catch (e) {
+            row.session.draft = before;
+            throw e;
+          }
+          ledger.tasks[i].message = '已追加到工作会话草稿，尚未发送。';
+        } else if (!grant.tasks[i].sessionId) book.save(row);
+      }
+      if (draft) {
+        this.finish('draft', '已保留原草稿并追加分工，未调用成员。');
+        return;
+      }
+      if (rows.length === 2 && !this.groupId) {
+        const [a, b] = rows.map((r) => r.session);
+        const view = this.host.execute(
+          this.dir,
+          {
+            type: 'invite',
+            projectKey: grant.projectKey,
+            id: a.id,
+            peerId: b.id,
+            afterFirst: grant.afterFirst,
+            tasks: [grant.tasks[0].title, grant.tasks[1].title],
+            versions: [a.candidateId ?? null, b.candidateId ?? null],
+          },
+          this.binding(this.combining),
+        );
+        this.groupId = view.groups![0].id;
+      }
+      this.timer = setTimeout(
+        () => {
+          this.expired = true;
+          this.stop();
+        },
+        Math.max(0, grant.expiresAt - Date.now()),
+      );
+      this.timer.unref();
+      ledger.message = '正在执行已授权的分工';
+      this.save();
+    } catch (e) {
+      for (const task of ledger.tasks) {
+        task.phase = 'blocked';
+        task.message = '初始化未完成，请核对会话。';
+      }
+      this.finish('failed', reason(e));
+      throw e;
+    }
+  }
+
+  private binding(controller: AbortController, index?: number): Binding {
+    const { signal } = controller;
+    const { grant, ledger } = this;
+    const guard = () => {
+      signal.throwIfAborted();
+      this.check();
+      if (ledger.ended) throw changed();
+    };
+    return {
+      controller,
+      checkSource: this.checkSource,
+      validate: async () => {
+        guard();
+        await this.hooks.validate();
+        guard();
+      },
+      reserve: () => {
+        guard();
+        if (ledger.calls >= grant.callLimit) throw Error('本次委托的调用额度已用完，未派发额外请求。');
+        ledger.calls++;
+        // A durable reservation must precede the call. Do not invoke UI callbacks
+        // between the final signal check and handing control to the adapter.
+        try {
+          writeLedger(this.book, ledger);
+        } catch (e) {
+          ledger.calls--;
+          throw e;
+        }
+        return () => {
+          ledger.calls--;
+          this.save();
+        };
+      },
+      round: (r) => {
+        guard();
+        if (index === undefined || ledger.tasks[index].roundId) throw changed();
+        ledger.tasks[index].roundId = r.id;
+        writeLedger(this.book, ledger);
+      },
+      combination: (c) => {
+        guard();
+        if (
+          !grant.combine ||
+          ledger.combination ||
+          ledger.tasks.some((t, i) => t.roundId !== c.inputs[i] || this.round(i)?.head !== c.heads[i])
+        )
+          throw changed();
+        ledger.combination = c;
+        writeLedger(this.book, ledger);
+      },
+    };
+  }
+  private async dispatch(task: TaskGrant, i: number) {
+    const { grant, ledger } = this;
+    const t = ledger.tasks[i];
+    const binding = this.binding(this.controllers[i], i);
+    try {
+      await binding.validate();
+      if (grant.afterFirst && i === 1) {
+        const source = this.round(0);
+        if (
+          !source?.head ||
+          source.id !== this.book.entries.get(ledger.tasks[0].sessionId!)?.session.candidateId ||
+          !this.success(0)
+        )
+          throw Error('尚无有效的上游候选。');
+      }
+      this.host.execute(
+        this.dir,
+        {
+          type: 'run',
+          projectKey: grant.projectKey,
+          id: t.sessionId!,
+          groupId: this.groupId,
+          fingerprint: task.fingerprint,
+          lastId: task.lastId,
+          candidateId: task.candidateId,
+          liveInput: task.liveInput,
+          text: task.prompt,
+        },
+        binding,
+      );
+      await binding.done;
+    } catch (error) {
+      if (binding.done) await binding.done;
+      t.phase = binding.controller.signal.aborted ? 'stopped' : 'blocked';
+      t.message = t.phase === 'stopped' ? '已停止，未派发。' : reason(error);
+    } finally {
+      this.host.notify(this.dir);
+    }
+  }
+  private success(i: number) {
+    const r = this.round(i);
+    return (
+      !this.controllers[i].signal.aborted &&
+      r?.ended &&
+      r.phase === 'pending' &&
+      r.head &&
+      r.verification !== 'failed' &&
+      r.verification !== 'cancelled'
+    );
+  }
+  private async combine() {
+    const { grant, ledger } = this;
+    const binding = this.binding(this.combining);
+    ledger.phase = 'combining';
+    ledger.message = '正在核对并组合两个版本';
+    this.save();
+    await binding.validate();
+    const [a, b] = ledger.tasks;
+    this.host.execute(
+      this.dir,
+      {
+        type: 'combine',
+        projectKey: grant.projectKey,
+        id: a.sessionId!,
+        groupId: this.groupId!,
+        versions: [a.roundId!, b.roundId!],
+      },
+      binding,
+    );
+    await binding.done;
+  }
+  async run() {
+    const { grant, ledger } = this;
+    try {
+      if (grant.afterFirst) {
+        await this.dispatch(grant.tasks[0], 0);
+        const downstream = ledger.tasks[1];
+        if (this.success(0)) await this.dispatch(grant.tasks[1], 1);
+        else if (downstream.phase === 'queued') {
+          downstream.phase = 'blocked';
+          downstream.message = '上游未产生有效的新候选，依赖任务未派发。';
+        }
+      } else await Promise.all(grant.tasks.map((t, i) => this.dispatch(t, i)));
+      if (grant.combine && ledger.tasks.every((_, i) => this.success(i))) await this.combine();
+      const stopped =
+        this.combining.signal.aborted ||
+        ledger.tasks.some((t, i) => t.phase === 'stopped' || this.round(i)?.phase === 'stopped');
+      const fail = ledger.tasks.findIndex((_, i) => !this.success(i));
+      if (this.expired) this.finish('stopped', '委托已到期，已停止后续派发。请核对在途结果。');
+      else if (stopped) this.finish('stopped', '部分或全部工作已停止，已完成的候选仍保留。');
+      else if (fail >= 0) this.finish('failed', this.round(fail)?.message ?? ledger.tasks[fail].message);
+      else if (grant.combine && ledger.combination?.phase !== 'pending')
+        this.finish('failed', ledger.combination?.message ?? '组合未完成。');
+      else this.finish('completed', ledger.combination?.message ?? '已生成候选，请核对检查结果并审阅。');
+    } catch (e) {
+      this.finish(this.combining.signal.aborted ? 'stopped' : 'failed', reason(e));
+    }
+  }
+}
