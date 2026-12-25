@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { inspectRepairSource, type RepairSource } from '../../../src/core/desktopRepair.js';
 import { assertProject } from '../../../src/core/projectIdentity.js';
 import { BudgetExceeded, type TurnLimit } from '../../../src/core/usageStore.js';
-import type { CoordinationGrant, CoordinationRecord, TaskGrant } from '../../src/shared/coordination.js';
+import { reassignDraft } from './reassignment.js';
+import type { CoordinationGrant, CoordinationRecord, Reassignment, TaskGrant } from '../../src/shared/coordination.js';
 import type { WorkCommand, WorkState, WorkRound, WorkCombination } from '../../src/shared/workSessions.js';
 import type { ProjectSessions } from '../sessions.js';
 import { redact } from '../runtime/process.js';
@@ -71,17 +72,30 @@ export class Coordinations {
     else void job.run().finally(release);
     return job.view();
   }
-  status(dir: string, id: string): CoordinationRecord {
+  status(dir: string, id: string): Promise<CoordinationRecord> {
     const job = this.running.get(dir);
     if (job?.ledger.grant.id === id && job.registered) return job.view();
     const state = this.host.execute(dir, { type: 'list' });
-    const ledger = readLedger(this.host.book(state.projectKey), id);
-    return snapshot(ledger, state);
+    const book = this.host.book(state.projectKey);
+    return snapshot(readLedger(book, id), state, book);
   }
-  stop(dir: string, id: string, taskId?: string) {
+  async reassign(dir: string, input: Reassignment) {
+    const state = this.host.execute(dir, { type: 'list' });
+    const book = this.host.book(state.projectKey);
+    const result = await reassignDraft(book, { ...input }, () => {
+      this.host.projects.assertFree(dir);
+      const current = this.host.execute(dir, { type: 'list' });
+      if (this.has(dir) || current.busy || book.dir !== dir || this.host.book(current.projectKey) !== book)
+        throw changed();
+      return current;
+    });
+    this.host.notify(dir);
+    return result;
+  }
+  async stop(dir: string, id: string, taskId?: string) {
     const job = this.running.get(dir);
     if (job?.ledger.grant.id === id) job.stop(taskId);
-    const result = this.status(dir, id);
+    const result = await this.status(dir, id);
     if (taskId !== undefined && !result.tasks.some((t) => t.taskId === taskId)) throw Error('找不到该委托任务。');
     return result;
   }
@@ -132,7 +146,7 @@ class Job {
     return state;
   }
   view() {
-    return snapshot(this.ledger, this.state());
+    return snapshot(this.ledger, this.state(), this.book);
   }
   private save() {
     writeLedger(this.book, this.ledger);
@@ -140,6 +154,7 @@ class Job {
   }
   private finish(phase: Ledger['phase'], message: string) {
     clearTimeout(this.timer);
+    for (const [i, task] of this.ledger.tasks.entries()) task.resultHead = this.round(i)?.head;
     Object.assign(this.ledger, { phase, message, ended: Date.now() });
     try {
       this.save();
