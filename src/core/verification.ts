@@ -72,7 +72,7 @@ export function electronGuiScripts(dir: string, platform = process.platform) {
     .slice(0, 20);
 }
 
-export function discoverChecks(dir: string, settings: Settings): CheckCommand[] {
+export function discoverChecks(dir: string, settings: Settings, options?: { extendedTests: boolean }): CheckCommand[] {
   if (!settings.enabled) return [];
   const commands: CheckCommand[] = [];
   const has = (file: string) => existsSync(join(dir, file));
@@ -82,7 +82,9 @@ export function discoverChecks(dir: string, settings: Settings): CheckCommand[] 
     const pm = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : has('bun.lock') ? 'bun' : 'npm';
     for (const key of ['typecheck', 'test', 'build']) {
       if (typeof scripts[key] === 'string' && scripts[key].trim() && !/no test specified/i.test(scripts[key]))
-        add(pm, 'run', key);
+        if (options?.extendedTests && key === 'test' && pm === 'npm' && /^vitest\s+run$/.test(scripts[key].trim())) {
+          add(pm, 'run', key, '--', '--testTimeout=60000');
+        } else add(pm, 'run', key);
     }
     if (typeof scripts['test:smoke'] === 'string') add(pm, 'run', 'test:smoke');
     else if (typeof scripts.start === 'string') {

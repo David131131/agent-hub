@@ -42,6 +42,7 @@ export interface WorkRound {
   activity: string[]; // bounded safe labels, oldest first
   files: string[]; // changes for this round
   checks: Check[];
+  recheck?: { head: string; at: number; checks: Check[] };
   verification?: Verification['status'];
   calls?: number;
   tokens?: number;
@@ -110,6 +111,7 @@ export type WorkCommand =
   | { type: 'list' }
   | ({ projectKey: string } & (
       | { type: 'create'; member: AgentId; fingerprint: string }
+      | { type: 'recheck'; id: string; candidateId: string; head: string }
       | { type: 'fork'; id: string; candidateId: string; head: string; fingerprint: string }
       | { type: 'draft'; id: string; text: string }
       | { type: 'rename'; id: string; title: string }

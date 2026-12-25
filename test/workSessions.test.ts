@@ -387,3 +387,27 @@ it('rejects a stale fork draft after the original candidate is discarded', async
   expect(() => center.command(dir, { type: 'run', id: next.id, projectKey, fingerprint, text: 'no' })).toThrow();
   expect(codex.calls).toHaveLength(1);
 });
+
+it('checks the exact pending candidate locally without rewriting the delivery or using a model call', async () => {
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({scripts:{test:'node -e "process.exit(0)"'}}));
+  git(dir, 'add', 'package.json');
+  git(dir, 'commit', '-m', 'local test');
+  submit();
+  const current = await finish();
+  const command = {type:'recheck', projectKey, id, candidateId:current.id, head:current.head!} as const;
+  expect(current.phase, current.message).toBe('pending');
+  await expect(center.request(dir, {...command,head:'f'.repeat(40)})).rejects.toThrow();
+  expect(()=>validateIpc('hub:workSessions',[dir,{...command,argv:['custom']}])).toThrow();
+  await center.request(dir, command);
+  const checked = latest();
+  expect(checked.recheck?.checks).toContainEqual(expect.objectContaining({name:'npm run test',state:'passed'}));
+  expect(checked.recheck?.head).toBe(current.head);
+  expect(checked.checks).toEqual(current.checks);
+  expect(projects.hasWorkSession(dir)).toBe(false);
+  await reopen();
+  expect(latest().recheck).toEqual(checked.recheck);
+  writeFileSync(join(dir,'unexpected.txt'), 'edited');
+  await expect(center.request(dir,command)).rejects.toThrow();
+  expect(codex.calls).toHaveLength(1);
+  expect(projects.hasWorkSession(dir)).toBe(false);
+}, 45000);

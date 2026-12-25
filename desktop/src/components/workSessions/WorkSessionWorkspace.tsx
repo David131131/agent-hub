@@ -15,6 +15,7 @@ import type { ConsultationMember } from '../../shared/consultations';
 import { Composer, type Actions } from './Composer';
 import { ProjectFiles } from './ProjectFiles';
 import { WorkScene } from './WorkScene';
+import { EvidenceBrief } from '../briefs/Brief';
 import { Phase, RoundView } from './RoundView';
 
 type Props = WorkSessionProps & {
@@ -202,7 +203,11 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
           {sessions.some(s=>s.id===session.forkedFrom?.sessionId) && <Button size="sm" variant="ghost"
             onClick={()=>go(session.forkedFrom!.sessionId)}>查看原会话</Button>}
         </div>}
-        <History session={session} review={review}/>
+        <History session={session} review={review}
+          disabled={!!pending || !!state.busy || !channel.ready || !!session.blocked}
+          recheck={(candidateId,head)=>act(session.id,async()=>{
+            await channel.change({type:'recheck',projectKey,id:session.id,candidateId,head});
+          })}/>
         <Composer fork={fork} session={session} state={state} drafts={drafts} channel={channel} actions={{act,pending,stopping}}
           review={review} assist={onAssistance} onClearEvidence={onClearEvidence}
           evidence={evidence?.id===session.id && evidence.projectKey===projectKey ? evidence : undefined}/>
@@ -282,7 +287,9 @@ function SessionHeader({session,disabled,rename,opened,toggle,files}:{
   </header>;
 }
 
-function History({session,review}:{session:WorkSession;review:(id:string)=>void}) {
+function History({session,review,disabled,recheck}:{
+  session:WorkSession; review:(id:string)=>void; disabled:boolean; recheck:(id:string,head:string)=>void;
+}) {
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const [limit, show] = useState(8);
@@ -315,6 +322,24 @@ function History({session,review}:{session:WorkSession;review:(id:string)=>void}
       {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>查看更早轮次</Button>}
       {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round} member={session.member.label}
         index={Math.max(0, rounds.length-limit)+i+1} current={last?.id === round.id} candidate={session.candidateId === round.id} review={review}/>)}
+      {last?.head && last.ended && session.candidateId===last.id && last.canReview && last.phase==='pending' &&
+        <div className="text-xs text-ink-secondary space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="ghost" disabled={disabled} onClick={()=>recheck(last.id,last.head!)}>
+              <RefreshCw size={12}/> 重新检查候选
+            </Button>
+            <span>在副本中运行，不调用模型。执行命令前会请你确认。</span>
+          </div>
+          {last.recheck?.head===last.head && <details>
+            <summary className="cursor-pointer">最近复验 · {new Date(last.recheck.at).toLocaleString()} ·
+              通过 {last.recheck.checks.filter(c=>c.state==='passed').length}/{last.recheck.checks.length} 项</summary>
+            <p>仅供核对，保留原始验收结论和采纳条件。</p>
+            <EvidenceBrief files={[]} checks={last.recheck.checks}/>
+            {last.recheck.checks.map((c,i)=><details key={i}><summary className="cursor-pointer">{c.name}</summary>
+              <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all select-text">{c.detail || '无详细记录'}</pre>
+            </details>)}
+          </details>}
+        </div>}
     </div>
   </div>;
 }

@@ -1,3 +1,4 @@
+import { repairBrief } from '../../shared/repairBrief';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, GitMerge, CircleHelp, FileDiff, RefreshCw, Square, Users } from 'lucide-react';
 import type { CoordinatedTask, CoordinationAction, CoordinationProps, CoordinationRecord } from '../../shared/coordination';
@@ -190,6 +191,10 @@ export function CoordinationProgress(props: ProgressProps) {
             <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all select-text text-xs">{c.detail || '未记录详细输出'}</pre>
           </details>)}
         </div>}
+        {target?.round && selected && <details>
+          <summary className="cursor-pointer">查看将要追加的草稿</summary>
+          <pre className="text-xs whitespace-pre-wrap break-all select-text max-h-40 overflow-auto">{repairBrief(target.round,selected.title)}</pre>
+        </details>}
         <p>仅将修复要求追加到这项任务的原会话。不会自动发出。每项只能生成一次，可在原会话编辑后确认执行，另计调用。</p>
         <p className="text-xs text-ink-secondary">先复验失败项，再核对完整交付检查。</p>
       </> :

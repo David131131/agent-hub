@@ -1,3 +1,4 @@
+import { repairBrief } from '../src/shared/repairBrief.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { providerId } from '../../src/core/registry.js';
 import { loadConfig } from '../../src/core/config.js';
@@ -393,13 +394,7 @@ export class LeadCoordinator {
     )
       throw changed();
     const marker = '[修复草稿 ' + round.id + ']';
-    const text =
-      marker +
-      '\n请检查上轮「' +
-      member.title +
-      '」的失败原因，只修复这一项并复验。' +
-      (round.head ? '\n原候选 ' + round.head : '') +
-      '\n验收要求见本次分工。请说明实际复验结果，未验证项单独列出。';
+    const text = repairBrief(round, member.title);
     if (!session.draft.includes(marker))
       this.work.command(dir, {
         type: 'draft',

@@ -24,7 +24,7 @@ import {
 } from '../../../src/core/workSessions/native/index.js';
 import type { WorkMember, WorkRound } from '../../src/shared/workSessions.js';
 import { recipients, type Recipient } from '../desktopChecks/repairWorker.js';
-import { redact } from '../runtime/process.js';
+import { redact, redactText } from '../runtime/process.js';
 import type { ProjectSessions } from '../sessions.js';
 import { guidanceBridge, type Guide } from './guidance.js';
 import type { Binding } from './coordination.js';
@@ -225,7 +225,7 @@ export async function perform(input: Input) {
         });
         signal.throwIfAborted();
         if ((await G.headSha(targetDir)) !== head || !(await G.isClean(targetDir))) throw stale();
-        round.checks = checks.map((c) => ({ ...c, detail: c.detail && redact(c.detail).slice(-3000) }));
+        round.checks = checks.map((c) => ({ ...c, detail: c.detail && redactText(c.detail).slice(-3000) }));
         round.verification = checkStatus(checks);
         return { checks: round.checks, status: round.verification };
       },

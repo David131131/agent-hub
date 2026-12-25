@@ -61,6 +61,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
   const calls = <span className="tabular-nums">
     预计至少新增 {choice.tasks.length} 次调用 · 上限 {choice.callLimit || '待填'} 次
     {setup.remaining != null && ' · 今日剩余 ' + setup.remaining + ' 次'}
+    <span className="text-ink-muted"> · Token 用量暂无法可靠预测</span>
   </span>;
   const strategy = !pair ? '单人执行' : (choice.afterFirst ? '依次执行' : '允许并行') + (choice.combine ? ' · 组合检查' : ' · 分别审阅');
   const rows = choice.tasks.map((task,i)=>{
