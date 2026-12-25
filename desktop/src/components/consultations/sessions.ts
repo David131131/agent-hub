@@ -3,7 +3,7 @@ import type { WorkspaceState } from '../../shared/types.js';
 import type { WorkState } from '../../shared/workSessions.js';
 import { active, phaseName } from '../workSessions/model.js';
 import { requestStatus } from '../assistance/displayState.js';
-import { busy, phaseLabel } from './model.js';
+import { binding, busy, phaseLabel } from './model.js';
 
 export type Page = 'lead' | 'consult' | 'work';
 export type Entry = {
@@ -31,8 +31,6 @@ export function preferences(raw: string | null): Preferences {
   } catch { return defaults; }
 }
 
-// The key contains the type. A topic and a work session can have the same ID.
-// Persist only opaque ids and receipt markers, never drafts, answers or paths.
 function helpStatus(workspace: WorkspaceState, runId?: string) {
   if (!runId) return '';
   const card=workspace.requests?.find(r=>r.runId===runId);
@@ -42,6 +40,7 @@ function helpStatus(workspace: WorkspaceState, runId?: string) {
   return card.query.kind==='github' || card.query.kind==='login' ? '等你登录' : '等你处理';
 }
 
+// Keep topic and work IDs separate. Persist only IDs and receipt markers.
 export function directory(workspace: WorkspaceState, state: ConsultationState, work?: WorkState): Entry[] {
   const lead = workspace.messages.at(-1);
   const entries: Entry[] = [{
@@ -56,7 +55,7 @@ export function directory(workspace: WorkspaceState, state: ConsultationState, w
     const failure = ['failed','interrupted','stopped'].includes(topic.phase);
     entries.push({ key: 'consult:' + topic.id, page: 'consult', id: topic.id, title: topic.title,
       member: topic.member.name, updated: topic.updated, live: busy(topic),
-      status: phaseLabel[topic.phase] || (topic.draft ? '草稿' : ''),
+      status: phaseLabel[topic.phase] || binding(topic,state).badge || (topic.draft ? '草稿' : ''),
       stamp: failure ? (message?.id ?? '') + ':' + topic.phase : message?.role === 'assistant' ? message.id : '' });
   }
   for (const session of work?.sessions ?? []) {
@@ -66,8 +65,13 @@ export function directory(workspace: WorkspaceState, state: ConsultationState, w
     const offer = transfer && !transfer.accepted && transfer.from !== session.id;
     const combo = group?.combination;
     const phase = last?.phase==='pending' && last.canReview ? '等你审阅' : last ? phaseName[last.phase] : '';
+    const member=work?.members.find(m=>m.id===session.member.id);
+    const unavailable=!member ? (work?.warning ? '待核对' : '成员已移除')
+      : member.fingerprint!==session.member.fingerprint ? '旧配置'
+      : session.blocked || member.blocked ? '暂不可执行' : '';
     const status=offer ? '待接手' : helpStatus(workspace,last?.id) ||
-      (active(last) ? phase : session.blocked ? '暂不可执行' : phase || (session.draft ? '草稿' : '未开始'));
+      (active(last) || last?.canReview || last?.phase==='failed' ? phase :
+        unavailable || phase || (session.draft ? '草稿' : '未开始'));
     entries.push({ key: 'work:' + session.id, page: 'work', id: session.id, title: session.title,
       member: session.member.label, updated: session.updated, live: active(last),
       status,

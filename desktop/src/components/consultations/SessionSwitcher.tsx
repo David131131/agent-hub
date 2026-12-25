@@ -35,6 +35,7 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
   const shell=useWorkbench();
   const lead=shell?.lead;
   const [initial,prefer]=useState<string>();
+  const previousPage=useRef(current);
   const [creating,create]=useState(false);
   const [historyOnly,history]=useState(false);
   const [loaded,setLoaded]=useState<string>();
@@ -57,7 +58,20 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
   const entries = useMemo(() => {
     const items=directory(workspace,state,work);
     if (shell) {
-      if (shell.config) items[0].member=agentMeta(shell.config.lead).shortName;
+      if (shell.config) {
+        items[0].member=agentMeta(shell.config.lead).shortName;
+        const people=new Map(work?.sessions.map(s=>[s.id,s.member]));
+        for (const item of items) {
+          const member=item.page==='work' && people.get(item.id);
+          // The full execution label may contain model, service and engine.
+          if (member && member.label.startsWith(agentMeta(member.id).name+' · '))
+            item.member=agentMeta(member.id).name;
+        }
+        const counts=new Map<string,number>();
+        const group=(e:Entry)=>JSON.stringify([e.page,e.member,e.title]);
+        for (const e of items) counts.set(group(e),(counts.get(group(e))??0)+1);
+        for (const e of items) if ((counts.get(group(e))??0)>1) e.title=e.id.slice(0,6)+' · '+e.title;
+      }
       items[0].title=workspace.conversationTitle || (lead?.current?.id===workspace.conversationId ? lead.current.title : '当前主线');
       for (const row of old) if(row.id!==workspace.conversationId) items.push(historyEntry(row));
     }
@@ -81,7 +95,7 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
     if (!ready) return;
     const first = !initialized.current;
     initialized.current = true;
-    if (first && !intent.current && shell?.command?.type!=='jump') {
+    if (first && !intent.current && shell?.command?.type!=='jump' && shell?.command?.type!=='new') {
       const saved = restore(prefs,entries,workspace.conversationId,work?.projectKey);
       if (saved && saved.key !== current) {
         open(saved);
@@ -115,6 +129,10 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
     open({...entries[0],id:page==='lead'?workspace.conversationId:'',page});
     if(page==='lead' && lead?.current?.canCreate && !lead.current.busy) lead.current.create();
   }
+  useEffect(()=>{
+    if (previousPage.current!==current) create(false);
+    previousPage.current=current;
+  },[current]);
   const request=shell?.command;
   useEffect(()=>{
     if (!shell || !request || request.dir!==shell.dir) return;
