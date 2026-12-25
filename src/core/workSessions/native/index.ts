@@ -8,6 +8,18 @@ import { codexWorkOptions, uuid } from './codex.js';
 import { beginDispatch, claimThread } from './scheduler.js';
 export { withNativeSlot, type NativeSlot } from './scheduler.js';
 
+export type { NativeSteer } from '../contract.js';
+
+export function supportsNativeSteer(member: AgentId, cliVersion?: string) {
+  return (
+    process.platform === 'darwin' &&
+    isAgentId(member) &&
+    providerId(member) === 'codex' &&
+    typeof cliVersion === 'string' &&
+    /^(?:codex-cli )?0\.179\.0$/.test(cliVersion)
+  );
+}
+
 export const nativeCapabilities: NativeCapabilitiesFor = (member, version) => {
   if (!supportsRole(member, 'worker'))
     return { resume: 'history', steer: 'unsupported', note: '该成员没有原生执行入口。' };
@@ -15,7 +27,9 @@ export const nativeCapabilities: NativeCapabilitiesFor = (member, version) => {
     return {
       resume: 'native',
       steer: 'experimental',
-      note: '按原生线程 ID 续接，逐轮核对。当前执行中只能暂存下一轮草稿。',
+      note: supportsNativeSteer(member, version)
+        ? '可选择原生运行中追加，收到本轮确认后才显示已送达。'
+        : '按原生线程 ID 续接，逐轮核对。当前执行中只能暂存下一轮草稿。',
     };
   if (providerId(member) === 'dsh' && version && /\b0\.[01]\./.test(version))
     return { resume: 'history', steer: 'unsupported', note: '此 DSH 版本不支持当前工作协议，请先升级。' };
@@ -77,7 +91,15 @@ function rejected(error: string) {
 
 // The caller owns the candidate, authorization, prompt, account binding and
 // meter. This layer calls exactly that worker once and never invents history.
-export const runNativeTurn: RunNativeTurn = async ({ adapter, member, requestId, prompt, options, cliVersion }) => {
+export const runNativeTurn: RunNativeTurn = async ({
+  adapter,
+  member,
+  requestId,
+  prompt,
+  options,
+  cliVersion,
+  onSteer,
+}) => {
   const { signal, resumeId, onOutput } = options;
   signal?.throwIfAborted();
   if (
@@ -97,6 +119,8 @@ export const runNativeTurn: RunNativeTurn = async ({ adapter, member, requestId,
     return rejected('缺少本次工作的执行授权或固定目录，未派发工作。');
   if (resumeId !== undefined && !validSession(member, resumeId))
     return rejected('原生会话标识无效，请核对原工作会话。');
+  if (onSteer !== undefined && (typeof onSteer !== 'function' || !supportsNativeSteer(member, cliVersion) || !signal))
+    return rejected('当前成员或版本无法确认运行中追加，未派发工作。');
   beginDispatch(member, requestId, options);
   const bound = { ...options };
   let active = true;
@@ -107,7 +131,7 @@ export const runNativeTurn: RunNativeTurn = async ({ adapter, member, requestId,
     };
   let result: AgentRunResult;
   try {
-    result = await adapter.run(prompt, providerId(member) === 'codex' ? codexWorkOptions(bound) : bound);
+    result = await adapter.run(prompt, providerId(member) === 'codex' ? codexWorkOptions(bound, onSteer) : bound);
   } finally {
     active = false;
   }
