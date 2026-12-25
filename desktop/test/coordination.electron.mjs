@@ -151,7 +151,7 @@ app.once('browser-window-created', (_, win) => {
   }
   win.webContents.once('did-finish-load', async () => {
     try {
-      await until("document.body.innerText.includes('独立问问')");
+      await until("!!document.querySelector('[data-session-dock]')");
       win.setSize(980, 640);
       win.showInactive();
       const before = await search();

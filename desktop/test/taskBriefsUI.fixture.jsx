@@ -103,8 +103,9 @@ function render(page='chat'){
         {page==='work' ? <Desk/> : page==='plan' ? <div className="px-5 overflow-auto">
           <CoordinationCard client={client} dir={dir} conversationId="lead" messageId="search-plan" plan={plan} reviewers={[]} onBack={nothing}/>
         </div> : <ChatView messages={msgs} dir={dir} config={config} statuses={[]} catalogs={[]} liveTasks={[]}
-          leadReady input="" draft={{mode:'chat',files:[],agent:'codex'}} conversation={{title:'项目列表搜索',id:'lead'}}
-          onOpenBoard={nothing} onSend={nothing} setInput={nothing} setMedia={nothing}/>}
+          leadReady input={flags.direct?'整理项目列表':''} draft={{mode:'chat',files:[],agent:'codex'}} conversation={{title:'项目列表搜索',id:'lead'}}
+          onOpenBoard={nothing} onSend={async text=>{actions.push({type:'normal',text})}}
+          onDirect={flags.direct ? async text=>{actions.push({type:'direct',text})} : undefined} setInput={nothing} setMedia={nothing}/>}
       </main>
     </UsageProvider>
   </div>);

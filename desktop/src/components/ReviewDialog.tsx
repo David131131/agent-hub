@@ -32,13 +32,16 @@ function Counts({ files }: { files: ChangeFile[] }) {
   );
 }
 
-function Patch({ id, file, task }: { id: string; file: ChangeFile; task?: string }) {
+export function FilePatchView({ id, file, task, client=window.agentHub }: {
+  id: string; file: ChangeFile; task?: string;
+  client?: Pick<import('../shared/client').HubClient, 'filePatch'>;
+}) {
   const [patch, setPatch] = useState<FilePatch>();
   const [error, setError] = useState('');
   useEffect(() => {
     if (file.binary || file.restricted) return;
     let alive = true;
-    void window.agentHub!.filePatch!(id, file.name, task)
+    void client!.filePatch!(id, file.name, task)
       .then((p) => {
         if (alive) setPatch(p);
       })
@@ -48,7 +51,7 @@ function Patch({ id, file, task }: { id: string; file: ChangeFile; task?: string
     return () => {
       alive = false;
     };
-  }, [id, file.name, task, file.binary, file.restricted]);
+  }, [id, file.name, task, file.binary, file.restricted, client]);
   const note = file.restricted
     ? '此路径可能含有敏感信息，已隐藏内容。'
     : file.binary
@@ -321,7 +324,7 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
                     </Button>
                   </div>
                 </div>
-                <Patch key={JSON.stringify([id, task, current.name])} id={id} file={current} task={task} />
+                <FilePatchView key={JSON.stringify([id, task, current.name])} id={id} file={current} task={task} />
               </>
             ) : (
               <div className="m-auto text-ink-muted">

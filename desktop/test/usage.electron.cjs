@@ -32,6 +32,7 @@ module.exports = async ({ win, step, check, button, click, capture }) => {
     window.inDialog=t=>[...el('dialog[open]').querySelectorAll('button')].find(b=>b.innerText.trim()===t);
     theme(false);
   `);
+  await click('button[aria-label=设置]');
   await button('用量', 300);
   await check("el('dialog[open]').innerText.includes('13 / 14 次有数据')");
   await check("el('dialog[open]').innerText.includes('同一任务追加调用 1 次')");
@@ -66,6 +67,7 @@ module.exports = async ({ win, step, check, button, click, capture }) => {
     350,
   );
   await check("btn('执行计划').disabled && document.body.innerText.includes('剩余次数不足')");
+  await click('button[aria-label=设置]');
   await button('用量');
   await step("setBudget('30')");
   await button('保存预算');
@@ -75,13 +77,16 @@ module.exports = async ({ win, step, check, button, click, capture }) => {
     "el('[aria-label=计划用量预估]').innerText.includes('分钟') && !el('[aria-label=计划用量预估]').innerText.includes('待积累')",
   );
   await button('高质量');
+  await click('[aria-label=主线成员设置]');
   await check("btn('全员评审').getAttribute('aria-pressed')==='true'");
+  await click('[aria-label=关闭主线成员设置]');
   await step("el('[aria-label=计划用量预估]').scrollIntoView({block:'center'})");
   await capture('estimate-dark');
   await step('theme(false)');
   await capture('estimate-light');
   const [width, height] = win.getSize();
   win.setSize(980, 640);
+  await click('button[aria-label=设置]');
   await button('用量', 260);
   await check(
     "el('dialog[open]').scrollWidth<=el('dialog[open]').clientWidth+1 && document.documentElement.scrollWidth<=innerWidth",
@@ -90,6 +95,7 @@ module.exports = async ({ win, step, check, button, click, capture }) => {
   await click('[aria-label="关闭用量中心"]');
   win.setSize(width, height);
   await step("demo.update({activity:'running',jobId:'background',messages:[]},demo.other)");
+  await click('button[aria-label=设置]');
   await button('用量', 300);
   await check("inDialog('节省').disabled && inDialog('高质量').getAttribute('aria-pressed')==='true'");
   await check("!demo.status().claude && el('dialog[open]').innerText.includes('13 / 14 次有数据')");

@@ -1,0 +1,269 @@
+import { checkEvidence } from '../briefs/result';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Maximize2 } from 'lucide-react';
+import type { Delivery } from '../../shared/types';
+import type { HubClient } from '../../shared/client';
+import type { Artifact } from '../../shared/artifacts';
+import { Button } from '../ui/Button';
+import { ReviewDialog, FilePatchView } from '../ReviewDialog';
+import { Reader } from '../deliverables/Reader';
+import { selectStyle } from '../deliverables/Panel';
+import type { ChangeList } from '../../../electron/diff';
+import { filesForVersion, type Inspection } from './model';
+import { ContinueHere, type DraftDock } from './ContinueHere';
+import type { ActionDock } from './RoundActions';
+
+export interface InspectionProps {
+  target: Inspection;
+  client: HubClient;
+  dock: (slot: ActionDock | null) => void;
+  close: () => void;
+  review: (id: string) => void;
+  history: (id?: string, file?: Artifact) => void;
+  preview: (runId?: string, file?: Artifact) => void;
+  draftDock: (slot: DraftDock | null) => void;
+  leadDraft: (text: string) => void;
+  changed: () => void;
+}
+
+export function Changes({
+  client,
+  id,
+  d,
+  changed,
+  review,
+  ...rest
+}: InspectionProps & { id: string; d: Delivery }) {
+  const [list, set] = useState<ChangeList>();
+  const [issue, fail] = useState('');
+  const [selected, pick] = useState('');
+  const [diff, show] = useState(false);
+  const range = d.comparison;
+  const available = range && d.outcome !== 'discarded' && client.changeList;
+  useEffect(() => {
+    if (!available || !range) return;
+    let live = true;
+    client.changeList!(id).then(
+      (next) => {
+        if (!live) return;
+        if (next.head !== range.head || next.base !== range.base) fail('版本已变化，请刷新后重新核对。');
+        else set(next);
+      },
+      () => {
+        if (live) fail('无法读取这份差异，请核对原项目和版本。');
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, range, client, available]);
+  const file = list?.files.find((f) => f.name === selected);
+  return (
+    <div className="flex flex-col min-h-0 flex-1">
+      <div className="space-y-2 p-4 shrink-0">
+        {issue && (
+          <p className="text-warn" role="alert">
+            {issue}
+          </p>
+        )}
+        {list ? (
+          <>
+            <div className="flex items-center gap-2">
+              <span className="flex-1">{list.files.length} 个改动文件</span>
+              {client.decideReview && (
+                <Button
+                  size="sm"
+                  variant={d.outcome === 'pending' ? 'primary' : 'secondary'}
+                  onClick={() => show(true)}
+                >
+                  {d.outcome === 'pending' ? '审阅改动' : '完整差异'}
+                </Button>
+              )}
+            </div>
+            <div className="overflow-auto max-h-[24vh] space-y-0.5">
+              {list.files.map((f) => (
+                <button
+                  type="button"
+                  className={
+                    'flex items-center w-full gap-2 rounded-md p-2 hover:bg-hover cursor-pointer ' +
+                    (selected === f.name ? 'bg-active' : '')
+                  }
+                  aria-pressed={selected === f.name}
+                  key={f.name}
+                  onClick={() => pick(f.name)}
+                >
+                  <span className="text-ink-muted">
+                    {{ A: '新增', M: '修改', D: '删除', T: '类型' }[f.status]}
+                  </span>
+                  <span className="flex-1 truncate text-left" title={f.name}>
+                    {f.name}
+                  </span>
+                  {!f.binary && !f.restricted && (
+                    <span className="tabular-nums">
+                      <span className="text-ok">+{f.added}</span> <span className="text-err">−{f.removed}</span>
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+            {!selected && !!list.files.length && <p className="text-ink-muted">选择文件查看差异。</p>}
+          </>
+        ) : !available || issue ? (
+          <div className="overflow-auto max-h-[38vh] space-y-1">
+            {d.verification.files.map((name) => (
+              <p key={name} className="break-all select-text">
+                {name}
+              </p>
+            ))}
+            <p className="text-ink-muted">这次没有可查看的逐行差异。</p>
+          </div>
+        ) : (
+          <p role="status">正在读取改动…</p>
+        )}
+        {file && !file.restricted && (
+          <ContinueHere {...rest} delivery={d} reference={'文件 ' + JSON.stringify(file.name)} />
+        )}
+        <button className="text-ink-secondary hover:text-ink cursor-pointer" onClick={() => review(id)}>
+          交付记录{d.published || d.undoKey ? '与撤销' : ''} →
+        </button>
+      </div>
+      {file && client.filePatch && <FilePatchView key={file.name} id={id} file={file} client={client} />}
+      {diff && list && (
+        <ReviewDialog
+          id={id}
+          delivery={d}
+          initialFile={file?.name}
+          close={() => show(false)}
+          onChanged={changed}
+        />
+      )}
+    </div>
+  );
+}
+
+export function Checks({ target, d, dock, review, ...rest }: InspectionProps & { d: Delivery }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (target.kind !== 'work' || !target.runId || !ref.current || d.outcome !== 'pending') return;
+    dock({ sessionId: target.id, runId: target.runId, head: d.comparison?.head, node: ref.current });
+    return () => dock(null);
+  }, [target, d, dock]);
+  const v = d.verification;
+  const labels = { passed: '通过', skipped: '已跳过', failed: '失败', existing: '已有问题' };
+  return (
+    <div className="p-4 space-y-3 overflow-auto">
+      <h3 className="text-[13px] font-medium">{checkEvidence(v.checks, v.status).label}</h3>
+      {!v.checks.length && <p className="text-ink-secondary">这个版本没有记录检查结果。</p>}
+      {v.checks.map((c, i) => (
+        <details key={i} className="py-1.5 border-b border-line" open={c.state === 'failed'}>
+          <summary className="cursor-pointer break-words">
+            <span
+              className={
+                'float-right pl-2 ' +
+                (c.state === 'passed' ? 'text-ok' : c.state === 'failed' ? 'text-err' : 'text-warn')
+              }
+            >
+              {labels[c.state]}
+            </span>
+            {c.name}
+          </summary>
+          <pre className="p-2 whitespace-pre-wrap break-all mt-2 bg-canvas rounded-lg max-h-48 overflow-auto select-text">
+            {c.detail || '无详细输出'}
+          </pre>
+        </details>
+      ))}
+      {v.checks.some((c) => c.state === 'failed') && (
+        <ContinueHere
+          {...rest}
+          target={target}
+          delivery={d}
+          reference={'失败的检查 ' + JSON.stringify(v.checks.find((c) => c.state === 'failed')!.name)}
+        />
+      )}
+      <div ref={ref} className="empty:hidden space-y-2" data-inspection-actions="" />
+      <Button size="sm" onClick={() => review(target.runId!)}>
+        查看完整记录{v.repairs.length ? '与修复过程' : ''}
+      </Button>
+    </div>
+  );
+}
+
+export function Preview({ target, client, d, preview, history, ...rest }: InspectionProps & { d?: Delivery }) {
+  const [items, set] = useState<Artifact[]>();
+  const [note, warn] = useState('');
+  const [chosen, pick] = useState('');
+  const id = target.runId;
+  const candidate = d?.outcome === 'pending';
+  useEffect(() => {
+    if (!client.listArtifacts) {
+      set([]);
+      return;
+    }
+    let live = true;
+    const { dir, runId } = target;
+    const query = { dir, runId, ...(target.kind === 'lead' ? { conversationId: target.id } : {}) };
+    client.listArtifacts(query).then(
+      (data) => {
+        if (!live) return;
+        const files = filesForVersion(target, d, data);
+        if (!files) warn('当前版本已变化，请重新打开检查栏。');
+        else if (data.warnings.length) warn(data.warnings[0]);
+        set(files ?? []);
+      },
+      () => {
+        if (live) {
+          warn('暂时无法读取对应版本。');
+          set([]);
+        }
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [target, d, client]);
+  const item = items?.find((a) => a.id === chosen) ?? items?.[0];
+  return (
+    <div className="flex-1 flex flex-col min-h-0 gap-3 py-3 px-4">
+      {note && <p className="text-warn break-words max-h-20 overflow-auto">{note}</p>}
+      {item && (
+        <select
+          className={selectStyle}
+          value={item.id}
+          aria-label="预览文件"
+          onChange={(e) => pick(e.target.value)}
+        >
+          {items?.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+      )}
+      {item ? (
+        <div className="min-h-0 flex-1 flex overflow-hidden rounded-xl border border-line">
+          <Reader key={item.id} client={client} item={item} />
+        </div>
+      ) : (
+        <p className="text-ink-secondary">
+          {!items ? '正在查找可预览的文件…' : !id ? '暂无可预览的文件。' : '该版本没有可用的预览文件。'}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {item && (
+          <ContinueHere {...rest} target={target} delivery={d} reference={'文件 ' + JSON.stringify(item.name)} />
+        )}
+        {client.projectPreviews && (!id || (candidate && item)) && (
+          <Button size="sm" onClick={() => preview(id, item)}>
+            <Maximize2 size={13} />
+            打开{!id ? '项目' : '候选'}预览
+          </Button>
+        )}
+        {client.listArtifacts && (
+          <Button size="sm" onClick={() => history(id, item)}>
+            {item ? '查看成果与导出' : '查看全部成果'}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}

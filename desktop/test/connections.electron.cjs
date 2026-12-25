@@ -28,7 +28,8 @@ module.exports = async ({ win, step, check, button, click, capture, layout }) =>
    return {id, installed:true, auth:'ok', pingTarget:id, pingPassed:true, pingModel:window.testModel || saved.model};
  };
  theme(false)`);
-  await button('账号', 220);
+  await click('button[aria-label=设置]');
+  await button('账号与工具', 220);
   await check("document.body.innerText.includes('Kimi Code')");
   await button('团队状态');
   await check("!!el('[aria-label=项目团队连接状态]') && !actions.length && !testedCloud.length");
@@ -103,8 +104,9 @@ module.exports = async ({ win, step, check, button, click, capture, layout }) =>
   await step('Object.assign(agentHub,savedConnections);theme(false)');
   console.log('PASS cloud providers, region switch, provider isolation, model tests and both themes');
   win.setSize(1360, 860);
-  await button('对话', 250);
-  await click('button[title^=点击调整项目团队]');
+  await button('工作台', 250);
+  await click('button[aria-label=设置]');
+  await click('button[title^=项目团队]');
   await check("['Kimi','Ollama','LM Studio','自定义 API','只读','Qwen','MiniMax','GLM','Grok','豆包'].every(s=>el('dialog[open]').innerText.includes(s))");
   await check("el('dialog[open]').scrollWidth<=el('dialog[open]').clientWidth");
   await step(`
@@ -113,6 +115,7 @@ module.exports = async ({ win, step, check, button, click, capture, layout }) =>
   el('dialog[open] button[title=Ollama]').click()`);
   await capture('connections-team-light');
   await button('保存团队', 550);
+  await click('button[aria-label=设置]');
   await button('用量', 300);
   await button('本地优先');
   await check("el('dialog[open]').innerText.includes('优先由本机模型')");
@@ -120,19 +123,24 @@ module.exports = async ({ win, step, check, button, click, capture, layout }) =>
   await check("el('dialog[open]').innerText.includes('仅向已核实的本机模型')");
   await capture('connections-mode-light');
   await click('[aria-label="关闭用量中心"]');
+  await click('[aria-label=主线成员设置]');
   await check(`document.body.innerText.includes('当前团队只读') && !!el('button[title^="选择 Ollama"]')`);
   await check(`!document.querySelector('button[title^="选择 Claude"]')`);
+  await click('[aria-label=关闭主线成员设置]');
   await step('agentHub.getConnections=async()=>structuredClone(savedCloud);agentHub.testAgent=async()=>{throw Error("unexpected cloud test")}');
-  await button('账号');
+  await click('button[aria-label=设置]');
+  await button('账号与工具');
   await check("btn('官方 Agent').getAttribute('aria-pressed')==='true'");
   await button('云端 API', 200);
   await check("btn('测试已保存的连接').disabled && btn('测试已保存的连接').title.includes('仅本地')");
   await step('Object.assign(agentHub,savedConnections)');
-  await button('对话', 220);
+  await button('工作台', 220);
+  await click('button[aria-label=设置]');
   await button('用量', 300);
   await button('均衡');
   await click('[aria-label="关闭用量中心"]');
-  await click('button[title^=点击调整项目团队]');
+  await click('button[aria-label=设置]');
+  await click('button[title^=项目团队]');
   await click('dialog[open] button[title=Ollama]');
   await button('保存团队', 300);
   await step('agentHub.detectAgents=normalDetect');

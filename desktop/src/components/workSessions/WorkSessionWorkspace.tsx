@@ -1,4 +1,5 @@
 import { useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { WorkDraftAction } from '../inspection/ContinueHere';
 import { RoundActions } from '../inspection/RoundActions';
 import { TitleSlot, useWorkbench, workTarget, type WorkbenchTarget } from '../workbench';
 import { Square } from 'lucide-react';
@@ -158,9 +159,27 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
     });
   }
 
+  function inspectVersion(id:string, tab:'changes'|'preview') {
+    if (!shell?.onInspect || !shell.dir || !session) return false;
+    const combo = groupOf(state,session.id)?.combination;
+    if (combo?.id === id && combo.head && shell.target?.combinationKey) {
+      shell.onInspect({...workTarget(shell.dir,session),group:true,runId:id,head:combo.head,
+        combinationKey:shell.target.combinationKey,tab});
+      return true;
+    }
+    const round = session.rounds.find(r=>r.id===id);
+    if (!round?.head) return false;
+    shell.onInspect({...workTarget(shell.dir,session,round),tab});
+    return true;
+  }
+
+  const previewVersion = onPreview && ((id:string)=>{
+    if (!inspectVersion(id,'preview')) onPreview(id);
+  });
+
   function review(id:string) {
     if (!channel.ready) return fail('请重新连接并核对工作版本。');
-    try { onReview(id); } catch (e) { fail(failure(e)); }
+    try { if (!inspectVersion(id,'changes')) onReview(id); } catch (e) { fail(failure(e)); }
   }
 
   return <div data-work-sessions="" className="app-no-drag flex flex-1 min-h-0 min-w-0 text-xs text-ink">
@@ -211,10 +230,11 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
             disabled={stopping || session.rounds.at(-1)?.phase==='stopping'} aria-label="停止当前工作"
             onClick={()=>act(session.id,async()=>{
               await channel.change({type:'stop',projectKey,id:session.id,requestId:session.rounds.at(-1)!.id});
-            },true)}><Square size={11}/>停止</Button>}
+            },true)}><Square size={11}/>{stopping ? '正在停止' : session.rounds.at(-1)?.phase==='waiting' &&
+              /排队|等待名额|并发/.test(session.rounds.at(-1)!.message) ? '取消排队' : '停止'}</Button>}
         </TitleSlot>
         <GroupBar key={groupOf(state,session.id)?.id ?? 'solo'} {...{session,state,channel,drafts,go,review,
-          reviewers,onConsultDraft,onLeadDraft,onPreview,focus,dock,act,stoppingRound}} actionError={error}/>
+          reviewers,onConsultDraft,onLeadDraft,onPreview:previewVersion,focus,dock,act,stoppingRound}} actionError={error}/>
         {session.forkedFrom && <div className="px-4 py-1.5 flex items-center gap-2 text-ink-secondary bg-hover">
           <span className="min-w-0 truncate" title={session.forkedFrom.head}>从摘要新开 · {session.forkedFrom.candidateId} · {session.forkedFrom.head.slice(0,10)}</span>
           {sessions.some(s=>s.id===session.forkedFrom?.sessionId) && <Button size="sm" variant="ghost"
@@ -229,7 +249,7 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
           recheck={(candidateId,head,exact)=>act(session.id,async()=>{
             await channel.change({type:exact?'revalidate':'recheck',projectKey,id:session.id,candidateId,head});
           })}/>
-        <Composer fork={fork} session={session} state={state} drafts={drafts} channel={channel} actions={{act,pending,stopping}}
+        <Composer headerStop={!!shell?.head} fork={fork} session={session} state={state} drafts={drafts} channel={channel} actions={{act,pending,stopping}}
           review={review} assist={onAssistance} onClearEvidence={onClearEvidence}
           evidence={evidence?.id===session.id && evidence.projectKey===projectKey ? evidence : undefined}/>
       </div> : <div className="overflow-auto min-h-0 flex-1">
@@ -251,7 +271,7 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
     </section>
     <div ref={setDock} data-group-dock="" className="peer empty:hidden w-[390px] min-h-0 shrink-0 border-l border-line bg-canvas"/>
     {session && opened && <WorkScene key={session.id} session={session} channel={channel} wide={!shell && wide}
-      close={() => showScene(false)} review={review} preview={onPreview}/>}
+      close={() => showScene(false)} review={review} preview={previewVersion}/>}
 
   </div>;
 }
@@ -420,6 +440,8 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
           <div className="space-y-2 mt-2">{actions}</div>
         </details> : actions}
       </RoundActions>}
+      {last && checks && <WorkDraftAction sessionId={session.id} runId={last.id} head={last.head}
+        draft={draft} update={update} disabled={disabled || runningCheck || !!session.blocked}/>}
       {last && checks && <RecheckResults round={last}/>}
 
     </div>

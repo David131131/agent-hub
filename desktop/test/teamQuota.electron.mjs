@@ -114,6 +114,7 @@ app.once('browser-window-created', (_, win) => {
       await run("window.dispatchEvent(new Event('focus'))");
       for (let i = 0; i < 250 && !releaseQuota; i++) await wait(10);
       assert.ok(releaseQuota, 'a refresh was issued for the original team');
+      await run("document.querySelector('button[aria-label=设置][aria-expanded=false]')?.click()");
       await run(team + '.click()');
       await until(dialog);
       await run(dialog + ".querySelector('button[title^=Claude][aria-pressed=true]').click()");
@@ -121,6 +122,7 @@ app.once('browser-window-created', (_, win) => {
       await run("[..." + dialog + ".querySelectorAll('button')].find(b=>b.innerText.trim()==='取消').click()");
       await until('!' + dialog);
       assert.ok(await run(hasClaude));
+      await run("document.querySelector('button[aria-label=设置][aria-expanded=false]')?.click()");
       await run(team + '.click()');
       await until(dialog);
       await run(dialog + ".querySelector('button[title^=Claude][aria-pressed=true]').click()");
@@ -160,6 +162,7 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await run(hasClaude), false, 'late replies must not resurrect a removed account');
       assert.doesNotMatch(await run(summary), /17%/, 'an old quota response must not replace the current reading');
       assert.equal(scans, 0, 'switching between listed projects should reuse the history overview');
+      await run("document.querySelector('button[aria-label=设置][aria-expanded=false]')?.click()");
       await run(team + '.click()');
       await until(dialog);
       await run("[..." + dialog + ".querySelectorAll('button')].find(b=>b.innerText.trim()==='恢复跟随配置').click()");
@@ -174,7 +177,8 @@ app.once('browser-window-created', (_, win) => {
         fs.writeFileSync(delay, 'wait');
         for (let i = 0; i < 30; i++) {
           const expectClaude = i % 2 === 1;
-          await run(team + '.click()');
+          await run("document.querySelector('button[aria-label=设置][aria-expanded=false]')?.click()");
+      await run(team + '.click()');
           await until(dialog);
           await run(dialog + ".querySelector('button[title^=Claude]').click()");
           await until(dialog + ".querySelector('button[title^=Claude][aria-pressed=" + JSON.stringify(String(expectClaude)) + "]')");

@@ -16,7 +16,8 @@ export type Actions = {
   pending: string; stopping: boolean;
 };
 
-export function Composer({ fork, session, state, channel, drafts, actions, review, assist, evidence, onClearEvidence }: {
+export function Composer({ headerStop, fork, session, state, channel, drafts, actions, review, assist, evidence, onClearEvidence }: {
+  headerStop?: boolean;
   fork:(command:NonNullable<ReturnType<typeof forkRequest>>)=>void;
   session: WorkSession; state: WorkState; channel: Channel; drafts: Drafts; actions: Actions;
   evidence?:Evidence; onClearEvidence?:(file:File)=>void;
@@ -165,7 +166,7 @@ export function Composer({ fork, session, state, channel, drafts, actions, revie
           </Button>}
           {steering && <Button size="sm" disabled={!canSend} className="shrink-0" title={problem} onClick={steer}>补充本轮</Button>}
           {working && last
-            ? <Button variant="danger" size="sm" className="shrink-0" disabled={actions.stopping || last.phase === 'stopping'}
+            ? !headerStop && <Button variant="danger" size="sm" className="shrink-0" disabled={actions.stopping || last.phase === 'stopping'}
               onClick={() => actions.act(id,async () => {
                 ++interruption.current;
                 await channel.change({type:'stop',projectKey:state.projectKey,id,requestId:last.id});

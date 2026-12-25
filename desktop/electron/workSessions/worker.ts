@@ -165,7 +165,7 @@ export async function perform(input: Input) {
             ? '基于候选文件和近期摘要开始，不会自动重发旧任务。'
             : '仅调用所选成员。',
         ...(input.evidence
-          ? ['包含一张组合版本 ' + input.evidence.head.slice(0, 10) + ' 的截图，仅作为本轮参考，可能传到所选厂商。']
+          ? ['包含一张候选版本 ' + input.evidence.head.slice(0, 10) + ' 的截图，仅作为本轮参考，可能传到所选厂商。']
           : []),
         ...(round.liveInput ? ['已启用原生实时补充。每次追加都需单独确认，可能产生额外调用。'] : []),
         round.prompt.slice(0, 1200),

@@ -79,7 +79,11 @@ export function evidenceIssue(state: WorkState, session: WorkSession, evidence: 
   if (evidence.projectKey !== state.projectKey || session.id !== evidence.id) return '截图接收方不匹配，请移除。';
   const group = groupOf(state,session.id);
   const result = group?.combination;
-  if (!group || !result?.head || result.id!==evidence.runId || result.head!==evidence.head || outdated(state,group) ||
+  const last = session.rounds.at(-1);
+  if (evidence.runId === session.candidateId) {
+    if (!last?.head || last.id !== evidence.runId || last.head !== evidence.head || !last.ended ||
+        !last.canReview || last.phase !== 'pending') return '截图对应的工作版本已失效，请移除后重新预览。';
+  } else if (!group || !result?.head || result.id!==evidence.runId || result.head!==evidence.head || outdated(state,group) ||
       !['pending','failed'].includes(result.phase)) return '截图对应的组合版本已失效，请移除后重新预览。';
   const member = state.members.find(m=>m.id===session.member.id && m.fingerprint===session.member.fingerprint);
   if (member?.images!==true || session.member.images===false) return '当前执行成员无法接收图片，请移除截图。';

@@ -112,7 +112,7 @@ app.once('browser-window-created', (_, win) => {
   const visible = (text) => 'document.body.innerText.includes(' + JSON.stringify(text) + ')';
   win.webContents.once('did-finish-load', async () => {
     try {
-      await until(visible('独立问问'));
+      await until("!!document.querySelector('button[aria-label=新建会话]')");
       await js('window.fixtureDir=' + JSON.stringify(dir));
       const list = "agentHub.consultations(fixtureDir,{type:'list'})";
       const read = () => js(list);
@@ -123,7 +123,15 @@ app.once('browser-window-created', (_, win) => {
       await until(ws + ".then(s=>s.activity==='thinking')");
       for (let i = 0; i < 150 && !existsSync(trace); i++) await wait(30);
       assert.ok(existsSync(trace));
-      await click('独立问问');
+      await js("document.querySelector('button[aria-label=新建会话]').click()");
+      const newChat = "[...document.querySelectorAll('button strong')].find(b=>b.textContent==='问问')?.closest('button')";
+      await until('!!('+newChat+')');
+      await js('('+newChat+').click()');
+      const switchTo=async kind=>{
+        const selector='[data-session-dock] button[aria-label^="切换到'+kind+' · "]';
+        await until('!!document.querySelector('+JSON.stringify(selector)+')');
+        await js('document.querySelector('+JSON.stringify(selector)+').click()');
+      };
       await until('!!document.querySelector(\'[aria-label="独立问问 Claude Code"]\')');
       await js('document.querySelector(\'[aria-label="独立问问 Claude Code"]\').click()');
       await input('切换项目时怎么避免跳动？');
@@ -144,11 +152,11 @@ app.once('browser-window-created', (_, win) => {
         "[...document.querySelectorAll('textarea')].some(t=>t.value.includes('保留草稿')&&t.value.includes('建议保留当前项目'))",
       );
       assert.equal(readFileSync(trace, 'utf8'), 'codex\nclaude\n');
-      await click('独立问问');
+      await switchTo('问问');
       await input('DELAY');
       await click('发送给 Claude Code');
       await until(visible('停止咨询'));
-      assert.ok(await js(visible('停止主对话')));
+      assert.ok(!await js(visible('停止主对话')), 'only the active session can be stopped from its header');
       for (let i = 0; i < 150 && !readFileSync(trace, 'utf8').includes('continued'); i++) await wait(20);
       assert.match(readFileSync(trace, 'utf8'), /continued/);
       await click('停止咨询');
@@ -173,10 +181,10 @@ app.once('browser-window-created', (_, win) => {
       await until(
         "[...document.querySelectorAll('textarea')].some(t=>t.value.includes('保留草稿')&&t.value.includes('建议保留当前项目'))",
       );
-      await click('独立问问');
+      await switchTo('问问');
       await until("document.querySelector('textarea[aria-label=独立咨询草稿]')?.value==='未发送的咨询草稿'");
       console.log('PASS production IPC, metering, renderer restart and both drafts');
-      await click('Lead 主对话');
+      await switchTo('主线');
       const savedLead = 'agentHub.leadDraft(' + JSON.stringify(dir) + ',' + JSON.stringify(cid) + ')';
       await input('', '[data-consultations] textarea');
       await until(savedLead + ".then(t=>t==='')");
@@ -184,8 +192,9 @@ app.once('browser-window-created', (_, win) => {
       await wait(450);
       assert.equal(await js(savedLead), '');
       console.log('PASS clearing a quote ends Lead draft persistence');
-      await click('独立问问');
+      await switchTo('问问');
       const dialog = "document.querySelector('dialog[aria-label=项目团队][open]')";
+      await js("document.querySelector('button[aria-label=设置]').click()");
       await js("document.querySelector('button[title^=项目团队]').click()");
       await until('!!' + dialog);
       await js(dialog + ".querySelector('button[title^=Claude][aria-pressed=true]').click()");

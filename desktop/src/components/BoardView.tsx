@@ -20,6 +20,8 @@ import { shouldShowMascot, useMascotMode } from './pixel/registry';
 type GroupMode = 'waves' | 'status' | 'agent';
 
 interface BoardViewProps {
+  onInspect?: (tab:'changes'|'checks'|'preview')=>void;
+
   renderTaskControls?: RenderTaskControls;
   focusTask?: { taskId: string };
   requests?: import('../shared/types').HelpCard[];
@@ -40,6 +42,7 @@ interface BoardViewProps {
 }
 
 export function BoardView({
+  onInspect,
   renderTaskControls,
   focusTask,
   requests,
@@ -75,7 +78,8 @@ export function BoardView({
   const [section, setSection] = useState<'tasks' | 'report' | 'results'>('tasks');
   const hasReport = !!(delivery || review || planReviews?.length);
   const hasResults = !!(runId && (delivery?.published || delivery?.outcome === 'pending'));
-  const page = (section === 'results' && !hasResults) || (section === 'report' && !hasReport) ? 'tasks' : section;
+  const page = (onInspect && delivery) || (section === 'results' && !hasResults) || (section === 'report' && !hasReport)
+    ? 'tasks' : section;
   const [groupMode, setGroupMode] = useState<GroupMode>('waves');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -93,7 +97,7 @@ export function BoardView({
         <EmptyState
           icon={<KanbanSquare className="w-5 h-5" />}
           title="还没有正在执行或完成的任务"
-          description="先在「对话」中告诉 Lead 你想做什么，确认计划卡片后，所有并行批次与实时日志都会汇总到这里。"
+          description="主线计划开始执行后，这里会显示各项任务的进度。"
           action={
             <Button variant="primary" size="sm" onClick={onGoChat}>
               <MessageSquare className="w-3.5 h-3.5" />
@@ -198,7 +202,12 @@ export function BoardView({
           />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div role="group" aria-label="看板内容" className="inline-flex items-center rounded-lg p-0.5 bg-hover">
+          {onInspect && delivery ? <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={()=>onInspect(delivery.outcome==='pending'?'changes':'checks')}>
+              {delivery.outcome==='pending'?'审阅改动':'查看检查结果'}
+            </Button>
+            {hasResults && <Button size="sm" variant="ghost" onClick={()=>onInspect('preview')}>预览</Button>}
+          </div> : <div role="group" aria-label="看板内容" className="inline-flex items-center rounded-lg p-0.5 bg-hover">
             {(
               [
                 { id: 'tasks', label: '任务', enabled: true },
@@ -231,7 +240,7 @@ export function BoardView({
                 )}
               </button>
             ))}
-          </div>
+          </div>}
           {page === 'tasks' && (
             <div className="flex items-center gap-2">
               {canRetry && runId && onRetry && (
@@ -279,6 +288,13 @@ export function BoardView({
             ))}
           </div>
         ) : null}
+        {onInspect && delivery && (review || !!planReviews?.length) && (
+          <details key={runId} className="space-y-2">
+            <summary className="cursor-pointer text-xs text-ink-secondary">{review ? '本次工作总结' : '计划评审'}</summary>
+            {review && <RichText text={review} compact />}
+            <PlanReviews reviews={planReviews} />
+          </details>
+        )}
         {page === 'report' && (
           <>
             <p className="text-xs text-ink-muted">

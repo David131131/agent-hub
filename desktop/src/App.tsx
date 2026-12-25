@@ -1,3 +1,9 @@
+import { WorkbenchProvider, type WorkbenchTarget } from './components/workbench';
+import { Inspector } from './components/inspection/Inspector';
+import { DraftContext } from './components/inspection/ContinueHere';
+import { ActionContext } from './components/inspection/RoundActions';
+import { useInspector } from './components/inspection/useInspector';
+import type { Section } from './components/inspection/model';
 import { canApplyImportChoice, type ImportChoice } from './shared/importLead';
 import type { HistoryRow } from './shared/history';
 import { DeliverablesView, OpenDeliverables } from './components/deliverables';
@@ -132,7 +138,7 @@ export function App() {
   const [resultSelection, selectResult] = useState<Record<string, string | undefined>>({});
   const [report, showReport] = useState<{key:string;id:string}>();
   const [resultVersion, reloadResults] = useState(0);
-  const [preview,setPreview]=useState<{key:string;first?:string;pendingId?:string;work?:boolean}>();
+  const [preview,setPreview]=useState<{key:string;first?:string;pendingId?:string;work?:boolean;owner?:{id:string;head:string}}>();
   const [screenshot,chooseScreenshot]=useState<{file:File;targets:ReturnType<typeof screenshotTargets>;key:string}>();
   const [evidence,setEvidence]=useState<Evidence>();
   const [configScope,setConfigScope]=useState<'project'|'global'>('global');
@@ -192,6 +198,8 @@ export function App() {
   useEffect(() => setMemory(undefined), [path]);
   const active = (path && sessions[path]) || emptyWorkspace('');
   const draftKey = `${path}\0${active.conversationId}`;
+  const inspector = useInspector(JSON.stringify([draftKey,currentProject?.projectKey,activeTab]),path);
+  const inspection = inspector.selection;
   const attachmentTarget = useRef({ key: draftKey, draft: mediaDrafts[draftKey], preview });
   useEffect(() => {
     attachmentTarget.current = { key: draftKey, draft: mediaDrafts[draftKey], preview };
@@ -203,9 +211,12 @@ export function App() {
       throw new Error('预览或当前对话已改变，请重新截图。');
     if(preview.work){
       if(!path || !preview.pendingId || !workClient || file.type!=='image/png' || file.size>8*1024*1024)
-        throw Error('请选择不超过 8 MiB 的组合版本 PNG 截图。');
+        throw Error('请选择不超过 8 MiB 的候选版本 PNG 截图。');
       if(evidence)throw Error('请先移除或提交已暂存的工作截图。');
-      const targets=screenshotTargets(await workClient.workSessions(path,{type:'list'}),preview.pendingId);
+      const targets=screenshotTargets(await workClient.workSessions(path,{type:'list'}),preview.pendingId,preview.owner);
+      if (preview.owner && (inspector.active.current?.kind!=='work' || inspector.active.current.id!==preview.owner.id ||
+          inspector.active.current.head!==preview.owner.head || inspector.active.current.candidateId!==preview.pendingId))
+        throw Error('工作会话或版本已变化，请重新预览。');
       if(attachmentTarget.current.preview!==preview || currentPath.current!==path)throw Error('预览已切换。');
       chooseScreenshot({file,targets,key:draftKey});
       return;
@@ -248,6 +259,16 @@ export function App() {
   const isRunning = activity === 'running' || activity === 'reviewing';
   const single = path ? workProgress[path] : undefined;
 
+  const inspectFromHeader = useCallback((next:WorkbenchTarget)=>{
+    if(next.dir!==path || (next.kind==='lead' && next.id!==active.conversationId))return;
+    if(!next.tab && inspection){inspector.close();return;}
+    if(next.kind==='lead' && !next.runId && delivery && runId)
+      inspector.open({...next,runId,head:delivery.comparison?.head});
+    else inspector.open(next);
+  },[inspection,inspector.open,inspector.close,path,delivery,runId,active.conversationId]);
+  const inspectLead = (id:string,tab:Section,head?:string) => {
+    if (path) inspector.open({dir:path,id:active.conversationId,kind:'lead',tab,runId:id,head});
+  };
   const reportError = useCallback((err: unknown) => {
     setError(
       (err instanceof Error ? err.message : String(err)).replace(
@@ -1004,12 +1025,17 @@ export function App() {
     if (files.length) setMediaDrafts((prev) => ({ ...prev, [draftKey]: { ...media, files: combined } }));
     setDrafts((prev) => ({ ...prev, [draftKey]: [prev[draftKey], addition].filter(Boolean).join('\n\n') }));
     if (checkOnly) {
+      inspector.close();
       setPreview(undefined);
       showReport(undefined);
     }
     setActiveTab('chat');
   };
-  const checkFeedback = (draft: ArtifactFeedbackDraft) => feedback(draft, true);
+  const checkFeedback = async (draft: ArtifactFeedbackDraft) => {
+    if (preview?.work && !window.confirm('这份验收反馈将附到主线草稿，不会发送给工作成员。继续吗？'))
+      throw new Error('已取消，反馈未写入。');
+    await feedback(draft, true);
+  };
   const groups = taskGroups(liveTasks, byTask(active.requests, runId));
   const runningCount = activity === 'running' ? groups.running.length + groups.merging.length : 0;
 
@@ -1026,7 +1052,45 @@ export function App() {
     <DesktopProvider client={client} quotaChanged={quotaChanged}>
     <MascotModeContext.Provider value={mascotMode}>
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
+      <WorkbenchProvider dir={path} onInspect={inspectFromHeader} onTargetChange={inspector.follow} inspectOpen={!!inspection}>
+      <DraftContext.Provider value={inspector.draftSlot}>
+      <ActionContext.Provider value={inspector.slot}>
+      <UsageProvider
+        key={path}
+        dir={path}
+        name={currentProject?.name}
+        busy={isRunning || isThinking}
+        revision={active.revision}
+        config={configSnap?.effective}
+        client={client}
+      >
       <Sidebar
+          projectTools={configSnap && path ?
+            <><MemoryButton open={() => setMemory({ dir: path })} /><UsageButton /><TeamPicker
+              key={path}
+              snapshot={configSnap}
+              engines={configSnap.engines}
+              onHubEngine={client.setHubEngine ? async (agent, enabled) => {
+                const updated = await client.setHubEngine!(path, agent, enabled);
+                if (currentPath.current !== path) return;
+                setConfigSnap(updated);
+                const request = ++detection.current;
+                const members = await client.detectAgents(false, path);
+                if (request === detection.current && currentPath.current === path) setStatuses(members);
+              } : undefined}
+              statuses={statuses}
+              busy={isRunning || isThinking}
+              openSignal={teamOpenSignal}
+              highlighted={teamHighlighted || teamFreshProjectPath === path}
+              onOpen={() => {
+                setTeamHighlighted(false);
+                setTeamFreshProjectPath(null);
+              }}
+              save={async (team) => {
+                await saveTeam(team);
+                dismissTeamHint(path);
+              }}
+            /></> : undefined}
         onSessionDock={setSessionDock}
         onPermissionChange={async (mode) => {
           if (path) await client.setPermissionMode(path, mode).catch(reportError);
@@ -1063,19 +1127,10 @@ export function App() {
         isElectron={isElectron}
       />
 
-      <UsageProvider
-        key={path}
-        dir={path}
-        name={currentProject?.name}
-        busy={isRunning || isThinking}
-        revision={active.revision}
-        config={configSnap?.effective}
-        client={client}
-      >
       <div className="flex-1 min-w-0 flex flex-col h-full">
         {screenshot?.key===draftKey && path &&
           <WorkScreenshot file={screenshot.file} targets={screenshot.targets} close={()=>chooseScreenshot(undefined)}
-            choose={target=>{setEvidence(target);chooseScreenshot(undefined);showChat(path,target.id,true);setActiveTab('chat');}}/>}
+            choose={target=>{setEvidence(target);chooseScreenshot(undefined);inspector.close();showChat(path,target.id,true);setActiveTab('chat');}}/>}
         {preview?.key===draftKey && path && currentProject &&
           <ProjectPreviewDialog key={draftKey} dir={path} title={currentProject.name} cid={active.conversationId}
             first={preview.first} pendingId={preview.pendingId} candidateAttachmentsOnly={preview.work} onAttach={attachPreview} onFeedback={checkFeedback}
@@ -1085,32 +1140,6 @@ export function App() {
             busy={isRunning || isThinking} close={() => setMemory(undefined)} />}
         <TitleBar
           onPreview={path && openPreview && (activeTab==='chat'||activeTab==='board')?()=>openPreview():undefined}
-          team={configSnap && path && (activeTab==='board'||activeTab==='chat') ?
-            <><MemoryButton open={() => setMemory({ dir: path })} /><UsageButton /><TeamPicker
-              key={path}
-              snapshot={configSnap}
-              engines={configSnap.engines}
-              onHubEngine={client.setHubEngine ? async (agent, enabled) => {
-                const updated = await client.setHubEngine!(path, agent, enabled);
-                if (currentPath.current !== path) return;
-                setConfigSnap(updated);
-                const request = ++detection.current;
-                const members = await client.detectAgents(false, path);
-                if (request === detection.current && currentPath.current === path) setStatuses(members);
-              } : undefined}
-              statuses={statuses}
-              busy={isRunning || isThinking}
-              openSignal={teamOpenSignal}
-              highlighted={teamHighlighted || teamFreshProjectPath === path}
-              onOpen={() => {
-                setTeamHighlighted(false);
-                setTeamFreshProjectPath(null);
-              }}
-              save={async (team) => {
-                await saveTeam(team);
-                dismissTeamHint(path);
-              }}
-            /></> : undefined}
           activeTab={activeTab}
           project={currentProject}
           helpLabel={shortSummary(assistance.cards)}
@@ -1129,7 +1158,7 @@ export function App() {
           <button className="px-5 py-2 text-xs text-warn bg-warn-soft text-left cursor-pointer" onClick={()=>setActiveTab('accounts')}>
             Node.js 和 npm 未就绪，点此前往「账号」重试。已安装的独立 CLI 仍可使用。
           </button>}
-        {single && path && (activeTab==='chat'||activeTab==='board') &&
+        {single && path && activeTab==='board' &&
           <div className="app-no-drag flex shrink-0 bg-surface border-b border-line divide-x divide-line">
             {[single,...(single.others??[])].map(job=>
               <button key={job.requestId} className="flex flex-1 min-w-0 items-center gap-2 px-4 py-2 text-xs text-ink-secondary hover:bg-hover"
@@ -1141,9 +1170,6 @@ export function App() {
                 <span className="ml-auto shrink-0">{single.others?.length?'打开':'打开工作会话'} →</span>
               </button>)}
           </div>}
-        {configSnap && activeTab!=='board' && active.jobId && activity !== 'idle' &&
-          <LiveActivity renderTaskControls={renderTaskControls} onRequest={openRequest} key={active.jobId} state={active} config={configSnap.effective}
-            openBoard={()=>setActiveTab('board')}/>}
         {activeTab!=='chat' && firstRequest &&
           <button className={'shrink-0 mx-4 my-2 px-4 py-2.5 flex gap-2 items-center rounded-xl text-xs cursor-pointer '+helpTone}
             onClick={()=>openRequest()}>
@@ -1168,13 +1194,14 @@ export function App() {
           </div>
         )}
         <CheckFeedback.Provider value={path ? {dir:path, client, onFeedback:checkFeedback} : undefined}>
-        {path && (activeTab==='deliverables'||activeTab==='chat') && report?.key===draftKey &&
+        {path && (activeTab==='deliverables'||activeTab==='chat'||activeTab==='board') && report?.key===draftKey &&
           <ResultReview client={client} id={report.id} dir={path} close={()=>showReport(undefined)}
             changed={()=>{showReport(undefined);reloadResults(n=>n+1);void refreshProjectsAndRuns().catch(reportError);}}/>}
         <OpenDeliverables.Provider value={client.listArtifacts ? openResults : undefined}>
         <OpenResultPage.Provider value={path && openPreview && (activeTab==='chat'||activeTab==='board')
           ?(name,pendingId)=>setPreview({key:draftKey,first:'project/'+name,pendingId}):undefined}>
-        <main className="flex-1 min-h-0 overflow-hidden bg-canvas">
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+        <main className="flex-1 min-w-0 min-h-0 overflow-hidden bg-canvas">
           {activeTab === 'chat' && configSnap && !path && !opening && (
             <div className="h-full flex flex-col justify-center items-center gap-4 text-sm text-ink-secondary">
               <span>选择项目开始对话</span>
@@ -1187,7 +1214,7 @@ export function App() {
             </div>
           )}
           {activeTab === 'chat' && configSnap && path ? (
-            <InlineContext.Provider value={{dir:path, conversationId:active.conversationId, client, agents:availableAgents,
+            <InlineContext.Provider value={{dir:path, inspecting:inspection?.target.runId, conversationId:active.conversationId, client, agents:availableAgents,
               open:openResults, feedback:(id,draft)=>feedback(draft,false,id)}}>
             <ChatWithMembers sessionDock={sessionDock} key={draftKey} client={consultationClient} dir={path} workspace={active}
               statuses={statuses} onBringBack={bringBack} onBoard={()=>setActiveTab('board')}
@@ -1218,6 +1245,10 @@ export function App() {
               }
             }:undefined}>
             <ChatView
+              onInspect={client.listArtifacts ? inspectLead : undefined}
+              progress={active.jobId && (activity==='running'||activity==='reviewing') ?
+                <LiveActivity renderTaskControls={renderTaskControls} onRequest={openRequest} key={active.jobId} state={active} config={configSnap.effective}
+                  openBoard={()=>setActiveTab('board')}/> : undefined}
               onRemember={(text) => setMemory({ dir: path, text })}
               assistance={assistance.card ? <AssistancePanel ui={assistance} taskDecision={taskDecision}
                 full={active.permissionMode==='full'} recoverable={!!active.runMode}/> : undefined}
@@ -1291,7 +1322,24 @@ export function App() {
           ) : null}
 
           {activeTab === 'board' ? (
+            <div className="h-full flex flex-col min-h-0">
+            <div className="flex flex-wrap gap-2 empty:hidden shrink-0 p-3 max-h-[25vh] overflow-auto" aria-label="其他项目动态">
+              {projects.map(project=>{
+                const ws=sessions[project.path];
+                const work=workProgress[project.path];
+                if(project.path===path || (!work && (!ws || (ws.activity==='idle' && !ws.requests?.length))))return null;
+                return <button key={project.path} type="button" className="inline-flex gap-2 px-3 py-1.5 rounded-lg bg-hover text-xs cursor-pointer hover:bg-active min-w-0"
+                  onClick={()=>void openProjectDir(project.path,ws?.requests?.length||work?'chat':'board',project).then(opened=>{
+                    if(work && opened && !ws?.requests?.length && currentPath.current===project.path)showChat(project.path,work.id,true);
+                  })}>
+                  <span className="font-medium truncate">{project.name}</span>
+                  <span className={ws?.requests?.length?'text-warn':'text-activity truncate'}>{ws?.requests?.length ? ws.requests.length+' 项待处理':work?.title||ws?.phase||'正在工作'}</span>
+                </button>;
+              })}
+            </div>
+            <div className="flex-1 min-h-0">
             <BoardView
+              onInspect={runId && delivery && client.listArtifacts ? tab=>inspectLead(runId,tab,delivery.comparison?.head) : undefined}
               renderTaskControls={renderTaskControls}
               focusTask={focusTask?.path === path && focusTask?.runId === (runId ?? undefined) ? focusTask : undefined}
               requests={active.requests}
@@ -1311,6 +1359,7 @@ export function App() {
               onRetry={isElectron && !isThinking ? handleRetry : undefined}
               onGoChat={() => setActiveTab('chat')}
             />
+            </div></div>
           ) : null}
 
           {activeTab==='deliverables' && (path && client.listArtifacts ? (
@@ -1413,11 +1462,31 @@ export function App() {
               }:undefined} snapshot={configSnap} currentProject={currentProject} onSave={handleSaveConfig} />
           ) : null}
         </main>
+        {path && inspection && preview?.key!==draftKey && report?.key!==draftKey &&
+          <Inspector key={inspection.number} client={client} target={inspection.target} close={inspector.close} dock={inspector.dock} draftDock={inspector.draftDock} leadDraft={text=>{bringBack(text);setActiveTab('chat');}}
+            review={id=>showReport({key:draftKey,id})}
+            changed={()=>{inspector.close();reloadResults(n=>n+1);void refreshProjectsAndRuns().catch(reportError);}}
+            history={(id,item)=>{
+              if(id)openResults(id,item);
+              else {
+                setInlineTarget(undefined);
+                selectRun(undefined);
+                setActiveTab('deliverables');
+              }
+            }}
+            preview={(id,item)=>setPreview({key:draftKey,pendingId:id,first:item?'project/'+item.name:undefined,
+              work:inspection.target.kind==='work',
+              owner:inspection.target.kind==='work' && inspection.target.head && inspection.target.candidateId===id &&
+                !inspection.target.group ? {id:inspection.target.id,head:inspection.target.head}:undefined})}/>}
+        </div>
         </OpenResultPage.Provider>
         </OpenDeliverables.Provider>
         </CheckFeedback.Provider>
       </div>
       </UsageProvider>
+      </ActionContext.Provider>
+      </DraftContext.Provider>
+      </WorkbenchProvider>
       {guide && meta && configSnap && <SetupGuide key={path} client={client} meta={meta} dir={path}
         connections={(tab) => {
           setConnectionTab(tab);

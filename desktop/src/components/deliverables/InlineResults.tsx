@@ -21,6 +21,7 @@ const InlineReader = memo(Reader);
 
 interface Context {
   client: ArtifactClient;
+  inspecting?: string;
   dir: string;
   conversationId: string;
   agents: DeliverablesProps['agents'];
@@ -130,6 +131,7 @@ function Mounted({
       : item.type === 'document' && (item.size ?? Infinity) < 600
         ? 'h-[clamp(120px,18vh,175px)]'
         : 'h-[clamp(220px,37vh,390px)]';
+  const inspecting = env.inspecting === runId;
   const preview = <InlineReader key={item.id} client={client} item={item} />;
   return (
     <div
@@ -171,8 +173,9 @@ function Mounted({
           <Maximize2 size={14} />
         </Button>
       </div>
-      <div className={'flex bg-canvas overflow-hidden ' + height}>
-        {visible &&
+      <div className={inspecting ? 'hidden' : 'flex bg-canvas overflow-hidden ' + height +
+        ' [@media(max-height:740px)]:!h-16'}>
+        {visible && !inspecting &&
           !panel &&
           (heavy && explicit !== item.id ? (
             <Button className="m-auto" onClick={() => allow(item.id)}>

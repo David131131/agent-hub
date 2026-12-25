@@ -115,12 +115,15 @@ app.once('browser-window-created', (_, win) => {
   const visible = (text) => 'document.body.innerText.includes(' + JSON.stringify(text) + ')';
   win.webContents.once('did-finish-load', async () => {
     try {
-      await until(visible('独立问问'));
+      await until("!!document.querySelector('[data-session-dock]')");
       await js('window.fixtureDir=' + JSON.stringify(dir));
 
       win.setSize(980, 640);
       win.showInactive();
-      await click('工作会话');
+      await js("document.querySelector('button[aria-label=新建会话]').click()");
+      const workChoice="[...document.querySelectorAll('button strong')].find(b=>b.textContent==='工作')?.closest('button')";
+      await until('!!('+workChoice+')');
+      await js('('+workChoice+').click()');
       const pick = 'document.querySelector(\'button[aria-label^="选择 Codex"]\')';
       await until('!!' + pick);
       await js(pick + '.click()');
@@ -177,6 +180,8 @@ app.once('browser-window-created', (_, win) => {
       );
       await capture('combined-dark', 'dark');
       await click('预览组合版本');
+      await until("document.querySelector('[aria-label=检查版本]')?.selectedOptions[0].textContent.includes('组合')");
+      await click('打开候选预览');
       await click('附到聊天');
       await until(visible('把截图带回哪个工作会话'));
       const recipient = "document.querySelector('dialog[aria-label^=把截图] button:not([aria-label]):not(:disabled)')";

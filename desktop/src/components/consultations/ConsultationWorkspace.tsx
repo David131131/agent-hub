@@ -1,3 +1,4 @@
+import { groupOf, outdated } from '../workSessions/groups';
 import { PageContext, TitleSlot, useWorkbench, useWorkbenchTarget, workTarget } from '../workbench';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BriefcaseBusiness, ChevronRight, ListTodo, MessageCircle, MessageSquarePlus, Search, Users } from 'lucide-react';
@@ -90,8 +91,12 @@ function Project(props: WorkspaceProps) {
   const shell=useWorkbench();
   const visibleTopic=state?.topics.find(t=>t.id===selectedId);
   const latest=resolved?.rounds.at(-1);
+  const group = resolved && channel.state && groupOf(channel.state,resolved.id);
+  const combination = group?.combination;
+  const combinationKey = channel.state && group && combination && !outdated(channel.state,group)
+    ? JSON.stringify([combination.id,combination.head,combination.phase]) : undefined;
   useWorkbenchTarget(!shell || (!state && !working) ? undefined :
-    working && resolved ? workTarget(dir,resolved,latest) :
+    working && resolved ? {...workTarget(dir,resolved,latest),combinationKey} :
       {dir,kind:page,id:working?'':open ? visibleTopic?.id ?? '' : workspace.conversationId});
   const tab = (active: boolean) => 'shrink-0 rounded-lg px-3 h-7 inline-flex items-center gap-1.5 font-medium cursor-pointer ' +
     (active ? 'bg-active text-ink' : 'text-ink-secondary hover:bg-hover');

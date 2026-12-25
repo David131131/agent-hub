@@ -444,16 +444,13 @@ export class WorkCenter {
       if (action.liveInput && !target.member.liveInput) throw Error('该成员当前不支持实时补充，请使用下一轮草稿。');
       if (action.evidence) {
         const c = view.groups?.find((g) => g.id === pair?.id)?.combination;
-        if (
-          !target.member.images ||
-          !c?.head ||
-          !c.canReview ||
-          c.stale ||
-          !['pending', 'failed'].includes(c.phase) ||
-          c.id !== action.evidence.runId ||
-          c.head !== action.evidence.head
-        )
-          throw Error('截图与当前组合版本或接收成员不匹配，未派发。');
+        const {runId, head} = action.evidence;
+        const own = s.candidateId === runId && last?.id === runId && last.phase === 'pending' &&
+          !!last.ended && !!last.canReview && !!last.head && last.head === head;
+        const combined = c?.id === runId && !!c.head && c.head === head && c.canReview &&
+          !c.stale && ['pending', 'failed'].includes(c.phase);
+        if (!target.member.images || (!own && !combined))
+          throw Error('截图与当前版本或接收成员不匹配，未派发。');
         checkFiles([{ name: 'review.png', bytes: action.evidence.bytes }], 'chat');
       }
       if (s.rounds.length >= 100 || Buffer.byteLength(JSON.stringify(row, null, 2)) > 6 * 1024 * 1024)

@@ -64,10 +64,10 @@ app.whenReady().then(async()=>{
 
 
   const theme=async value=>step('document.documentElement.dataset.theme="'+value+'"');
-  const toggle=label=>step('const node=[...document.querySelectorAll("summary")].find(s=>s.textContent.includes('+JSON.stringify(label)+'));node.click()');
+  const toggle=label=>step('const node=[...(el("dialog[open]")||document).querySelectorAll("summary")].find(s=>s.textContent.includes('+JSON.stringify(label)+'));node.click()');
   await wait('window.has && has("项目列表已支持")');
-  await check('has("跳过 · 桌面端构建") && has("候选待核对") && !has("等待你采纳")');
-  await check('has("另有 2 个文件") && has("通过 2 项") && has("跳过 1 项") && has("桌面端构建尚未执行") && has("下一步")');
+  await check('has("跳过 · 桌面端构建") && has("原项目未更新") && has("未完整验证") && !has("等待你采纳")');
+  await check('has("4 个文件") && has("通过 2 项") && has("跳过 · 桌面端构建") && has("桌面端构建尚未执行") && has("下一步")');
   await check('!has("第 12 项实现记录") && has("展开原始回复")');
   await theme('light');
   await shot('chat-light');
@@ -76,7 +76,9 @@ app.whenReady().then(async()=>{
   await toggle('展开原始回复');
   await check('has("第 12 项实现记录")');
   await toggle('收起原始回复');
-  await toggle('检查记录');
+  await toggle('查看详情');
+  await toggle('文件清单');
+  await check('has("test/list.test.tsx")');
   await check('has("筛选回归测试")');
   await step('msgs.push({id:"lead",role:"lead",agent:"codex",content:longReport});render()');
   await check('has("第 12 项实现记录")');
@@ -126,8 +128,14 @@ app.whenReady().then(async()=>{
 
   await step('render("work")');
   await wait('btn("带摘要新开")');
-  await check('has("220,822 Token") && has("进度以应用记录为准") && has("跳过 1 项")');
+  await check('!has("220,822 Token") && has("原项目未更新") && has("跳过 · 桌面端构建")');
   await shot('work-dark');
+  await toggle('展开原始回复');
+  await wait('has("进度以应用记录为准") && has("第 12 项实现记录")');
+  await toggle('收起原始回复');
+  await toggle('查看详情');
+  await check('has("220,822 Token")');
+  await toggle('查看详情');
   await step('round.prompt="项目搜索\\n"+"很长的文件选段".repeat(85)+"末尾";refresh()');
   await wait('has("展开完整指令")');
   await check('!has("选段末尾")');
@@ -162,6 +170,15 @@ app.whenReady().then(async()=>{
   await check('el("textarea").value.includes("保留现有筛选功能")');
   await click('查看原会话');
   await check('el("textarea").value==="原会话的补充" && !all("run").length');
+  await step('flags.direct=true;render()');
+  await wait('btn("更多发送方式")');
+  await click('更多发送方式');
+  await check('has("无法一键撤销") && !all("direct").length');
+  await step('const input=field("消息");input.focus();input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}))');
+  await wait('all("normal").length===1 && !all("direct").length');
+  await step('if(!btn("确认直接执行这一次"))btn("更多发送方式").click()');
+  await step('const b=btn("确认直接执行这一次");b.click();b.click()');
+  await wait('all("direct").length===1 && all("direct")[0].text==="整理项目列表" && !btn("确认直接执行这一次")');
   assert.deepEqual(errors,[]);
   console.log('PASS task briefs, usage details, alerts, source checks and draft-only continuation · 980x640 offline Electron');
   app.quit();

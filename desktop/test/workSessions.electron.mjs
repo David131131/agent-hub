@@ -121,12 +121,20 @@ app.once('browser-window-created', (_, win) => {
   const visible = (text) => 'document.body.innerText.includes(' + JSON.stringify(text) + ')';
   win.webContents.once('did-finish-load', async () => {
     try {
-      await until(visible('独立问问'));
+      await until("!!document.querySelector('button[aria-label=新建会话]')");
       await js('window.fixtureDir=' + JSON.stringify(dir));
 
       win.setSize(980, 640);
       win.showInactive();
-      await click('工作会话');
+      await js("document.querySelector('button[aria-label=新建会话]').click()");
+      const newChat = "[...document.querySelectorAll('button strong')].find(b=>b.textContent==='工作')?.closest('button')";
+      await until('!!('+newChat+')');
+      await js('('+newChat+').click()');
+      const switchTo=async kind=>{
+        const selector='[data-session-dock] button[aria-label^="切换到'+kind+' · "]';
+        await until('!!document.querySelector('+JSON.stringify(selector)+')');
+        await js('document.querySelector('+JSON.stringify(selector)+').click()');
+      };
       const pick = 'document.querySelector(\'button[aria-label^="选择 Codex"]\')';
       await until('!!' + pick);
       await js(pick + '.click()');
@@ -174,6 +182,8 @@ app.once('browser-window-created', (_, win) => {
       const first = await done(1);
       if (recovery) {
         assert.equal(first.verification, 'failed');
+        await until("!![...document.querySelectorAll('summary')].find(s=>s.innerText.includes('检查选项'))");
+        await js("[...document.querySelectorAll('summary')].find(s=>s.innerText.includes('检查选项')).click()");
         await click('请其他成员复核');
         await until('document.querySelector("select[aria-label=选择复核成员]")?.options.length===2');
         const select = async label => js(`(()=>{
@@ -203,8 +213,10 @@ app.once('browser-window-created', (_, win) => {
         assert.equal(topics[0].messages.length,0);
         assert.equal(topics[0].draft,preview);
         console.log('PASS selected Git hunk → exact Gemini draft via production bridge, no send');
-        await click('工作会话');
+        await switchTo('工作');
         writeFileSync(ready,'ready');
+        await until("!![...document.querySelectorAll('summary')].find(s=>s.innerText.includes('检查选项'))");
+        await js("[...document.querySelectorAll('summary')].find(s=>s.innerText.includes('检查选项')&&!s.parentElement.open)?.click()");
         await click('重新检查候选');
         await until(visible('复验已通过'));
         await capture('comparison-dark','dark');
@@ -214,6 +226,8 @@ app.once('browser-window-created', (_, win) => {
           const r=el.getBoundingClientRect();
           return document.elementFromPoint(r.left+12,r.top+10)?.closest('[data-check-comparison]')===el;
         })()`);
+        await until("!![...document.querySelectorAll('summary')].find(s=>s.innerText.includes('检查选项'))");
+        await js("[...document.querySelectorAll('summary')].find(s=>s.innerText.includes('检查选项')&&!s.parentElement.open)?.click()");
         await click('按原计划重新验收');
         await until(list+'.then(s=>s.sessions[0].rounds.length===2)');
         const [old,fresh]=await rounds();
@@ -267,12 +281,12 @@ app.once('browser-window-created', (_, win) => {
         const timing = await js(`(async()=>{
           const times=[];
           for(let i=0;i<12;i++) {
-            const next=i%2?'工作会话':'Lead 主对话';
-            const b=[...document.querySelectorAll('nav button')].find(el=>el.innerText.trim()===next);
+            const next=i%2?'工作':'主线';
+            const b=[...document.querySelectorAll('[data-session-dock] button')].find(el=>el.ariaLabel?.startsWith('切换到'+next+' · '));
             const start=performance.now();
             b.click();
             await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-            if (b.getAttribute('aria-pressed')!=='true') throw Error(next);
+            if (b.getAttribute('aria-current')!=='true') throw Error(next);
             times.push(Math.round(performance.now()-start));
           }
           return times;
@@ -289,8 +303,8 @@ app.once('browser-window-created', (_, win) => {
         await until("!!document.querySelector('[data-file=\\'summary.md\\'][aria-pressed=true]')");
         await until("document.querySelector('section[aria-label=成果中心] article')?.innerText.includes('预算对照表')");
         await js("document.querySelector('nav[aria-label=主导航] button').click()");
-        await until(visible('工作会话'));
-        await click('工作会话');
+        await until(visible('全部会话'));
+        await switchTo('工作');
         await until("!!document.querySelector('[data-inline-result] article')");
         console.log('PASS exact inline file opens in the results center and returns to work');
         win.setSize(980, 640);
@@ -303,7 +317,7 @@ app.once('browser-window-created', (_, win) => {
       });
       console.log('PASS reloaded window');
       await js('window.fixtureDir=' + JSON.stringify(dir));
-      await click('工作会话');
+      await switchTo('工作');
       await until(visible('已添加每月收支汇总说明'));
       if (live) assert.equal((await rounds())[0].guidance[0].status, 'received');
       await input('再加一份净收入的计算说明，保留之前的内容');
@@ -321,12 +335,10 @@ app.once('browser-window-created', (_, win) => {
       const changes = await js('agentHub.changeList(' + JSON.stringify(second.id) + ')');
       assert.deepEqual(changes.files.map((f) => f.name).sort(), ['balance.md', 'summary.md']);
       console.log('PASS reloaded renderer resumed exact CLI ID on same worktree with cumulative diff');
-      await js(
-        '[...document.querySelectorAll("button")].filter(b=>b.innerText.trim()==="查看差异与审阅").at(-1).click()',
-      );
-      await until(visible('审阅改动'));
       await click('审阅改动');
-      await until(visible('balance.md'));
+      await until("document.querySelector('[data-inspector]')?.innerText.includes('balance.md')");
+      await js("[...document.querySelectorAll('[data-inspector] button')].find(b=>b.innerText.trim()==='审阅改动').click()");
+      await until("document.querySelector('dialog[open] dialog[open]')?.innerText.includes('balance.md') || [...document.querySelectorAll('dialog[open]')].filter(d=>d.innerText.includes('balance.md')).length>1");
       await capture('work-review', 'dark');
       const decide = (action) =>
         js('agentHub.decideReview(' + [second.id, second.head, action].map((v) => JSON.stringify(v)).join(',') + ')');

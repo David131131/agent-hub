@@ -181,7 +181,8 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   await wait(500);
   win.setContentSize(1360, 860);
   await step("document.documentElement.removeAttribute('data-fullscreen');demo.update({requests:[]})", 200);
-  await button('配置');
+  await click('button[aria-label=设置]');
+  await button('路由与配置');
   await layout();
   await check("document.querySelector('[aria-label=桌面偏好]')");
   await check("el('[aria-label=桌面偏好] button[aria-label^=查询]').getAttribute('aria-checked')==='false'");
@@ -195,14 +196,16 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   );
   await check("document.body.innerText.includes('58%')");
   await capture('preferences-dark');
-  await button('账号');
+  await click('button[aria-label=设置]');
+  await button('账号与工具');
   await click('[aria-label="查询 Claude 订阅额度"]');
   await check("demo.status().claude===false && !document.body.innerText.includes('58%')");
   await step('demo.problem()');
   await check("document.body.innerText.includes('上次没有正常退出')");
   await capture('diagnostic-dark');
   await button('知道了');
-  await button('对话');
+  await button('工作台');
+  await click('button[aria-label=设置]');
   await button('用量', 200);
   await check("!!el('#usage-title')");
   await step("demo.menu({path:demo.home,conversationId:'portfolio',taskId:'api',tab:'board'})", 300);
@@ -239,7 +242,7 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   await check("!document.body.innerText.includes('消息 2999') && document.body.innerText.includes('消息 2879')");
   await button('回到最新');
   await check("document.body.innerText.includes('消息 2999')");
-  await click('button[title^="搜索和切换对话"]');
+  await step("window.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,altKey:true,cancelable:true}))");
   await step(`{
     const input = el('dialog[aria-label="对话历史"] input');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '旧版预算核对');
@@ -247,7 +250,9 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   }`, 400);
   await click('dialog[aria-label="对话历史"] [aria-live] button');
   await check("document.body.innerText.includes('旧版预算核对') && !document.body.innerText.includes('消息 2999')");
-  await check("el('[title^=由]').innerText.includes('费用估算 $0.017')");
+  await check("!document.body.innerText.includes('费用估算 $0.017')");
+  await step("[...document.querySelectorAll('summary')].find(el=>el.innerText.includes('用量详情')).click()");
+  await check("document.body.innerText.includes('费用估算 $0.017') && document.body.innerText.includes('实际费用以服务商账单为准')");
   await check("demo.all[demo.other].messages.length===3000");
   await capture('history-cost-dark');
   await button('回到最新');
@@ -257,7 +262,7 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   await check("localStorage.getItem('agent-hub-last-project')===demo.other");
   await win.loadFile(path.join(tmp, 'index.html'));
   await wait(700);
-  await check("document.querySelector('header').innerText.includes('研究笔记') && demo.resets.length===0");
+  await check("localStorage.getItem('agent-hub-last-project')===demo.other && document.querySelector('button[aria-label=\"展开项目 研究笔记\"][aria-expanded=true]') && demo.resets.length===0");
   console.log('PASS restore last project without dispatch');
   const strip = 'button[aria-label^="团队状态和剩余额度"]';
   const summary = `document.querySelector('${strip}').ariaLabel`;
@@ -281,10 +286,12 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   await win.loadFile(path.join(tmp, 'index.html'));
   await wait(750);
   await check(`${summary}.includes('Codex') && !${summary}.includes('Claude')`);
-  await step(`window.btn=t=>[...document.querySelectorAll('button')].find(b=>b.innerText.startsWith(t));
+  await step(`window.el=s=>document.querySelector(s);
+    window.btn=t=>[...document.querySelectorAll('button')].find(b=>b.innerText.startsWith(t));
     window.originalDetect=agentHub.detectAgents;
     agentHub.detectAgents=async (...args)=>(await originalDetect(...args)).map(s=>({...s,auth:'missing'}))`);
-  await button('账号');
+  await click('button[aria-label=设置]');
+  await button('账号与工具');
   await button('重新检测', 550);
   await check(`!document.querySelector('${strip}') && !document.querySelector('#team-detail')`);
   await step('agentHub.detectAgents=originalDetect');
@@ -317,7 +324,7 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
     if (attempt<3) await check("localStorage.getItem('agent-hub-setup')==='pending'");
   }
   await check("localStorage.getItem('agent-hub-setup')==='done' && localStorage.getItem('agent-hub-quota-providers')===JSON.stringify(['codex'])");
-  await button('对话');
+  await button('工作台');
   await check("document.querySelector('textarea:not(:disabled)')");
   console.log('PASS deferred setup requires a successful explicit Ping and unlocks the composer');
   await step("localStorage.removeItem('agent-hub-setup');localStorage.removeItem('agent-hub-quota-providers')");

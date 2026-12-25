@@ -136,7 +136,7 @@ app
     await capture('chat-light');
     await step('theme(true)');
     await capture('chat-dark');
-    await button('看板');
+    await button('总览');
     await button('按状态');
     await step('demo.requests([demo.cards[0],demo.cards[2]])');
     await check(
@@ -181,11 +181,12 @@ app
     await check("el('dialog[open]').innerText.includes('模拟保存失败') && !!el('[aria-label=关闭团队提醒]')");
     await button('保存团队');
     for (let attempt=0; attempt<40 && await run("!!document.querySelector('dialog[open]')"); attempt++) await wait(50);
-    await check("!document.querySelector('dialog[open], [aria-label=关闭团队提醒]') && !!el('button[title^=点击调整项目团队]')");
+    await check("!document.querySelector('dialog[open], [aria-label=关闭团队提醒]') && !!el('button[title^=项目团队]')");
     await button('我的网站', 300);
     await button('研究笔记', 300);
-    await check("!document.querySelector('[aria-label=关闭团队提醒]') && !!el('button[title^=点击调整项目团队]')");
-    await click('button[title^=点击调整项目团队]');
+    await check("!document.querySelector('[aria-label=关闭团队提醒]') && !!el('button[title^=项目团队]')");
+    await click('button[aria-label=设置]');
+    await click('button[title^=项目团队]');
     await check("!btn('保存团队').disabled");
     await step("el('dialog[open]').close()");
     console.log('PASS team hint, failed save, retry, project switch and reopened team picker');
@@ -193,6 +194,7 @@ app
     await require('./connections.electron.cjs')({ win, step, check, button, click, capture, layout });
     await require('./usage.electron.cjs')({ win, step, check, button, click, capture });
     await button('我的网站', 300);
+    await click('button[aria-label=设置]');
     await button('用量');
     await check("inDialog('均衡').getAttribute('aria-pressed')==='true' && el('#daily-budget').value===''");
     await click('[aria-label="关闭用量中心"]');
@@ -202,7 +204,7 @@ app
     await button('停止此项');
     await step("key('Escape')");
     await check('demo.sent.length===0');
-    await button('看板');
+    await button('总览');
     await click('[data-task=assets]');
     await step("key('Enter',{ctrlKey:true});key('Enter',{ctrlKey:true})", 170);
     await check("demo.sent.length===1 && last().file.name==='案例.csv' && last().id==='q2'");
@@ -328,7 +330,7 @@ app
     await step('theme(true)');
     await layout();
     await capture('minimum-dark');
-    await button('看板');
+    await button('总览');
     await button('按状态');
     await layout();
     await capture('minimum-board');

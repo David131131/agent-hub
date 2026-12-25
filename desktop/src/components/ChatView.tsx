@@ -1,7 +1,10 @@
+import { pairedReviews } from './inspection/chatResults';
+import { DirectAction } from './DirectAction';
+import { useWorkbench } from './workbench';
 import { pageSize, transcriptPage } from '../shared/desktop';
 import { CoordinationContext, LeadPlan } from './LeadPlan';
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BookmarkPlus, AlertCircle, ArrowUp, ClipboardList, Loader2, Terminal, UsersRound, X } from 'lucide-react';
+import { useMemo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { BookmarkPlus, AlertCircle, ArrowUp, ClipboardList, Loader2, UsersRound, X } from 'lucide-react';
 import { useUsage } from './UsageControls';
 import { applyUsageSettings, DEFAULT_USAGE } from '../../../src/core/usage';
 import { canWork, DEFAULT_LEAD, DEFAULT_REVIEWER, providerId, supportsRole } from '../shared/types';
@@ -50,6 +53,8 @@ interface ChatViewProps {
   draft: MediaDraft;
   setMedia: (draft: MediaDraft) => void;
   onPreview?:(assetId?:string)=>void;
+  progress?: React.ReactNode;
+  onInspect?: (runId: string, tab: 'changes' | 'checks' | 'preview', head?: string) => void;
   onDirect?: (text: string) => Promise<void>;
   onSend: (text: string, media?: MediaRequest) => Promise<void>;
   signals?: RoutingSignals;
@@ -122,6 +127,8 @@ export function ChatView({
   draft,
   setMedia,
   onSend,
+  onInspect,
+  progress,
   onDirect,
   onPreview,
   signals,
@@ -143,6 +150,7 @@ export function ChatView({
   onHighlightTeam,
 }: ChatViewProps) {
   const usage = useUsage();
+  const desk = useWorkbench();
   const disabledProviders = new Set(statuses.filter(s => s.disabled).map(s => providerId(s.id)));
   const ready = availableAgentSet(statuses.filter(s => !disabledProviders.has(providerId(s.id))));
   if (usage) config = applyUsageSettings(config, usage.settings, ready);
@@ -175,7 +183,10 @@ export function ChatView({
   const [highlight, setHighlight] = useState('');
   const matched = target ? messages.findIndex((m) => m.id === target.messageId) : -1;
   const {start:offset,end,remaining} = transcriptPage(messages.length,page,matched);
-  const visible = messages.slice(offset,end);
+  const [foundReview, revealReview] = useState<string>();
+  const located = target?.messageId ?? foundReview;
+  const pairs = useMemo(() => pairedReviews(messages,offset,end,located), [messages,offset,end,located]);
+  const visible = messages.slice(offset,end).filter((_,i)=>!i || !pairs.has(messages[offset+i-1].id));
   const hitRef = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const followDelivery = useRef(true);
@@ -198,6 +209,7 @@ export function ChatView({
 
   useLayoutEffect(() => {
     if (!target) return;
+    revealReview(target.messageId);
     if (matched >= 0) {
       setPage(remaining ? offset : undefined);
       hitRef.current?.scrollIntoView({ block: 'center' });
@@ -302,6 +314,14 @@ export function ChatView({
       }}
     >
       <ConversationBar {...conversation} />
+      {desk && <ModelPickerBar
+            config={config}
+            catalogs={catalogs}
+            meetingEnabled={meetingEnabled}
+            onToggleMeeting={onToggleMeeting}
+            disabled={isRunning || isThinking || !!assistance}
+            onUpdateAgent={onUpdateAgent}
+          />}
       {/* Scrollable conversation */}
       <div ref={scroller} onScroll={e=>{
         const node=e.currentTarget;
@@ -359,7 +379,7 @@ export function ChatView({
                   )}
                 />
               ) : null}
-              {(() => {
+              {!desk && (() => {
                 const visibleSummary = config.enabledAgents.filter(
                   (id) => config.enabledAgents.length <= 4 || id === config.lead || (config.review && id === config.reviewer),
                 );
@@ -404,7 +424,7 @@ export function ChatView({
                   <div className="inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1 max-w-[640px] px-3 py-1.5 rounded-xl bg-surface border border-line text-[11.5px] text-ink-secondary">
                     <UsersRound className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                     <span>
-                      {config.review
+                      {desk ? `负责人 · ${agentMeta(config.lead).shortName}` : config.review
                         ? `开工前可点右上角「团队」调整成员、Lead（${agentMeta(config.lead).shortName}）和总结（${agentMeta(config.reviewer).shortName}）`
                         : `开工前可点右上角「团队」调整成员、Lead（${agentMeta(config.lead).shortName}）或开启交付总结`}
                     </span>
@@ -442,7 +462,7 @@ export function ChatView({
                 {leadDisabled && !setupRequired && !localOnly
                   ? '选好负责人并保存团队后，再发送消息。'
                   : canExecute
-                    ? <>{agentMeta(config.lead).shortName} 会先拆分任务，等你确认计划后再执行。</>
+                    ? <>{agentMeta(config.lead).shortName} 会先和你讨论，确认计划后再动手。</>
                     : workers.length
                       ? '暂时没有可用的执行成员，可以先讨论方案或检查团队连接与额度。'
                       : '当前团队只读，可以分析资料、拟大纲和总结。'}
@@ -492,7 +512,9 @@ export function ChatView({
 
               if (msg.artifact)
                 return <AssetCard key={msg.id} dir={dir} cid={conversation.id} asset={msg.artifact} again={reuse} enlarge={onPreview} />;
-              if (msg.delivery) return <DeliveryReport inline key={msg.id} delivery={msg.delivery} runId={msg.runId} />;
+              if (msg.delivery) return <DeliveryReport inline key={msg.id} delivery={msg.delivery} runId={msg.runId}
+                summary={pairs.get(msg.id)}
+                onInspect={msg.runId && onInspect ? tab=>onInspect(msg.runId!,tab,msg.delivery?.comparison?.head) : undefined} />;
               const history = historyEntry(msg);
               if (history) return <AssistanceHistory key={msg.id} entry={history}/>;
               if (msg.role === 'system') {
@@ -546,7 +568,7 @@ export function ChatView({
                         打开看板 →
                       </button>
                     </div>
-                    <WorkReply text={msg.content} alwaysShow={msg.isError || !!msg.assistance} />
+                    <WorkReply text={msg.content} alwaysShow={msg.id === located || msg.isError || !!msg.assistance} />
                   </div>
                 );
               }
@@ -566,7 +588,7 @@ export function ChatView({
                     <span className="text-[11px] text-ink-muted">
                       {msg.handoff ? `接手 Lead（原 ${agentMeta(msg.handoff.fromAgent).shortName}）` : 'Lead'}
                     </span>
-                    {msg.costUsd !== undefined ? (
+                    {msg.costUsd !== undefined && !desk ? (
                       <span className="ml-auto text-[10px] text-ink-muted tabular-nums" title="由 CLI 提供，实际费用以服务商账单为准">
                         费用估算 {formatUsd(msg.costUsd)}
                       </span>
@@ -574,6 +596,9 @@ export function ChatView({
                   </div>
                   <div className="pl-4">
                     <RichText text={msg.content} />
+                    {desk && msg.costUsd !== undefined && <details className="mt-2 text-[11px] text-ink-muted">
+                      <summary className="cursor-pointer">用量详情</summary>费用估算 {formatUsd(msg.costUsd)} · 实际费用以服务商账单为准
+                    </details>}
                     {onPreview && /预览|截图|界面效果/.test(msg.content)&&<Button size="sm" className="mt-2" onClick={()=>onPreview()}>在 Agent Hub 预览</Button>}
 
                     {msg.planErrors?.length ? (
@@ -622,7 +647,7 @@ export function ChatView({
                 <div key={id} ref={target?.messageId === id ? hitRef : undefined}
                   className={'relative group/message ' + (highlight === id ? 'rounded-xl ring-2 ring-gemini/40 ring-offset-4 ring-offset-canvas' : '')}>
                   {element}
-                  {msg.role !== 'user' && <MemoryBookmark msg={msg} save={onRemember} />}
+                  {msg.role !== 'user' && <MemoryBookmark msg={pairs.get(msg.id) ?? msg} save={onRemember} />}
                 </div>
               );
             })
@@ -652,6 +677,7 @@ export function ChatView({
             </div>
           ) : null}
 
+          {!remaining && !assistance && progress}
           <div ref={bottomRef} />
         </div>
       </div>
@@ -695,22 +721,13 @@ export function ChatView({
                 isRunning
                   ? '任务执行中，可先写草稿，结束后发送…'
                   : mode === 'chat'
-                    ? '描述你的目标，或向 Lead 提问…'
+                    ? '发消息，或说说想做什么…'
                     : `描述你想创作的内容 · ${MODES[mode].label}`
               }
               className="min-w-0 flex-1 [field-sizing:content] min-h-8 max-h-[22vh] resize-none overflow-y-auto bg-transparent px-1.5 py-1.5 text-[14px] leading-5 text-ink placeholder:text-ink-muted focus:outline-none"
             />
-            {showDirect && (
-              <button
-                type="button"
-                disabled={disabled || !input.trim()}
-                onClick={() => void onDirect(input.trim())}
-                title="让负责人立即在原目录动手，跳过计划和审阅，无法从交付报告撤销"
-                className="flex items-center gap-1.5 rounded-xl px-2.5 h-8 text-xs font-medium bg-warn-soft text-warn cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <Terminal size={14} />直接执行
-              </button>
-            )}
+            {showDirect && onDirect && <DirectAction text={input} disabled={disabled}
+              recipient={agentMeta(config.lead).shortName} run={onDirect}/>}
                 <button
                   onClick={submit}
                   disabled={(!input.trim() && !files.length) || disabled}
@@ -720,21 +737,16 @@ export function ChatView({
                   <ArrowUp className="w-4 h-4" />
                 </button>
           </div>
-          {showDirect && (
-            <p className="mt-1.5 px-1 text-[11.5px] text-ink-muted">
-              回车正常对话。「直接执行」立即操作原目录，跳过审阅，无法一键撤销。
-            </p>
-          )}
           {progressTarget&&<p className="text-xs text-ink-muted mt-2">定位本对话最近一次协调记录 · 不调用模型</p>}
           {localPreview&&<p className="text-xs text-ink-muted mt-2">本地预览 · 不发送给模型</p>}
-          <ModelPickerBar
+          {!desk && <ModelPickerBar
             config={config}
             catalogs={catalogs}
             meetingEnabled={meetingEnabled}
             onToggleMeeting={onToggleMeeting}
             disabled={isRunning || isThinking}
             onUpdateAgent={onUpdateAgent}
-          />
+          />}
         </div>
       </div>}
     </div>

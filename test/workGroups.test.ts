@@ -192,6 +192,36 @@ it('retains a dirty source checkout and refuses to transfer it through the deskt
   expect(codex.calls.length).toBe(1);
 }, 30000);
 
+it('keeps single-work preview evidence on its current candidate and rejects cross-session or stale screenshots', async () => {
+  run(a, 'logic A');
+  await finish();
+  const result = session(a).rounds.at(-1)!;
+  const bytes = Uint8Array.from(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+      'base64',
+    ),
+  );
+  const evidence = { head: result.head!, runId: result.id, bytes };
+  expect(() => run(b, 'bad B', evidence)).toThrow();
+  expect(() => run(a, 'bad A', { ...evidence, head: '0'.repeat(40) })).toThrow();
+  expect(() => run(a, 'bad A', { ...evidence, bytes: Uint8Array.from([0, 1]) })).toThrow();
+  const plain = handler;
+  let stored = '';
+  handler = (p,o) => {
+    stored=o.images?.[0] ?? '';
+    if(!stored || !existsSync(stored)) throw Error('missing image');
+    return plain(p,o);
+  };
+  run(a, 'continue A', evidence);
+  await finish();
+  expect(session(a).rounds.at(-1)?.phase).toBe('pending');
+  expect(stored).not.toBe('');
+  expect(existsSync(stored)).toBe(false);
+  expect(() => run(a, 'again A', evidence)).toThrow();
+  expect(codex.calls).toHaveLength(2);
+},30000);
+
 it('only submits the approved combination PNG to its chosen member on this turn', async () => {
   invite();
   run(a, 'logic A');

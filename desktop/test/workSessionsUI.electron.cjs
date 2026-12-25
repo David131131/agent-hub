@@ -68,12 +68,15 @@ app.whenReady().then(async()=>{
   await step('el("#lead").value="保留原草稿"');
   await click('工作会话');
   await wait('btn("继续修改") && btn("查看差异与审阅")');
+  const details=()=>step('[...document.querySelectorAll("summary")].filter(d=>d.textContent.includes("查看详情")).at(-1).parentElement.open=true');
+  await details();
   await check('has("filter-1") && has("检查通过") && has("842 Token") && !all("run").length');
   await shot('light');
   await step('theme("dark")');
   await shot('dark');
   await step('patch(s=>{Object.assign(last(),{ended:Date.now(),includedCacheRead:510});s.rechecking={candidateId:last().id,head:last().head,stage:"验收 · npm run test",started:Date.now()}})');
   await wait('has("正在复验") && has("复验已过") && has("含缓存读取 510") && !btn("重新检查候选")');
+  await step('[...document.querySelectorAll("summary")].filter(d=>d.textContent.includes("查看详情")).at(-1).parentElement.open=false');
   await step('patch(s=>{delete s.rechecking;last().verification="failed";last().checks.push({name:"集成测试",state:"failed",detail:"等待超时"});last().recheck={head:last().head,at:Date.now(),checks:[{name:"项目筛选回归",state:"passed"},{name:"集成测试",state:"passed"}]}})');
   await wait('has("复验已通过") && has("仍不能采纳") && btn("重新检查候选")');
   await shot('recheck');
@@ -162,6 +165,7 @@ app.whenReady().then(async()=>{
   await step('patch(()=>Object.assign(last(),{phase:"checking",message:"正在检查"}))');
   await wait('has("检查中")');
   await step('patch(()=>Object.assign(last(),{phase:"failed",verification:"failed",message:"本轮验证失败",checks:[{name:"类型检查",state:"failed",detail:"字段缺失"}]}))');
+  await details();
   await wait('btn("审阅保留的候选") && has("检查失败") && has("Token 未上报")');
   await step('patch(()=>last().ended=Date.now())');
   await click('追加原指令到草稿');

@@ -79,7 +79,7 @@ app.once('browser-window-created',(_,win)=>{
     }
     await wait(280);
     mkdirSync(shots,{recursive:true});
-    writeFileSync(join(shots,name+'.png'),(await win.webContents.capturePage()).toPNG());
+    writeFileSync(join(shots,name+'.png'),(await win.webContents.capturePage()).resize({width:win.getSize()[0]}).toPNG());
   };
   const input=(selector,value)=>js(`(()=>{
     const el=document.querySelector(${JSON.stringify(selector)});
@@ -90,7 +90,7 @@ app.once('browser-window-created',(_,win)=>{
     try{
       win.setSize(980,640);
       win.showInactive();
-      await until("document.body.innerText.includes('独立问问')");
+      await until("!!document.querySelector('button[aria-label=新建会话]')");
       await click("document.querySelector('button[title=新建或导入项目]')");
       await input('form input[placeholder^=留空则自动]',dir);
       await until("document.querySelector('form input[placeholder^=例如]').value==='Ledger'");
@@ -108,7 +108,8 @@ app.once('browser-window-created',(_,win)=>{
       assert.equal(await js("agentHub.getConfig().then(c=>c.effective.lead)"),'claude');
       assert.equal(await js('agentHub.getConfig('+JSON.stringify(base)+').then(c=>c.team?.lead)'),undefined);
       console.log('PASS disabled default, explicit import, other project and global settings unchanged');
-      await button('工作会话');
+      await click("document.querySelector('button[aria-label=新建会话]')");
+      await click("[...document.querySelectorAll('button strong')].find(b=>b.textContent==='工作')?.closest('button')");
       await click("document.querySelector('button[aria-label^=\"选择 Codex\"]')");
       await until("!!document.querySelector('textarea[aria-label=工作草稿]')");
       const first='为记账项目添加月度报表。';
@@ -116,7 +117,11 @@ app.once('browser-window-created',(_,win)=>{
       await button('开始工作');
       await until("document.querySelector('button[title^=用量中心]')?.title.includes('今日 1 次')");
       assert.equal(await js("agentHub.workSessions(flowDir,{type:'list'}).then(s=>s.sessions[0].title)"),first);
-      await button('用量');
+      const openUsage=async()=>{
+        await click("document.querySelector('button[aria-label=设置]')");
+        await button('用量');
+      };
+      await openUsage();
       await button('调用明细');
       await until("document.querySelector('dialog summary')?.innerText.includes('调用中')");
       await input('input[aria-label=筛选用量明细]','codex');
@@ -133,7 +138,7 @@ app.once('browser-window-created',(_,win)=>{
       assert.ok(await js("document.querySelector('dialog summary')?.innerText.includes('26 Token')"));
       assert.equal(await js("document.querySelector('input[aria-label=筛选用量明细]').value"),'codex');
       await click("document.querySelector('button[aria-label=关闭用量中心]')");
-      await button('用量');
+      await openUsage();
       await until("!!document.querySelector('input[aria-label=筛选用量明细]')");
       await click("document.querySelector('button[aria-label=关闭用量中心]')");
       console.log('PASS live reservation and token update, title, slow old report ignored, filters and current tab preserved');
@@ -145,13 +150,51 @@ app.once('browser-window-created',(_,win)=>{
       writeFileSync(join(data,'finish-check'),'done');
       await until("agentHub.workSessions(flowDir,{type:'list'}).then(s=>s.sessions[0].rounds[0]?.verification==='passed')");
       await until("!document.querySelector('[data-live-check]')");
+      const dockCount="document.querySelectorAll('[data-session-dock]').length";
+      assert.equal(await js(dockCount),1);
+      await until("document.querySelector('[data-inline-candidate] article')?.innerText.includes('本月收支汇总')");
+      await input('textarea[aria-label=工作草稿]', '保留原来的补充');
+      await shot('result-light','light');
+      const panel="document.querySelector('[data-inspector]')";
+      const inside=name=>click("[...document.querySelectorAll('[data-inspector] button')].find(el=>el.innerText.trim()==="+JSON.stringify(name)+")");
+      await button('审阅改动');
+      await until(panel+"?.innerText.includes('report.md')");
+      assert.ok(await js(panel+".matches('dialog[open]')"));
+      await click("document.querySelector('[data-inspector] [title=\"report.md\"]')?.closest('button')");
+      await until(panel+"?.innerText.includes('本月收支汇总')");
+      await shot('changes-light','light');
+      await inside('检查');
+      await until("!!document.querySelector('[data-inspection-actions] summary')");
+      await until(panel+"?.innerText.includes('npm run test')");
+      win.setSize(1440,880);
+      await until(panel+"?.matches('aside')");
+      await inside('预览');
+      await until(panel+"?.querySelector('article')?.innerText.includes('本月收支汇总')");
+      await shot('preview-light','light');
+      await shot('preview-dark','dark');
+      await inside('带回工作草稿');
+      await until("!document.querySelector('[data-inspector]')");
+      const draft=await js("document.querySelector('textarea[aria-label=工作草稿]').value");
+      assert.ok(draft.startsWith('保留原来的补充') && draft.includes('report.md') && draft.includes('待采纳版本'));
+      assert.equal(await js(dockCount),1);
+      await button('预览效果');
+      await until(panel+"?.querySelector('article')?.innerText.includes('本月收支汇总')");
+      await click("document.querySelector('[data-session-dock] button[aria-label^=切换到主线]')");
+      await until("!document.querySelector('[data-inspector]')");
+      await click("document.querySelector('[data-session-dock] button[aria-label^=切换到工作]')");
+      await until("document.querySelector('textarea[aria-label=工作草稿]')?.value==="+JSON.stringify(draft));
+      console.log('PASS single session list, pending diff, checks, preview, exact draft, switch, no second dispatch');
       assert.equal(readFileSync(join(data,'count'),'utf8').trim(),'call');
       assert.ok(!existsSync(join(dir,'report.md')));
       console.log('PASS real check output timing, no raw live text, single model dispatch, no auto-accept');
       clearTimeout(timeout);
       app.exit(0);
     } catch(e) {
-      console.error(e,await js('document.body.innerText.slice(-800)').catch(()=>null));
+      console.error(e,await js(`({
+        visibility:document.visibilityState,
+        usage:document.querySelector('button[title^=用量中心]')?.title,
+        text:document.body.innerText.slice(-800)
+      })`).catch(()=>null),{requested:existsSync(join(data,'count'))});
       app.exit(1);
     }
   });

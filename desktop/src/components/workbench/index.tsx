@@ -11,6 +11,7 @@ export type WorkbenchTarget = {
   candidateId?:string;
   head?:string;
   group?:boolean;
+  combinationKey?:string;
   tab?:'changes'|'checks'|'preview';
 };
 
