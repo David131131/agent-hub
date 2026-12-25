@@ -5,6 +5,7 @@ import type {
   CoordinationAction, CoordinationProps, CoordinationRecord, CoordinationSetup,
 } from '../../shared/coordination';
 import { Button } from '../ui/Button';
+import { assignmentReceipt, validAssignment } from './guidance';
 import { matchesRecord, running } from './model';
 import { CoordinationPlan } from './CoordinationPlan';
 import { CoordinationProgress } from './CoordinationProgress';
@@ -41,7 +42,7 @@ function Card(props: CoordinationProps) {
     };
   }, []);
 
-  // Event-driven reads only. A control action takes precedence over any pending read.
+  // Coalesce events and heartbeat reads. A control action takes precedence over any pending read.
   function schedule() {
     if (!mounted.current || !id.current) return;
     if (writing.current || reading.current) { dirty.current = true; return; }
@@ -67,11 +68,25 @@ function Card(props: CoordinationProps) {
     const valid = () => mounted.current && version.current === ticket;
     if (!quiet) { wait(command.type); fail(''); }
     try {
+      if (command.type==='reassign') {
+        // Keep the write lock across both the fresh receipt and the confirmed command.
+        // Never substitute updated draft text or a new member for the reviewed one.
+        const fresh = await latest.current.client.coordinate(dir,conversationId,messageId,{type:'status',id:command.id});
+        if (!valid()) return;
+        if (!('grant' in fresh) || !matchesRecord(fresh,latest.current,id.current,project.current))
+          throw Error(tr("该记录不属于当前计划或项目，请重新打开对话。"));
+        if (!record || !validAssignment(record,fresh,command)) {
+          setRecord(fresh);
+          throw Error(tr("分工或成员已变化，请刷新后重新确认。"));
+        }
+      }
       const result = await latest.current.client.coordinate(dir,conversationId,messageId,command);
       if (!valid()) return;
       if ('grant' in result) {
         if (!matchesRecord(result,latest.current,id.current,project.current))
           throw Error(tr("该记录不属于当前计划或项目，请重新打开对话。"));
+        if (command.type==='reassign' && !assignmentReceipt(result,command))
+          throw Error(tr("未确认新草稿的去向。请先刷新，避免重复创建。"));
         id.current = result.grant.id;
         project.current = result.grant.projectKey;
         setRecord(result);
@@ -120,6 +135,27 @@ function Card(props: CoordinationProps) {
       timer.current = undefined;
     };
   }, [dir,client,watch]);
+
+  const heartbeat = !!record && watch;
+  useEffect(() => {
+    if (!heartbeat) return;
+    let interval: number | undefined;
+    function tick() {
+      if (!document.hidden && !reading.current && !writing.current) schedule();
+    }
+    function visibility() {
+      window.clearInterval(interval);
+      if (document.hidden) return;
+      tick();
+      interval=window.setInterval(tick,30_000);
+    }
+    if (!document.hidden) interval=window.setInterval(tick,30_000);
+    document.addEventListener('visibilitychange', visibility);
+    return ()=>{
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange',visibility);
+    };
+  },[heartbeat]);
 
   const busy = !!pending;
   return <section data-coordination="" aria-label={tr("Lead 协调")}

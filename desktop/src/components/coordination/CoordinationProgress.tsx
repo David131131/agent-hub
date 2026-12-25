@@ -11,6 +11,9 @@ import { AgentDot } from '../ui/Icons';
 import { Button } from '../ui/Button';
 import { GroupSurface } from '../workSessions/GroupSurface';
 import { usage } from '../workSessions/model';
+import { LeadGuidance } from './LeadGuidance';
+import { oldEvidence, offerFor } from './guidance';
+import { ReassignDraft } from './ReassignDraft';
 import { canRepair, combinationLabel, recordLabel, running, taskLabel } from './model';
 import { Consult, Evidence, outdated, verification } from './Details';
 
@@ -20,7 +23,8 @@ interface ProgressProps extends CoordinationProps {
   act:(command:CoordinationAction)=>Promise<CoordinationRecord|undefined>;
 }
 type Screen = {type:'evidence';taskId?:string} | {type:'stop';taskId?:string} |
-  {type:'repair';taskId:string} | {type:'consult'};
+  {type:'repair';taskId:string} | {type:'consult'} |
+  {type:'reassign';taskId:string;source:CoordinationRecord};
 
 const stoppable = (task: CoordinatedTask) =>
   ['queued','running','waiting','checking','confirming'].includes(task.phase);
@@ -39,11 +43,11 @@ export function CoordinationProgress(props: ProgressProps) {
   const target = tasks.find(t=>t.taskId===taskId);
   const selected = grant.tasks.find(t=>t.taskId===taskId);
   const result = taskId ? target?.round : combination;
-  const stamp = JSON.stringify([grant.id,phase,tasks.map(t=>[t.taskId,t.sessionId,t.phase,t.round?.id,t.round?.head]),
+  const stamp = JSON.stringify([grant.id,phase,tasks.map(t=>[t.taskId,t.sessionId,t.phase,t.round?.id,t.round?.head,t.evidence,t.reassigned?.sessionId]),
     combination?.id,combination?.phase,combination?.head,combination?.stale,stale,props.repairDrafts]);
   useLayoutEffect(()=>{
     // A changing task must invalidate an action confirmation, not an edited review draft.
-    show(current=>current?.type==='consult' ? current : undefined);
+    show(current=>current?.type==='consult' || current?.type==='reassign' ? current : undefined);
   },[stamp]);
   useLayoutEffect(()=>{ mounted.current=true;return ()=>{mounted.current=false;}; },[]);
 
@@ -52,8 +56,8 @@ export function CoordinationProgress(props: ProgressProps) {
       ('inputs' in output || output.canReview);
   }
   function buttons(output: WorkRound|WorkCombination, id?:string) {
-    const live = !outdated(output) && !stale;
-    const hasPreview = previewable(output);
+    const live = !outdated(output) && !stale && !oldEvidence(tasks.find(t=>t.taskId===id));
+    const hasPreview = live && previewable(output);
     return <>
       <Button size="sm" variant="ghost" onClick={()=>show({type:'evidence',taskId:id})}><FileDiff size={13}/>{tr("查看证据")}</Button>
       {output.canReview && live && <Button size="sm" disabled={locked} onClick={()=>onReview(output.id)}>
@@ -85,6 +89,7 @@ export function CoordinationProgress(props: ProgressProps) {
           <RefreshCw className={pending==='status'?'animate-spin':''} size={13}/>{tr("查看进度")}</Button>
       </div>
       <h4 className="font-semibold text-sm">{grant.goal}</h4>
+      <LeadGuidance record={record} stale={stale} evidence={id=>show({type:'evidence',taskId:id})}/>
       <p className="text-ink-secondary">{record.message}</p>
       <p className="text-ink-secondary tabular-nums">{tr("已调用 ")}{calls} / {grant.callLimit}{tr(" 次 ·")}
         {phase==='draft'?tr(" 仅生成草稿，未派发"):tr(" 授权截止 ") + new Date(grant.expiresAt).toLocaleString()}</p>
@@ -121,6 +126,9 @@ export function CoordinationProgress(props: ProgressProps) {
         const task = tasks.find(t=>t.taskId===item.taskId);
         const round = task?.round;
         const session = task?.sessionId;
+        const offer=offerFor(record,item.taskId);
+        const receipt=task?.reassigned;
+        const uncertain=oldEvidence(task);
         return <div key={item.taskId} className="space-y-1.5 py-3">
           <div className="flex items-center gap-2 flex-wrap">
             <AgentDot agent={item.member}/>
@@ -129,7 +137,7 @@ export function CoordinationProgress(props: ProgressProps) {
               : <strong>{item.label}</strong>}
             <span className="flex-1 min-w-0 text-[13px]">{item.title}</span>
             <span className={task && ['failed','blocked','waiting','interrupted'].includes(task.phase)?'text-warn':'text-ink-secondary'}>
-              {!task ? tr("尚无任务记录") : phase==='draft' && task.phase==='queued' ? tr("草稿未发送") : taskLabel[task.phase]}
+              {!task ? tr("尚无任务记录") : phase==='draft' && task.phase==='queued' ? tr("草稿未发送") : taskLabel(task.phase)}
             </span>
           </div>
           {task?.message && <p className="text-ink-secondary">{task.message}</p>}
@@ -137,7 +145,7 @@ export function CoordinationProgress(props: ProgressProps) {
             {!!round.activity.length && <p className="text-ink-secondary truncate" title={round.activity.at(-1)}>{tr("最近活动 · ")}{round.activity.at(-1)}</p>}
             <p className="flex gap-x-2 flex-wrap items-center text-ink-muted">
               {round.head && <code title={round.head}>{round.head.slice(0,10)}</code>}
-              <span>{round.files.length}{tr(" 个变更文件")}</span><span>{verification(round)}</span><span>{usage(round)}</span>
+              <span>{round.files.length}{tr(" 个变更文件")}</span><span className={uncertain?'text-warn':''}>{uncertain ? tr("版本未核实，检查仅供参考") : verification(round)}</span><span>{usage(round)}</span>
             </p>
           </>}
           <div className="flex flex-wrap items-center gap-1.5">
@@ -146,11 +154,16 @@ export function CoordinationProgress(props: ProgressProps) {
             {round && buttons(round,item.taskId)}
             {task && active && stoppable(task) && <Button size="sm" variant="ghost" className="ml-auto"
               disabled={locked} aria-label={tr("停止 ") + item.title} onClick={()=>show({type:'stop',taskId:item.taskId})}>{tr("停止此项")}</Button>}
-            {task && canRepair(record,task) && <Button size="sm" disabled={stale || locked || repaired.includes(item.taskId)}
+            {receipt?.sessionId && <Button size="sm" disabled={locked || stale}
+              onClick={()=>onOpenWork(receipt.sessionId)}>{tr("打开独立草稿")} · {receipt.member}</Button>}
+            {offer && <Button size="sm" disabled={stale || !!pending || !offer.members.some(m=>!m.blocked && m.fingerprint)}
+              aria-label={tr("调整分工草稿")+' '+item.title}
+              onClick={()=>show({type:'reassign',taskId:item.taskId,source:record})}>{tr("调整分工草稿")}</Button>}
+            {task && !uncertain && canRepair(record,task) && <Button size="sm" disabled={stale || locked || repaired.includes(item.taskId)}
               onClick={()=>show({type:'repair',taskId:item.taskId})}>
               {repaired.includes(item.taskId)?tr("已生成修复草稿"):tr("起草修复")}</Button>}
           </div>
-          {round?.canReview && previewable(round) && <InlineResults runId={round.id}/>}
+          {!uncertain && round?.canReview && previewable(round) && <InlineResults runId={round.id}/>}
         </div>;
       })}
     </div>
@@ -175,7 +188,9 @@ export function CoordinationProgress(props: ProgressProps) {
     </footer>
 
     {screen?.type==='evidence' && result && <Evidence result={result} close={close} title={selected?.title || tr("组合版本")}
-      prompt={selected?.prompt} acceptance={plan.tasks.find(t=>t.id===taskId)?.acceptance}/>}
+      unconfirmed={stale || oldEvidence(target)} prompt={selected?.prompt} acceptance={plan.tasks.find(t=>t.id===taskId)?.acceptance}/>}
+    {screen?.type==='reassign' && <ReassignDraft source={screen.source} current={record}
+      taskId={screen.taskId} stale={stale} busy={!!pending} close={close} submit={act}/>}
     {screen?.type==='consult' && <Consult {...props} close={close} disabled={stale}/>}
     {(screen?.type==='stop' || screen?.type==='repair') && <GroupSurface close={close}
       title={screen.type==='repair'?tr("追加修复草稿？"):taskId?tr("停止这项任务？"):tr("停止全部协调任务？")}
