@@ -20,7 +20,17 @@ export interface ConsultationMessage {
   tokens?: number;
   files?: string[];
 }
+// Kept locally with the discussion. Never part of the member's prompt or session.
+export interface ReviewSource {
+  projectKey: string;
+  sessionId: string;
+  member: AgentId;
+  fingerprint: string;
+  candidateId: string;
+  head: string;
+}
 export interface ConsultationTopic {
+  reviewSource?: ReviewSource;
   id: string;
   title: string;
   member: ConsultationMember;
@@ -43,7 +53,7 @@ export interface ConsultationState {
 export type ConsultationCommand =
   | {type:'list'}
   | ({ projectKey: string } & (
-    | {type:'create'; member:AgentId; fingerprint:string}
+    | {type:'create'; member:AgentId; fingerprint:string; reviewSource?:ReviewSource}
     | {type:'rename'; id:string; title:string}
     | {type:'delete'; id:string}
     | {type:'draft'; id:string; text:string}

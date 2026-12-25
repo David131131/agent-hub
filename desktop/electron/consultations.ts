@@ -18,6 +18,8 @@ import type {
   ConsultationState,
   ConsultationTopic,
 } from '../src/shared/consultations.js';
+import type { ReviewSource } from '../src/shared/consultations.js';
+import type { ReviewAppend } from '../src/shared/reviewTransfer.js';
 import { ConsultationBook, consultationCommand } from './consultationStore.js';
 
 interface OpenProject {
@@ -79,6 +81,24 @@ function memberFor(config: HubConfig, id: AgentId, project: OpenProject, localOn
 }
 
 export class ConsultationCenter {
+  checkReviewSource?: (dir: string, source: ReviewSource) => void;
+
+  // A return can only quote an assistant reply in this exact local discussion.
+  reviewSelection(dir: string, action: ReviewAppend) {
+    const { key } = this.opened(dir);
+    if (key !== action.projectKey) throw Error(changed);
+    const { topic } = this.book(dir, key).get(action.topicId);
+    const source = topic.reviewSource;
+    if (!source || source.projectKey !== key || source.sessionId !== action.id ||
+        source.candidateId !== action.candidateId || source.head !== action.head ||
+        source.fingerprint !== action.fingerprint || source.member === topic.member.id) throw Error(changed);
+    this.recipient(this.recipients(dir, key).members, topic.member.id, topic.member.fingerprint);
+    const message = topic.messages.find(m => m.id === action.messageId);
+    if (message?.role !== 'assistant' || !message.text.replace(/\r\n?/g, '\n').includes(action.text))
+      throw Error('未找到原回复中的选段，请重新选取。');
+    return source;
+  }
+
   private readonly books = new Map<string, ConsultationBook>();
   private readonly jobs = new Map<string, Pending>();
   onChange?: (dir: string, completed?: ConsultationTopic) => void;
@@ -169,8 +189,15 @@ export class ConsultationCenter {
     if (action.type === 'list') return snapshot();
     if (action.type === 'create') {
       const member = this.recipient(members, action.member, action.fingerprint);
+      const { reviewSource } = action;
+      if (reviewSource) {
+        if (!this.checkReviewSource || reviewSource.projectKey !== key || reviewSource.member === member.id)
+          throw Error(changed);
+        this.checkReviewSource(dir, reviewSource);
+      }
       const now = Date.now();
       const topic: ConsultationTopic = {
+        ...(reviewSource ? { reviewSource } : {}),
         id: randomUUID(),
         title: member.name + ' · 新话题',
         member,

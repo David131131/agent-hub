@@ -1,3 +1,4 @@
+import type { ReviewSource } from './consultations.js';
 import type { AgentId, AgentSnapshot, WorkspaceState } from './types.js';
 import type { Check, CheckProgress, Verification } from '../../../src/core/verification.js';
 
@@ -121,6 +122,8 @@ export type WorkCommand =
       | { type: 'revalidate'; id: string; candidateId: string; head: string }
       | { type: 'pinReview'; id: string; candidateId: string; head: string }
       | { type: 'fork'; id: string; candidateId: string; head: string; fingerprint: string }
+      | { type: 'appendReview'; id: string; topicId: string; messageId: string; text: string;
+          candidateId: string; head: string; fingerprint: string; expectedDraft: string }
       | { type: 'draft'; id: string; text: string }
       | { type: 'rename'; id: string; title: string }
       | {
@@ -159,7 +162,7 @@ export interface WorkSessionProps {
   onReview: (runId: string) => void;
   onAssistance: (requestId?: string) => void; // work round id
   onLeadDraft?: (text: string) => void | Promise<void>;
-  onConsultDraft?: (member: AgentId, text: string, fingerprint?: string, projectKey?: string) => Promise<void>;
+  onConsultDraft?: (member: AgentId, text: string, fingerprint?: string, projectKey?: string, reviewSource?: ReviewSource) => Promise<void>;
   onPreview?: (runId: string) => void;
   evidence?: { id: string; file: File; runId: string; projectKey: string; head: string };
   onClearEvidence?: (file: File) => void;
