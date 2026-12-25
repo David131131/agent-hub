@@ -64,6 +64,18 @@ app.whenReady().then(async()=>{
 
   await wait("btn('切换到工作 · 只看活跃项目')");
   await check("target.kind==='lead' && has('主线正文') && !el('nav[aria-label=对话工作区]')");
+  // The search entry is fixed above the navigation, independent of the project tree.
+  await wait("btn('搜索全部会话')?.innerText.includes('6')");
+  await check(`document.querySelectorAll('aside [aria-label=搜索全部会话]').length===1 &&
+    btn('搜索全部会话').getBoundingClientRect().bottom <= el('nav[aria-label=主导航]').getBoundingClientRect().top &&
+    !el('[data-session-dock]').innerText.includes('全部会话') && !el('[data-session-dock] [aria-label=上次会话]')`);
+  await click('展开项目 项目管理工具');
+  await check("!btn('切换到工作 · 只看活跃项目') && btn('搜索全部会话')");
+  await click('搜索全部会话');
+  await wait("document.activeElement===field('搜索项目会话') && btn('全部')?.ariaPressed==='true' && !has('正在查找')");
+  await click('关闭搜索会话');
+  await check("!btn('切换到工作 · 只看活跃项目')");
+  await click('展开项目 项目管理工具');
   await click('主线成员设置');
   await check("has('负责人为') && has('全员评审')");
   await click('关闭主线成员设置');
@@ -189,13 +201,19 @@ app.whenReady().then(async()=>{
   await check("document.querySelectorAll('[data-session-dock]').length===1 && !has('只给这次咨询')");
   await step("move('B')");
   await wait("target?.dir==='B' && !has('空白页引导') && !has('设计评审')");
+  await wait("btn('搜索全部会话')?.innerText.includes('1') && btn('上次会话')?.disabled");
+  await step("to('board')");
+  await click('搜索全部会话');
+  await wait("field('搜索项目会话') && !has('正在查找') && has('工作日志')");
+  await check("!has('空白页引导') && !has('设计评审')");
+  await click('关闭搜索会话');
   await step("flags.unavailable=true;move('A')");
   await wait("btn('重新读取') && has('暂时离线')");
   await click('打开工作会话');
   await wait("has('修改副本') && !btn('主线成员设置')");
   await step("flags.unavailable=false");
   await click('重新读取');
-  await wait("btn('切换会话') && !has('暂时离线')");
+  await wait("el('[data-session-dock]') && btn('搜索全部会话') && !has('暂时离线')");
   await check("!all('run').length && !all('send').length && !all('steer').length && !all('model').length");
 
   assert.deepEqual(errors,[]);

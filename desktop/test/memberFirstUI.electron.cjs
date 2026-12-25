@@ -62,7 +62,7 @@ app.whenReady().then(async()=>{
     fs.writeFileSync(path.join(output,name+'.png'),(await w.capturePage()).resize({width:w.getContentSize()[0]}).toPNG());
   };
 
-  await wait("btn('切换会话') && has('Sonnet · 高')");
+  await wait("el('[data-session-dock]') && btn('搜索全部会话') && has('Sonnet · 高')");
   await check("btn('尚未检查 Git 状态') && row('成果').innerText.includes('6')");
   await step("setGit('checking')");
   await check("!!btn('正在检查 Git 状态')");
@@ -161,7 +161,7 @@ app.whenReady().then(async()=>{
   await check("!all('newLead').length && !el('dialog[open]')");
   await step("flags.offline=false");
   await click('重新读取');
-  await wait("btn('切换会话') && !has('暂时无法读取会话')");
+  await wait("el('[data-session-dock]') && btn('搜索全部会话') && !has('暂时无法读取会话')");
   await check("!all('run').length && !all('send').length && !all('steer').length && !all('model').length");
 
   assert.deepEqual(errors,[]);

@@ -27,6 +27,7 @@ type Props = {
   onTargetChange?:(target:WorkbenchTarget|null)=>void;
 };
 export type QuickItem={key:string;title:string;kind:WorkbenchTarget['kind'];member:string;status:string;unread:boolean;live:boolean;favorite:boolean};
+type SessionSummary = { total:number; unread:number; hasPrevious:boolean };
 type Command = 'search'|'new'|'history'|'last'|'jump';
 type Context = Omit<Props,'children'> & {
   target:WorkbenchTarget|null;
@@ -39,7 +40,8 @@ type Context = Omit<Props,'children'> & {
   request:(type:Command,key?:string)=>void;
   command:{type:Command;dir?:string;key?:string}|null;
   quick:QuickItem[];
-  cache:(rows:QuickItem[])=>void;
+  summary?:SessionSummary;
+  cache:(rows:QuickItem[],summary:SessionSummary)=>void;
   consume:()=>void;
 };
 
@@ -53,8 +55,9 @@ export function WorkbenchProvider({children,dir,config,leadReady,onInspect,inspe
   const [picker,setPicker]=useState<HTMLDivElement|null>(null);
   const lead=useRef<ConversationControls|null>(null);
   const [command,send]=useState<Context['command']>(null);
-  const [list,save]=useState<{dir?:string;items:QuickItem[]}>();
-  const cache=useCallback((items:QuickItem[])=>save({dir,items}),[dir]);
+  const [list,save]=useState<{dir?:string;items:QuickItem[];summary:SessionSummary}>();
+  const cache=useCallback((items:QuickItem[],summary:SessionSummary)=>save({dir,items,summary}),[dir]);
+  const sessions=list?.dir===dir ? list : undefined;
   const request=useCallback((type:Command,key?:string)=>send({type,dir,key}),[dir]);
   const consume=useCallback(()=>send(null),[]);
   const current=target && target.dir===dir ? target : null;
@@ -63,7 +66,7 @@ export function WorkbenchProvider({children,dir,config,leadReady,onInspect,inspe
   useLayoutEffect(()=>{latest.current?.(current);},[current]);
   useLayoutEffect(()=>{send(null);save(undefined);},[dir]);
   return <Workbench.Provider value={{dir,config,leadReady,target:current,select,head,setHead,picker,setPicker,lead,onInspect,
-    inspectOpen,command,request,consume,quick:list && list.dir===dir ? list.items : [],cache}}>{children}</Workbench.Provider>;
+    inspectOpen,command,request,consume,quick:sessions?.items ?? [],summary:sessions?.summary,cache}}>{children}</Workbench.Provider>;
 }
 
 // Report identity changes only, not each log update or composer keystroke.

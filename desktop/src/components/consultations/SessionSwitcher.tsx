@@ -211,17 +211,14 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
   const snapshot=JSON.stringify(quick.map(e=>({key:e.key,title:e.title,member:e.member,kind:e.page,
     live:e.live,status:e.status,unread:unread(e,prefs,current),favorite:prefs.pinned.includes(e.key)})));
   const cache=shell?.cache;
-  useEffect(()=>{cache?.(JSON.parse(snapshot));},[snapshot,cache]);
+  const hasPrevious=!!previous;
+  useEffect(()=>{
+    cache?.(JSON.parse(snapshot),{total:entries.length,unread:unreadCount,hasPrevious});
+  },[snapshot,cache,entries.length,unreadCount,hasPrevious]);
   if (shell) return <>
     {dock && createPortal(<div data-session-dock="" data-session-switcher=""
       onPointerEnter={()=>hold(liveOrder.map(e=>e.key))} onPointerLeave={()=>hold([])} className="app-no-drag pl-2 py-1 text-xs">
       {quick.map(e=>row(e,true))}
-      <div className="flex items-center justify-between text-ink-muted">
-        <button className="cursor-pointer hover:text-ink py-1.5 px-2 text-[11px]" aria-label="切换会话"
-          onClick={()=>list()}>全部会话 {entries.length}{!!unreadCount && ' · '+unreadCount+' 未读'}</button>
-        <button className="cursor-pointer p-1 hover:text-ink disabled:opacity-40" disabled={!previous}
-          aria-label="上次会话" title="上次会话 · ⌘ / Ctrl + Shift + K" onClick={()=>previous && choose(previous)}><History size={13}/></button>
-      </div>
     </div>,dock)}
     {creating && shell.config && pickerActions ? <MemberPicker key={current} config={shell.config} topics={state} work={work}
       initial={initial} actions={pickerActions} close={()=>create(false)}

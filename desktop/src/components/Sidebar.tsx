@@ -12,6 +12,7 @@ import {
   X,
   Folder,
   FolderKanban,
+  History,
   KanbanSquare,
   PackageOpen,
   Pin,
@@ -409,9 +410,12 @@ export function Sidebar({
       document.removeEventListener('keydown',escape);
     };
   },[menu]);
-  const showSessions=(type:'new'|'search')=>{
-    setSearch('');
-    fold(false);
+  const summary=shell?.summary;
+  const showSessions=(type:'new'|'search'|'last')=>{
+    if (type==='new') {
+      setSearch('');
+      fold(false);
+    }
     if (activeTab!=='chat') onSelectTab('chat');
     shell?.request(type);
   };
@@ -483,6 +487,36 @@ export function Sidebar({
         <span className="text-[14px] font-semibold tracking-[-0.015em] text-ink">Agent Hub</span>
       </div>
 
+      {shell && currentProject && (
+        <div className="app-no-drag shrink-0 flex items-center gap-1 mx-2.5 mb-2">
+          <button
+            type="button"
+            aria-label="搜索全部会话"
+            aria-haspopup="dialog"
+            title={`搜索「${currentProject.name}」的全部会话` + (summary ? ` · 共 ${summary.total} 条，${summary.unread} 条未读` : '')}
+            onClick={() => showSessions('search')}
+            className="flex flex-1 min-w-0 h-8 items-center gap-1.5 px-2 rounded-lg border border-line bg-surface text-ink-secondary hover:text-ink hover:border-line-strong cursor-pointer"
+          >
+            <Search size={14} className="shrink-0 text-ink-muted" />
+            <span className="text-[12px] whitespace-nowrap">全部会话</span>
+            {summary && <span className={`truncate text-[10px] tabular-nums ${summary.unread ? 'text-activity' : 'text-ink-muted'}`}>
+              {summary.unread ? `${summary.unread} 未读` : summary.total}
+            </span>}
+            <kbd className="ml-auto shrink-0 text-[10px] font-mono text-ink-muted">{shortcut}K</kbd>
+          </button>
+          <button
+            type="button"
+            aria-label="上次会话"
+            title="上次会话 · ⌘ / Ctrl + Shift + K"
+            disabled={!summary?.hasPrevious}
+            onClick={() => showSessions('last')}
+            className="size-8 shrink-0 inline-flex items-center justify-center rounded-lg text-ink-muted enabled:hover:text-ink enabled:hover:bg-hover enabled:cursor-pointer disabled:opacity-40"
+          >
+            <History size={16} />
+          </button>
+        </div>
+      )}
+
       {/* Primary navigation */}
       <nav className="px-2.5 shrink-0 space-y-0.5" aria-label="主导航">
         {(shell ? NAV_ITEMS.slice(0,3) : NAV_ITEMS).map((item) => {
@@ -515,10 +549,6 @@ export function Sidebar({
             </button>
           );
         })}
-        {shell && currentProject && <button type="button" onClick={()=>showSessions('search')}
-          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] text-ink-secondary hover:bg-hover cursor-pointer">
-          <Search size={16}/>搜索会话<span className="ml-auto text-[10px] font-mono text-ink-muted">{shortcut}K</span>
-        </button>}
       </nav>
       <div className="pt-4 px-3 flex flex-col flex-1 min-h-0">
         <div className="flex items-center justify-between mb-1.5 px-1.5">
