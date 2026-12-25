@@ -1,10 +1,15 @@
+import type { NativeTurn } from '../contract.js';
 import type { AgentRunOptions } from '../../types.js';
 
 // A bound work turn opts into Codex thread handling. A resumeId alone is
 // insufficient: ordinary jobs, consultations and Lead calls keep exec semantics.
 const work = Symbol('codex-work-turn');
-export function codexWorkOptions(options: AgentRunOptions) {
-  return { ...options, [work]: true as const };
+const steering = Symbol('codex-live-turn');
+export function codexWorkOptions(options: AgentRunOptions, onSteer?: NativeTurn['onSteer']) {
+  return { ...options, [work]: true as const, [steering]: onSteer };
+}
+export function steeringListener(options: AgentRunOptions) {
+  return isCodexWork(options) ? (options as ReturnType<typeof codexWorkOptions>)[steering] : undefined;
 }
 export function isCodexWork(options: AgentRunOptions) {
   return (options as Partial<ReturnType<typeof codexWorkOptions>>)[work] === true;

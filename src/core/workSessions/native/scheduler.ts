@@ -49,7 +49,7 @@ export function claimThread(id: string) {
   if (!slot) return;
   const key = threadKey(slot.member, id);
   checkOwner(key, slot.owner);
-  if (!slot.resumeId && owners.has(key)) throw Error('新调用返回了旧原生线程，已停止。');
+  if (!slot.resumeId && slot.thread !== key && owners.has(key)) throw Error('新调用返回了旧原生线程，已停止。');
   for (const other of reservations) {
     if (other !== slot && other.thread === key) throw Error('原生线程与另一工作会话冲突，已停止。');
   }

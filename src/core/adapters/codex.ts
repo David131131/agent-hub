@@ -1,4 +1,5 @@
-import { codexReceipt, isCodexWork } from '../workSessions/native/codex.js';
+import { runAppServer } from '../workSessions/native/appServer.js';
+import { codexReceipt, isCodexWork, steeringListener } from '../workSessions/native/codex.js';
 import { codexEvents } from './usage.js';
 import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
@@ -121,6 +122,20 @@ export class CodexAdapter extends CliAdapter {
         opts.mode === 'worker' && !opts.isolatedMedia && this.sandbox(opts) !== 'danger-full-access'
           ? guiGuard(opts.cwd, dir)
           : undefined;
+      const onSteer = steeringListener(opts);
+      if (onSteer) {
+        const result = await runAppServer({
+          bin: this.bin,
+          model: this.cfg.model,
+          effort: this.cfg.effort,
+          sandbox: this.sandbox(opts),
+          env,
+          opts,
+          onSteer,
+          prompt: opts.systemPrompt ? `${opts.systemPrompt}\n\n---\n\n${prompt}` : prompt,
+        });
+        return { ...result, guiDeferred: env && existsSync(env.AGENT_HUB_GUI_NOTICE) };
+      }
       const args = this.buildArgs(prompt, opts, files);
       // Windows limits the entire command line to 32K UTF-16 characters.
       const input = process.platform === 'win32' ? args.splice(-1, 1, '-')[0] : undefined;
