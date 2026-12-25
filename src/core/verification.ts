@@ -260,6 +260,7 @@ async function runCheck(dir: string, command: CheckCommand, settings: Settings, 
 }
 
 export async function verify(opts: {
+  batchChecks?: boolean;
   dir: string;
   original: string;
   commands: CheckCommand[];

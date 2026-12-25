@@ -87,6 +87,7 @@ export interface AgentRunResult {
   costUsd?: number;
   /** CLI-reported total for this invocation. Missing is distinct from zero. */
   tokens?: number;
+  tokenUsage?: import('./usage.js').TokenUsage;
   stdout: string;
   stderr: string;
 }

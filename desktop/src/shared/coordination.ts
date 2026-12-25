@@ -10,6 +10,7 @@ export interface TaskChoice {
   liveInput?: boolean;
 }
 export interface CoordinationChoice {
+  tokenAlert?: number; // 0 or omitted = off, applies across workers in this delegation
   tasks: TaskChoice[]; // ordered as proposed, one or two
   afterFirst: boolean;
   combine: boolean;
@@ -45,6 +46,8 @@ export interface CoordinatedTask {
   round?: WorkRound;
 }
 export interface CoordinationRecord {
+  reportedTokens?: number;
+  unreportedCalls?: number;
   grant: CoordinationGrant;
   phase: 'running' | 'combining' | 'stopped' | 'interrupted' | 'failed' | 'completed' | 'draft';
   message: string;

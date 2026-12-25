@@ -38,6 +38,7 @@ export interface WorkRound {
   head?: string; // resulting candidate commit
   continuity?: 'new' | 'verified' | 'unverified' | 'history';
   answer?: string;
+  answerTruncated?: boolean;
   activity: string[]; // bounded safe labels, oldest first
   files: string[]; // changes for this round
   checks: Check[];
@@ -52,6 +53,7 @@ export interface WorkRound {
 export interface WorkSession {
   id: string;
   member: WorkMember;
+  forkedFrom?: { sessionId: string; candidateId: string; head: string };
   title: string;
   draft: string;
   updated: number;
@@ -108,6 +110,7 @@ export type WorkCommand =
   | { type: 'list' }
   | ({ projectKey: string } & (
       | { type: 'create'; member: AgentId; fingerprint: string }
+      | { type: 'fork'; id: string; candidateId: string; head: string; fingerprint: string }
       | { type: 'draft'; id: string; text: string }
       | { type: 'rename'; id: string; title: string }
       | {

@@ -4,7 +4,20 @@ import type { PlannedTask, TaskType } from './types.js';
 
 export const WORK_MODES = ['economy', 'balanced', 'quality', 'local-first', 'local-only'] as const;
 export type WorkMode = (typeof WORK_MODES)[number];
+/** Optional provider fields. A missing number is never equivalent to zero. */
+export interface TokenUsage {
+  scope: 'turn' | 'request' | 'delta' | 'unknown';
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  reasoning?: number;
+  cacheInInput?: boolean;
+  reasoningInOutput?: boolean;
+}
 export interface UsageSettings {
+  /** Default alert for a single Lead delegation, zero disables the alert. */
+  tokenAlert?: number;
   mode: WorkMode;
   dailyLimit: number;
   lightAgent?: AgentId;
@@ -26,6 +39,9 @@ export const USAGE_KINDS = [
 export type UsageKind = (typeof USAGE_KINDS)[number];
 export type UsagePeriod = 'today' | 'week' | 'month';
 export interface UsageTag {
+  grantId?: string;
+  continuation?: 'native' | 'history' | 'fresh' | 'steer';
+  contextChars?: { prompt?: number; system?: number; summary?: number; references?: number; instructions?: number; attachments?: number };
   kind: UsageKind;
   taskId?: string;
   taskType?: TaskType;
@@ -34,6 +50,7 @@ export interface UsageTag {
   handoff?: boolean;
 }
 export interface UsageRecord extends UsageTag {
+  tokenUsage?: TokenUsage;
   agent: AgentId;
   start: number;
   duration?: number;
