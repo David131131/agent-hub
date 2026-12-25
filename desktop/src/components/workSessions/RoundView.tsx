@@ -97,8 +97,7 @@ export function RoundView({
     current && candidate && !!round.head && round.canReview && ['pending', 'failed', 'published'].includes(phase);
   const published = phase === 'published';
   const pending = phase === 'pending';
-  const progress = inProgress && (round.checkProgress || activity.length);
-  const needsReview = pending && candidate && !evidence.failed;
+  const needsReview = current && pending && candidate && !!round.head && !evidence.failed;
   const receipt = round.guidance?.find((item) => item.status !== 'received');
   const details = (current || expanded) && (
     <div className="space-y-2.5 text-xs leading-relaxed [overflow-wrap:anywhere]">
@@ -129,7 +128,7 @@ export function RoundView({
       </div>
       {round.message &&
         !(pending && round.message === '已保留候选，请审阅或继续修改。') &&
-        !(progress && activity.at(-1) === round.message) && (
+        !(inProgress && activity.at(-1) === round.message) && (
           <p role={current ? 'status' : undefined} className={phase === 'failed' ? 'text-err' : 'text-ink-secondary'}>
             {round.message}
           </p>
@@ -154,11 +153,7 @@ export function RoundView({
       )}
       {inProgress && !!activity.length && (
         <div role={current ? 'status' : undefined} className="border-l-2 border-line pl-3 space-y-1">
-          {activity.slice(-1).map((label, i, list) => (
-            <div key={i} className={i === list.length - 1 ? 'text-ink' : 'text-ink-muted'}>
-              {label}
-            </div>
-          ))}
+          {activity.at(-1)}
         </div>
       )}
       <div className="border border-line bg-surface rounded-xl px-3 py-2.5 space-y-2">
@@ -174,7 +169,18 @@ export function RoundView({
             <p className="text-ink-muted">本地检查不调用模型，可以切到其他会话。</p>
           </div>
         )}
-        {(!inProgress || evidence.failed) && <CheckSummary evidence={evidence} />}
+        {(!inProgress || evidence.failed) && (
+          <CheckSummary
+            evidence={evidence}
+            blocked={pending && candidate && evidence.failed && !round.message?.includes('不能采纳')}
+            historical={
+              !current ||
+              phase === 'discarded' ||
+              phase === 'reverted' ||
+              (pending && (!candidate || !round.canReview || !round.head))
+            }
+          />
+        )}
         {round.answer && (
           <ResultReply
             key={round.id}
@@ -182,8 +188,11 @@ export function RoundView({
             prompt={round.prompt}
             author={(member || '成员') + ' 留言'}
             restrictClaims={!published || !evidence.passed}
+            verifiedCandidate={current && pending && candidate && round.canReview && !!round.head && evidence.passed}
             truncated={round.answerTruncated}
-            complete={!files.length && !evidence.failed && !['failed', 'interrupted', 'stopped'].includes(phase)}
+            complete={
+              !files.length && !evidence.failed && !round.head && !['failed', 'interrupted', 'stopped'].includes(phase)
+            }
           />
         )}
         <div className="flex gap-2 flex-wrap items-center empty:hidden">
@@ -213,7 +222,7 @@ export function RoundView({
           )}
           {inspect && !evidence.failed && !!checks.length && (
             <Button size="sm" variant="ghost" onClick={() => inspect('checks')}>
-              查看检查
+              检查详情
             </Button>
           )}
         </div>
