@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Sparkles } from 'lucide-react';
 import type { AgentId, LiveTaskRecord } from '../../shared/types';
@@ -77,7 +78,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
   const anyRunning = !team && !collapsed && slots.some((s) => s.status === 'running' || s.status === 'merging');
   const activeWorkersCount = slots.filter(s => s.activeCount>0).length;
   const controlled = tasks.filter(task => !requests?.has(task.task.id) && isWaiting(task)).length;
-  const attention = [requestSummary([...new Set(requests?.values())]), controlled ? controlled + ' 项暂停或等待' : ''].filter(Boolean).join(' · ');
+  const attention = [requestSummary([...new Set(requests?.values())]), controlled ? controlled + tr(" 项暂停或等待") : ''].filter(Boolean).join(' · ');
   const doneWorkersCount = slots.filter((s) => s.status === 'done').length;
 
   // A team desk has no elapsed clock. Only tick while an animation needs cleanup.
@@ -246,17 +247,17 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
 
   const latestHandoff = slots.find((s) => s.status === 'running' && s.lastHandoff)?.lastHandoff;
   const headerSummary = team
-    ? [team.length + ' 位成员', activeWorkersCount && activeWorkersCount + ' 位工作中',
-       team.some(s => s.status === 'queued') && '有成员等待中'].filter(Boolean).join(' · ')
+    ? [team.length === 1 ? tr("1 位成员") : tr("{0} 位成员", team.length), activeWorkersCount && activeWorkersCount + tr(" 位工作中"),
+       team.some(s => s.status === 'queued') && tr("有成员等待中")].filter(Boolean).join(' · ')
     : activeWorkersCount
-    ? `${activeWorkersCount} 位正在工位工作`
+    ? tr("{0} 位正在工位工作", activeWorkersCount)
     : doneWorkersCount === slots.length
-      ? '全员已完成'
-      : `${doneWorkersCount}/${slots.length} 位已完成`;
+      ? tr("全员已完成")
+      : tr("{0}/{1} 位已完成", doneWorkersCount, slots.length);
 
   return (
     <section
-      aria-label="像素工位"
+      aria-label={tr("像素工位")}
       className="rounded-2xl bg-surface/70 border border-line overflow-hidden"
     >
       <div className="px-4 py-2 flex items-center gap-2 text-[11.5px]">
@@ -268,7 +269,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
         >
           <ChevronDown size={14} className={`text-ink-muted transition-transform ${collapsed ? '-rotate-90' : ''}`} />
           <Sparkles className="w-3.5 h-3.5 text-ink-muted" />
-          <span className="whitespace-nowrap">像素工位</span>
+          <span className="whitespace-nowrap">{tr("像素工位")}</span>
           {collapsed && team && <span className="flex items-center gap-1" aria-hidden="true">
             {team.slice(0, 6).map(s => <AgentSprite key={s.agent} agent={s.agent} state={s.visualState} size={22}/>)}
           </span>}
@@ -280,7 +281,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
           </div>
         ) : null}
         {!collapsed && <span className="ml-auto text-[10.5px] text-ink-muted hidden sm:inline">
-          {team ? '戳小人互动 · 点名字找成员' : '轻戳角色互动'}
+          {team ? tr("点击角色互动 · 选择成员名称开始会话") : tr("点击角色互动")}
         </span>}
       </div>
 

@@ -1,3 +1,4 @@
+import { tr, language } from '../i18n/index.js';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChartNoAxesColumn, Clock3, Coins, Repeat2, X, Settings2, RefreshCw } from 'lucide-react';
 import {
@@ -22,24 +23,24 @@ import { UsageDetail } from './briefs/UsageDetail';
 import { alertNote, hasDetails, validAlert } from './briefs/usage';
 import { Button } from './ui/Button';
 
-const modes = { economy: '节省', balanced: '均衡', quality: '高质量', 'local-first': '本地优先', 'local-only': '仅本地' };
-const periods = { today: '今天', week: '近 7 天', month: '本月' };
+const modes = { get economy() { return tr("节省"); }, get balanced() { return tr("均衡"); }, get quality() { return tr("高质量"); }, get 'local-first'() { return tr("本地优先"); }, get 'local-only'() { return tr("仅本地"); } };
+const periods = { get today() { return tr("今天"); }, get week() { return tr("近 7 天"); }, get month() { return tr("本月"); } };
 const kinds: Record<UsageStage, string> = {
-  lead: '对话与规划',
-  meeting: '全员评审',
-  task: '执行任务',
-  adaptive: '动态复核',
-  repair: '自动修复',
-  conflict: '解决冲突',
-  review: '总结',
-  'tool-test': '工具验证',
-  consultation: '成员咨询',
-  direct: '直接执行',
-  media: '媒体与附件',
-  handoff: '交接',
-  retry: '重试',
+  get lead() { return tr("对话与规划"); },
+  get meeting() { return tr("全员评审"); },
+  get task() { return tr("执行任务"); },
+  get adaptive() { return tr("动态复核"); },
+  get repair() { return tr("自动修复"); },
+  get conflict() { return tr("解决冲突"); },
+  get review() { return tr("总结"); },
+  get 'tool-test'() { return tr("工具验证"); },
+  get consultation() { return tr("成员咨询"); },
+  get direct() { return tr("直接执行"); },
+  get media() { return tr("媒体与附件"); },
+  get handoff() { return tr("交接"); },
+  get retry() { return tr("重试"); },
 };
-const number = (n: number | undefined) => (n === undefined ? '—' : n.toLocaleString('zh-CN'));
+const number = (n: number | undefined) => (n === undefined ? '—' : n.toLocaleString(language()));
 type State = {
   report?: UsageReport;
   busy: boolean;
@@ -196,10 +197,10 @@ export function UsageButton() {
       variant="ghost"
       className="whitespace-nowrap"
       onClick={show}
-      title={report ? '用量中心 · ' + modes[settings.mode] + '模式 · 今日 ' + report.today + ' 次调用' : '用量中心'}
+      title={report ? tr("用量中心 · ") + modes[settings.mode] + tr("模式 · 今日 ") + report.today + tr(" 次调用") : tr("用量中心")}
     >
       <ChartNoAxesColumn size={15} />
-      用量{reached && <span className="w-1.5 h-1.5 rounded-full bg-warn" />}
+      {tr("用量")}{reached && <span className="w-1.5 h-1.5 rounded-full bg-warn" />}
     </Button>
   );
 }
@@ -207,7 +208,7 @@ export function UsageButton() {
 function ModePicker() {
   const { settings, save, busy, saving, report } = useUsage()!;
   return (
-    <div aria-label="项目工作模式" role="group" className="inline-flex shrink-0 max-w-full flex-wrap gap-0.5 rounded-lg bg-hover p-0.5 text-xs">
+    <div aria-label={tr("项目工作模式")} role="group" className="inline-flex shrink-0 max-w-full flex-wrap gap-0.5 rounded-lg bg-hover p-0.5 text-xs">
       {WORK_MODES.map((mode) => (
         <button
           key={mode}
@@ -229,14 +230,14 @@ function ModePicker() {
 function modeNote(config: HubConfig) {
   const rounds = config.verification.enabled ? config.verification.maxRepairRounds : 0;
   const mode = config.workMode ?? 'balanced';
-  if (mode === 'local-only') return '仅向已核实的本机模型派发。通过验证的独立模型可用 Hub 工具执行隔离任务，不转交云端。';
-  if (mode === 'local-first') return '优先由本机模型对话和总结。不可用时可切换云端，执行与评审也可能调用云端。';
+  if (mode === 'local-only') return tr("仅向已核实的本机模型派发。通过验证的独立模型可用 Hub 工具执行隔离任务，不转交云端。");
+  if (mode === 'local-first') return tr("优先由本机模型对话和总结。不可用时可切换云端，执行与评审也可能调用云端。");
   const label = {
-    economy: '不召开评审会，精简交接和总结',
-    balanced: '按需全员评审，沿用项目设置',
-    quality: '新计划默认全员评审，保留更多上下文',
+    economy: tr("不召开评审会，精简交接和总结"),
+    balanced: tr("按需全员评审，沿用项目设置"),
+    quality: tr("新计划默认全员评审，保留更多上下文"),
   }[mode];
-  return label + ' · ' + (rounds ? '最多修复 ' + rounds + ' 轮' : '不自动修复');
+  return label + ' · ' + (rounds ? tr("最多修复 ") + rounds + tr(" 轮") : tr("不自动修复"));
 }
 
 function range(pair: Forecast['calls'], format: (n: number) => string) {
@@ -258,17 +259,17 @@ export function PlanForecast({
   const { report, settings, show, error } = usage;
   const left = report && settings.dailyLimit ? Math.max(0, settings.dailyLimit - report.today) : undefined;
   return (
-    <section aria-label="计划用量预估" className="px-4 mt-1 mb-1 text-xs">
+    <section aria-label={tr("计划用量预估")} className="px-4 mt-1 mb-1 text-xs">
       <div className="flex gap-x-4 gap-y-2 items-center flex-wrap justify-between">
         <ModePicker />
         <button className="flex gap-1 items-center text-ink-secondary hover:text-ink cursor-pointer" onClick={show}>
           {!report
-            ? '读取项目预算'
+            ? tr("读取项目预算")
             : report.settingsInvalid
-              ? '重新设置预算'
+              ? tr("重新设置预算")
               : left !== undefined
-                ? '今日还可调用 ' + left + ' 次'
-                : '项目预算不限'}{' '}
+                ? tr("今日还可调用 ") + left + tr(" 次")
+                : tr("项目预算不限")}{' '}
           <Settings2 size={13} />
         </button>
       </div>
@@ -276,25 +277,25 @@ export function PlanForecast({
       <div className="mt-2 flex items-center gap-x-4 gap-y-1.5 flex-wrap text-ink-secondary tabular-nums">
         <span className="inline-flex items-center gap-1">
           <Repeat2 size={13} />
-          预计 {range(estimate.calls, number)} 次调用
+          {tr("预计 ")}{range(estimate.calls, number)}{tr(" 次调用")}
         </span>
         <span className="inline-flex items-center gap-1">
           <Clock3 size={13} />
           {estimate.duration
-            ? '约 ' + range(estimate.duration, (ms) => String(Math.max(1, Math.ceil(ms / 60000)))) + ' 分钟'
-            : '时长待积累'}
+            ? tr("约 ") + range(estimate.duration, (ms) => String(Math.max(1, Math.ceil(ms / 60000)))) + tr(" 分钟")
+            : tr("时长待积累")}
         </span>
         <span className="inline-flex items-center gap-1">
           <Coins size={13} />
-          {estimate.tokens ? '约 ' + range(estimate.tokens, number) + ' Token' : 'Token 样本不足'}
+          {estimate.tokens ? tr("约 ") + range(estimate.tokens, number) + ' Token' : tr("Token 样本不足")}
         </span>
       </div>
       <p className="mt-1 text-[11px] text-ink-muted">
-        只参考近 30 天同一成员和模型的新任务，至少需要 3 个同类样本。时长与 Token 不含等待、额外复核和修复。
+        {tr("只参考近 30 天同一成员和模型的新任务，至少需要 3 个同类样本。时长与 Token 不含等待、额外复核和修复。")}
       </p>
       {left !== undefined && left < estimate.calls[1] && (
         <p className="mt-1 text-warn" role="alert">
-          {left < taskCount ? '剩余次数不足以执行全部任务，请先调整预算。' : '部分复核或总结可能因预算不足而跳过。'}
+          {left < taskCount ? tr("剩余次数不足以执行全部任务，请先调整预算。") : tr("部分复核或总结可能因预算不足而跳过。")}
         </p>
       )}
       {error && (
@@ -307,20 +308,20 @@ export function PlanForecast({
 }
 
 type Tab = 'detail' | 'stage' | 'agent' | 'task' | 'project';
-const tabs: Record<Tab, string> = { stage: '阶段占比', detail:'调用明细', agent: '成员', task: '任务与阶段', project: '全部项目' };
+const tabs: Record<Tab, string> = { get stage() { return tr("阶段占比"); }, get detail() { return tr("调用明细"); }, get agent() { return tr("成员"); }, get task() { return tr("任务与阶段"); }, get project() { return tr("全部项目"); } };
 
 function StageUsage({ records }: { records: UsageRecord[] }) {
   return (
     <>
       <p className="text-[11px] text-ink-muted mb-1">
-        仅计算已报告的 Token。每次调用只计入一个阶段，交接后的重试归入重试。
+        {tr("仅计算已报告的 Token。每次调用只计入一个阶段，交接后的重试归入重试。")}
       </p>
       <div>
         {usageStages(records).map(({ stage, calls, reported, tokens, share }) => (
           <div key={stage} className="grid grid-cols-[108px_1fr_58px_58px_128px] gap-2 items-center py-2 text-xs tabular-nums">
             <div className="font-medium">
               {kinds[stage]}
-              {calls > reported && <p className="text-[10px] text-ink-muted">{calls - reported} 次未报告</p>}
+              {calls > reported && <p className="text-[10px] text-ink-muted">{calls - reported}{tr(" 次未报告")}</p>}
             </div>
             <div className="bg-hover rounded-full overflow-hidden h-1.5">
               {share !== undefined && <div className="rounded-full h-full bg-activity" style={{ width: 100 * share + '%' }} />}
@@ -328,8 +329,8 @@ function StageUsage({ records }: { records: UsageRecord[] }) {
             <span className="text-right font-medium">
               {share === undefined ? '—' : share > 0 && share < 0.001 ? '<0.1%' : (100 * share).toFixed(1) + '%'}
             </span>
-            <span className="text-right text-ink-secondary">{calls} 次</span>
-            <span className="text-right font-medium">{tokens === undefined ? '未报告' : number(tokens) + ' Token'}</span>
+            <span className="text-right text-ink-secondary">{calls}{tr(" 次")}</span>
+            <span className="text-right font-medium">{tokens === undefined ? tr("未报告") : number(tokens) + ' Token'}</span>
           </div>
         ))}
       </div>
@@ -361,21 +362,21 @@ function Statistics({
       ? projects.map((p) => ({
           ...p,
           id: p.path,
-          name: (p.path.split(/[\\/]/).pop() || p.path) + (p.path === dir ? ' · 当前' : ''),
+          name: (p.path.split(/[\\/]/).pop() || p.path) + (p.path === dir ? tr(" · 当前") : ''),
           detail: p.path,
           color: 'var(--status-active)',
         }))
       : Array.from(groups, ([id, items]) => {
           const r = items[0],
             agent = agentMeta(r.agent);
-          const task = r.taskType ? TASK_TYPE_LABELS[r.taskType].label : '任务';
+          const task = r.taskType ? TASK_TYPE_LABELS[r.taskType].label : tr("任务");
           const retries = items.filter((r) => r.retry).length;
           const detail = tab === 'agent' ? r.agent : r.kind === 'task' ? (r.runId ?? '') : '';
           return {
             id,
             ...usageTotals(items),
             name: tab === 'agent' ? agent.shortName : r.kind === 'task' ? task + ' · ' + r.taskId : kinds[r.kind],
-            detail: detail + (retries ? ' · 重试 ' + retries + ' 次' : ''),
+            detail: detail + (retries ? tr(" · 重试 ") + retries + tr(" 次") : ''),
             color: tab === 'agent' ? 'var(--agent-' + agent.color + ')' : 'var(--status-active)',
           };
         });
@@ -398,7 +399,7 @@ function Statistics({
             </button>
           ))}
         </div>
-        <span className="text-[11px] text-ink-muted">{tab==='detail'?'最近调用优先':'按已报告 Token 排序'}</span>
+        <span className="text-[11px] text-ink-muted">{tab==='detail'?tr("最近调用优先"):tr("按已报告 Token 排序")}</span>
       </div>
       <div className={tab==='detail'?'max-h-80 overflow-auto':'max-h-48 overflow-auto'}>
         {tab==='detail' ? <UsageDetail records={records} kinds={kinds}/> : tab === 'stage' && records.length ? (
@@ -424,7 +425,7 @@ function Statistics({
                   />
                 )}
               </div>
-              <span className="text-right tabular-nums text-ink-secondary">{r.calls} 次</span>
+              <span className="text-right tabular-nums text-ink-secondary">{r.calls}{tr(" 次")}</span>
               <span className="text-right tabular-nums font-medium">
                 {number(r.tokens)}
                 {r.reported < r.calls && r.reported > 0 ? ' *' : ''}
@@ -433,7 +434,7 @@ function Statistics({
           ))
         ) : (
           <div className="bg-canvas rounded-xl px-4 py-5 text-center text-ink-muted text-xs">
-            这段时间还没有调用记录
+            {tr("所选时段暂无调用记录")}
           </div>
         )}
       </div>
@@ -451,14 +452,14 @@ function AlertSetting() {
     if (!locked) void save({tokenAlert:Number(value)});
   }}>
     <div className="flex items-center gap-2">
-      <label className="flex-1 font-medium" htmlFor="delegation-token-alert">新委托默认 Token 提醒</label>
-      <input id="delegation-token-alert" value={value} aria-invalid={!valid} inputMode="numeric" placeholder="关闭"
+      <label className="flex-1 font-medium" htmlFor="delegation-token-alert">{tr("新委托默认 Token 提醒")}</label>
+      <input id="delegation-token-alert" value={value} aria-invalid={!valid} inputMode="numeric" placeholder={tr("关闭")}
         disabled={saving || report?.settingsInvalid} className="bg-canvas rounded-lg w-32 border border-line px-2 py-1.5 text-xs"
         onChange={e=>write(e.target.value)}/>
-      <Button type="submit" size="sm" disabled={locked}>保存提醒</Button>
+      <Button type="submit" size="sm" disabled={locked}>{tr("保存提醒")}</Button>
     </div>
-    {!valid && <p role="alert" className="text-xs text-err">请输入不超过 10 亿的非负整数。</p>}
-    <p className="text-[11px] text-ink-muted">留空或填 0 关闭。{alertNote}</p>
+    {!valid && <p role="alert" className="text-xs text-err">{tr("请输入不超过 10 亿的非负整数。")}</p>}
+    <p className="text-[11px] text-ink-muted">{tr("留空或填 0 关闭。")}{tr(alertNote)}</p>
   </form>;
 }
 
@@ -471,28 +472,28 @@ function Budget({ config }: { config: HubConfig }) {
     <section className="border-t border-line pt-4 space-y-3">
       <div className="flex flex-wrap justify-between gap-3 items-center">
         <div className="min-w-[170px] flex-1">
-          <div className="font-medium">项目工作模式</div>
+          <div className="font-medium">{tr("项目工作模式")}</div>
           <p className="text-[11px] text-ink-muted mt-1">
-            {busy ? '执行结束后可更改模式，预算可随时调整。' : modeNote(config)}
+            {busy ? tr("执行结束后可更改模式，预算可随时调整。") : modeNote(config)}
           </p>
         </div>
         <ModePicker />
       </div>
       {report?.settingsInvalid && (
         <p role="alert" className="text-warn text-xs">
-          设置文件损坏，已暂停新调用。请重新输入每日上限并保存，留空保存将取消上限。工作模式会重置为均衡。
+          {tr("设置文件损坏，已暂停新调用。请重新输入每日上限并保存，留空保存将取消上限。工作模式会重置为均衡。")}
         </p>
       )}
       {settings.mode === 'economy' && (
         <label className="flex justify-between items-center text-xs gap-3">
-          <span>短文案、数据及综合任务的优先成员</span>
+          <span>{tr("短文案、数据及综合任务的优先成员")}</span>
           <select
             className="p-1.5 bg-hover text-ink rounded-lg max-w-48"
             disabled={busy || saving}
             value={settings.lightAgent && config.enabledAgents.includes(settings.lightAgent) ? settings.lightAgent : ''}
             onChange={(e) => void save({ lightAgent: (e.target.value || undefined) as AgentId | undefined })}
           >
-            <option value="">沿用任务分配</option>
+            <option value="">{tr("沿用任务分配")}</option>
             {config.enabledAgents
               .filter((id) => supportsRole(id, 'worker'))
               .map((id) => (
@@ -511,9 +512,9 @@ function Budget({ config }: { config: HubConfig }) {
         }}
       >
         <label htmlFor="daily-budget" className="flex-1">
-          <span className="font-medium">每日调用上限</span>
+          <span className="font-medium">{tr("每日调用上限")}</span>
           <p className="text-[11px] text-ink-muted mt-1">
-            今天已用 {report!.today} 次 · {left === undefined ? '未限制' : '还可用 ' + left + ' 次'} · 本地零点重置
+            {tr("今天已用 ")}{report!.today}{tr(" 次 · ")}{left === undefined ? tr("未限制") : tr("还可用 ") + left + tr(" 次")}{tr(" · 本地零点重置")}
           </p>
         </label>
         <input
@@ -521,7 +522,7 @@ function Budget({ config }: { config: HubConfig }) {
           className="bg-canvas rounded-lg w-24 border border-line px-2 py-1.5 text-xs"
           value={value}
           inputMode="numeric"
-          placeholder="不限"
+          placeholder={tr("不限")}
           onChange={(e) => setValue(e.target.value)}
           aria-invalid={!valid}
         />
@@ -531,12 +532,12 @@ function Budget({ config }: { config: HubConfig }) {
           variant="primary"
           disabled={!valid || saving || (!report?.settingsInvalid && Number(value) === settings.dailyLimit)}
         >
-          保存预算
+          {tr("保存预算")}
         </Button>
       </form>
       {!valid && (
         <p className="text-err text-xs" role="alert">
-          请输入 1 到 10000 的整数，留空取消限制。
+          {tr("请输入 1 到 10000 的整数，留空取消限制。")}
         </p>
       )}
       <AlertSetting key={settings.tokenAlert ?? 0}/>
@@ -586,18 +587,18 @@ function UsageDialog({
     >
       <div className="flex gap-3 items-center">
         <h2 id="usage-title" className="font-semibold text-base shrink-0">
-          用量中心
+          {tr("用量中心")}
         </h2>
         <span className="truncate text-ink-muted mr-auto">{name}</span>
         <button
           className="text-ink-muted hover:text-ink p-1 cursor-pointer"
           onClick={refresh}
-          title="刷新用量"
-          aria-label="刷新用量"
+          title={tr("刷新用量")}
+          aria-label={tr("刷新用量")}
         >
           <RefreshCw size={14} />
         </button>
-        <button className="text-ink-muted hover:text-ink p-1 cursor-pointer" onClick={close} aria-label="关闭用量中心">
+        <button className="text-ink-muted hover:text-ink p-1 cursor-pointer" onClick={close} aria-label={tr("关闭用量中心")}>
           <X size={18} />
         </button>
       </div>
@@ -615,24 +616,24 @@ function UsageDialog({
             {periods[k]}
           </button>
         ))}
-        <span className="text-[11px] text-ink-muted ml-auto">本机记录 · {modes[settings.mode]}模式</span>
+        <span className="text-[11px] text-ink-muted ml-auto">{tr("本机记录 · ")}{modes[settings.mode]}{tr("模式")}</span>
       </div>
       {error && (
         <p role="alert" className="text-err py-2">
           {error}
         </p>
       )}
-      {!report && !error && <p>正在读取本地用量…</p>}
+      {!report && !error && <p>{tr("正在读取本地用量…")}</p>}
       {report && (
         <div className="space-y-4">
           <div className="bg-canvas grid grid-cols-3 gap-2 rounded-xl py-4 px-5 tabular-nums">
             {[
-              ['项目调用', number(totals.calls), inFlight ? inFlight + ' 次调用中，结束后更新' : '其中 ' + handoffs + ' 次交接调用'],
-              ['已报告 Token', totals.tokens===undefined?'未报告':number(totals.tokens), totals.reported + ' / ' + totals.calls + ' 次有数据'],
+              [tr("项目调用"), number(totals.calls), inFlight ? inFlight + tr(" 次调用中，结束后更新") : tr("其中 ") + handoffs + tr(" 次交接调用")],
+              [tr("已报告 Token"), totals.tokens===undefined?tr("未报告"):number(totals.tokens), totals.reported + ' / ' + totals.calls + tr(" 次有数据")],
               [
-                '重试调用',
+                tr("重试调用"),
                 number(retries.calls),
-                retries.calls ? '已报告 ' + number(retries.tokens) + ' Token' : '未发生重试',
+                retries.calls ? tr("已报告 ") + number(retries.tokens) + ' Token' : tr("未发生重试"),
               ],
             ].map(([title, value, sub]) => (
               <div key={title}>
@@ -643,27 +644,27 @@ function UsageDialog({
             ))}
           </div>
           {!!rows.length && <p className="flex flex-wrap gap-x-4 text-xs text-ink-secondary tabular-nums">
-            {top?.tokens ? <span>已报告用量最高　<strong className="text-ink">{kinds[top.stage]}</strong> · {number(top.tokens)} Token</span> :
-              <span>暂无可比较的用量</span>}
-            <span>有分项数据 {detailed} / {rows.length} 次</span>
+            {top?.tokens ? <span>{tr("已报告用量最高　")}<strong className="text-ink">{kinds[top.stage]}</strong> · {number(top.tokens)} Token</span> :
+              <span>{tr("暂无可比较的用量")}</span>}
+            <span>{tr("有分项数据 ")}{detailed} / {rows.length}{tr(" 次")}</span>
           </p>}
           <Statistics tab={tab} setTab={setTab} key={dir} dir={dir} projects={report.projects} records={rows} />
           {repeated.calls > 0 && (
             <p className="text-[11px] text-ink-muted">
-              同一任务追加调用 {repeated.calls} 次 · 已报告 {number(repeated.tokens)}{' '}
-              Token。包含重试、交接或协助后续做，已计入总量。
+              {tr("同一任务追加调用 ")}{repeated.calls}{tr(" 次 · 已报告 ")}{number(repeated.tokens)}{' '}
+              {tr("Token。包含重试、交接或协助后续做，已计入总量。")}
             </p>
           )}
           {report.incomplete && (
             <p role="alert" className="text-warn text-xs">
-              部分记录暂时无法读取，统计可能不完整。
+              {tr("部分记录暂时无法读取，统计可能不完整。")}
             </p>
           )}
           <Budget config={applyUsageSettings(config, settings)} />
           <p className="text-[11px] leading-relaxed text-ink-muted">
-            每次派发计 1 次。Hub 工具验证和执行按模型请求逐轮计数，达到上限后不再发起下一轮。普通连接测试、额度查询和独立媒体 API 不计入。Token
-            {rows.some(row=>row.tokenUsage?.scope==='unknown') && <span className="text-warn">部分原始报告范围不明，可能含此前用量。 </span>}
-            仅合计成员返回的数据，* 表示部分有数据，— 表示未报告或无法计算占比。订阅额度见侧栏。
+            {tr("每次派发计 1 次。Hub 工具验证和执行按模型请求逐轮计数，达到上限后不再发起下一轮。普通连接测试、额度查询和独立媒体 API 不计入。Token")}
+            {rows.some(row=>row.tokenUsage?.scope==='unknown') && <span className="text-warn">{tr("部分原始报告范围不明，可能含此前用量。 ")}</span>}
+            {tr("仅合计成员返回的数据，* 表示部分有数据，— 表示未报告或无法计算占比。订阅额度见侧栏。")}
           </p>
         </div>
       )}

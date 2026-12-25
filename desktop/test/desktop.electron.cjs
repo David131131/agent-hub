@@ -51,6 +51,9 @@ async function nativeChecks(tmp, wait) {
       assert.equal(shell.tray.getTitle(), '1');
     }
     assert.equal((await shell.command('status')).launchSupported, false);
+    assert.equal((await shell.command('languageEn')).language, 'en');
+    await assert.rejects(shell.command('launchOn'), /Only installed builds/);
+    assert.equal((await shell.command('languageZh')).language, 'zh-CN');
     await assert.rejects(shell.command('launchOn'), /安装版/);
     assert.equal((await shell.command('status')).claude, false);
     await assert.rejects(shell.command('enableClaude'), /主窗口/);

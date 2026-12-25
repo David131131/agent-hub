@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useRef, useState } from 'react';
 import { FileText, Paperclip, X } from 'lucide-react';
 import type { Card } from './displayState';
@@ -26,11 +27,11 @@ export function toggleChoice(card: Card, draft: Draft, index: number): Partial<D
 
 export async function readAttachment(file: File) {
   if (!/^.{1,150}\.(txt|md|csv|json)$/i.test(file.name))
-    throw new Error('请选择 TXT、Markdown、CSV 或 JSON 文本文件。');
-  if (file.size > 8000) throw new Error('文件超过 8,000 字节，请截取需要的内容再添加。');
+    throw new Error(tr("请选择 TXT、Markdown、CSV 或 JSON 文本文件。"));
+  if (file.size > 8000) throw new Error(tr("文件超过 8,000 字节，请截取需要的内容再添加。"));
   const text = await file.text();
   if (!text.trim() || text.includes('\0') || new TextEncoder().encode(text).length > 8000)
-    throw new Error('请使用有内容的 UTF-8 文本文件。');
+    throw new Error(tr("请使用有内容的 UTF-8 文本文件。"));
   return { name: file.name, text };
 }
 
@@ -62,10 +63,9 @@ export function AnswerEditor({
       {!!options.length && (
         <fieldset className="min-w-0 space-y-1.5">
           <legend className="mb-1 text-[11.5px] text-ink-muted">
-            {query.multiple ? '可多选 · 已选 ' + (draft.selection.length + Number(!!draft.custom)) + ' 项' : '单选'} ·
-            按数字选择
+            {query.multiple ? tr("可多选 · 已选 ") + (draft.selection.length + Number(!!draft.custom)) + tr(" 项") : tr("单选")}{tr(" · 按数字选择")}
           </legend>
-          {[...options, '其他方案'].map((option, i) => {
+          {[...options, tr("其他方案")].map((option, i) => {
             const custom = i === options.length;
             const selected = custom ? !!draft.custom : draft.selection.includes(i);
             return (
@@ -99,9 +99,9 @@ export function AnswerEditor({
           ref={area}
           rows={query.kind === 'choice' ? 1 : 2}
           maxLength={1800}
-          aria-label="回复协助请求"
+          aria-label={tr("回复协助请求")}
           placeholder={
-            draft.custom ? '写下你的方案…' : query.kind === 'input' ? '输入资料或拖入文本文件…' : '补充说明（可选）'
+            draft.custom ? tr("写下你的方案…") : query.kind === 'input' ? tr("输入资料或拖入文本文件…") : tr("补充说明（可选）")
           }
           value={draft.text}
           onChange={(e) => edit({ text: e.target.value })}
@@ -119,10 +119,10 @@ export function AnswerEditor({
                 <FileText size={14} className="shrink-0" />
                 <span className="truncate">{file.name}</span>
                 <span className="whitespace-nowrap text-ink-muted">
-                  {new TextEncoder().encode(file.text).length} B · {preview ? '收起' : '预览'}
+                  {new TextEncoder().encode(file.text).length} B · {preview ? tr("收起") : tr("预览")}
                 </span>
               </button>
-              <button aria-label="移除资料" type="button" className="ml-auto p-1 cursor-pointer" onClick={remove}>
+              <button aria-label={tr("移除资料")} type="button" className="ml-auto p-1 cursor-pointer" onClick={remove}>
                 <X size={13} />
               </button>
             </div>
@@ -134,10 +134,10 @@ export function AnswerEditor({
             <>
               <label className="inline-flex items-center gap-1 text-ink-secondary cursor-pointer focus-within:ring-1 rounded">
                 <Paperclip size={13} />
-                {reading ? '正在读取…' : file ? '替换资料' : '添加资料'}
+                {reading ? tr("正在读取…") : file ? tr("替换资料") : tr("添加资料")}
                 <input
                   className="sr-only"
-                  aria-label="添加文本资料"
+                  aria-label={tr("添加文本资料")}
                   type="file"
                   accept=".txt,.md,.csv,.json"
                   disabled={disabled || reading}
@@ -147,10 +147,10 @@ export function AnswerEditor({
                   }}
                 />
               </label>
-              <span>TXT、MD、CSV、JSON · 8 KB 内</span>
+              <span>{tr("TXT、MD、CSV、JSON · 8 KB 内")}</span>
             </>
           )}
-          {query.kind === 'choice' && <span>回复将发送给当前成员，请勿提供密码或密钥</span>}
+          {query.kind === 'choice' && <span>{tr("回复将发送给当前成员，请勿提供密码或密钥")}</span>}
           <span className="ml-auto tabular-nums">{draft.text.length} / 1800</span>
         </div>
       </div>

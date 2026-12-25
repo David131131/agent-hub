@@ -1,3 +1,4 @@
+import { tr } from '../../src/i18n/index.js';
 import { dialog, type BrowserWindow } from 'electron';
 import { join } from 'node:path';
 import { atomicJson, hubHome, readJson } from '../../../src/core/configFiles.js';
@@ -112,17 +113,17 @@ export class DesktopCheckCenter {
     void run.start(async (signal) => {
       const answer = await dialog.showMessageBox(owner, {
         type: 'warning',
-        message: '允许验收本次试运行的应用窗口？',
+        message: tr("允许验收本次试运行的应用窗口？"),
         detail: [
           dir,
-          runId ? '待审阅版本的临时副本 · ' + runId : '当前项目',
+          runId ? tr("待审阅版本的临时副本 · ") + runId : tr("当前项目"),
           steps.map((step, index) => index + 1 + '. ' + describeStep(step)).join('\n'),
-          '仅检查此应用中的已识别控件。操作可能触发应用自己的代码，请只在可信测试环境中继续。遇到登录或敏感操作时请手动接管。',
-          capture ? '允许截取本次应用窗口。截图可能包含私人内容，保留在本次会话内，反馈前需另行选附。' : '本次不截图。',
-          '不会调用模型或自动发送报告。',
+          tr("仅检查此应用中的已识别控件。操作可能触发应用自己的代码，请只在可信测试环境中继续。遇到登录或敏感操作时请手动接管。"),
+          capture ? tr("允许截取本次应用窗口。截图可能包含私人内容，保留在本次会话内，反馈前需另行选附。") : tr("本次不截图。"),
+          tr("不会调用模型或自动发送报告。"),
         ].join('\n\n'),
         signal,
-        buttons: ['取消', '确认本次验收'],
+        buttons: [tr("取消"), tr("确认本次验收")],
         defaultId: 0,
         cancelId: 0,
       });

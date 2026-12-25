@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { useEffect, useState } from 'react';
 import { GitBranch } from 'lucide-react';
 import { Button } from './ui/Button';
@@ -19,7 +20,7 @@ export function WindowsGit({ onStatus }: { onStatus?: (available: boolean) => vo
           onStatus?.(result.available);
         })
         .catch(() => {
-          if (live) setMessage('无法检查 Git，请稍后重试。');
+          if (live) setMessage(tr("无法检查 Git，请稍后重试。"));
         });
     };
     refresh();
@@ -37,9 +38,9 @@ export function WindowsGit({ onStatus }: { onStatus?: (available: boolean) => vo
       const status = await git(action);
       setAvailable(status.available);
       onStatus?.(status.available);
-      setMessage(status.message ?? '仍未检测到 Git，请完成安装后重试。');
+      setMessage(status.message ?? tr("仍未检测到 Git，请完成安装后重试。"));
     } catch {
-      setMessage('无法操作，请安装 Git for Windows 后重试。');
+      setMessage(tr("无法操作，请安装 Git for Windows 后重试。"));
     } finally {
       setBusy(false);
     }
@@ -48,14 +49,14 @@ export function WindowsGit({ onStatus }: { onStatus?: (available: boolean) => vo
     <section className="flex flex-wrap items-center gap-2 rounded-xl bg-hover p-3 text-[12px] text-ink-secondary">
       <GitBranch size={16} />
       <div className="flex-1 min-w-[170px]">
-        <b className="text-ink">Git for Windows 未安装</b>
-        <p className="mt-1">{message || '安装后可隔离并行任务和审阅改动。也可以稍后在账号页安装。'}</p>
+        <b className="text-ink">{tr("Git for Windows 未安装")}</b>
+        <p className="mt-1">{message || tr("安装后可隔离并行任务和审阅改动。也可以稍后在账号页安装。")}</p>
       </div>
       <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void act('status')}>
-        重新检测
+        {tr("重新检测")}
       </Button>
       <Button type="button" size="sm" disabled={busy} onClick={() => void act('install')}>
-        安装 Git
+        {tr("安装 Git")}
       </Button>
     </section>
   );

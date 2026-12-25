@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { CoordinationProps } from '../shared/coordination';
 import type { ConsultationClient, ConsultationMember } from '../shared/consultations';
@@ -50,14 +51,14 @@ export function LeadPlan({ message, children }: { message: ChatMessage; children
   const pending = !message.planDecision || message.planDecision === 'pending';
   if (!message.plan) return null;
   if (message.coordinationId && !host)
-    return <p className="text-xs text-ink-muted">这项计划已委托，请在原桌面项目查看。</p>;
+    return <p className="text-xs text-ink-muted">{tr("这项计划已委托，请在原桌面项目查看。")}</p>;
   if (!host || (!pending && !message.coordinationId)) return children();
   if (message.plan.tasks.length > 2)
     return (
       <>
         {children()}
         <p className="mt-2 text-xs text-ink-muted">
-          这份计划有多项分工，将沿用批量执行。Lead 工作会话支持一至两项任务。
+          {tr("这份计划有多项分工，将沿用批量执行。Lead 工作会话支持一至两项任务。")}
         </p>
       </>
     );

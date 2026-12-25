@@ -64,7 +64,7 @@ app.whenReady().then(async()=>{
 
   const type=text=>step('change("工作草稿",'+JSON.stringify(text)+')');
   const session='切换到工作会话 · 只看活跃项目';
-  const topic='切换到独立问问 · 空白页引导';
+  const topic='切换到独立咨询 · 空白页引导';
   const live='el("[data-work-sessions] input[type=checkbox]")';
   const draft='field("工作草稿")';
   await wait('btn("项目会话") && btn("'+session+'")');

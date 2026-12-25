@@ -1,3 +1,4 @@
+import { tr } from '../../src/i18n/index.js';
 import { checkPlanKey } from './recheck.js';
 import { trackCodex, type CodexMeter } from '../../../src/core/workSessions/native/codexUsage.js';
 import { workPrompt, handoffText, followUpTag, workReply, type Handoff } from './workPrompt.js';
@@ -149,25 +150,25 @@ export async function perform(input: Input) {
     !(await confirm(
       [
         input.grouped ? input.grouped + ' · ' + member.label + ' · ' + session.title : member.label,
-        '版本 ' +
+        tr("版本 ") +
           source.head.slice(0, 10) +
           (seed
-            ? ' · 来自候选 ' + seed.runId + '，新会话独立执行，保留原会话及候选'
+            ? tr(" · 来自候选 ") + seed.runId + tr("，新会话独立执行，保留原会话及候选")
             : source.runId
-              ? ' · 基于上次候选'
-              : ' · 当前项目'),
-        '在独立 Git 工作目录修改，完成后由你审阅。工作目录可以持续保留。仅对可信项目授权，运行代码可能访问本机文件和网络。',
-        mode === 'full' ? '完全访问已开启，成员也可以操作工作目录以外的文件。' : '沿用当前项目权限。',
+              ? tr(" · 基于上次候选")
+              : tr(" · 当前项目")),
+        tr("在独立 Git 工作目录修改，完成后由你审阅。工作目录可以持续保留。仅对可信项目授权，运行代码可能访问本机文件和网络。"),
+        mode === 'full' ? tr("完全访问已开启，成员也可以操作工作目录以外的文件。") : tr("沿用当前项目权限。"),
         ...(seed ? [handoffText(seed, round.prompt.slice(0, 1200))] : []),
         item.checkout?.nativeId
-          ? '将按原生 ID 继续。应用无法确认外部 CLI 是否已切换登录账号，换号后请取消并新建工作会话。'
+          ? tr("将按原生 ID 继续。应用无法确认外部 CLI 是否已切换登录账号，换号后请取消并新建工作会话。")
           : source.runId
-            ? '基于候选文件和近期摘要开始，不会自动重发旧任务。'
-            : '仅调用所选成员。',
+            ? tr("基于候选文件和近期摘要开始，不会自动重发旧任务。")
+            : tr("仅调用所选成员。"),
         ...(input.evidence
-          ? ['包含一张候选版本 ' + input.evidence.head.slice(0, 10) + ' 的截图，仅作为本轮参考，可能传到所选厂商。']
+          ? [tr("包含一张候选版本 ") + input.evidence.head.slice(0, 10) + tr(" 的截图，仅作为本轮参考，可能传到所选厂商。")]
           : []),
-        ...(round.liveInput ? ['已启用原生实时补充。每次追加都需单独确认，可能产生额外调用。'] : []),
+        ...(round.liveInput ? [tr("已启用原生实时补充。每次追加都需单独确认，可能产生额外调用。")] : []),
         round.prompt.slice(0, 1200),
       ].join('\n\n'),
     ))
@@ -451,10 +452,10 @@ export async function perform(input: Input) {
                 if (
                   calls &&
                   !(await confirm(
-                    '继续当前工作将再次调用 ' +
+                    tr("继续当前工作将再次调用 ") +
                       member.label +
-                      '。请核对协助答复并确认剩余额度。' +
-                      (interruptedPrompt ? '登录失败后将用原会话重试上次指令，请确认仍为同一账号。' : ''),
+                      tr("。请核对协助答复并确认剩余额度。") +
+                      (interruptedPrompt ? tr("登录失败后将用原会话重试上次指令，请确认仍为同一账号。") : ''),
                   ))
                 )
                   throw Error('已取消后续调用。');

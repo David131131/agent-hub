@@ -1,23 +1,32 @@
+import { tr } from '../i18n/index.js';
 import { schedule } from '../../../src/core/scheduling.js';
 import type { Plan, PlannedTask, TaskType } from './types.js';
 
-import { agentMeta, isAgentId } from './types.js';
+import { agentMeta, isAgentId, isProvider, type AgentId } from './types.js';
 export { agentMeta };
+
+// Only localize built-in labels. A user-defined alias may be identical to a UI string.
+export function agentDisplay(id: AgentId) {
+  const meta = agentMeta(id);
+  return isProvider(id)
+    ? { ...meta, name: tr(meta.name), shortName: tr(meta.shortName), provider: tr(meta.provider) }
+    : meta;
+}
 
 export function agentShortName(agent: string) {
   return isAgentId(agent) ? agentMeta(agent).shortName : agent;
 }
 
 export const TASK_TYPE_LABELS: Record<TaskType, { label: string; desc: string }> = {
-  backend: { label: '后端', desc: 'API、服务端逻辑、数据库' },
-  frontend: { label: '前端', desc: '页面、组件、状态与交互' },
-  design: { label: '设计', desc: '视觉规范、UI 与动效' },
-  writing: { label: '写作', desc: '文案、README、技术文档' },
-  research: { label: '调研', desc: '方案对比、资料整理' },
-  data: { label: '数据', desc: '数据清洗、分析与脚本' },
-  devops: { label: '运维', desc: 'CI/CD、部署、环境配置' },
-  testing: { label: '测试', desc: '单元、集成与端到端测试' },
-  general: { label: '综合', desc: '跨领域或难以归类的任务' },
+  backend: { get label() { return tr("后端"); }, get desc() { return tr("API、服务端逻辑、数据库"); } },
+  frontend: { get label() { return tr("前端"); }, get desc() { return tr("页面、组件、状态与交互"); } },
+  design: { get label() { return tr("设计"); }, get desc() { return tr("视觉规范、UI 与动效"); } },
+  writing: { get label() { return tr("写作"); }, get desc() { return tr("文案、README、技术文档"); } },
+  research: { get label() { return tr("调研"); }, get desc() { return tr("方案对比、资料整理"); } },
+  data: { get label() { return tr("数据"); }, get desc() { return tr("数据清洗、分析与脚本"); } },
+  devops: { get label() { return tr("运维"); }, get desc() { return tr("CI/CD、部署、环境配置"); } },
+  testing: { get label() { return tr("测试"); }, get desc() { return tr("单元、集成与端到端测试"); } },
+  general: { get label() { return tr("综合"); }, get desc() { return tr("跨领域或难以归类的任务"); } },
 };
 
 export { availableAgents as availableAgentSet, overrideFor, previewAssignments, type RoutingSignals } from '../../../src/core/router.js';
@@ -46,11 +55,11 @@ export function formatRelativeTime(iso?: string): string {
   if (Number.isNaN(d.getTime())) return iso;
   const diff = Date.now() - d.getTime();
   const min = Math.floor(diff / 60_000);
-  if (min < 1) return '刚刚';
-  if (min < 60) return `${min} 分钟前`;
+  if (min < 1) return tr("刚刚");
+  if (min < 60) return tr("{0} 分钟前", min);
   const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr} 小时前`;
+  if (hr < 24) return tr("{0} 小时前", hr);
   const day = Math.floor(hr / 24);
-  if (day < 7) return `${day} 天前`;
+  if (day < 7) return tr("{0} 天前", day);
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }

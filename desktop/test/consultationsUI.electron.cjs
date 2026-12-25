@@ -63,9 +63,9 @@ app.whenReady().then(async()=>{
   };
   const draft='field("独立咨询草稿")';
   const type=text=>step('change("独立咨询草稿",'+JSON.stringify(text)+')');
-  await wait('btn("独立问问") && all("list").length');
+  await wait('btn("独立咨询") && all("list").length');
   await step('el("#kept").value="mounted"');
-  await click('独立问问');
+  await click('独立咨询');
   await wait('btn("选段带给负责人")');
   const usage = '[...document.querySelectorAll("summary")].find(b=>b.innerText==="用量").click()';
   await check('!has("804 Token")');
@@ -80,7 +80,7 @@ app.whenReady().then(async()=>{
   await check('document.body.innerText.match(/已测试/g)?.length===1');
   await step('[...document.querySelectorAll("button")].find(b=>b.innerText.includes("查看原任务")).click()');
   await check('all("board").length===1 && !all("create").length');
-  await check('btn("独立问问 Kimi").disabled && has("今日调用额度已用完")');
+  await check('btn("独立咨询 Kimi").disabled && has("今日调用额度已用完")');
   await click('空白页面的引导');
   await click('选段带给负责人');
   await check('btn("带给负责人").disabled');
@@ -92,7 +92,7 @@ app.whenReady().then(async()=>{
   await click('带给负责人');
   await check('has("原有主对话草稿") && el("#kept").value==="mounted" && !all("send").length');
   assert.equal(await run('all("back")[0].text'),preview);
-  await click('独立问问');
+  await click('独立咨询');
   await click('选段带给负责人');
   await step('excerpt("导入旧日记")');
   await step('el("dialog input").click()');
@@ -100,7 +100,7 @@ app.whenReady().then(async()=>{
   await check('all("back")[1].text==="导入旧日记" && all("send").length===0');
 
   await step('theme("light");flags.media=true');
-  await click('独立问问');
+  await click('独立咨询');
   await click('选段带给负责人');
   await click('选取全文');
   await click('带给负责人');
@@ -220,7 +220,7 @@ app.whenReady().then(async()=>{
   await check('!btn("发送给 Gemini · 设计")');
   await step('flags.delay="list";notify()');
   await step('move("south")');
-  await click('独立问问');
+  await click('独立咨询');
   await step('delayed.shift()()');
   await wait('has("另一个项目的话题")');
   await check('!has("空白页面的引导") && !btn("移除 draft.md")');
@@ -229,7 +229,7 @@ app.whenReady().then(async()=>{
   await wait(draft+'.value==="离开前的文字"');
   await click('新话题');
   await step('flags.delay="create"');
-  await click('独立问问 Codex');
+  await click('独立咨询 Codex');
   await wait('delayed.length===1');
   await click('Lead 主对话');
   await step('delayed.shift()()');

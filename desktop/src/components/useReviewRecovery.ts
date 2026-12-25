@@ -1,8 +1,9 @@
+import { tr } from '../i18n/index.js';
 import { useEffect, useState } from 'react';
 import type { ReviewRecovery } from '../../../src/core/review';
 
-const checking: ReviewRecovery = { reason: '正在核对采纳记录…', actions: [] };
-const unknown: ReviewRecovery = { reason: '无法核对写入结果。请检查项目目录和任务记录后重试。', actions: [] };
+const checking: ReviewRecovery = { get reason() { return tr("正在核对采纳记录…"); }, actions: [] };
+const unknown: ReviewRecovery = { get reason() { return tr("无法核对写入结果。请检查项目目录和任务记录后重试。"); }, actions: [] };
 
 // A failed result write can leave the last saved report behind the actual project files.
 export function useReviewRecovery(id: string | undefined, active: boolean) {

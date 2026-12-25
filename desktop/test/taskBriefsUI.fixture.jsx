@@ -73,7 +73,7 @@ const client={
   async coordinate(path,cid,messageId,cmd) {
     actions.push(cmd);
     if(cmd.type==='prepare')return {projectKey:'demo',ref:'main',base:'19814a',revision:'rev',members:[codex],
-      sessions:[],reasons:{'search-ui':'按指定成员执行'},remaining:8,permission:'每次询问',
+      sessions:[],reasons:{'search-ui':'按指定成员执行'},remaining:8,permission:'请求批准',
       suggested:{tasks:[{taskId:'search-ui',title:'项目列表搜索',member:'codex'}],afterFirst:false,combine:false,
         minutes:30,callLimit:4,tokenAlert:report.settings.tokenAlert}};
     return {grant:{...cmd.choice,id:'g',conversationId:cid,messageId,projectKey:'demo',goal:plan.goal,

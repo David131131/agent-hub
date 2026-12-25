@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { useEffect, useRef, useState } from 'react';
 import { Box, Download, FileAudio, FileText, FileVideo, ImageIcon, Paperclip, Plus, X } from 'lucide-react';
 import { ModelPreview } from './ModelPreview';
@@ -100,11 +101,11 @@ export function MediaControls({
               <button
                 type="button"
                 disabled={disabled}
-                aria-label="退出创作模式"
+                aria-label={tr("退出创作模式")}
                 className="flex gap-2 items-center py-1 px-2 bg-hover rounded-lg cursor-pointer hover:bg-active"
                 onClick={() => change('chat')}
               >
-                {MODES[mode].label}
+                {tr(MODES[mode].label)}
                 {selectableAgent(mode) && ' · ' + agentMeta(agent).shortName}
                 <X size={13} />
               </button>
@@ -114,7 +115,7 @@ export function MediaControls({
                   type="password"
                   autoComplete="off"
                   disabled={disabled}
-                  placeholder={vendor + ' API Key · 仅本次，已设环境变量可留空'}
+                  placeholder={vendor + tr(" API Key · 仅本次，已设环境变量可留空")}
                   className="flex-1 min-w-[180px] rounded-lg px-2 h-7 border border-line text-[11px] text-ink"
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
@@ -124,12 +125,12 @@ export function MediaControls({
           )}
           {(mode !== 'chat' || !!files.length) && (
             <p className={`px-1 text-[11px] ${vendor ? 'text-warn' : 'text-ink-muted'}`}>
-              {MODES[mode].help}{' '}
+              {tr(MODES[mode].help)}{' '}
               {vendor
-                ? '独立计费，发送前需确认。'
+                ? tr("独立计费，发送前需确认。")
                 : mode === 'chat'
-                  ? '附件将发给相应模型处理。'
-                  : '消耗所选 CLI 额度。'}
+                  ? tr("附件将发给相应模型处理。")
+                  : tr("消耗所选 CLI 额度。")}
             </p>
           )}
           {!!files.length && (
@@ -137,7 +138,7 @@ export function MediaControls({
               {files.map((f, i) => (
                 <button
                   type="button"
-                  title={'移除 ' + f.name}
+                  title={tr("移除 ") + f.name}
                   key={i}
                   disabled={disabled}
                   className="flex gap-1.5 items-center rounded-lg bg-hover hover:bg-active cursor-pointer px-2 py-1 text-xs"
@@ -161,8 +162,8 @@ export function MediaControls({
         ref={trigger}
         type="button"
         disabled={disabled}
-        aria-label="添加附件或创作"
-        title="添加附件或创作"
+        aria-label={tr("添加附件或创作")}
+        title={tr("添加附件或创作")}
         aria-expanded={open}
         aria-controls={open ? 'compose-options' : undefined}
         className={
@@ -178,7 +179,7 @@ export function MediaControls({
           ref={panel}
           id="compose-options"
           role="group"
-          aria-label="附件与创作"
+          aria-label={tr("附件与创作")}
           className="absolute left-0 bottom-full mb-2 z-30 p-2 w-[268px] max-h-[47vh] overflow-auto rounded-2xl bg-surface shadow-xl border border-line text-[13px] text-ink-secondary space-y-1"
         >
           <button
@@ -188,24 +189,24 @@ export function MediaControls({
               setOpen(false);
               file.current?.click();
             }}
-            title="添加文件、拖放或粘贴图片。最多 5 个文件，单个 20 MB，总计 32 MB"
+            title={tr("添加文件、拖放或粘贴图片。最多 5 个文件，单个 20 MB，总计 32 MB")}
             className="flex gap-1.5 items-center rounded-lg w-full px-2.5 h-9 hover:bg-hover cursor-pointer disabled:opacity-50"
           >
             <Paperclip className="h-3.5 w-3.5" />
-            添加附件
+            {tr("添加附件")}
           </button>
-          <div className="px-2.5 pb-2 text-[11px] text-ink-muted">也可拖入文件或粘贴图片</div>
-          {localOnly ? <p className="px-2 text-[11px] text-ink-muted">仅本地模式支持文字对话和文本附件。</p> : <>
-          <label className="px-2 pb-1 block text-[11px] text-ink-muted">对话与创作</label>
+          <div className="px-2.5 pb-2 text-[11px] text-ink-muted">{tr("也可拖入文件或粘贴图片")}</div>
+          {localOnly ? <p className="px-2 text-[11px] text-ink-muted">{tr("仅本地模式支持文字对话和文本附件。")}</p> : <>
+          <label className="px-2 pb-1 block text-[11px] text-ink-muted">{tr("对话与创作")}</label>
           <select
-            aria-label="对话或媒体创作"
+            aria-label={tr("对话或媒体创作")}
             disabled={disabled}
             value={mode}
             className="rounded-lg w-full bg-hover hover:bg-active cursor-pointer h-8 px-2 text-ink outline-none focus:ring-1 ring-line-strong"
             onChange={(e) => change(e.target.value as MediaMode)}
           >
-            <option value="chat">对话</option>
-            {(['CLI 与本地创作', '独立计费 API'] as const).map((name, i) => (
+            <option value="chat">{tr("对话")}</option>
+            {([tr("CLI 与本地创作"), tr("独立计费 API")] as const).map((name, i) => (
               <optgroup label={name} key={name}>
                 {(Object.keys(MODES) as MediaMode[])
                   .filter(
@@ -216,7 +217,7 @@ export function MediaControls({
                   )
                   .map((m) => (
                     <option key={m} value={m}>
-                      {MODES[m].label}
+                      {tr(MODES[m].label)}
                     </option>
                   ))}
               </optgroup>
@@ -224,10 +225,10 @@ export function MediaControls({
           </select></>}
           {selectableAgent(mode) && (
             <label className="block text-[11px] text-ink-muted px-0 pt-1">
-              <span className="block px-2 mb-1">创作 Agent</span>
+              <span className="block px-2 mb-1">{tr("创作 Agent")}</span>
               <select
                 className="rounded-lg w-full text-ink text-[13px] bg-hover cursor-pointer h-8 px-2"
-                aria-label="创作 Agent"
+                aria-label={tr("创作 Agent")}
                 value={agent}
                 disabled={disabled}
                 onChange={(e) => setDraft({ ...draft, agent: e.target.value as AgentId })}
@@ -282,7 +283,7 @@ export function AssetCard({
       )[ext] ?? asset.kind + '/' + ext;
     return new File([new Uint8Array(bytes)], asset.name, { type });
   };
-  const failed = () => setError('无法读取或预览文件，请检查本地记录。');
+  const failed = () => setError(tr("无法读取或预览文件，请检查本地记录。"));
   useEffect(() => {
     if (!open) return;
     let off = false,
@@ -320,7 +321,7 @@ export function AssetCard({
         </div>
         {enlarge && canPreview && (
           <button className="cursor-pointer hover:underline shrink-0" onClick={() => enlarge(asset.id)}>
-            {asset.kind === 'image' ? '大图预览' : '大窗预览'}
+            {asset.kind === 'image' ? tr("大图预览") : tr("大窗预览")}
           </button>
         )}
         {canPreview && (
@@ -331,7 +332,7 @@ export function AssetCard({
               setOpen(!open);
             }}
           >
-            {open ? '收起' : '预览'}
+            {open ? tr("收起") : tr("预览")}
           </button>
         )}
         {again && asset.kind !== 'model' && (
@@ -340,7 +341,7 @@ export function AssetCard({
             onClick={() => read().then(again).catch(failed)}
           >
             <Plus className="w-3.5 h-3.5" />
-            再用
+            {tr("再用")}
           </button>
         )}
         <button
@@ -348,7 +349,7 @@ export function AssetCard({
           onClick={() => client.saveAsset!(dir, cid, asset.id).catch(failed)}
         >
           <Download className="w-3.5 h-3.5" />
-          另存为
+          {tr("另存为")}
         </button>
       </div>
       {open && model && obj && <ModelPreview text={obj} />}
@@ -359,7 +360,7 @@ export function AssetCard({
             type="button"
             className={enlarge ? 'block cursor-zoom-in' : 'block'}
             disabled={!enlarge}
-            aria-label={'放大 ' + asset.name}
+            aria-label={tr("放大 ") + asset.name}
             onClick={() => enlarge?.(asset.id)}
           >
             <img src={url} alt={asset.name} className="mt-2 max-h-72 object-contain rounded-lg" onError={failed} />

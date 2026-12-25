@@ -1,4 +1,6 @@
+import { tr } from '../i18n/index.js';
 import { WindowsGit } from './WindowsGit';
+import { LanguagePicker } from './DesktopPreferences';
 import { useEffect, useRef, useState } from 'react';
 import { ConnectionRow } from './accountControls/ConnectionRow';
 import { connectionState, paused } from './accountControls/model';
@@ -43,7 +45,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
     reset();
     wait(true);
     try { await refresh(false); }
-    catch { fail('检测失败，请稍后重试。'); }
+    catch { fail(tr("检测失败，请稍后重试。")); }
     finally { wait(false); }
   };
   return (
@@ -54,10 +56,11 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
         <header className="flex items-center gap-3">
           <HubLogo className="size-11" />
           <div>
-            <h2 id="setup-title" className="font-semibold text-lg">{dir ? '连接项目成员' : '连接你的第一个 Agent'}</h2>
-            <p className="text-[13px] text-ink-secondary mt-1">选择一名成员，连接后单独测试。之后可在「账号」里添加其他成员。</p>
+            <h2 id="setup-title" className="font-semibold text-lg">{dir ? tr("连接项目成员") : tr("连接你的第一个 Agent")}</h2>
+            <p className="text-[13px] text-ink-secondary mt-1">{tr("选择一名成员，连接后单独测试。之后可在「账号」里添加其他成员。")}</p>
           </div>
         </header>
+        <LanguagePicker />
         <WindowsGit />
         <div className={'grid gap-2 ' + (enabled.length > 5 ? 'grid-cols-3' : 'grid-flow-col auto-cols-fr')}>
           {enabled.map(id => (
@@ -67,7 +70,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
                 background: selected === id ? 'var(--agent-' + agentMeta(id).color + '-soft)' : undefined }}>
               <div className="text-[13px] font-semibold break-all">{agentMeta(id).shortName}</div>
               <div className="text-[11px] text-ink-secondary">
-                {passed && selected === id ? '测试通过' : connectionState(id, statuses).label}
+                {passed && selected === id ? tr("测试通过") : tr(connectionState(id, statuses).label)}
               </div>
             </button>
           ))}
@@ -76,23 +79,23 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
           <ConnectionRow key={selected} id={selected} statuses={passed && probe ? [probe, ...statuses] : statuses}
             dir={dir} client={client} locked={busy} onBusy={wait} refresh={id => refresh(false, id)}
             verify={(_, value) => setProbe(value)} invalidate={reset}/>
-        </div> : <p className="text-sm text-ink-secondary">当前团队没有官方成员，请选择其他连接方式。</p>}
+        </div> : <p className="text-sm text-ink-secondary">{tr("当前团队没有官方成员，请选择其他连接方式。")}</p>}
         <p className="text-xs leading-5 text-ink-secondary" role="status">
-          {error || (passed ? '连接测试通过，可以开始使用。' : '开关对这台电脑上的所有项目生效。关闭会停止新调用和额度刷新，保留官方账号与团队设置。')}
-          {selected && agentMeta(selected).needsNode && meta.nodeRuntime?.source === 'unavailable' && ' 运行环境未就绪，请在账号页重试。'}
+          {error || (passed ? tr("连接测试通过，可以开始使用。") : tr("开关对这台电脑上的所有项目生效。关闭会停止新调用和额度刷新，保留官方账号与团队设置。"))}
+          {selected && agentMeta(selected).needsNode && meta.nodeRuntime?.source === 'unavailable' && tr(" 运行环境未就绪，请在账号页重试。")}
         </p>
         <div className="flex flex-wrap items-center gap-1 text-xs text-ink-muted">
-          其他连接方式
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => openConnections('cloud')}>云端 API</Button>
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => openConnections('local')}>本地模型</Button>
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => openConnections('api')}>自定义 API</Button>
+          {tr("其他连接方式")}
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => openConnections('cloud')}>{tr("云端 API")}</Button>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => openConnections('local')}>{tr("本地模型")}</Button>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => openConnections('api')}>{tr("自定义 API")}</Button>
         </div>
         <footer className="flex items-center gap-2">
-          <Button variant="ghost" disabled={busy} onClick={dismiss}>稍后设置</Button>
+          <Button variant="ghost" disabled={busy} onClick={dismiss}>{tr("稍后设置")}</Button>
           <span className="flex-1"/>
-          <Button disabled={busy} onClick={() => void check()}><RefreshCw size={14} className={busy ? 'animate-spin' : ''}/>重新检测</Button>
+          <Button disabled={busy} onClick={() => void check()}><RefreshCw size={14} className={busy ? 'animate-spin' : ''}/>{tr("重新检测")}</Button>
           <Button variant="primary" disabled={!passed || busy} onClick={() => selected && finish(selected)}>
-            {dir ? '进入对话' : '开始使用'}
+            {dir ? tr("进入对话") : tr("开始使用")}
           </Button>
         </footer>
       </div>

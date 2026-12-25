@@ -105,7 +105,7 @@ app.whenReady().then(async()=>{
   await click('生成修复草稿');
   await check("field('工作草稿').value.length>0 && !all('run').length");
   await step("change('工作草稿','继续保留当前筛选条件')");
-  await click('切换到问问 · 空白页引导');
+  await click('切换到咨询 · 空白页引导');
   await wait("target?.kind==='consult' && has('只读') && !btn('主线成员设置')");
   await step("change('独立咨询草稿','支持键盘吗')");
   await click('上次会话');
@@ -163,7 +163,7 @@ app.whenReady().then(async()=>{
   await step("[...el('dialog[open]').querySelectorAll('strong')].find(n=>n.innerText==='工作').click()");
   await wait("has('找一位成员完成修改') && !all('run').length");
   await click('新建会话');
-  await step("[...el('dialog[open]').querySelectorAll('strong')].find(n=>n.innerText==='问问').click()");
+  await step("[...el('dialog[open]').querySelectorAll('strong')].find(n=>n.innerText==='咨询').click()");
   await wait("has('想问哪位成员')");
   await click('切换到工作 · 只看活跃项目');
   await click('重命名工作会话');
@@ -181,8 +181,8 @@ app.whenReady().then(async()=>{
   w.setContentSize(1440,880);
   await shot('wide');
   await click('新建会话');
-  await step("[...el('dialog[open]').querySelectorAll('strong')].find(n=>n.innerText==='问问').click()");
-  await click('独立问问 Gemini');
+  await step("[...el('dialog[open]').querySelectorAll('strong')].find(n=>n.innerText==='咨询').click()");
+  await click('独立咨询 Gemini');
   await wait("target?.id==='new-topic' && has('只读') && has('发送给 Gemini') && !btn('主线成员设置')");
   await check("all('create-topic')[0]?.fingerprint==='gemini-a' && !field('独立咨询草稿').value");
   await step("change('独立咨询草稿','只给这次咨询');to('board')");

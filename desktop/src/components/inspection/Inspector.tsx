@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Activity, BookOpen, CheckCircle2, FileDiff, History, RefreshCw, X } from 'lucide-react';
 import type { Delivery } from '../../shared/types';
@@ -34,7 +35,7 @@ export function Inspector(props: InspectionProps) {
     props.progressDock({id:target.id,runId:id,node:slot.current,close});
     return ()=>props.progressDock?.(null);
   },[isWork,tab,props.progressDock,id,target.id,close]);
-  const entries=hasProgress && !current ? [['progress', '进度', Activity] as const, ...sections] : sections;
+  const entries=hasProgress && !current ? [['progress', tr("进度"), Activity] as const, ...sections] : sections;
   const live = useMemo(() => ({ ...target, runId: undefined, head: undefined }), [target]);
   const ref = useRef<HTMLDialogElement>(null);
   const [drawer, setDrawer] = useState(() => matchMedia('(max-width: 1219px)').matches);
@@ -61,10 +62,10 @@ export function Inspector(props: InspectionProps) {
       (detail) => {
         if (!alive) return;
         const d = confirmedDelivery(target, detail);
-        set(d ? { d } : { error: '这次工作还没有可核对的交付记录，或版本已变化。' });
+        set(d ? { d } : { error: tr("这次工作还没有可核对的交付记录，或版本已变化。") });
       },
       () => {
-        if (alive) set({ error: '读取失败，请重新检查当前项目。' });
+        if (alive) set({ error: tr("读取失败，请重新检查当前项目。") });
       },
     );
     return () => {
@@ -77,12 +78,12 @@ export function Inspector(props: InspectionProps) {
     if(current) props.refreshStatus?.();
     refresh((x) => x + 1);
   };
-  const label = d ? versionName(d) : target.kind === 'work' ? '本轮工作' : '本次交付';
+  const label = d ? versionName(d) : target.kind === 'work' ? tr("本轮工作") : tr("本次交付");
   const Container = drawer ? 'dialog' : 'aside';
   return (
     <Container
       ref={ref}
-      aria-label="项目检查栏"
+      aria-label={tr("项目检查栏")}
       data-inspector=""
       onCancel={(e) => {
         e.preventDefault();
@@ -104,12 +105,12 @@ export function Inspector(props: InspectionProps) {
     >
       <div className="flex flex-col h-full min-w-0">
         <header className={'flex gap-2 items-center px-4 pb-3 ' + (drawer ? 'pt-6' : 'pt-3')}>
-          <strong className="flex-1 text-[13px]">{tab==='progress'?'工作进度':'项目检查'}</strong>
+          <strong className="flex-1 text-[13px]">{tab==='progress'?tr("工作进度"):tr("项目检查")}</strong>
           <button
             type="button"
             data-close=""
-            aria-label="关闭检查栏"
-            title="关闭检查栏 (Esc)"
+            aria-label={tr("关闭检查栏")}
+            title={tr("关闭检查栏 (Esc)")}
             onClick={close}
             className="cursor-pointer p-1.5 text-ink-secondary hover:text-ink hover:bg-hover rounded-lg"
           >
@@ -118,7 +119,7 @@ export function Inspector(props: InspectionProps) {
         </header>
         {!(tab==='progress' && !id) && <div className="flex gap-1 items-center px-4 pb-3">
           <select
-            aria-label="检查版本"
+            aria-label={tr("检查版本")}
             value={current ? 'current' : 'run'}
             className={selectStyle + ' flex-1'}
             onChange={(e) => {
@@ -132,28 +133,28 @@ export function Inspector(props: InspectionProps) {
           >
             {id && (
               <option value="run">
-                {target.group ? '组合 · ' : ''}
+                {target.group ? tr("组合 · ") : ''}
                 {label}
                 {d?.comparison?.head ? ' · ' + d.comparison.head.slice(0, 7) : ''}
               </option>
             )}
-            <option value="current">当前项目</option>
-            <option value="history">全部成果与历史…</option>
+            <option value="current">{tr("当前项目")}</option>
+            <option value="history">{tr("全部成果与历史…")}</option>
           </select>
-          <Button size="sm" variant="ghost" title="刷新检查栏" aria-label="刷新检查栏" onClick={reload}>
+          <Button size="sm" variant="ghost" title={tr("刷新检查栏")} aria-label={tr("刷新检查栏")} onClick={reload}>
             <RefreshCw size={14} />
           </Button>
           <Button
             size="sm"
             variant="ghost"
-            title="全部成果与历史"
-            aria-label="全部成果与历史"
+            title={tr("全部成果与历史")}
+            aria-label={tr("全部成果与历史")}
             onClick={() => history(id)}
           >
             <History size={14} />
           </Button>
         </div>}
-        <div className="flex gap-1 px-4 pb-2 border-b border-line" role="group" aria-label="检查栏内容">
+        <div className="flex gap-1 px-4 pb-2 border-b border-line" role="group" aria-label={tr("检查栏内容")}>
           {!(tab==='progress' && !id) && entries.map(([key, name, Icon]) => (
             <button
               key={key}
@@ -166,7 +167,7 @@ export function Inspector(props: InspectionProps) {
               }
             >
               <Icon size={13} />
-              {name}
+              {tr(name)}
             </button>
           ))}
         </div>
@@ -180,23 +181,23 @@ export function Inspector(props: InspectionProps) {
           ) : (
             <div className="p-4 text-ink-secondary space-y-3">
               <p>
-                {target.kind === 'consult' ? '这是只读咨询。' : '还没有这份项目的检查记录。'}
-                请选择一次交付以查看对应的改动和检查结果。
+                {target.kind === 'consult' ? tr("这是只读咨询。") : tr("此项目暂无检查记录。")}
+                {tr("请选择一次交付以查看对应的改动和检查结果。")}
               </p>
               <Button size="sm" onClick={() => history(id)}>
-                查看历史交付
+                {tr("查看历史交付")}
               </Button>
             </div>
           )
-        ) : target.live ? <p className="text-ink-secondary p-4">本轮仍在进行，完成后可查看结果。</p> : !d || !id ? (
+        ) : target.live ? <p className="text-ink-secondary p-4">{tr("本轮仍在进行，完成后可查看结果。")}</p> : !d || !id ? (
           <p className="text-ink-secondary p-4" role="status">
-            {version?.error || '正在核对工作版本…'}
+            {version?.error || tr("正在核对工作版本…")}
           </p>
         ) : (
           <>
             {d.error || d.reviewTaskIds?.length || d.comparison?.incomplete ? (
               <p role="alert" className="m-3 text-warn break-words max-h-24 overflow-auto">
-                {d.error || '部分改动尚未确认，请先核对交付记录。'}
+                {d.error || tr("部分改动尚未确认，请先核对交付记录。")}
               </p>
             ) : null}
             {tab === 'changes' ? (
@@ -214,19 +215,19 @@ export function Inspector(props: InspectionProps) {
 }
 
 function LocalChanges({status,retry}:{status:InspectionProps['projectStatus'];retry:()=>void}) {
-  if(!status) return <p role="status" className="p-4">正在检查当前项目…</p>;
+  if(!status) return <p role="status" className="p-4">{tr("正在检查当前项目…")}</p>;
   if(status.kind!=='repository') return <div className="p-4 space-y-2">
-    <p>{status.kind==='folder'?'这个文件夹没有使用 Git，无法列出本地改动。':
-       status.kind==='timeout'?'读取本地改动超时。':'暂时无法读取本地改动。'}</p>
-    <Button size="sm" onClick={retry}>重试</Button>
+    <p>{status.kind==='folder'?tr("这个文件夹没有使用 Git，无法列出本地改动。"):
+       status.kind==='timeout'?tr("读取本地改动超时。"):tr("暂时无法读取本地改动。")}</p>
+    <Button size="sm" onClick={retry}>{tr("重试")}</Button>
   </div>;
   return <div className="overflow-auto p-4 space-y-3">
-    <p>{status.clean?'当前项目没有未提交的改动。':'当前项目的本地改动也可能包含你自己编辑的文件。'}</p>
+    <p>{status.clean?tr("当前项目没有未提交的改动。"):tr("当前项目的本地改动也可能包含你自己编辑的文件。")}</p>
     {status.files.map((file,i)=><div key={i} className="flex items-baseline gap-2">
-      <span className="text-ink-secondary shrink-0">{file.status==='??'?'新增':['AA','DD'].includes(file.status)||file.status.includes('U')?'冲突':
-        file.status.includes('D')?'删除':file.status.includes('A')?'新增':'修改'}</span>
+      <span className="text-ink-secondary shrink-0">{file.status==='??'?tr("新增"):['AA','DD'].includes(file.status)||file.status.includes('U')?tr("冲突"):
+        file.status.includes('D')?tr("删除"):file.status.includes('A')?tr("新增"):tr("修改")}</span>
       <code className="select-text break-all">{file.name}</code>
     </div>)}
-    {status.limited && <p className="text-warn">清单不完整，请在项目中核对全部改动。</p>}
+    {status.limited && <p className="text-warn">{tr("清单不完整，请在项目中核对全部改动。")}</p>}
   </div>;
 }

@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useState } from 'react';
 import { Hand, Pause, Play, RefreshCw, Square, Trash2 } from 'lucide-react';
 import type { RepairRecord, RepairScope } from '../../shared/repairs';
@@ -18,11 +19,11 @@ type Props = Pick<DeliverablesProps, 'client' | 'onReview'> & RepairScope & {
 type Session = ReturnType<typeof useRepairs>;
 
 function StepResult({ step }: { step?: DesktopStep }) {
-  if (!step) return <span className="text-ink-muted">未验证</span>;
+  if (!step) return <span className="text-ink-muted">{tr("未验证")}</span>;
   return <div className="min-w-0 break-all">
     <span className={step.state === 'failed' ? 'text-err' : step.state === 'passed' ? 'text-ok' :
       step.state === 'attention' ? 'text-warn' : 'text-ink-secondary'}>
-      {step.state === 'attention' ? '待人工确认' : states[step.state]}
+      {step.state === 'attention' ? tr("待人工确认") : states[step.state]}
     </span>
     {step.elapsedMs != null && <span className="ml-2 text-ink-muted">{formatDuration(step.elapsedMs)}</span>}
     {step.actual && <p className="text-ink-secondary">{step.actual}</p>}
@@ -34,16 +35,16 @@ function Comparison({ row }: { row: RepairRecord }) {
   const columns = 'grid grid-cols-3 gap-3 px-3 py-2';
   return <div className="border border-line rounded-xl divide-y divide-line leading-5">
     <div className={columns + ' bg-canvas rounded-t-xl text-ink-secondary'}>
-      <span>原检查步骤与预期</span><span>修复前</span><span>复验结果{row.partial && '（部分）'}</span>
+      <span>{tr("原检查步骤与预期")}</span><span>{tr("修复前")}</span><span>{tr("复验结果")}{row.partial && tr("（部分）")}</span>
     </div>
     {before.steps.map((s, i) => <div key={i} className={columns}>
       <div className="break-all">
         <span className="font-medium">{i + 1}. {goal(s)}</span>
-        {row.selected.includes(i) && <span className="ml-2 text-activity">修复项</span>}
+        {row.selected.includes(i) && <span className="ml-2 text-activity">{tr("修复项")}</span>}
         <p className="text-ink-muted">{expectation(s)}</p>
       </div>
       <StepResult step={s}/>
-      {after?.steps[i] && !resultAt(row, i) ? <span className="text-warn">步骤不一致，待人工确认</span> :
+      {after?.steps[i] && !resultAt(row, i) ? <span className="text-warn">{tr("步骤不一致，待人工确认")}</span> :
         <StepResult step={resultAt(row, i)}/>}
     </div>)}
   </div>;
@@ -58,7 +59,7 @@ function Diagnostics({ row }: { row: RepairRecord }) {
     {preflight && <div className="space-y-1 break-all text-ink-secondary">
       <div className="flex items-baseline gap-x-2 flex-wrap">
         <span className={preflight.mode === 'automatic' ? 'text-ok' : 'text-warn'}>
-          {candidateId ? '候选预检' : '来源预检'} · {readiness[preflight.mode]}
+          {candidateId ? tr("候选预检") : tr("来源预检")} · {readiness[preflight.mode]}
         </span>
         <span className="text-ink-muted">{preflightInfo(preflight)}</span>
       </div>
@@ -73,14 +74,14 @@ function Diagnostics({ row }: { row: RepairRecord }) {
       <p>{guide}</p>
     </div>}
     {attempts && attempts.length > 0 && <details className="leading-5">
-      <summary className="cursor-pointer font-medium">最近 {attempts.length} 次复验
-        {candidateId && <span className="ml-2 font-normal text-ink-muted break-all">候选 {candidateId}</span>}
+      <summary className="cursor-pointer font-medium">{tr("最近 ")}{attempts.length}{tr(" 次复验")}
+        {candidateId && <span className="ml-2 font-normal text-ink-muted break-all">{tr("候选 ")}{candidateId}</span>}
       </summary>
-      <ol aria-label="复验历史" className="mt-1 divide-y divide-line">
+      <ol aria-label={tr("复验历史")} className="mt-1 divide-y divide-line">
         {attempts.map((a,i) => <li key={a.startedAt + '-' + i} className="py-2 break-all">
           <div className="flex flex-wrap gap-x-3">
             <span className="text-ink-muted tabular-nums">{new Date(a.startedAt).toLocaleString()}</span>
-            <span>{a.partial ? '部分' : '全部'} · 通过 {a.passed} / {a.total} 步</span>
+            <span>{a.partial ? tr("部分") : tr("全部")}{tr(" · 通过 ")}{a.passed} / {a.total}{tr(" 步")}</span>
             <span>{attemptSummary(a)}</span>
             <span className="ml-auto text-ink-muted">{formatDuration(a.endedAt - a.startedAt)}</span>
           </div>
@@ -113,66 +114,66 @@ function Entry({ row, session, onReview, client }: Pick<Props, 'client' | 'onRev
       <div className="flex items-center flex-wrap gap-3">
         <h3 className="font-semibold text-sm">{repairState(row)}</h3>
         <span className="text-ink-secondary break-all">{agentShortName(row.agent)}</span>
-        {row.manualOnly && <span className="text-ink-muted">提交时选择手动验证</span>}
+        {row.manualOnly && <span className="text-ink-muted">{tr("提交时选择手动验证")}</span>}
         <span className="ml-auto text-ink-muted">
-          {row.calls == null ? '调用次数未记录' : '调用 ' + row.calls + ' 次'} · {row.tokens == null ? 'Token 未记录' : row.tokens.toLocaleString() + ' Token'}
+          {row.calls == null ? tr("调用次数未记录") : tr("调用 ") + row.calls + tr(" 次")} · {row.tokens == null ? tr("Token 未记录") : row.tokens.toLocaleString() + ' Token'}
         </span>
       </div>
       <div className="grid grid-cols-2 gap-2 break-all">
         <div className="bg-canvas rounded-lg px-3 py-2">
-          <p className="text-ink-muted mb-1">来源版本</p>
+          <p className="text-ink-muted mb-1">{tr("来源版本")}</p>
           {version(row.before)} <span title={row.sourceHead}>· {row.sourceHead.slice(0, 9)}</span>
         </div>
         <div className="bg-canvas rounded-lg px-3 py-2">
-          <p className="text-ink-muted mb-1">修复候选</p>
-          {candidate || '暂无新候选'} {row.head && <span title={row.head}>· {row.head.slice(0, 9)}</span>}
+          <p className="text-ink-muted mb-1">{tr("修复候选")}</p>
+          {candidate || tr("暂无新候选")} {row.head && <span title={row.head}>· {row.head.slice(0, 9)}</span>}
         </div>
       </div>
       <div role="status" className="text-ink-secondary break-all leading-5">
         {row.message} {row.after?.message !== row.message && row.after?.message}
-        {phase === 'manual' && <p className="text-warn">请在试运行窗口处理。接管期间不记录输入和截图，继续后仅核对当前结果。</p>}
+        {phase === 'manual' && <p className="text-warn">{tr("请在试运行窗口处理。接管期间不记录输入和截图，继续后仅核对当前结果。")}</p>}
       </div>
       <Diagnostics row={row}/>
       <Comparison row={row}/>
       {!active && (row.phase === 'failed' || row.phase === 'incomplete') &&
-        <p className="leading-5 text-ink-secondary">如需再次修复，请试运行目标版本并从新报告发起，重新确认成员和预算。</p>}
+        <p className="leading-5 text-ink-secondary">{tr("如需再次修复，请试运行目标版本并从新报告发起，重新确认成员和预算。")}</p>}
       {candidate && <details className="text-ink-secondary leading-5 break-all" open={row.files.length < 4}>
-        <summary className="cursor-pointer font-medium text-ink">相对来源的改动 · {row.files.length} 个文件</summary>
+        <summary className="cursor-pointer font-medium text-ink">{tr("相对来源的改动 · ")}{row.files.length}{tr(" 个文件")}</summary>
         {row.files.map(f => <p key={f} className="font-mono select-text">{f}</p>)}
       </details>}
-      {row.canReview && !stale && row.canReplay && <p className="text-ink-muted leading-5">审阅会比较新候选与原项目。采纳需另行确认，撤销时恢复采纳前的项目，原候选单独保留。</p>}
+      {row.canReview && !stale && row.canReplay && <p className="text-ink-muted leading-5">{tr("审阅会比较新候选与原项目。采纳需另行确认，撤销时恢复采纳前的项目，原候选单独保留。")}</p>}
     </div>
     <footer className="border-t border-line px-4 py-3 space-y-2">
       {clearing ? <div className="flex items-center gap-2">
-        <span className="flex-1">仅清理此条文字记录，保留候选和项目文件。</span>
-        <Button size="sm" disabled={busy} onClick={() => confirm(false)}>取消</Button>
+        <span className="flex-1">{tr("仅清理此条文字记录，保留候选和项目文件。")}</span>
+        <Button size="sm" disabled={busy} onClick={() => confirm(false)}>{tr("取消")}</Button>
         <Button size="sm" variant="danger" disabled={busy || !!problem} onClick={() => {
           confirm(false); void act(row, 'clear');
-        }}>确认清理</Button>
+        }}>{tr("确认清理")}</Button>
       </div> : <>
         {canReplay && <div className="flex gap-x-3 gap-y-1 flex-wrap items-center text-ink-secondary">
           {subset && <label className="flex items-center gap-1.5 cursor-pointer">
             <input type="checkbox" checked={partial} disabled={busy} onChange={e => limit(e.target.checked)}/>
-            仅失败项及前置步骤
+            {tr("仅失败项及前置步骤")}
           </label>}
-          <span>{limited ? '检查第 1 至 ' + count + ' 步，其余不验证' : '复验全部 ' + total + ' 步'} · {manual ? '预检通过后再授权' : '重新授权运行和验收'}</span>
-          <span className="text-ink-muted">沿用候选，不重复修复</span>
+          <span>{limited ? tr("检查第 1 至 ") + count + tr(" 步，其余不验证") : tr("复验全部 ") + total + tr(" 步")} · {manual ? tr("预检通过后再授权") : tr("重新授权运行和验收")}</span>
+          <span className="text-ink-muted">{tr("沿用候选，不重复修复")}</span>
         </div>}
         <fieldset className="flex flex-wrap items-center gap-2 min-w-0" disabled={busy || !!problem}>
           {client.controlDesktopRepair && (active ? <>
-            {phase === 'running' && <Button size="sm" onClick={() => void act(row, 'pause')}><Pause size={13}/>暂停</Button>}
+            {phase === 'running' && <Button size="sm" onClick={() => void act(row, 'pause')}><Pause size={13}/>{tr("暂停")}</Button>}
             {(phase === 'running' || phase === 'paused') && <Button size="sm" onClick={() => void act(row, 'takeover')}>
-              <Hand size={14}/>手动接管</Button>}
+              <Hand size={14}/>{tr("手动接管")}</Button>}
             {(phase === 'manual' || phase === 'paused') && <Button size="sm" variant="primary" onClick={() => void act(row, 'resume')}>
-              <Play size={13}/>继续复验</Button>}
+              <Play size={13}/>{tr("继续复验")}</Button>}
             <Button size="sm" variant="danger" onClick={() => void act(row, 'stop')}>
-              <Square size={12}/>{row.phase === 'checking' || row.phase === 'launching' ? '停止复验' : '停止修复'}
+              <Square size={12}/>{row.phase === 'checking' || row.phase === 'launching' ? tr("停止复验") : tr("停止修复")}
             </Button>
-          </> : <Button size="sm" variant="ghost" onClick={() => confirm(true)}><Trash2 size={13}/>清理记录</Button>)}
+          </> : <Button size="sm" variant="ghost" onClick={() => confirm(true)}><Trash2 size={13}/>{tr("清理记录")}</Button>)}
           <span className="flex-1"/>
-          {row.canReview && candidate && !active && !stale && <Button size="sm" onClick={() => onReview(candidate)}>{row.canReplay ? '查看改动与采纳' : '查看审阅记录'}</Button>}
+          {row.canReview && candidate && !active && !stale && <Button size="sm" onClick={() => onReview(candidate)}>{row.canReplay ? tr("查看改动与采纳") : tr("查看审阅记录")}</Button>}
           {canReplay && <Button size="sm" variant="primary" onClick={() => { limit(false); void act(row, limited ? 'partial' : 'full'); }}>
-            <Play size={13}/>{manual ? '重新检查并复验' : retry ? '重试复验' : row.phase === 'passed' && !limited ? '复验全部' : '开始复验'}
+            <Play size={13}/>{manual ? tr("重新检查并复验") : retry ? tr("重试复验") : row.phase === 'passed' && !limited ? tr("复验全部") : tr("开始复验")}
           </Button>}
         </fieldset>
       </>}
@@ -191,20 +192,20 @@ function RecordsPanel({ client, dir, conversationId, initialId, close, onReview 
   const { rows, problem, busy, error } = session;
   const visible = rows?.filter(r => !filter || statusFilter(r) === filter);
   const current = visible?.find(r => r.id === id) ?? (!id || filter ? visible?.[0] : undefined);
-  return <Panel title="修复记录" wide close={close}>
+  return <Panel title={tr("修复记录")} wide close={close}>
     <div className="flex gap-3 items-center text-xs text-ink-secondary">
-      <select className={selectStyle} aria-label="按修复状态筛选" value={filter} disabled={busy}
+      <select className={selectStyle} aria-label={tr("按修复状态筛选")} value={filter} disabled={busy}
         onChange={e => { setFilter(e.target.value); select(undefined); }}>
-        <option value="">全部状态</option>
+        <option value="">{tr("全部状态")}</option>
         {Object.entries(repairFilters).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
-      <span>本对话 · {rows ? visible?.length + ' 条' : '读取中'}</span>
-      <span className="flex-1">关闭记录后可再次查看，复验需要手动发起。</span>
-      <Button size="sm" disabled={busy} onClick={session.refresh}><RefreshCw size={13}/>刷新</Button>
+      <span>{tr("本对话 · ")}{rows ? visible?.length + tr(" 条") : tr("读取中")}</span>
+      <span className="flex-1">{tr("关闭记录后可再次查看，复验需要手动发起。")}</span>
+      <Button size="sm" disabled={busy} onClick={session.refresh}><RefreshCw size={13}/>{tr("刷新")}</Button>
     </div>
     {(problem || error) && <p role="alert" className="text-xs text-err bg-err-soft p-2 rounded-lg break-all overflow-auto max-h-20">{problem || error}</p>}
     <div data-repairs="" className="flex border border-line rounded-xl overflow-hidden text-xs flex-1 min-h-0">
-      <nav aria-label="本对话的修复记录" className="bg-canvas w-48 shrink-0 border-r border-line overflow-auto p-2 space-y-1">
+      <nav aria-label={tr("本对话的修复记录")} className="bg-canvas w-48 shrink-0 border-r border-line overflow-auto p-2 space-y-1">
         {visible?.map(r => <button key={r.id} aria-pressed={current?.id === r.id} disabled={busy} onClick={() => select(r.id)}
           className="block text-left w-full px-3 py-2 rounded-lg space-y-1 hover:bg-hover aria-pressed:bg-active cursor-pointer">
           <span className="block font-medium">{repairState(r)}</span>
@@ -213,7 +214,7 @@ function RecordsPanel({ client, dir, conversationId, initialId, close, onReview 
         </button>)}
       </nav>
       {!problem && current ? <Entry key={current.id} row={current} session={session} client={client} onReview={onReview}/> :
-        <div className="flex-1 grid place-items-center text-ink-muted">{problem ? '请刷新重试' : rows ? id && visible?.length ? '原记录不可用，请重新选择。' : '没有符合条件的修复记录' : '正在读取修复记录…'}</div>}
+        <div className="flex-1 grid place-items-center text-ink-muted">{problem ? tr("请刷新重试") : rows ? id && visible?.length ? tr("原记录不可用，请重新选择。") : tr("没有符合条件的修复记录") : tr("正在读取修复记录…")}</div>}
     </div>
   </Panel>;
 }

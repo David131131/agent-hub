@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, FileCode2, FolderTree, Search } from 'lucide-react';
 import type { Artifact, ArtifactClient } from '../../shared/artifacts';
@@ -94,9 +95,9 @@ function Source({
     void client.getArtifact!(toRef(file)).then(
       (data) => {
         if (!active) return;
-        if (!data.type.startsWith('text/')) return warn('该文件暂不支持源码阅读。');
+        if (!data.type.startsWith('text/')) return warn(tr("该文件暂不支持源码阅读。"));
         const text = data.body.slice(0, 160000);
-        if (data.truncated || text.length !== data.body.length) warn('仅展示文件开头部分。');
+        if (data.truncated || text.length !== data.body.length) warn(tr("仅展示文件开头部分。"));
         load(text);
       },
       (e) => {
@@ -112,7 +113,7 @@ function Source({
     if (!sel || !block.current?.contains(sel.anchorNode) || !block.current?.contains(sel.focusNode)) return;
     const text = sel.toString();
     setQuote(text.length <= 4000 && text.trim() && body?.includes(text) ? text : '');
-    fail(text.length > 4000 ? '请将选段缩短到 4000 字以内。' : '');
+    fail(text.length > 4000 ? tr("请将选段缩短到 4000 字以内。") : '');
   }
   return (
     <div className="flex-1 min-h-0 min-w-0 flex flex-col gap-2">
@@ -131,24 +132,24 @@ function Source({
         onKeyUp={select}
         className="min-h-0 flex-1 overflow-auto bg-canvas rounded-xl p-4 text-xs font-mono leading-5 select-text"
       >
-        {body ?? (warning ? '' : '正在读取…')}
+        {body ?? (warning ? '' : tr("正在读取…"))}
       </pre>
       <footer className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
         <span className="flex-1">
-          {error || (quote ? '已选择 ' + quote.length + ' 字' : '选中源码后可引用到工作草稿')}
+          {error || (quote ? tr("已选择 ") + quote.length + tr(" 字") : tr("选中源码后可引用到工作草稿"))}
         </span>
         <Button
           size="sm"
           disabled={disabled || !quote}
           onClick={() => {
             try {
-              add(['参考当前项目文件 ' + JSON.stringify(file.name) + '（仅引用所选内容）', quote].join('\n'));
+              add([tr("参考当前项目文件 ") + JSON.stringify(file.name) + tr("（仅引用所选内容）"), quote].join('\n'));
             } catch (e) {
               fail(failureMessage(e));
             }
           }}
         >
-          引用到草稿
+          {tr("引用到草稿")}
         </Button>
       </footer>
     </div>
@@ -192,7 +193,7 @@ function Browser({
             )
             .sort((a, b) => a.name.localeCompare(b.name)),
         );
-        if (data.limited) fail('已达到扫描上限，只列出部分文件。');
+        if (data.limited) fail(tr("已达到扫描上限，只列出部分文件。"));
       },
       (e) => {
         if (active) fail(failureMessage(e));
@@ -206,9 +207,9 @@ function Browser({
   const needle = query.trim().toLowerCase();
 
   return (
-    <Panel wide title={'项目文件 · ' + member} close={close}>
+    <Panel wide title={tr("项目文件 · ") + member} close={close}>
       <div className="text-xs text-ink-muted">
-        只读查看当前项目。副本的改动请点「看结果」。引用只添加到草稿，发送前请检查敏感内容。
+        {tr("只读查看当前项目。副本的改动请点「看结果」。引用只添加到草稿，发送前请检查敏感内容。")}
       </div>
       <div className="flex gap-4 flex-1 min-h-0">
         <aside className="flex flex-col w-[27%] min-w-48 gap-2">
@@ -217,8 +218,8 @@ function Browser({
             <input
               autoFocus
               type="search"
-              placeholder="搜索文件名或路径"
-              aria-label="搜索项目源码"
+              placeholder={tr("搜索文件名或路径")}
+              aria-label={tr("搜索项目源码")}
               value={query}
               onChange={(e) => search(e.target.value)}
               className="min-w-0 w-full outline-none text-xs"
@@ -230,7 +231,7 @@ function Browser({
                 {error}
               </p>
             )}
-            {!files && !error && '正在读取目录…'}
+            {!files && !error && tr("正在读取目录…")}
             {files &&
               (needle ? (
                 files
@@ -240,14 +241,14 @@ function Browser({
                 <BranchView node={root} selected={selected} choose={choose} />
               ))}
             {files && !files.some((f) => f.name.toLowerCase().includes(needle)) && (
-              <p className="p-2">没有匹配的文本文件</p>
+              <p className="p-2">{tr("没有匹配的文本文件")}</p>
             )}
           </div>
         </aside>
         {selected ? (
           <Source key={selected.id} file={selected} client={client} add={add} disabled={disabled} />
         ) : (
-          <div className="grid flex-1 place-content-center text-ink-muted rounded-xl bg-canvas">选择文件阅读源码</div>
+          <div className="grid flex-1 place-content-center text-ink-muted rounded-xl bg-canvas">{tr("选择文件阅读源码")}</div>
         )}
       </div>
     </Panel>
@@ -273,13 +274,13 @@ export function ProjectFiles({
       <Button
         size="sm"
         variant="ghost"
-        aria-label="项目文件"
-        title="查看项目文件，引用源码"
+        aria-label={tr("项目文件")}
+        title={tr("查看项目文件，引用源码")}
         className="shrink-0"
         onClick={() => show(true)}
       >
         <FolderTree size={14} />
-        文件
+        {tr("文件")}
       </Button>
       {opened && (
         <Browser
@@ -290,7 +291,7 @@ export function ProjectFiles({
           close={() => show(false)}
           add={(quote) => {
             const next = [draft, quote].filter(Boolean).join('\n\n');
-            if (next.length > maxPrompt) throw Error('草稿过长，请缩短选段后再试。');
+            if (next.length > maxPrompt) throw Error(tr("草稿过长，请缩短选段后再试。"));
             update(next);
             show(false);
           }}

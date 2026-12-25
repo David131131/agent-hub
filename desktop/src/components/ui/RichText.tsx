@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { memo, useEffect, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { markdownBlocks, markdownInline } from '../../shared/markdown';
@@ -48,20 +49,20 @@ function CodeBlock({ language, text }: { language: string; text: string }) {
       await navigator.clipboard.writeText(text);
       setNotice('已复制');
     } catch {
-      setNotice('复制失败，请手动选择代码');
+      setNotice(tr("复制失败，请手动选择代码"));
     }
   }
   return (
     <div className="rounded-xl bg-hover px-4 pt-2 pb-3.5 my-3">
       <div className="mb-1 flex items-center justify-between gap-2 text-[11.5px] text-ink-muted select-none">
-        <span className="font-mono truncate">{language || '代码'}</span>
+        <span className="font-mono truncate">{language || tr("代码")}</span>
         <span role="status" className="ml-auto shrink-0">
-          {notice}
+          {tr(notice)}
         </span>
         <button
           type="button"
-          aria-label="复制代码"
-          title="复制代码"
+          aria-label={tr("复制代码")}
+          title={tr("复制代码")}
           onClick={() => void copy()}
           className="-mr-1 p-1.5 rounded-md cursor-pointer hover:bg-active hover:text-ink"
         >

@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { SessionLabel } from './workbench/SessionLabel';
 import { useWorkbench } from './workbench';
 import { Settings, ChevronRight, ChevronDown } from 'lucide-react';
@@ -26,6 +27,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { PermissionPicker } from './PermissionPicker';
+import { LanguagePicker } from './DesktopPreferences';
 import { AppUpdate } from './AppUpdate';
 import { MASCOT_MODE_LABELS, type MascotMode } from './pixel/registry';
 import { formatUsd } from '../shared/routing';
@@ -35,10 +37,10 @@ import { ProjectActionsMenu } from './ProjectActionsMenu';
 import { AgentDot, HubLogo } from './ui/Icons';
 
 const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
-  thinking: '思考中',
-  meeting: '讨论中',
-  running: '工作中',
-  reviewing: '总结中',
+  get thinking() { return tr("思考中"); },
+  get meeting() { return tr("讨论中"); },
+  get running() { return tr("工作中"); },
+  get reviewing() { return tr("总结中"); },
 };
 
 import { workingCount, quotaPercent, lowestQuota } from '../shared/activity';
@@ -77,12 +79,12 @@ interface SidebarProps {
 }
 
 const NAV_ITEMS: { id: NavTab; label: string; shortcut: string; icon: typeof MessageSquare }[] = [
-  { id: 'chat', label: '对话', shortcut: shortcut + '1', icon: MessageSquare },
-  { id: 'board', label: '看板', shortcut: shortcut + '2', icon: KanbanSquare },
-  { id: 'deliverables', label: '成果', shortcut: shortcut + '6', icon: PackageOpen },
-  { id: 'projects', label: '项目', shortcut: shortcut + '3', icon: FolderKanban },
-  { id: 'accounts', label: '账号', shortcut: shortcut + '4', icon: ShieldCheck },
-  { id: 'config', label: '配置', shortcut: shortcut + '5', icon: SlidersHorizontal },
+  { id: 'chat', get label() { return tr("对话"); }, shortcut: shortcut + '1', icon: MessageSquare },
+  { id: 'board', get label() { return tr("看板"); }, shortcut: shortcut + '2', icon: KanbanSquare },
+  { id: 'deliverables', get label() { return tr("成果"); }, shortcut: shortcut + '6', icon: PackageOpen },
+  { id: 'projects', get label() { return tr("项目"); }, shortcut: shortcut + '3', icon: FolderKanban },
+  { id: 'accounts', get label() { return tr("账号"); }, shortcut: shortcut + '4', icon: ShieldCheck },
+  { id: 'config', get label() { return tr("配置"); }, shortcut: shortcut + '5', icon: SlidersHorizontal },
 ];
 
 function formatResetShort(iso?: string): string {
@@ -92,8 +94,8 @@ function formatResetShort(iso?: string): string {
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) return `${hh}:${mm} 重置`;
-  return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm} 重置`;
+  if (d.toDateString() === now.toDateString()) return tr("{0}:{1} 重置", hh, mm);
+  return tr("{0}/{1} {2}:{3} 重置", d.getMonth() + 1, d.getDate(), hh, mm);
 }
 
 function quotaBarColor(agentColor: string, fraction: number): string {
@@ -123,17 +125,17 @@ function QuotaBlock({
       <button
         className="flex gap-2 items-center w-full rounded text-left text-[12px] text-ink-secondary hover:text-ink cursor-pointer"
         onClick={onAccounts}
-        title="管理账号"
+        title={tr("管理账号")}
       >
         {count ? <Signal agent={agent} /> : <AgentDot agent={agent} size="sm" />}
         <strong className="font-medium">{name}</strong>
         <span className={'ml-auto text-[11px] ' + (count ? 'text-activity' : 'text-ok')}>
-          {count ? '工作中 × ' + count : '就绪'}
+          {count ? tr("工作中 × ") + count : tr("就绪")}
         </span>
       </button>
       {(!quota.available || quota.note) && (
         <p className="text-[11px] text-ink-muted break-words pl-4">
-          {quota.note || (loading ? '读取中…' : '暂无额度数据')}
+          {quota.note || (loading ? tr("读取中…") : tr("暂无额度数据"))}
         </p>
       )}
       {quota.available ? (
@@ -147,7 +149,7 @@ function QuotaBlock({
               <div
                 key={b.id}
                 className="space-y-0.5"
-                title={`${name} ${b.label} 剩余 ${pct}%${resetLabel ? ` · ${resetLabel}` : ''}`}
+                title={tr("{0} {1} 剩余 {2}%{3}", name, b.label, pct, resetLabel ? ` · ${resetLabel}` : '')}
               >
                 <div className="flex items-center justify-between leading-none">
                   <span className="text-[10px] text-ink-muted">{b.label}</span>
@@ -247,13 +249,13 @@ function TeamSummary({
         ref={trigger}
         type="button"
         aria-label={
-          '团队状态和剩余额度，' +
+          tr("团队状态和剩余额度，") +
           members
             .map(
               (m) =>
                 agentMeta(m.id).shortName +
-                (m.count ? '工作中' : '') + m.help +
-                (m.pct === undefined ? '暂无数据' : m.pct + '%'),
+                (m.count ? tr("工作中") : '') + m.help +
+                (m.pct === undefined ? tr("暂无数据") : m.pct + '%'),
             )
             .join('，')
         }
@@ -263,7 +265,7 @@ function TeamSummary({
           'w-full h-9 rounded-lg px-2 flex justify-between items-center gap-1 text-[11px] tabular-nums cursor-pointer hover:bg-hover ' +
           (mode ? 'bg-hover' : '')
         }
-        title={mode === 'pinned' ? '收起团队与额度' : '点击固定团队与额度'}
+        title={mode === 'pinned' ? tr("收起团队与额度") : tr("点击固定团队与额度")}
         onClick={() => show(mode === 'pinned' ? undefined : 'pinned')}
       >
         {(members.length <= 4 ? members : [...members].sort((a,b) =>
@@ -300,14 +302,14 @@ function TeamSummary({
         <div className="absolute left-0 bottom-full pb-1.5 w-[286px] z-40">
           <section
             id="team-detail"
-            aria-label="团队状态和剩余额度"
+            aria-label={tr("团队状态和剩余额度")}
             className="rounded-2xl border border-line bg-surface p-4 shadow-xl max-h-[calc(100vh-105px)] overflow-auto"
           >
             <div className="flex items-center gap-1 mb-2">
-              <h2 className="font-semibold text-[13px] flex-1">团队与剩余额度</h2>
+              <h2 className="font-semibold text-[13px] flex-1">{tr("团队与剩余额度")}</h2>
               <button
-                title="刷新模型额度"
-                aria-label="刷新模型额度"
+                title={tr("刷新模型额度")}
+                aria-label={tr("刷新模型额度")}
                 disabled={quotasLoading}
                 onClick={onRefreshQuotas}
                 className="p-1.5 rounded-lg hover:bg-hover text-ink-secondary disabled:opacity-50 cursor-pointer"
@@ -315,7 +317,7 @@ function TeamSummary({
                 <RefreshCw size={13} className={quotasLoading ? 'animate-spin' : ''} />
               </button>
               <button
-                aria-label="关闭额度面板"
+                aria-label={tr("关闭额度面板")}
                 className="p-1.5 rounded-lg hover:bg-hover text-ink-secondary cursor-pointer"
                 onClick={() => {
                   close();
@@ -325,8 +327,8 @@ function TeamSummary({
                 <X size={14} />
               </button>
             </div>
-            <p className="text-[11px] text-ink-muted">摘要显示各家最低剩余额度 · 所有项目</p>
-            {local && <p className="text-xs text-activity my-1">本机正在处理任务</p>}
+            <p className="text-[11px] text-ink-muted">{tr("摘要显示各家最低剩余额度 · 所有项目")}</p>
+            {local && <p className="text-xs text-activity my-1">{tr("本机正在处理任务")}</p>}
             <div className="divide-y divide-line/70">
               {members.map(({ id, quota, count, help }) => (
                 <div key={id} className="py-3 last:pb-0">
@@ -346,7 +348,7 @@ function TeamSummary({
               ))}
             </div>
             {totalCostUsd > 0 && (
-              <p className="text-[11px] text-ink-muted mt-3">本次 API 等价估算 {formatUsd(totalCostUsd)}</p>
+              <p className="text-[11px] text-ink-muted mt-3">{tr("本次 API 等价估算 ")}{formatUsd(totalCostUsd)}</p>
             )}
           </section>
         </div>
@@ -491,23 +493,23 @@ export function Sidebar({
         <div className="app-no-drag shrink-0 flex items-center gap-1 mx-2.5 mb-2">
           <button
             type="button"
-            aria-label="搜索全部会话"
+            aria-label={tr("搜索全部会话")}
             aria-haspopup="dialog"
-            title={`搜索「${currentProject.name}」的全部会话` + (summary ? ` · 共 ${summary.total} 条，${summary.unread} 条未读` : '')}
+            title={tr("搜索「{0}」的全部会话", currentProject.name) + (summary ? tr(" · 共 {0} 条，{1} 条未读", summary.total, summary.unread) : '')}
             onClick={() => showSessions('search')}
             className="flex flex-1 min-w-0 h-8 items-center gap-1.5 px-2 rounded-lg border border-line bg-surface text-ink-secondary hover:text-ink hover:border-line-strong cursor-pointer"
           >
             <Search size={14} className="shrink-0 text-ink-muted" />
-            <span className="text-[12px] whitespace-nowrap">全部会话</span>
+            <span className="text-[12px] whitespace-nowrap">{tr("全部会话")}</span>
             {summary && <span className={`truncate text-[10px] tabular-nums ${summary.unread ? 'text-activity' : 'text-ink-muted'}`}>
-              {summary.unread ? `${summary.unread} 未读` : summary.total}
+              {summary.unread ? tr("{0} 未读", summary.unread) : summary.total}
             </span>}
             <kbd className="ml-auto shrink-0 text-[10px] font-mono text-ink-muted">{shortcut}K</kbd>
           </button>
           <button
             type="button"
-            aria-label="上次会话"
-            title="上次会话 · ⌘ / Ctrl + Shift + K"
+            aria-label={tr("上次会话")}
+            title={tr("上次会话 · ⌘ / Ctrl + Shift + K")}
             disabled={!summary?.hasPrevious}
             onClick={() => showSessions('last')}
             className="size-8 shrink-0 inline-flex items-center justify-center rounded-lg text-ink-muted enabled:hover:text-ink enabled:hover:bg-hover enabled:cursor-pointer disabled:opacity-40"
@@ -518,7 +520,7 @@ export function Sidebar({
       )}
 
       {/* Primary navigation */}
-      <nav className="px-2.5 shrink-0 space-y-0.5" aria-label="主导航">
+      <nav className="px-2.5 shrink-0 space-y-0.5" aria-label={tr("主导航")}>
         {(shell ? NAV_ITEMS.slice(0,3) : NAV_ITEMS).map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -531,7 +533,7 @@ export function Sidebar({
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" strokeWidth={active ? 2 : 1.75} />
-              <span>{shell?(item.id==='chat'?'工作台':item.id==='board'?'总览':'成果'):item.label}</span>
+              <span>{shell?(item.id==='chat'?tr("工作台"):item.id==='board'?tr("总览"):tr("成果")):item.label}</span>
               {item.id === 'board' && runningCount > 0 ? (
                 <span
                   className="ml-auto inline-flex items-center gap-1 text-[10px] font-mono font-medium px-1.5 py-0.5 rounded-full tabular-nums"
@@ -552,17 +554,17 @@ export function Sidebar({
       </nav>
       <div className="pt-4 px-3 flex flex-col flex-1 min-h-0">
         <div className="flex items-center justify-between mb-1.5 px-1.5">
-          <button type="button" onClick={()=>onSelectTab('projects')} title="项目管理" className="cursor-pointer text-[11px] font-medium text-ink-muted hover:text-ink">
-            我的项目
-            {!!background && <span className="ml-2 text-activity">后台 {background}</span>}
+          <button type="button" onClick={()=>onSelectTab('projects')} title={tr("项目管理")} className="cursor-pointer text-[11px] font-medium text-ink-muted hover:text-ink">
+            {tr("我的项目")}
+            {!!background && <span className="ml-2 text-activity">{tr("后台 ")}{background}</span>}
           </button>
           <button
             type="button"
             onClick={onNewProject}
-            title="新建或导入项目"
+            title={tr("新建或导入项目")}
             className="app-no-drag p-1 -mr-1 rounded text-ink-muted hover:text-ink hover:bg-hover transition-colors cursor-pointer"
           >
-            <span className="flex items-center gap-1 text-[11px]"><Plus className="w-3.5 h-3.5" />{shell && '新项目'}</span>
+            <span className="flex items-center gap-1 text-[11px]"><Plus className="w-3.5 h-3.5" />{shell && tr("新项目")}</span>
           </button>
         </div>
         {projects.length === 0 ? (
@@ -571,7 +573,7 @@ export function Sidebar({
             onClick={onNewProject}
             className="app-no-drag w-full px-2 py-2 rounded-lg border border-dashed border-line text-[11.5px] text-ink-muted hover:text-ink hover:border-line-strong text-left cursor-pointer transition-colors"
           >
-            + 创建第一个项目
+            {tr("+ 创建第一个项目")}
           </button>
         ) : (
           <>
@@ -579,8 +581,8 @@ export function Sidebar({
               <label className="mb-1.5 px-2 flex gap-1.5 items-center h-7 bg-hover rounded-lg text-ink-muted focus-within:ring-1 ring-line-strong">
                 <Search size={13} />
                 <input
-                  aria-label="搜索项目"
-                  placeholder="搜索项目"
+                  aria-label={tr("搜索项目")}
+                  placeholder={tr("搜索项目")}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={(e) => {
@@ -589,21 +591,21 @@ export function Sidebar({
                   className="text-[12px] flex-1 min-w-0 bg-transparent outline-none text-ink placeholder:text-ink-muted"
                 />
                 {search && (
-                  <button type="button" aria-label="清除搜索" className="cursor-pointer" onClick={() => setSearch('')}>
+                  <button type="button" aria-label={tr("清除搜索")} className="cursor-pointer" onClick={() => setSearch('')}>
                     <X size={13} />
                   </button>
                 )}
               </label>
             )}
             <div ref={list} className="space-y-0.5 min-h-0 flex-1 overflow-y-auto pb-2">
-              {!visible.length && <p className="text-xs p-2 text-ink-muted">没有找到项目</p>}
+              {!visible.length && <p className="text-xs p-2 text-ink-muted">{tr("没有找到项目")}</p>}
               {visible.map((proj) => {
                 const isCurrent = currentProject?.path === proj.path;
                 const activity = projectActivities[proj.path] ?? 'idle';
                 const isWorking = activity !== 'idle';
                 const ws = sessions[proj.path];
                 const request = preferred(ws?.requests ?? []);
-                const notice = ws?.saveError ? '需检查' : ws?.notice;
+                const notice = ws?.saveError ? tr("需检查") : ws?.notice;
                 const count = ws?.liveTasks.filter((t) => t.status === 'done').length ?? 0;
                 const progress =
                   activity === 'running' && ws?.liveTasks.length && ws.phase !== '检查工作区'
@@ -626,7 +628,7 @@ export function Sidebar({
                         : 'text-ink-secondary hover:bg-hover hover:text-ink'
                     }`}
                   >
-                    {shell && <button aria-label={'展开项目 '+proj.name} className="shrink-0 text-ink-muted cursor-pointer"
+                    {shell && <button aria-label={tr("展开项目 ")+proj.name} className="shrink-0 text-ink-muted cursor-pointer"
                       aria-expanded={isCurrent && (activeTab==='chat' || !!shell.quick.length) && !folded} onClick={e=>{
                         if (isCurrent && (activeTab==='chat' || shell.quick.length)) fold(!folded);
                         else if (isCurrent) onSelectTab('chat');
@@ -649,7 +651,7 @@ export function Sidebar({
                       ) : (
                         !shell && <Folder className={`w-3.5 h-3.5 shrink-0 ${isCurrent ? 'text-ink' : 'text-ink-muted'}`} />
                       )}
-                      {pins?.has(proj) && <Pin aria-label="已置顶" size={12} className="shrink-0 text-ink-secondary" fill="currentColor"/>}
+                      {pins?.has(proj) && <Pin aria-label={tr("已置顶")} size={12} className="shrink-0 text-ink-secondary" fill="currentColor"/>}
                       <span className="truncate flex-1">{proj.name}</span>
                       {request && ws.requests ? (
                         <span title={requestSummary(ws.requests)} className={'shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium '+toneClass[requestStatus(request).tone]}>
@@ -664,12 +666,12 @@ export function Sidebar({
                           {progress}
                         </span>
                       ) : opening === proj.path ? (
-                        <span className="text-[10px] text-ink-muted shrink-0">打开中</span>
+                        <span className="text-[10px] text-ink-muted shrink-0">{tr("打开中")}</span>
                       ) : notice ? (
                         <span
                           className={`text-[10px] font-medium shrink-0 px-1.5 py-0.5 rounded-full leading-none ${tone}`}
                         >
-                          {notice}
+                          {tr(notice)}
                         </span>
                       ) : proj.runCount > 0 ? (
                         <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0 group-hover/proj:hidden">
@@ -677,7 +679,7 @@ export function Sidebar({
                         </span>
                       ) : null}
                     </button>
-                    {isCurrent && shell && <button type="button" title="新建会话" aria-label="新建会话"
+                    {isCurrent && shell && <button type="button" title={tr("新建会话")} aria-label={tr("新建会话")}
                       className="shrink-0 rounded p-1 hover:bg-hover text-ink-secondary cursor-pointer" onClick={()=>showSessions('new')}>
                       <Plus size={15}/>
                     </button>}
@@ -698,8 +700,8 @@ export function Sidebar({
                       onSelectTab('chat');
                     }} className="flex gap-2 items-center cursor-pointer hover:bg-hover rounded-lg text-left w-full px-2 py-1.5"
                       title={[entry.member,entry.title,entry.status].filter(Boolean).join(' · ')}>
-                      {entry.favorite && <Pin size={12} aria-label="已置顶" fill="currentColor" className="shrink-0"/>}
-                      {shell.config ? <SessionLabel {...entry}/> : <><span className="shrink-0 text-ink-muted text-[10px]">{entry.kind==='lead' && entry.member==='历史主线' ? '历史' : {lead:'主线',work:'工作',consult:'问问'}[entry.kind]}</span>
+                      {entry.favorite && <Pin size={12} aria-label={tr("已置顶")} fill="currentColor" className="shrink-0"/>}
+                      {shell.config ? <SessionLabel {...entry}/> : <><span className="shrink-0 text-ink-muted text-[10px]">{entry.kind==='lead' && entry.member==='历史主线' ? tr("历史") : {lead:tr("主线"),work:tr("工作"),consult:tr("咨询")}[entry.kind]}</span>
                       <span className="truncate">{entry.title}</span></>}
                     </button>)}
                   </div>}
@@ -734,8 +736,8 @@ export function Sidebar({
             <button
               type="button"
               onClick={onCycleMascotMode}
-              aria-label={'切换像素工位显示，当前' + MASCOT_MODE_LABELS[mascotMode]}
-              title="切换像素角色显示 · 工位常驻 / 仅运行时 / 关闭"
+              aria-label={tr("切换像素工位显示，当前") + MASCOT_MODE_LABELS[mascotMode]}
+              title={tr("切换像素角色显示 · 工位常驻 / 仅运行时 / 关闭")}
               className="inline-flex items-center gap-1 px-1.5 h-7 rounded-lg text-[10.5px] text-ink-muted hover:text-ink hover:bg-hover transition-colors cursor-pointer whitespace-nowrap"
             >
               <Sparkles className="w-3 h-3 shrink-0" />
@@ -743,28 +745,29 @@ export function Sidebar({
             </button>
             <button
               onClick={onToggleTheme}
-              title={theme === 'light' ? '切换到深色模式' : '切换到浅色模式'}
+              title={theme === 'light' ? tr("切换到深色模式") : tr("切换到浅色模式")}
               className="w-7 h-7 rounded-lg flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-hover transition-colors cursor-pointer"
             >
               {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
             </button>
             {shell && <div ref={settings} className="relative">
-              <button ref={trigger} type="button" aria-label="设置" aria-expanded={menu}
+              <button ref={trigger} type="button" aria-label={tr("设置")} aria-expanded={menu}
                 className="size-7 rounded-lg hover:bg-hover text-ink-secondary cursor-pointer inline-flex items-center justify-center"
                 onClick={()=>showMenu(!menu)}><Settings size={15}/></button>
-              <div data-project-tools="" className={'absolute bottom-9 -right-1 z-40 w-[240px] text-xs rounded-xl p-2 border border-line elevated-panel shadow-xl '+
+              <div data-project-tools="" className={'absolute bottom-9 -left-[170px] z-40 w-[240px] text-xs rounded-xl p-2 border border-line elevated-panel shadow-xl '+
                 (menu?'':'invisible pointer-events-none [&_dialog]:visible [&_dialog]:pointer-events-auto')}>
-                <p className="px-2 py-1.5 text-ink-muted">应用</p>
+                <p className="px-2 py-1.5 text-ink-muted">{tr("应用设置")}</p>
                 {NAV_ITEMS.slice(2).filter(item=>item.id!=='deliverables').map(({id,icon:Icon,shortcut:keys})=>
                   <button key={id} className="flex items-center gap-2 w-full p-2 hover:bg-hover rounded-lg cursor-pointer"
                     onClick={()=>{showMenu(false);onSelectTab(id);}}>
-                    <Icon size={14}/>{id==='projects'?'项目管理':id==='accounts'?'账号与工具':'路由与配置'}
+                    <Icon size={14}/>{id==='projects'?tr("项目管理"):id==='accounts'?tr("账号与工具"):tr("路由与配置")}
                     <span className="ml-auto text-ink-muted text-[10px]">{keys}</span>
                   </button>)}
-                {currentProject && <p className="border-t border-line mt-1 pt-2 px-2 text-ink-muted truncate">当前项目 · {currentProject.name}</p>}
+                <div className="p-2"><LanguagePicker /></div>
+                {currentProject && <p className="border-t border-line mt-1 pt-2 px-2 text-ink-muted truncate">{tr("当前项目 · ")}{currentProject.name}</p>}
                 <button type="button" className="flex items-center gap-2 w-full p-2 hover:bg-hover rounded-lg cursor-pointer"
                   onClick={()=>{showMenu(false);onSelectTab('deliverables');}}>
-                  <PackageOpen size={14}/>成果与历史<span className="ml-auto text-ink-muted text-[10px]">{shortcut}6</span>
+                  <PackageOpen size={14}/>{tr("成果与历史")}<span className="ml-auto text-ink-muted text-[10px]">{shortcut}6</span>
                 </button>
                 <div className="flex items-center gap-0.5 flex-wrap" onClick={e=>{
                   if ((e.target as Element).closest('button') && !(e.target as Element).closest('dialog')) showMenu(false);

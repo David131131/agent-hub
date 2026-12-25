@@ -1,3 +1,4 @@
+import { tr, language } from '../i18n/index.js';
 import { useState, type ReactNode } from 'react';
 import { ChevronRight, FileCode2, GitBranch, Terminal } from 'lucide-react';
 import type { LiveTaskRecord } from '../shared/types';
@@ -27,16 +28,16 @@ function ActivityTrail({ details }: { details: ReturnType<typeof activityDetails
   const [open, setOpen] = useState(false);
   const { steps, files, live, toolSteps } = details;
   if (!steps.length && !files.length) return null;
-  const fileLabel = live ? '观察到变化' : '变动文件';
+  const fileLabel = live ? tr("观察到变化") : tr("变动文件");
   return (
     <details onToggle={e => setOpen(e.currentTarget.open)} className="group/trail min-w-0 text-[11px] text-ink-secondary">
-      <summary className="flex items-center gap-1.5 cursor-pointer hover:text-ink list-none" title="展开最近活动和文件">
+      <summary className="flex items-center gap-1.5 cursor-pointer hover:text-ink list-none" title={tr("展开最近活动和文件")}>
         <ChevronRight size={12} className="shrink-0 group-open/trail:rotate-90" />
-        <span className="shrink-0">{toolSteps.length ? '近期工具记录 ' + toolSteps.length + ' 条' : '最近活动'}</span>
+        <span className="shrink-0">{toolSteps.length ? tr("近期工具记录 ") + toolSteps.length + tr(" 条") : tr("最近活动")}</span>
         {!!files.length && (
           <>
             <FileCode2 size={12} className="ml-1 shrink-0" />
-            <span className="shrink-0">{files.length} 个文件</span>
+            <span className="shrink-0">{files.length}{tr(" 个文件")}</span>
             <span className="truncate font-mono text-ink-muted" title={files[0]}>{files[0]}</span>
           </>
         )}
@@ -49,11 +50,11 @@ function ActivityTrail({ details }: { details: ReturnType<typeof activityDetails
           </div>
         )}
         {!!steps.length && (
-          <ol aria-label="最近活动" className="space-y-1">
+          <ol aria-label={tr("最近活动")} className="space-y-1">
             {steps.slice().reverse().map((step, i) => (
               <li key={steps.length - i} className="flex gap-2">
                 <time className="text-ink-muted tabular-nums shrink-0">
-                  {new Date(step.time).toLocaleTimeString('zh-CN', { hour12: false })}
+                  {new Date(step.time).toLocaleTimeString(language(), { hour12: false })}
                 </time>
                 <span>{agentMeta(step.agent).shortName} · {step.label}</span>
               </li>
@@ -92,7 +93,7 @@ export function StudioTaskCard({ record: r, help, waiting, compact, now, onOpen,
         type="button"
         data-task={r.task.id}
         onClick={onOpen}
-        title={help ? '处理请求 · ' + help.query.question : '查看日志 · ' + r.task.title}
+        title={help ? tr("处理请求 · ") + help.query.question : tr("查看日志 · ") + r.task.title}
         className="block w-full min-w-0 text-left space-y-1.5 rounded-md hover:bg-hover/70 cursor-pointer"
       >
         <span className="flex items-center gap-2 min-w-0">
@@ -107,7 +108,7 @@ export function StudioTaskCard({ record: r, help, waiting, compact, now, onOpen,
               <span className="flex-1 min-w-8 font-mono text-[10.5px] truncate text-ink-muted">{r.task.id}</span>
               {status ? <span className={'text-[11px] rounded-md px-2 py-0.5 ' + toneClass[status.tone]}>{status.label}</span>
                 : phase ? <span className="text-xs text-warn">{phase}</span>
-                : retry ? <span className="text-xs text-warn">等待重试</span>
+                : retry ? <span className="text-xs text-warn">{tr("等待重试")}</span>
                 : <TaskStatusPill status={r.status} />}
             </span>
             <span className="block text-[13px] font-medium text-ink leading-snug line-clamp-2">{r.task.title}</span>
@@ -115,18 +116,18 @@ export function StudioTaskCard({ record: r, help, waiting, compact, now, onOpen,
         </span>
         {action && (
           <span className={'block text-xs line-clamp-2 ' + (problem || status?.tone === 'err' ? 'text-err' : 'text-ink-secondary')}>
-            {help ? '处理请求 → ' : !waiting && !problem && r.status !== 'merging' ? '最近 · ' : ''}{action}
+            {help ? tr("处理请求 → ") : !waiting && !problem && r.status !== 'merging' ? tr("最近 · ") : ''}{action}
           </span>
         )}
         {help && help.query.question !== action && <span className="block line-clamp-2 text-xs text-ink-secondary">{help.query.question}</span>}
         {!help && control?.phase === 'disabled' && (
-          <span className="block text-[11px] text-ink-muted">控制不可用{control.reason && ' · ' + control.reason}</span>
+          <span className="block text-[11px] text-ink-muted">{tr("控制不可用")}{control.reason && ' · ' + control.reason}</span>
         )}
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-muted">
           {!compact && <TaskTypeBadge type={r.task.type} />}
           {!compact && !waiting && !!r.task.dependsOn.length && <span className="font-mono truncate">← {r.task.dependsOn.join(', ')}</span>}
           {!waiting && (details.live || r.durationMs !== undefined) && <TaskActivity record={r} now={now} />}
-          {!help && <span className="ml-auto inline-flex gap-1 items-center"><Terminal size={12} />日志</span>}
+          {!help && <span className="ml-auto inline-flex gap-1 items-center"><Terminal size={12} />{tr("日志")}</span>}
         </span>
       </button>
       <ActivityTrail key={r.task.id} details={details} />
@@ -135,10 +136,10 @@ export function StudioTaskCard({ record: r, help, waiting, compact, now, onOpen,
       </p>}
       {!retry && !!r.retries?.length && (
         <p className="text-[11px] text-ink-muted">
-          {r.retries.some(item => item.started) ? '已自动重试 ' + r.retries.filter(item => item.started).length + ' 次' : '重试前已停止'}
+          {r.retries.some(item => item.started) ? tr("已自动重试 ") + r.retries.filter(item => item.started).length + tr(" 次") : tr("重试前已停止")}
         </p>
       )}
-      {handoff && <p className="text-[11px] text-warn">接力 · {r.handoffHistory!.map(h => agentMeta(h.fromAgent).shortName + ' → ' + agentMeta(h.toAgent).shortName).join(' · ')}</p>}
+      {handoff && <p className="text-[11px] text-warn">{tr("接力 · ")}{r.handoffHistory!.map(h => agentMeta(h.fromAgent).shortName + ' → ' + agentMeta(h.toAgent).shortName).join(' · ')}</p>}
       {r.keptBranch ? (
         <div className="flex items-center gap-1.5 text-warn text-[11px]" title={r.keptBranch}>
           <GitBranch size={12} className="shrink-0" /><span className="truncate font-mono">{r.keptBranch}</span>
@@ -148,7 +149,7 @@ export function StudioTaskCard({ record: r, help, waiting, compact, now, onOpen,
       {(help || controls != null) && (
         <div className="flex flex-wrap items-center gap-2 text-xs border-t border-line pt-1.5 empty:hidden">
           {help && <button type="button" onClick={onLog} className="inline-flex gap-1 items-center text-ink-secondary cursor-pointer hover:text-ink">
-            <Terminal size={12} />查看日志
+            <Terminal size={12} />{tr("查看日志")}
           </button>}
           {controls}
         </div>

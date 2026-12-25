@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path';
 
 // The cold-start runner owns its disposable profile across two launches.
 // Standalone smoke tests create and clean up their own profile.
-export function isolatedDesktop({ profile, restarted = false, review = true } = {}) {
+export function isolatedDesktop({ profile, restarted = false, review = true, language = 'zh-CN' } = {}) {
   const parent = realpathSync(tmpdir());
   const home = profile ? realpathSync(profile) : mkdtempSync(join(parent, 'hub-smoke-'));
   if (profile && (dirname(home) !== parent || !/^hub-restart-[\w-]{6}$/.test(basename(home)))) {
@@ -29,6 +29,7 @@ export function isolatedDesktop({ profile, restarted = false, review = true } = 
   });
   app.setPath('home', home);
   app.setPath('userData', home);
+  if (!restarted && language) writeFileSync(join(home, 'desktop-settings.json'), JSON.stringify({language}));
   app.commandLine.appendSwitch('disable-background-networking');
   // Direct smoke runs own their profile only until quit. Do not leave Dawn
   // writing its disk cache while that same process is removing the directory.

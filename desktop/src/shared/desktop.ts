@@ -2,6 +2,8 @@ import type { WorkspaceState } from './types.js';
 
 export const desktopCommands = [
   'status',
+  'languageEn',
+  'languageZh',
   'enableClaude',
   'disableClaude',
   'launchOn',
@@ -28,6 +30,7 @@ export interface QuietTask {
   since: number;
 }
 export interface DesktopStatus {
+  language?: import('../i18n/index.js').Language;
   launchSupported: boolean;
   launch: boolean;
   claude: boolean;

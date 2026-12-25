@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { agentMeta, TASK_TYPE_LABELS } from '../../shared/routing';
 import type { AgentId, AuthState, LiveTaskStatus, TaskType } from '../../shared/types';
 import { AgentDot } from './Icons';
@@ -44,15 +45,15 @@ export function TaskTypeBadge({ type }: { type: TaskType }) {
 
 export function TaskStatusPill({ status }: { status: LiveTaskStatus }) {
   const map: Record<LiveTaskStatus, { label: string; color: string; bg: string; dotPulse?: boolean }> = {
-    queued: { label: '待执行', color: 'var(--text-muted)', bg: 'var(--bg-hover)' },
-    running: { label: '执行中', color: 'var(--status-active)', bg: 'var(--status-active-soft)', dotPulse: true },
-    merging: { label: '待合并', color: 'var(--status-warn)', bg: 'var(--status-warn-soft)' },
-    done: { label: '已完成', color: 'var(--status-ok)', bg: 'var(--status-ok-soft)' },
-    failed: { label: '失败', color: 'var(--status-err)', bg: 'var(--status-err-soft)' },
-    skipped: { label: '已跳过', color: 'var(--text-muted)', bg: 'var(--bg-hover)' },
-    held: { label: '待处理', color: 'var(--status-warn)', bg: 'var(--status-warn-soft)' },
-    cancelled: { label: '已取消', color: 'var(--text-muted)', bg: 'var(--bg-hover)' },
-    'merge-failed': { label: '合并失败', color: 'var(--status-warn)', bg: 'var(--status-warn-soft)' },
+    queued: { label: tr("待执行"), color: 'var(--text-muted)', bg: 'var(--bg-hover)' },
+    running: { label: tr("执行中"), color: 'var(--status-active)', bg: 'var(--status-active-soft)', dotPulse: true },
+    merging: { label: tr("待合并"), color: 'var(--status-warn)', bg: 'var(--status-warn-soft)' },
+    done: { label: tr("已完成"), color: 'var(--status-ok)', bg: 'var(--status-ok-soft)' },
+    failed: { label: tr("失败"), color: 'var(--status-err)', bg: 'var(--status-err-soft)' },
+    skipped: { label: tr("已跳过"), color: 'var(--text-muted)', bg: 'var(--bg-hover)' },
+    held: { label: tr("待处理"), color: 'var(--status-warn)', bg: 'var(--status-warn-soft)' },
+    cancelled: { label: tr("已取消"), color: 'var(--text-muted)', bg: 'var(--bg-hover)' },
+    'merge-failed': { label: tr("合并失败"), color: 'var(--status-warn)', bg: 'var(--status-warn-soft)' },
   };
   const cfg = map[status];
   return (
@@ -77,7 +78,7 @@ export function AuthStatusPill({ installed, auth }: { installed: boolean; auth: 
         style={{ color: 'var(--status-err)', backgroundColor: 'var(--status-err-soft)' }}
       >
         <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: 'var(--status-err)' }} />
-        未安装
+        {tr("未安装")}
       </span>
     );
   }
@@ -88,7 +89,7 @@ export function AuthStatusPill({ installed, auth }: { installed: boolean; auth: 
         style={{ color: 'var(--status-ok)', backgroundColor: 'var(--status-ok-soft)' }}
       >
         <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: 'var(--status-ok)' }} />
-        可用
+        {tr("可用")}
       </span>
     );
   }
@@ -99,7 +100,7 @@ export function AuthStatusPill({ installed, auth }: { installed: boolean; auth: 
         style={{ color: 'var(--status-err)', backgroundColor: 'var(--status-err-soft)' }}
       >
         <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: 'var(--status-err)' }} />
-        未登录
+        {tr("未登录")}
       </span>
     );
   }
@@ -109,7 +110,7 @@ export function AuthStatusPill({ installed, auth }: { installed: boolean; auth: 
       style={{ color: 'var(--status-warn)', backgroundColor: 'var(--status-warn-soft)' }}
     >
       <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: 'var(--status-warn)' }} />
-      待验证
+      {tr("待验证")}
     </span>
   );
 }

@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import type { ConsultationTopic, ReviewSource } from '../../shared/consultations';
 import type { WorkSession } from '../../shared/workSessions';
 import { olderVersion, reviewDestination } from '../../shared/reviewTransfer';
@@ -16,12 +17,12 @@ function Versions({ session, origin, channel }: { session: WorkSession; origin: 
   if (!old || !latest?.head || !read) return null;
   return (
     <details className="text-xs">
-      <summary className="cursor-pointer">查看两版差异</summary>
-      <p className="mt-2 text-ink-muted">按各自的起点查看。仅在选择文件后读取。</p>
+      <summary className="cursor-pointer">{tr("查看两版差异")}</summary>
+      <p className="mt-2 text-ink-muted">{tr("按各自的起点查看。仅在选择文件后读取。")}</p>
       {[old, latest].map((r, i) => (
         <div className="mt-2" key={r.id + ':' + r.head}>
           <strong>
-            {i ? '当前版' : '复核版'} · {r.head?.slice(0, 10)}
+            {i ? tr("当前版") : tr("复核版")} · {r.head?.slice(0, 10)}
           </strong>
           {r.canReview && r.files.some(safeReviewFile) ? (
             <PatchExcerpt
@@ -38,12 +39,12 @@ function Versions({ session, origin, channel }: { session: WorkSession; origin: 
                   row.candidateId !== latest.id ||
                   !row.rounds.some((v) => v.id === id && v.head === r.head && v.canReview)
                 )
-                  throw Error('工作版本已变化，请重新选择。');
+                  throw Error(tr("工作版本已变化，请重新选择。"));
                 return result;
               }}
             />
           ) : (
-            <p>这版没有可查看的文件差异。</p>
+            <p>{tr("这版没有可查看的文件差异。")}</p>
           )}
         </div>
       ))}
@@ -84,7 +85,7 @@ export function ReviewReturn({
     state?.projectKey === origin.projectKey ? state.sessions.find((s) => s.id === origin.sessionId) : undefined;
   let target: WorkSession | undefined;
   let issue = blocked;
-  if (!state || !channel?.ready || !onOpenWork) issue = '暂时无法核对原工作，请重新连接后再试。';
+  if (!state || !channel?.ready || !onOpenWork) issue = tr("暂时无法核对原工作，请重新连接后再试。");
   if (state && !issue) {
     try {
       target = reviewDestination(state, origin);
@@ -92,7 +93,7 @@ export function ReviewReturn({
       issue = failure(error);
     }
   }
-  const label = original ? original.member.label + ' · ' + original.title : '原工作';
+  const label = original ? original.member.label + ' · ' + original.title : tr("原工作");
   return (
     <Excerpt
       sources={[source]}
@@ -111,15 +112,15 @@ export function ReviewReturn({
         );
       }}
       work={{
-        label: original ? '带回 ' + label : '带回原工作',
+        label: original ? tr("带回 ") + label : tr("带回原工作"),
         blocked: !target || !!issue,
         pending: action.pending,
         info: (
           <div className="space-y-2 text-xs [overflow-wrap:anywhere]">
             {target && (
               <p className="text-ink-secondary">
-                原工作 · {label} · {origin.head.slice(0, 10)}
-                {active(target.rounds.at(-1)) ? ' · 正在工作，意见留给下一轮' : ' · 保留已有草稿'}
+                {tr("原工作 · ")}{label} · {origin.head.slice(0, 10)}
+                {active(target.rounds.at(-1)) ? tr(" · 正在工作，意见留给下一轮") : tr(" · 保留已有草稿")}
               </p>
             )}
             <p className="text-ink-secondary">{recipient}</p>
@@ -151,7 +152,7 @@ export function ReviewReturn({
             }
             if (!valid()) return;
             const snapshot = channel.current.current;
-            if (!snapshot) throw Error('已保存到草稿，请重新打开原工作。');
+            if (!snapshot) throw Error(tr("已保存到草稿，请重新打开原工作。"));
             reviewDestination(snapshot, origin);
             close();
             onOpenWork(target.id);

@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import type { Check, Delivery } from '../../shared/types.js';
 import type { WorkRound } from '../../shared/workSessions.js';
 
@@ -79,21 +80,21 @@ export function checkCounts(checks: Check[]) {
 
 export function deliveryNext(d: Delivery) {
   if (d.outcome === 'reverted' || d.outcome === 'discarded') return;
-  if (d.outcome === 'interrupted') return '先核对保留的文件和未完成任务，再决定是否继续。';
-  if (d.outcome === 'cancelled') return '核对取消前已产生的改动。';
-  if (d.reviewTaskIds?.length) return '先核对未合入的任务和保留的分支。';
-  if (d.verification.status === 'failed' || d.outcome === 'failed') return '查看失败原因，修正后重新验证。';
-  if (d.outcome === 'partial' || d.comparison?.incomplete) return '核对未完成的任务及可交付的改动。';
-  if (d.verification.status !== 'passed') return '先核对缺少的检查并手动验证。';
-  if (d.outcome === 'pending') return '审阅差异，再决定是否采纳到项目。';
-  if (d.published) return '在当前项目中试用并确认效果。';
-  return '查看本轮成果，核对实际工作目录。';
+  if (d.outcome === 'interrupted') return tr("先核对保留的文件和未完成任务，再决定是否继续。");
+  if (d.outcome === 'cancelled') return tr("核对取消前已产生的改动。");
+  if (d.reviewTaskIds?.length) return tr("先核对未合入的任务和保留的分支。");
+  if (d.verification.status === 'failed' || d.outcome === 'failed') return tr("查看失败原因，修正后重新验证。");
+  if (d.outcome === 'partial' || d.comparison?.incomplete) return tr("核对未完成的任务及可交付的改动。");
+  if (d.verification.status !== 'passed') return tr("先核对缺少的检查并手动验证。");
+  if (d.outcome === 'pending') return tr("审阅差异，再决定是否采纳到项目。");
+  if (d.published) return tr("在当前项目中试用并确认效果。");
+  return tr("查看本轮成果，核对实际工作目录。");
 }
 
 export function roundNext(r: WorkRound, currentCandidate: boolean) {
   if (r.phase === 'failed' || (r.phase === 'pending' && r.verification === 'failed'))
-    return '先查看失败记录，再决定是否继续修正。';
+    return tr("先查看失败记录，再决定是否继续修正。");
   if (!currentCandidate || r.phase !== 'pending') return;
-  if (!r.canReview) return '当前候选暂不可审阅，请核对工作版本。';
-  return r.verification === 'passed' ? '审阅差异后决定是否采纳。' : '检查尚不完整，请先核对候选版本。';
+  if (!r.canReview) return tr("当前候选暂不可审阅，请核对工作版本。");
+  return r.verification === 'passed' ? tr("审阅差异后决定是否采纳。") : tr("检查尚不完整，请先核对候选版本。");
 }

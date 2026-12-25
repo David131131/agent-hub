@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -78,7 +79,7 @@ function Media({
   const [dimensions, setDimensions] = useState('');
   const { asset, type, name } = item;
   const { dir, runId } = source;
-  const failed = () => setError('无法解码文件，请检查媒体格式。');
+  const failed = () => setError(tr("无法解码文件，请检查媒体格式。"));
   useEffect(() => {
     const api = window.agentHub!;
     let live = true,
@@ -169,19 +170,19 @@ function Media({
                 <Button
                   size="sm"
                   variant="ghost"
-                  aria-label="缩小"
+                  aria-label={tr("缩小")}
                   disabled={scale === 0.25}
                   onClick={() => setScale(Math.max(0.25, (scale || 1) - 0.25))}
                 >
                   <ZoomOut size={14} />
                 </Button>
-                <Button size="sm" variant="ghost" title="适应窗口" onClick={() => setScale(1)}>
-                  {scale !== 1 ? Math.round(scale * 100) + '%' : '适应窗口'}
+                <Button size="sm" variant="ghost" title={tr("适应窗口")} onClick={() => setScale(1)}>
+                  {scale !== 1 ? Math.round(scale * 100) + '%' : tr("适应窗口")}
                 </Button>
                 <Button
                   size="sm"
                   variant="ghost"
-                  aria-label="放大"
+                  aria-label={tr("放大")}
                   disabled={scale === 4}
                   onClick={() => setScale(Math.min(4, (scale || 1) + 0.25))}
                 >
@@ -192,7 +193,7 @@ function Media({
             {image && url && (
               <Button size="sm" variant="ghost" onClick={() => blob.current && onPin(blob.current, name)}>
                 <Columns2 size={14} />
-                对比
+                {tr("对比")}
               </Button>
             )}
             {asset && (
@@ -203,7 +204,7 @@ function Media({
                 }
               >
                 <Download size={14} />
-                另存为
+                {tr("另存为")}
               </Button>
             )}
           </div>,
@@ -279,13 +280,13 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
     if (!dynamic && items.length > 1) setSelected(items[(pos + step + items.length) % items.length].key);
   };
   const groups = [
-    { title: '本次对话生成', list: items.filter((i) => i.asset) },
-    { title: pending && pendingId ? '候选文件' : '项目文件', list: items.filter((i) => !i.asset) },
+    { title: tr("本次对话生成"), list: items.filter((i) => i.asset) },
+    { title: pending && pendingId ? tr("候选文件") : tr("项目文件"), list: items.filter((i) => !i.asset) },
   ];
   return createPortal(
     <dialog
       ref={modal}
-      aria-label="项目预览"
+      aria-label={tr("项目预览")}
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -305,8 +306,8 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
             size="sm"
             variant="ghost"
             aria-expanded={sidebar}
-            title={sidebar ? '收起文件列表' : '展开文件列表'}
-            aria-label={sidebar ? '收起文件列表' : '展开文件列表'}
+            title={sidebar ? tr("收起文件列表") : tr("展开文件列表")}
+            aria-label={sidebar ? tr("收起文件列表") : tr("展开文件列表")}
             onClick={() => setSidebar(!sidebar)}
           >
             <PanelLeft size={16} />
@@ -316,7 +317,7 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
           </h2>
           {pendingId && (
             <select
-              aria-label="预览来源"
+              aria-label={tr("预览来源")}
               className="bg-hover px-2 py-1.5 rounded-lg"
               value={pending ? 'pending' : 'project'}
               onChange={(e) => {
@@ -326,8 +327,8 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
                 setSelected(undefined);
               }}
             >
-              <option value="pending">待审阅版本</option>
-              <option value="project">当前项目</option>
+              <option value="pending">{tr("待审阅版本")}</option>
+              <option value="project">{tr("当前项目")}</option>
             </select>
           )}
           {chosen && (
@@ -335,8 +336,8 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
               <Button
                 size="sm"
                 variant="ghost"
-                aria-label="上一个文件"
-                title="上一个文件"
+                aria-label={tr("上一个文件")}
+                title={tr("上一个文件")}
                 disabled={items.length < 2}
                 onClick={() => move(-1)}
               >
@@ -348,8 +349,8 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
               <Button
                 size="sm"
                 variant="ghost"
-                aria-label="下一个文件"
-                title="下一个文件"
+                aria-label={tr("下一个文件")}
+                title={tr("下一个文件")}
                 disabled={items.length < 2}
                 onClick={() => move(1)}
               >
@@ -357,11 +358,11 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
               </Button>
             </div>
           )}
-          <Button size="sm" variant="ghost" title="刷新预览" aria-label="刷新预览" onClick={() => reload((v) => v + 1)}>
+          <Button size="sm" variant="ghost" title={tr("刷新预览")} aria-label={tr("刷新预览")} onClick={() => reload((v) => v + 1)}>
             <RefreshCw size={14} />
           </Button>
           <div ref={setToolbar} className="shrink-0 empty:hidden" />
-          <Button size="sm" variant="ghost" aria-label="关闭项目预览" onClick={close}>
+          <Button size="sm" variant="ghost" aria-label={tr("关闭项目预览")} onClick={close}>
             <X size={17} />
           </Button>
         </header>
@@ -372,8 +373,8 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
             <label className="flex gap-2 items-center bg-surface border border-line focus-within:border-line-strong px-2.5 m-3 rounded-lg">
               <Search size={14} className="text-ink-muted" />
               <input
-                aria-label="查找预览文件"
-                placeholder="搜索页面、图片和影音"
+                aria-label={tr("查找预览文件")}
+                placeholder={tr("搜索页面、图片和影音")}
                 className="min-w-0 flex-1 py-2 outline-none"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -391,9 +392,9 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
                 >
                   <Terminal size={16} className="shrink-0" />
                   <span>
-                    <b className="font-medium">{dev.framework} 开发预览</b>
+                    <b className="font-medium">{dev.framework}{tr(" 开发预览")}</b>
                     <span className="block mt-0.5 text-ink-muted text-[11px]">
-                      {dev.unavailable ? '查看运行条件' : '本机运行 · 热更新'}
+                      {dev.unavailable ? tr("查看运行条件") : tr("本机运行 · 热更新")}
                     </span>
                   </span>
                 </button>
@@ -431,27 +432,27 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
                   </section>
                 ) : null,
               )}
-              {index?.limited && <p className="text-ink-muted p-2">项目较大，只列出部分文件。</p>}
+              {index?.limited && <p className="text-ink-muted p-2">{tr("项目较大，只列出部分文件。")}</p>}
               {error && (
                 <p className="text-err p-2 break-all" role="alert">
                   {error}
                 </p>
               )}
             </div>
-            <div className="py-3 px-4 border-t border-line text-ink-muted text-[11px]">本地预览 · 模型分析需确认</div>
+            <div className="py-3 px-4 border-t border-line text-ink-muted text-[11px]">{tr("本地预览 · 模型分析需确认")}</div>
           </aside>
           {reference && (
-            <section className="flex-1 min-w-0 flex flex-col border-r border-line" aria-label="对照画面">
+            <section className="flex-1 min-w-0 flex flex-col border-r border-line" aria-label={tr("对照画面")}>
               <div className="flex items-center py-2 px-3 gap-1 truncate">
                 <span className="flex-1 truncate" title={reference.name}>
-                  对照 · {reference.name}
+                  {tr("对照 · ")}{reference.name}
                 </span>
-                <Button size="sm" variant="ghost" onClick={() => setReference(undefined)} aria-label="结束对比">
+                <Button size="sm" variant="ghost" onClick={() => setReference(undefined)} aria-label={tr("结束对比")}>
                   <X size={14} />
                 </Button>
               </div>
               <div className="min-h-0 flex-1 p-3 bg-hover">
-                <img src={reference.url} alt="对照画面" className="w-full h-full object-contain" />
+                <img src={reference.url} alt={tr("对照画面")} className="w-full h-full object-contain" />
               </div>
             </section>
           )}
@@ -489,16 +490,16 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
           ) : (
             <div className="flex-1 m-auto text-center p-6 text-ink-secondary">
               {error ? (
-                '读取项目失败，请刷新。'
+                tr("读取项目失败，请刷新。")
               ) : !index ? (
-                '正在查找项目成果…'
+                tr("正在查找项目成果…")
               ) : query ? (
-                '没有符合条件的文件'
+                tr("没有符合条件的文件")
               ) : (
                 <>
-                  <h3 className="mb-2 text-ink font-medium text-sm">还没有可预览的文件</h3>
-                  <p>可查看本地 HTML、图片、音视频、OBJ 和 Markdown。</p>
-                  <p className="mt-1">支持从项目根目录的 package.json 识别 Vite 开发服务。</p>
+                  <h3 className="mb-2 text-ink font-medium text-sm">{tr("暂无可预览的文件")}</h3>
+                  <p>{tr("可查看本地 HTML、图片、音视频、OBJ 和 Markdown。")}</p>
+                  <p className="mt-1">{tr("支持从项目根目录的 package.json 识别 Vite 开发服务。")}</p>
                 </>
               )}
             </div>

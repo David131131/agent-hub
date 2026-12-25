@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useRef, useState } from 'react';
 import { pinnedFirst } from '../../shared/pins';
 import { Search, Pin, History } from 'lucide-react';
@@ -33,7 +34,7 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
         const rows=await host.list(q);
         if (valid && lead.current?.id===leadId) show({query:q,rows});
       } catch {
-        if(valid) show({query:q,rows:[],error:'主线历史暂时无法读取，仍可打开当前项目的其他会话。'});
+        if(valid) show({query:q,rows:[],error:tr("主线历史暂时无法读取，仍可打开当前项目的其他会话。")});
       }
     },q?150:0);
     return ()=>{valid=false;window.clearTimeout(t);};
@@ -46,11 +47,11 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
   const end=Math.min(offset+pageSize,rows.length);
   const disabled=(row:Result)=>row.entry.page==='lead' && row.entry.id!==leadId && !!lead.current?.busy;
   useEffect(()=>{scroll.current?.scrollIntoView({block:'nearest'});},[index,found,onlyLead]);
-  return <Panel title="搜索会话" close={close}>
+  return <Panel title={tr("搜索会话")} close={close}>
     <label className="rounded-xl border border-line px-3 py-2 flex gap-2 items-center focus-within:border-line-strong">
       <Search size={14} className="text-ink-muted"/>
-      <input ref={input} type="search" autoComplete="off" aria-label="搜索项目会话"
-        placeholder="搜索标题、成员或消息" className="min-w-0 flex-1 outline-none"
+      <input ref={input} type="search" autoComplete="off" aria-label={tr("搜索项目会话")}
+        placeholder={tr("搜索标题、成员或消息")} className="min-w-0 flex-1 outline-none"
         value={query} onChange={e=>{search(e.target.value);move(0);}}
         onKeyDown={e=>{
           if (e.nativeEvent.isComposing || !rows.length) return;
@@ -62,13 +63,13 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
         }}/>
     </label>
     <div className="flex items-center text-xs gap-1">
-      {['全部','主线历史'].map((label,i)=><button key={label} aria-pressed={onlyLead===!!i}
+      {[tr("全部"),tr("主线历史")].map((label,i)=><button key={label} aria-pressed={onlyLead===!!i}
         className={'rounded-lg px-2.5 py-1.5 cursor-pointer '+(onlyLead===!!i?'bg-active text-ink':'text-ink-muted')}
         onClick={()=>{filter(!!i);move(0);}}>{label}</button>)}
-      <span className="ml-auto text-ink-muted">当前项目</span>
+      <span className="ml-auto text-ink-muted">{tr("当前项目")}</span>
     </div>
     <div className="max-h-[45vh] min-h-0 overflow-auto space-y-1">
-      {!found && <p role="status" className="text-xs text-ink-secondary">正在查找主线历史…</p>}
+      {!found && <p role="status" className="text-xs text-ink-secondary">{tr("正在查找主线历史…")}</p>}
       {found?.error && <p role="alert" className="text-xs text-warn">{found.error}</p>}
       {rows.slice(offset,end).map(({entry:e,history:h},i)=><div key={e.key}
         className={'flex items-center gap-1 rounded-xl hover:bg-hover pl-2 pr-1 '+(index===offset+i?'bg-active':'')}>
@@ -76,33 +77,33 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
           ref={offset+i===index?scroll:undefined} aria-current={e.key===active?'true':undefined}
           disabled={disabled(rows[offset+i])} onFocus={()=>move(offset+i)} onClick={()=>open(rows[offset+i])}>
           <span className="flex items-center gap-2">
-            <span className="text-ink-muted text-[11px] shrink-0">{h && h.id!==leadId ? '历史主线' : shell.config && e.page==='consult' ? '单独讨论' : labels[e.page]}</span>
+            <span className="text-ink-muted text-[11px] shrink-0">{h && h.id!==leadId ? '历史主线' : shell.config && e.page==='consult' ? tr("单独讨论") : labels[e.page]}</span>
             <span className="truncate font-medium"><Highlight text={e.title} query={q}/></span>
-            {e.key===active && <span className="text-[11px] text-ok shrink-0">当前</span>}
+            {e.key===active && <span className="text-[11px] text-ok shrink-0">{tr("当前")}</span>}
             <span className="text-[11px] text-ink-muted ml-auto max-w-[36%] truncate shrink-0">{h?dateLabel(h.updatedAt):e.member}</span>
           </span>
           {h && <span className="text-xs flex gap-2 text-warn">
-            {!!h.pending && <span>{h.pending} 项待确认</span>}
-            {!!h.pendingAssistance && <span>待协助 {h.pendingAssistance}</span>}
-            {!!h.interruptedAssistance && <span>待恢复 {h.interruptedAssistance}</span>}
+            {!!h.pending && <span>{h.pending}{tr(" 项待确认")}</span>}
+            {!!h.pendingAssistance && <span>{tr("待协助 ")}{h.pendingAssistance}</span>}
+            {!!h.interruptedAssistance && <span>{tr("待恢复 ")}{h.interruptedAssistance}</span>}
           </span>}
           <span className="block truncate text-xs text-ink-secondary mt-0.5">
-            {h && h.count+' 条 · '}<Highlight text={h?.snippet || e.status || (e.page==='consult'?'只读咨询':e.member) || '暂无消息'} query={q}/>
+            {h && h.count+tr(" 条 · ")}<Highlight text={h?.snippet || e.status || (e.page==='consult'?tr("只读咨询"):e.member) || tr("暂无消息")} query={q}/>
           </span>
         </button>
-        <button aria-label={(pinnedKeys.has(e.key)?'取消置顶 ':'置顶 ')+e.title} aria-pressed={pinnedKeys.has(e.key)}
-          title={pinnedKeys.has(e.key)?'取消置顶聊天':'置顶聊天'}
+        <button aria-label={(pinnedKeys.has(e.key)?tr("取消置顶 "):tr("置顶 "))+e.title} aria-pressed={pinnedKeys.has(e.key)}
+          title={pinnedKeys.has(e.key)?tr("取消置顶聊天"):tr("置顶聊天")}
           className="p-1.5 text-ink-muted hover:text-ink cursor-pointer" onClick={()=>pin(e)}>
           <Pin size={14} fill={pinnedKeys.has(e.key)?'currentColor':'none'}/></button>
       </div>)}
-      {!rows.length && found && <p className="text-ink-muted py-3 text-center">没有匹配的会话</p>}
+      {!rows.length && found && <p className="text-ink-muted py-3 text-center">{tr("没有匹配的会话")}</p>}
     </div>
     {rows.length>pageSize && <div className="flex justify-between text-xs items-center text-ink-secondary">
-      <button className="cursor-pointer disabled:opacity-40" disabled={!offset} onClick={()=>move(offset-pageSize)}>上一页</button>
+      <button className="cursor-pointer disabled:opacity-40" disabled={!offset} onClick={()=>move(offset-pageSize)}>{tr("上一页")}</button>
       <span>{offset+1}–{end} / {rows.length}</span>
-      <button className="cursor-pointer disabled:opacity-40" disabled={end===rows.length} onClick={()=>move(end)}>下一页</button>
+      <button className="cursor-pointer disabled:opacity-40" disabled={end===rows.length} onClick={()=>move(end)}>{tr("下一页")}</button>
     </div>}
-    {lead.current?.busy && <p className="text-xs text-warn">当前任务结束后可切换其他主线。</p>}
-    <p className="text-xs text-ink-muted"><History size={13} className="inline mr-1"/>主线可定位正文。工作和单独讨论只搜索已加载的消息。</p>
+    {lead.current?.busy && <p className="text-xs text-warn">{tr("当前任务结束后可切换其他主线。")}</p>}
+    <p className="text-xs text-ink-muted"><History size={13} className="inline mr-1"/>{tr("主线可定位正文。工作和单独讨论只搜索已加载的消息。")}</p>
   </Panel>;
 }

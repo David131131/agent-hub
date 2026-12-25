@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import type { ConversationSummary } from '../../shared/types.js';
 import type { ConsultationState } from '../../shared/consultations.js';
 import type { WorkState } from '../../shared/workSessions.js';
@@ -5,7 +6,7 @@ import { matches } from '../consultations/model.js';
 import type { Entry } from '../consultations/sessions.js';
 import { matching } from '../workSessions/model.js';
 
-export const labels = { lead: '主线', work: '工作', consult: '问问' };
+export const labels = { get lead() { return tr("主线"); }, get work() { return tr("工作"); }, get consult() { return tr("咨询"); } };
 export type Result = { entry: Entry; history?: ConversationSummary };
 
 // Keep messages and snippets out of the navigation cache.
@@ -13,7 +14,7 @@ export function historyEntry(row: ConversationSummary): Entry {
   return {
     key: 'lead:' + row.id, page: 'lead', id: row.id, title: row.title, member: '历史主线',
     stamp: '', live: false, updated: Date.parse(row.updatedAt ?? '') || 0,
-    status: row.pendingAssistance ? '待协助' : row.interruptedAssistance ? '待恢复' : row.pending ? '待确认' : '',
+    status: row.pendingAssistance ? tr("待协助") : row.interruptedAssistance ? tr("待恢复") : row.pending ? tr("待确认") : '',
   };
 }
 
@@ -23,7 +24,7 @@ export function localMatches(entries: Entry[], leadId: string, topics: Consultat
   const bySession = new Map(work?.sessions.map(s => [s.id, s]));
   return entries.filter(e => {
     if (e.page === 'lead' && e.id !== leadId) return false;
-    if (!q || [e.title, e.member, e.status, labels[e.page], e.page==='consult' ? '单独讨论 只读' : ''].join(' ').toLowerCase().includes(q)) return true;
+    if (!q || [e.title, e.member, e.status, labels[e.page], e.page==='consult' ? tr("单独讨论 只读") : ''].join(' ').toLowerCase().includes(q)) return true;
     if (e.page === 'consult') {
       const topic = byTopic.get(e.id);
       return !!topic && matches(topic, q);

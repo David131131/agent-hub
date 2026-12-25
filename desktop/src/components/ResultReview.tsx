@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { useEffect, useState } from 'react';
 import type { HubClient } from '../shared/client';
 import type { HistoricalRunDetail } from '../shared/types';
@@ -32,11 +33,11 @@ function Review({
       (d) => {
         if (disposed) return;
         if (!d || d.meta.cwd !== dir || d.meta.runId !== id || !d.result?.delivery)
-          fail('交付记录缺失或已变化，请刷新。');
+          fail(tr("交付记录缺失或已变化，请刷新。"));
         else set(d);
       },
       () => {
-        if (!disposed) fail('暂时无法读取这次交付。');
+        if (!disposed) fail(tr("暂时无法读取这次交付。"));
       },
     );
     return () => {
@@ -44,7 +45,7 @@ function Review({
     };
   }, [client, dir, id]);
   return (
-    <Panel wide title="验收与改动" close={close}>
+    <Panel wide title={tr("验收与改动")} close={close}>
       <div className="min-h-0 overflow-auto space-y-4">
         {error ? (
           <p role="alert" className="text-err">
@@ -57,7 +58,7 @@ function Review({
             {detail.review && <WorkReply text={detail.review} />}
           </>
         ) : (
-          <p role="status">正在读取验收记录…</p>
+          <p role="status">{tr("正在读取验收记录…")}</p>
         )}
       </div>
     </Panel>

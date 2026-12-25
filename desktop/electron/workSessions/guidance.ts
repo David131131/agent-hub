@@ -1,3 +1,4 @@
+import { tr } from '../../src/i18n/index.js';
 import type { NativeSteer } from '../../../src/core/workSessions/contract.js';
 import { checkBudget, meterTurn } from '../../../src/core/usageStore.js';
 import type { WorkCommand, WorkRound, WorkSession } from '../../src/shared/workSessions.js';
@@ -51,9 +52,9 @@ export function guidanceBridge(ctx: Context) {
     checkBudget(dir);
     const approved = await ctx.confirm(
       [
-        '实时补充 · ' + session.member.label + ' · ' + session.title,
-        '发送给当前正在工作的原生成员。会占用一次项目调用额度，可能产生额外模型消耗。',
-        '只补充本轮要求，沿用已授权的工具和权限。',
+        tr("实时补充 · ") + session.member.label + ' · ' + session.title,
+        tr("发送给当前正在工作的原生成员。会占用一次项目调用额度，可能产生额外模型消耗。"),
+        tr("只补充本轮要求，沿用已授权的工具和权限。"),
         text,
       ].join('\n\n'),
       scope.signal,

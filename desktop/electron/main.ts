@@ -1,3 +1,4 @@
+import { tr } from '../src/i18n/index.js';
 import { hasNewReply } from '../src/shared/workspace.js';
 import { LeadCoordinator } from './coordination.js';
 import { ProjectStatus } from './projectStatus.js';
@@ -187,8 +188,8 @@ function showAlert(target:NotificationTarget, title:string) {
   app.dock?.setBadge(String(unread.size));
   if (!Notification.isSupported()) return;
   const notification = (entry.notification = new Notification({
-    title,
-    body: basename(path) + ' · ' + (target.tab === 'board' ? '打开任务看板' : '返回对话'),
+    title: tr(title),
+    body: basename(path) + ' · ' + (target.tab === 'board' ? tr("打开任务看板") : tr("返回对话")),
   }));
   notification.on('click', () => {
     if (quitting || alerts.get(key) !== entry) return;
@@ -208,7 +209,7 @@ function taskbarProgress() {
   const tasks = active.flatMap(s => s.activity === 'running' ? s.liveTasks : []);
   const done = tasks.filter(t => !['queued', 'running', 'merging'].includes(t.status)).length;
   mainWindow.setProgressBar(!active.length ? -1 : done ? done / tasks.length : 2);
-  tray?.setToolTip(active.length ? 'Agent Hub · ' + active.length + ' 个项目工作中' : 'Agent Hub');
+  tray?.setToolTip(active.length ? 'Agent Hub · ' + active.length + tr(" 个项目工作中") : 'Agent Hub');
 }
 
 // Concurrent tasks share a window. Show only one permission sheet at a time,
@@ -220,29 +221,29 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
     const separate = request.kind === 'check' && request.askSeparately;
     const full = request.kind === 'full';
     const message = full
-      ? '为这个项目开启完全访问权限？'
+      ? tr("为这个项目开启完全访问权限？")
       : request.kind === 'tool'
-        ? '允许 ' + agentMeta(request.agent).name + ' 使用这项 Hub 工具？'
+        ? tr("允许 ") + agentMeta(request.agent).name + tr(" 使用这项 Hub 工具？")
       : request.kind === 'check'
-        ? separate ? '允许本阶段的这些检查？' : '允许在本机运行这项检查？'
-        : '允许 ' + agentMeta(request.agent).name + ' 执行这次任务？';
+        ? separate ? tr("允许本阶段的这些检查？") : tr("允许在本机运行这项检查？")
+        : tr("允许 ") + agentMeta(request.agent).name + tr(" 执行这次任务？");
     const detail = full
       ? [
           project,
-          '执行成员可以运行命令、联网、读写项目外的文件，可能接触隐私数据。只对可信项目开启。',
-          '「直接执行」会立即操作原目录，不经过计划或审阅。项目外的操作和直接执行无法通过交付报告撤销。',
-          '仅对本项目生效，直到你切换权限或退出应用。操作系统和组织限制仍然有效。',
+          tr("执行成员可以运行命令、联网、读写项目外的文件，可能接触隐私数据。只对可信项目开启。"),
+          tr("「直接执行」会立即操作原目录，不经过计划或审阅。项目外的操作和直接执行无法通过交付报告撤销。"),
+          tr("仅对本项目生效，直到你切换权限或退出应用。操作系统和组织限制仍然有效。"),
         ]
       : [
           project,
           request.kind === 'tool'
-            ? '仅允许这一次。运行检查会以当前用户权限执行项目代码，可能读写本机文件或联网。'
+            ? tr("仅允许这一次。运行检查会以当前用户权限执行项目代码，可能读写本机文件或联网。")
           : request.kind === 'check'
-            ? separate ? '仅限下列检查本次执行。项目代码可能读写本机文件或联网。可以逐项决定。' : '检查会在本机执行项目代码。拒绝将跳过这项检查。'
+            ? separate ? tr("仅限下列检查本次执行。项目代码可能读写本机文件或联网。可以逐项决定。") : tr("检查会在本机执行项目代码。拒绝将跳过这项检查。")
             : canHostHub(request.agent)
-              ? '本次仅授权启动隔离任务。每项 Hub 工具会再次请求确认。'
-              : '仅授权本次调用，使用「帮我批准」的工具权限。原生 Agent 内部的命令不会逐条询问。',
-          '工作目录  ' + request.cwd,
+              ? tr("本次仅授权启动隔离任务。每项 Hub 工具会再次请求确认。")
+              : tr("仅授权本次调用，使用「自动批准」的工具权限。原生 Agent 内部的命令不会逐条询问。"),
+          tr("工作目录  ") + request.cwd,
           request.title.slice(0, 150),
           request.detail.length > 600 ? request.detail.slice(0, 600) + '…' : request.detail,
         ];
@@ -251,8 +252,8 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
       type: full ? 'warning' : 'question',
       message,
       detail: detail.join('\n\n'),
-      buttons: full ? ['取消', '开启完全访问权限'] : separate
-        ? ['跳过本组', '本次全部允许', '逐项确认'] : ['拒绝', '允许这一次'],
+      buttons: full ? [tr("取消"), tr("开启完全访问权限")] : separate
+        ? [tr("跳过本组"), tr("本次全部允许"), tr("逐项确认")] : [tr("拒绝"), tr("允许这一次")],
       defaultId: 0, cancelId: 0, signal,
     });
     if (separate && answer.response === 2 && !quitting && !signal?.aborted) separate();
@@ -297,10 +298,10 @@ const sessions: ProjectSessions = new ProjectSessions((update) => {
     if(quitting||!mainWindow||mainWindow.isDestroyed()||signal.aborted)return false;
     if (!mainWindow.isVisible() || mainWindow.isMinimized()) focusWindow();
     const result=await dialog.showMessageBox(mainWindow,{
-      type:'warning',message:'允许该成员下一次调用完全访问本机？',
+      type:'warning',message:tr("允许该成员下一次调用完全访问本机？"),
       detail:[dir,card.participants.map(p=>agentMeta(p.agent).name+' · '+p.title).join('、'),
-        '这会放开整次调用的工具权限，可联网、执行命令、读写项目外文件。项目权限设置不变。',card.query.question].join('\n\n'),
-      buttons:['取消','仅允许下一次调用'],cancelId:0,defaultId:0,signal,
+        tr("这会放开整次调用的工具权限，可联网、执行命令、读写项目外文件。项目权限设置不变。"),card.query.question].join('\n\n'),
+      buttons:[tr("取消"),tr("仅允许下一次调用")],cancelId:0,defaultId:0,signal,
     });
     return !quitting&&!signal.aborted&&result.response===1;
   }
@@ -315,8 +316,8 @@ const sessions: ProjectSessions = new ProjectSessions((update) => {
 const work=new WorkCenter(sessions,async(dir,detail,signal)=>{
   if(quitting || signal.aborted || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())return false;
   const result=await dialog.showMessageBox(mainWindow,{
-    type:'question',message:detail.startsWith('实时补充 · ') ? '发送到正在执行的这一轮？' : '确认让这位成员独立工作？',detail:dir+'\n\n'+detail,
-    buttons:['取消','确认执行'],defaultId:0,cancelId:0,signal
+    type:'question',message:detail.startsWith(tr("实时补充 · ")) ? tr("发送到正在执行的这一轮？") : tr("确认让这位成员独立工作？"),detail:dir+'\n\n'+detail,
+    buttons:[tr("取消"),tr("确认执行")],defaultId:0,cancelId:0,signal
   });
   return !quitting && !signal.aborted && result.response===1;
 });
@@ -325,8 +326,8 @@ const coordinator=new LeadCoordinator(sessions,work,async (detail,signal)=>{
   if(signal?.aborted)return false;
   if(quitting || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())return false;
   const result=await dialog.showMessageBox(mainWindow,{
-    type:'question',message:alert?'已达到用量提醒值，继续下一次调用？':'按这份分工授权 Lead 协调？',detail,signal,
-    buttons:alert?['取消本次派发','仅继续一次']:['取消','授权并开始'],defaultId:0,cancelId:0,
+    type:'question',message:alert?tr("已达到用量提醒值，继续下一次调用？"):tr("按这份分工授权 Lead 协调？"),detail,signal,
+    buttons:alert?[tr("取消本次派发"),tr("仅继续一次")]:[tr("取消"),tr("授权并开始")],defaultId:0,cancelId:0,
   });
   return !quitting && result.response===1;
 });
@@ -346,7 +347,7 @@ work.onChange=(dir,completed)=>{
   sessions.previewRoot(dir);
   const target:NotificationTarget={path:dir,conversationId:state.conversationId,tab:'chat',workSessionId:completed.id};
   removeAlert(notificationKey(target));
-  showAlert(target,completed.rounds.at(-1)?.phase==='pending'?'成员工作已完成，请审阅改动':'成员工作需要检查');
+  showAlert(target,completed.rounds.at(-1)?.phase==='pending'?tr("成员工作已完成，请审阅改动"):tr("成员工作需要检查"));
 };
 sessions.consultations.onChange = (dir, topic) => {
   if (topic?.phase === 'idle' && topic.messages.at(-1)?.role === 'assistant') projectReplied(dir);
@@ -364,7 +365,7 @@ sessions.consultations.onChange = (dir, topic) => {
     sessions.previewRoot(dir);
     const target:NotificationTarget = {path:dir,conversationId:state.conversationId,tab:'chat',consultationId:topic.id};
     removeAlert(notificationKey(target));
-    showAlert(target,topic.phase==='idle' ? '成员咨询有新回复' : '成员咨询需要检查');
+    showAlert(target,topic.phase==='idle' ? tr("成员咨询有新回复") : tr("成员咨询需要检查"));
   } catch { /* A notification is optional, including after a project move. */ }
 };
 
@@ -395,9 +396,9 @@ const updates = new AppUpdates({
   confirm: (version) =>
     dialog.showMessageBoxSync(mainWindow!, {
       type: 'question',
-      message: '安装 Agent Hub v' + version + ' 并重启？',
-      detail: '来自 GitHub · David131131/agent-hub。将替换当前应用并重新打开，项目和已保存的对话会保留。',
-      buttons: ['稍后', '安装并重启'],
+      message: tr("安装 Agent Hub v") + version + tr(" 并重启？"),
+      detail: tr("来自 GitHub · David131131/agent-hub。将替换当前应用并重新打开，项目和已保存的对话会保留。"),
+      buttons: [tr("稍后"), tr("安装并重启")],
       defaultId: 1,
       cancelId: 0,
     }) === 1,
@@ -406,6 +407,14 @@ const updates = new AppUpdates({
     app.quit();
   },
 });
+
+function refreshWindowsMenu() {
+  if (!windows || !tray || tray.isDestroyed()) return;
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: tr("打开 Agent Hub"), click: focusWindow },
+    { label: tr("退出"), click: () => app.quit() },
+  ]));
+}
 
 function createWindow() {
   // electron-builder excludes its build resources directory from app.asar.
@@ -460,10 +469,7 @@ function createWindow() {
       try {
         tray = new Tray(iconPath);
         tray.on('click', focusWindow);
-        tray.setContextMenu(Menu.buildFromTemplate([
-          { label: '打开 Agent Hub', click: focusWindow },
-          { label: '退出', click: () => app.quit() },
-        ]));
+        refreshWindowsMenu();
       } catch {
         // A missing notification area must not leave an inaccessible background window.
         tray = undefined;
@@ -525,17 +531,17 @@ async function reviewConfig(dir: string, expected?: string) {
     const revoke = status === 'trusted';
     const answer = await dialog.showMessageBox(mainWindow!, {
       type: 'warning',
-      message: revoke ? '撤销对当前项目配置的信任？' : '允许使用此项目的执行设置？',
+      message: revoke ? tr("撤销对当前项目配置的信任？") : tr("允许使用此项目的执行设置？"),
       detail: [
         join(dir, '.agent-hub.json'),
-        '这些设置可能指定本机程序、权限或验收命令，打开项目时就可能启动指定的程序。仅在检查文件并确认来源后启用。',
+        tr("这些设置可能指定本机程序、权限或验收命令，打开项目时就可能启动指定的程序。仅在检查文件并确认来源后启用。"),
         fields
           .slice(0, 12)
           .map((field) => '• ' + JSON.stringify(field).slice(1, -1).slice(0, 110))
-          .join('\n') + (fields.length > 12 ? '\n…共 ' + fields.length + ' 个字段' : ''),
-        '限制模式会忽略这些字段。项目的普通偏好仍可用。可在「配置 → 项目覆盖」重新选择。',
+          .join('\n') + (fields.length > 12 ? tr("\n…共 ") + fields.length + tr(" 个字段") : ''),
+        tr("限制模式会忽略这些字段。项目的普通偏好仍可用。可在「配置 → 项目覆盖」重新选择。"),
       ].join('\n\n'),
-      buttons: revoke ? ['取消', '撤销信任'] : ['限制模式', '信任当前配置'],
+      buttons: revoke ? [tr("取消"), tr("撤销信任")] : [tr("限制模式"), tr("信任当前配置")],
       defaultId: 0,
       cancelId: 0,
     });
@@ -580,7 +586,11 @@ function registerIpc() {
       }
       return listener(event, ...args);
     });
-  handle('hub:desktop', (_e, command) => desktop!.command(command));
+  handle('hub:desktop', async (_e, command) => {
+    const status = await desktop!.command(command);
+    if (command === 'languageEn' || command === 'languageZh') refreshWindowsMenu();
+    return status;
+  });
   handle('hub:takeNotification', () => {
     const menu = menuTarget;
     menuTarget = undefined;
@@ -622,7 +632,7 @@ function registerIpc() {
       const alias = join(process.env.LOCALAPPDATA ?? '', 'Microsoft', 'WindowsApps', 'winget.exe');
       if (!process.env.LOCALAPPDATA || !existsSync(alias)) {
         await shell.openExternal('https://git-scm.com/downloads/win');
-        return { available: false, message: '请从 Git 官网安装 Git for Windows，再回来重新检测。' };
+        return { available: false, message: tr("请从 Git 官网安装 Git for Windows，再回来重新检测。") };
       }
       const result = await openInTerminal('winget.exe install --id Git.Git --exact --source winget');
       return { available: false, message: result.message };
@@ -662,7 +672,7 @@ function registerIpc() {
   handle('hub:pickFolder', async (): Promise<string | null> => {
     const res = await dialog.showOpenDialog(mainWindow!, {
       properties: ['openDirectory', 'createDirectory'],
-      title: '选择项目目录',
+      title: tr("选择项目目录"),
     });
     if (res.canceled || !res.filePaths.length) return null;
     picked.add(resolve(res.filePaths[0]!));
@@ -687,9 +697,9 @@ function registerIpc() {
       if (!known(target)) {
         const answer = await dialog.showMessageBox(mainWindow!, {
           type: 'question',
-          message: '导入此文件夹？',
-          detail: target + (opts.initGit ? '\n如尚未使用 Git，将初始化并提交未忽略的文件。' : ''),
-          buttons: ['取消', '导入'],
+          message: tr("导入此文件夹？"),
+          detail: target + (opts.initGit ? tr("\n如尚未使用 Git，将初始化并提交未忽略的文件。") : ''),
+          buttons: [tr("取消"), tr("导入")],
           defaultId: 0,
           cancelId: 0,
         });
@@ -797,23 +807,23 @@ function registerIpc() {
       const guide = install && id === 'gemini';
       const response = await dialog.showMessageBox(win, {
         type: 'question',
-        message: guide ? '查看 Google 官方安装说明？' :
-          install ? '安装或更新 ' + agentMeta(id).name + '？' : '保存 DeepSeek API 密钥？',
-        detail: guide ? '将在系统浏览器打开 Antigravity 官方安装指南。安装完成后，请返回这里重新检测。' : install
-          ? '将从 npm 官方源下载并安装到 Agent Hub 的工具目录。安装期间可以取消，已经写入的文件可能保留。'
-          : '密钥将以明文写入 DSH 用户目录，并替换已有的 DeepSeek 密钥。其他使用此配置的程序也会受到影响。调用由 DeepSeek 单独计费。',
-        buttons: ['取消', guide ? '打开指南' : install ? '继续安装' : '确认保存'], defaultId: 0, cancelId: 0, signal,
+        message: guide ? tr("查看 Google 官方安装说明？") :
+          install ? tr("安装或更新 ") + agentMeta(id).name + '？' : tr("保存 DeepSeek API 密钥？"),
+        detail: guide ? tr("将在系统浏览器打开 Antigravity 官方安装指南。安装完成后，请返回这里重新检测。") : install
+          ? tr("将从 npm 官方源下载并安装到 Agent Hub 的工具目录。安装期间可以取消，已经写入的文件可能保留。")
+          : tr("密钥将以明文写入 DSH 用户目录，并替换已有的 DeepSeek 密钥。其他使用此配置的程序也会受到影响。调用由 DeepSeek 单独计费。"),
+        buttons: [tr("取消"), guide ? tr("打开指南") : install ? tr("继续安装") : tr("确认保存")], defaultId: 0, cancelId: 0, signal,
       });
       return response.response === 1 && win === mainWindow && !win.isDestroyed() && !signal.aborted;
     },
     setup(id, action, signal, progress) {
       if (id === 'gemini' && action === 'install') {
         return shell.openExternal('https://antigravity.google/docs/install/?tab=cli')
-          .then(() => ({ ok: false, message: '请按官方指南安装 Antigravity，完成后重新检测。' }));
+          .then(() => ({ ok: false, message: tr("请按官方指南安装 Antigravity，完成后重新检测。") }));
       }
       const bin = agentMeta(id).cli;
       if (action === 'login' && loadConfig().agents[id].bin !== bin)
-        return Promise.resolve({ok:false,message:'使用了自定义程序，请先在官方客户端登录，再重新检测。'});
+        return Promise.resolve({ok:false,message:tr("使用了自定义程序，请先在官方客户端登录，再重新检测。")});
       return runNativeSetup({ id, action, signal, progress, runtime, bin });
     },
     changed(id, disabled) {
@@ -912,9 +922,9 @@ function registerIpc() {
       if (media && Object.hasOwn(MODES, media.mode) && provider(media.mode)) {
         const answer = await dialog.showMessageBox(mainWindow!, {
           type: 'question',
-          message: `使用 ${MODES[media.mode].label} 生成？`,
-          detail: `描述和 ${media.files.length} 个参考文件将发送给 ${provider(media.mode)}，由 API 单独计费。停止本机等待可能无法取消计费。\n\n${message.slice(0, 200)}`,
-          buttons: ['取消', '确认生成'],
+          message: tr("使用 {0} 生成？", tr(MODES[media.mode].label)),
+          detail: tr("描述和 {0} 个参考文件将发送给 {1}，由 API 单独计费。停止本机等待可能无法取消计费。\n\n{2}", media.files.length, provider(media.mode), message.slice(0, 200)),
+          buttons: [tr("取消"), tr("确认生成")],
           cancelId: 0,
           defaultId: 0,
         });
@@ -928,7 +938,7 @@ function registerIpc() {
   handle('hub:readAsset', async (_e, dir: string, cid: string, id: string) => (await assetData(dir, cid, id)).bytes);
   handle('hub:saveAsset', async (_e, dir: string, cid: string, id: string) => {
     const { asset, bytes } = await assetData(dir, cid, id);
-    const result = await dialog.showSaveDialog(mainWindow!, { title: '另存为', defaultPath: asset.name });
+    const result = await dialog.showSaveDialog(mainWindow!, { title: tr("另存为"), defaultPath: asset.name });
     if (!result.canceled && result.filePath) await writeFile(result.filePath, bytes);
   });
 
@@ -944,14 +954,14 @@ function registerIpc() {
     if(pausedMode && pausedMode!=='worktree'){
       if(!mainWindow||mainWindow.isDestroyed()||quitting)throw new Error('窗口已关闭，已取消恢复。');
       const result=await dialog.showMessageBox(mainWindow,{
-        type:'warning',signal,message:pausedMode==='snapshot'?'恢复上次等待中的快照任务？':'在原目录继续未完成的任务？',
+        type:'warning',signal,message:pausedMode==='snapshot'?tr("恢复上次等待中的快照任务？"):tr("在原目录继续未完成的任务？"),
         detail:[hub.cwd,
-          pausedMode==='snapshot'?'核对原目录和快照后，恢复未完成的工作，交付时仍需审阅。':'改动直接写入原目录。撤销仅覆盖恢复后可以备份的改动。请先核对中断前的操作。',
-          mode==='full'?'完全访问权限已开启，可操作项目外的文件。':'',
-          '会重新显示待处理问题。未保存完成进度的其他任务可能重新启动，请先确认外部操作没有重复执行的风险。',
-          settings.enabled?'本机将运行项目检查，包括新生成的脚本。':'',
+          pausedMode==='snapshot'?tr("核对原目录和快照后，恢复未完成的工作，交付时仍需审阅。"):tr("改动直接写入原目录。撤销仅覆盖恢复后可以备份的改动。请先核对中断前的操作。"),
+          mode==='full'?tr("完全访问权限已开启，可操作项目外的文件。"):'',
+          tr("会重新显示待处理问题。未保存完成进度的其他任务可能重新启动，请先确认外部操作没有重复执行的风险。"),
+          settings.enabled?tr("本机将运行项目检查，包括新生成的脚本。"):'',
           ...commands.map(c=>'• '+c.name)].filter(Boolean).join('\n\n'),
-        buttons:['返回','恢复任务'],cancelId:0,defaultId:0,
+        buttons:[tr("返回"),tr("恢复任务")],cancelId:0,defaultId:0,
       });
       signal.throwIfAborted();
       if(result.response!==1)throw new Error('已返回计划，未运行任务。');
@@ -963,32 +973,32 @@ function registerIpc() {
       const warning = [
         hub.cwd,
         mode === 'full'
-          ? '完全访问权限已开启。执行成员可操作原目录和项目外的文件，这些改动可能无法审阅和撤销。'
-          : mode === 'ask' ? '每次任务调用和每条验收命令会分别请求你批准。' : '',
+          ? tr("完全访问权限已开启。执行成员可操作原目录和项目外的文件，这些改动可能无法审阅和撤销。")
+          : mode === 'ask' ? tr("每次任务调用和每条验收命令会分别请求你批准。") : '',
         offerSnapshot
-          ? '选择快照将复制 Git 项目文件，跳过忽略的未跟踪文件、.env、常见密钥与数据库文件。验收后等待你审阅，采纳时只回写差异并保留暂存区。原目录串行会直接改动文件，无法事先审阅。将尝试为普通文件在本机保存撤销副本，敏感或过大的文件可能无法撤销。运行期间请勿同时编辑。'
+          ? tr("选择快照将复制 Git 项目文件，跳过忽略的未跟踪文件、.env、常见密钥与数据库文件。验收后等待你审阅，采纳时只回写差异并保留暂存区。原目录串行会直接改动文件，无法事先审阅。将尝试为普通文件在本机保存撤销副本，敏感或过大的文件可能无法撤销。运行期间请勿同时编辑。")
           : reason
             ? reason +
-              ' 改动会直接写入当前目录，无法事先审阅。将尝试为普通文件在本机保存撤销副本，敏感或过大的文件可能无法撤销。运行期间请勿同时编辑。可返回并先自行提交改动。'
-            : '在独立副本中执行。副本内的改动可逐文件审阅，点击「采纳」后写回原项目。验收失败时会保留候选版本。',
-        resumeId ? '恢复上一次成功提交并重新执行未完成的任务。' : '',
+              tr(" 改动会直接写入当前目录，无法事先审阅。将尝试为普通文件在本机保存撤销副本，敏感或过大的文件可能无法撤销。运行期间请勿同时编辑。可返回并先自行提交改动。")
+            : tr("在独立副本中执行。副本内的改动可逐文件审阅，点击「采纳」后写回原项目。验收失败时会保留候选版本。"),
+        resumeId ? tr("恢复上一次成功提交并重新执行未完成的任务。") : '',
         retryPlan
-          ? `保留原失败现场。已交付任务不会重跑，以下任务将按当前配置在新副本中执行。\n${retryPlan.tasks.map((t) => '• ' + t.id + ' ' + t.title).join('\n')}`
+          ? tr("保留原失败现场。已交付任务不会重跑，以下任务将按当前配置在新副本中执行。\n{0}", retryPlan.tasks.map((t) => '• ' + t.id + ' ' + t.title).join('\n'))
           : '',
         reviewLimit
           ? isolation === 'worktree'
-            ? `动态计划调整已开启。Lead 最多额外复核 ${reviewLimit} 次，可为未开始的任务补充说明和前置依赖。`
-            : '原目录执行会跳过动态计划调整。'
+            ? tr("动态计划调整已开启。Lead 最多额外复核 {0} 次，可为未开始的任务补充说明和前置依赖。", reviewLimit)
+            : tr("原目录执行会跳过动态计划调整。")
           : '',
         isolation === 'worktree' && hub.config.maxTaskRetries
-          ? `网络或服务故障时每项任务最多自动重试 ${hub.config.maxTaskRetries} 次，可能额外消耗额度。`
+          ? tr("网络或服务故障时每项任务最多自动重试 {0} 次，可能额外消耗额度。", hub.config.maxTaskRetries)
           : '',
         hub.config.hubWorkers?.length
-          ? `Hub Agent 仅在隔离副本内执行，每次最多 ${HUB_TURN_LIMIT} 轮模型请求。Git 和工具检查另行确认。`
+          ? tr("Hub Agent 仅在隔离副本内执行，每次最多 {0} 轮模型请求。Git 和工具检查另行确认。", HUB_TURN_LIMIT)
           : '',
         settings.enabled
-          ? `在本机执行项目检查（含新生成的脚本），仅在隔离副本中自动修复，最多 ${settings.maxRepairRounds} 轮。原目录模式不自动修复。请仅对可信项目继续。`
-          : '自动验收已关闭。',
+          ? tr("在本机执行项目检查（含新生成的脚本），仅在隔离副本中自动修复，最多 {0} 轮。原目录模式不自动修复。请仅对可信项目继续。", settings.maxRepairRounds)
+          : tr("自动验收已关闭。"),
         ...commands.map((c) => '• ' + c.name),
       ]
         .filter(Boolean)
@@ -999,16 +1009,16 @@ function registerIpc() {
         signal,
         type: reason ? 'warning' : 'question',
         message: offerSnapshot
-          ? '有未提交改动，选择执行方式'
+          ? tr("有未提交改动，选择执行方式")
           : retryPlan
-            ? '确认重跑未完成任务'
+            ? tr("确认重跑未完成任务")
             : reason
-              ? '直接在原目录执行？'
-              : '确认执行与验收',
+              ? tr("直接在原目录执行？")
+              : tr("确认执行与验收"),
         detail: warning,
         buttons: offerSnapshot
-          ? [parallel ? '快照并行' : '快照执行', '返回计划', '原目录串行']
-          : [retryPlan ? '重跑任务' : reason ? '在原目录执行' : '执行并验收', retryPlan ? '取消' : '返回计划'],
+          ? [parallel ? tr("快照并行") : tr("快照执行"), tr("返回计划"), tr("原目录串行")]
+          : [retryPlan ? tr("重跑任务") : reason ? tr("在原目录执行") : tr("执行并验收"), retryPlan ? tr("取消") : tr("返回计划")],
         defaultId: 1,
         cancelId: 1,
       });
@@ -1068,34 +1078,34 @@ function registerIpc() {
     const recovery = await reviewRecovery(id);
     if (recovery && !recovery.actions.includes(action)) throw new Error(recovery.reason);
     const files = action === 'undo' && d.recovery ? d.recovery.undoFiles : d.verification.files;
-    const label = { accept: '采纳', discard: '丢弃', undo: '撤销' }[action];
+    const label = { accept: tr("采纳"), discard: tr("丢弃"), undo: tr("撤销") }[action];
     const detail = [
       cwd,
-      id + ' · ' + files.length + ' 个文件 · ' + range.head.slice(0, 10),
+      id + ' · ' + files.length + tr(" 个文件 · ") + range.head.slice(0, 10),
       recovery ? recovery.reason : action === 'accept'
         ? [
-            run.results.some((r) => !r.ok) ? '有任务未完成，只会应用候选版本中的成功改动。' : '',
-            d.verification.status !== 'passed' ? '本次改动未通过完整验证，请确认已检查相关文件。' : '',
-            run.mode === 'snapshot' ? '仅写入本次差异，保留原有暂存内容。' : '将当前分支快进到审阅的版本。',
+            run.results.some((r) => !r.ok) ? tr("有任务未完成，只会应用候选版本中的成功改动。") : '',
+            d.verification.status !== 'passed' ? tr("本次改动未通过完整验证，请确认已检查相关文件。") : '',
+            run.mode === 'snapshot' ? tr("仅写入本次差异，保留原有暂存内容。") : tr("将当前分支快进到审阅的版本。"),
           ]
             .filter(Boolean)
             .join('\n')
         : action === 'discard'
-          ? '丢弃本次候选版本。原项目不变，失败任务的独立目录会保留。'
+          ? tr("丢弃本次候选版本。原项目不变，失败任务的独立目录会保留。")
           : run.mode === 'in-place'
-            ? (d.recovery ? '仅撤销最近一次恢复执行后的改动。中断前的改动会保留。' : '将恢复原文件并移除本次新增的文件。') +
-              '运行期间你或其他程序做的修改也可能被撤销。交付后文件若有变化，撤销将停止。\n\n' +
+            ? (d.recovery ? tr("仅撤销最近一次恢复执行后的改动。中断前的改动会保留。") : tr("将恢复原文件并移除本次新增的文件。")) +
+              tr("运行期间你或其他程序做的修改也可能被撤销。交付后文件若有变化，撤销将停止。\n\n") +
               files.slice(0, 6).join('\n') +
               (files.length > 6 ? '\n…' : '')
             : run.mode === 'snapshot'
-              ? '反向应用本次差异，保留原来的未提交内容和暂存区。'
-              : '新增一条恢复提交，文件将回到这次执行前的状态。已有 Git 历史会保留。',
+              ? tr("反向应用本次差异，保留原来的未提交内容和暂存区。")
+              : tr("新增一条恢复提交，文件将回到这次执行前的状态。已有 Git 历史会保留。"),
     ].join('\n\n');
     const answer = await dialog.showMessageBox(mainWindow, {
       type: action === 'accept' && d.verification.status === 'passed' ? 'question' : 'warning',
-      message: '确认' + label + '本次改动？',
+      message: tr("确认{0}本次改动？", label),
       detail,
-      buttons: [label + '改动', '取消'],
+      buttons: [tr("{0}改动", label), tr("取消")],
       defaultId: 1,
       cancelId: 1,
     });
@@ -1124,13 +1134,13 @@ function registerIpc() {
       if (item.pinned) throw Error('请先取消固定。');
       const answer = await dialog.showMessageBox(mainWindow!, {
         type: 'warning',
-        message: '移除这次交付的历史快照？',
+        message: tr("移除这次交付的历史快照？"),
         detail: [
           id,
-          item.count + ' 份文件 · ' + fileSize(item.size),
-          '历史预览可能不再可用。当前项目、对话及撤销备份会保留。',
+          item.count + tr(" 份文件 · ") + fileSize(item.size),
+          tr("历史预览可能不再可用。当前项目、对话及撤销备份会保留。"),
         ].join('\n'),
-        buttons: ['取消', '移除快照'],
+        buttons: [tr("取消"), tr("移除快照")],
         defaultId: 0,
         cancelId: 0,
       });
@@ -1234,13 +1244,13 @@ function registerIpc() {
     const dir = localProject(path);
     return sessions.withIdleProject(dir, () => cleanStorage(dir, days, ids, async (items) => {
       if (!mainWindow || mainWindow.isDestroyed() || quitting) return false;
-      const trash = process.platform === 'win32' ? '回收站' : '废纸篓';
+      const trash = process.platform === 'win32' ? tr("回收站") : tr("废纸篓");
       const answer = await dialog.showMessageBox(mainWindow, {
         type: 'warning',
-        message: '将选中的 ' + items.length + ' 项移至' + trash + '？',
-        detail: dir + '\n\n共 ' + fileSize(items.reduce((n, i) => n + i.size, 0)) + '，均超过 ' + days +
-          ' 天。移走后将无法在应用内查看对应日志、附件或旧快照的文件差异。项目源文件和对话会保留。',
-        buttons: ['取消', '移至' + trash], defaultId: 0, cancelId: 0,
+        message: tr("将选中的 {0} 项移至{1}？", items.length, trash),
+        detail: dir + tr("\n\n共 ") + fileSize(items.reduce((n, i) => n + i.size, 0)) + tr("，均超过 ") + days +
+          tr(" 天。移走后将无法在应用内查看对应日志、附件或旧快照的文件差异。项目源文件和对话会保留。"),
+        buttons: [tr("取消"), tr("移至{0}", trash)], defaultId: 0, cancelId: 0,
       });
       return answer.response === 1 && !quitting;
     }, (file) => {
@@ -1296,16 +1306,16 @@ function registerIpc() {
         const remote = target.provider === 'compatible';
         const answer = await dialog.showMessageBox(owner!, {
           type: 'warning',
-          message: '确认该模型没有自家 Agent，并验证工具调用？',
+          message: tr("确认该模型没有自家 Agent，并验证工具调用？"),
           detail: [
             root, agentMeta(agent).name + ' · ' + target.model,
-            target.endpoint ?? '本机 127.0.0.1:' + target.port,
-            '仅为没有官方 Agent 的独立模型启用。如来源不明、使用别名或自动路由，请取消。',
-            '验证最多调用两次，计入项目用量，不会读写项目文件。',
-            remote ? '执行时，任务、必要文件内容及工具结果会发送到上面的服务。' : '执行时，任务与工具结果交给所选本地模型。',
-            '只允许隔离任务，运行检查前会再次询问。仅本项目、本成员与本次应用会话有效，可随时在团队中撤销。',
+            target.endpoint ?? tr("本机 127.0.0.1:") + target.port,
+            tr("仅为没有官方 Agent 的独立模型启用。如来源不明、使用别名或自动路由，请取消。"),
+            tr("验证最多调用两次，计入项目用量，不会读写项目文件。"),
+            remote ? tr("执行时，任务、必要文件内容及工具结果会发送到上面的服务。") : tr("执行时，任务与工具结果交给所选本地模型。"),
+            tr("只允许隔离任务，运行检查前会再次询问。仅本项目、本成员与本次应用会话有效，可随时在团队中撤销。"),
           ].join('\n\n'),
-          buttons: ['取消', '确认无官方 Agent，验证并启用'],
+          buttons: [tr("取消"), tr("确认无官方 Agent，验证并启用")],
           defaultId: 0, cancelId: 0,
         });
         return answer.response === 1;
@@ -1408,9 +1418,9 @@ else {
     if (repairs.busy) {
       event.preventDefault();
       if (dialog.showMessageBoxSync({
-        type: 'warning', message: '仍有桌面修复或复验在进行',
-        detail: '退出将停止这些操作，已保存的候选会保留。',
-        buttons: ['继续运行', '停止并退出'], defaultId: 0, cancelId: 0,
+        type: 'warning', message: tr("仍有桌面修复或复验在进行"),
+        detail: tr("退出将停止这些操作，已保存的候选会保留。"),
+        buttons: [tr("继续运行"), tr("停止并退出")], defaultId: 0, cancelId: 0,
       }) === 1) {
         cleaningTrials = true;
         void repairs.stopAll().finally(() => {
@@ -1422,7 +1432,7 @@ else {
     }
     if (sessions.applyingReview) {
       event.preventDefault();
-      dialog.showMessageBoxSync({ type: 'info', message: '正在写入审阅结果，请完成后再退出。' });
+      dialog.showMessageBoxSync({ type: 'info', message: tr("正在写入审阅结果，请完成后再退出。") });
       return;
     }
     if (!sessions.busy) {
@@ -1442,9 +1452,9 @@ else {
       if (
         dialog.showMessageBoxSync({
           type: 'warning',
-          message: '仍在保存任务现场',
-          detail: '强制退出可能丢失尚未写入的进度。',
-          buttons: ['继续等待', '强制退出'],
+          message: tr("仍在保存任务现场"),
+          detail: tr("强制退出可能丢失尚未写入的进度。"),
+          buttons: [tr("继续等待"), tr("强制退出")],
           defaultId: 0,
           cancelId: 0,
         }) === 1
@@ -1458,9 +1468,9 @@ else {
     const count = sessions.states.filter((s) => s.activity !== 'idle' || sessions.hasWorkSession(s.path) || work.isCoordinating(s.path) || sessions.hasConsultation(s.path)).length;
     const choice = dialog.showMessageBoxSync({
       type: 'warning',
-      message: `还有 ${count} 个项目正在运行`,
-      detail: '关闭窗口可以让任务继续在后台运行。退出应用会停止所有任务，原目录中的改动会保留。',
-      buttons: ['继续运行', '停止所有任务并退出'],
+      message: tr("还有 {0} 个项目正在运行", count),
+      detail: tr("关闭窗口可以让任务继续在后台运行。退出应用会停止所有任务，原目录中的改动会保留。"),
+      buttons: [tr("继续运行"), tr("停止所有任务并退出")],
       defaultId: 0,
       cancelId: 0,
     });

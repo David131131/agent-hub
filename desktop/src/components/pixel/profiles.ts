@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { isAgentId, providerId, type AgentId, type ProviderId } from '../../shared/types.js';
 
 export type MascotPose = 'idle' | 'working' | 'happy' | 'thinking' | 'typing1' | 'typing2';
@@ -16,8 +17,8 @@ function profile(id: SpriteProvider, persona: string, roleLine: string): MascotP
   const sprite = (pose: MascotPose) => `./mascots/${id}-${pose}.png`;
   return {
     id,
-    persona,
-    roleLine,
+    get persona() { return tr(persona); },
+    get roleLine() { return tr(roleLine); },
     sprites: {
       idle: sprite('idle'),
       working: sprite('working'),

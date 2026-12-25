@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
@@ -33,9 +34,9 @@ type Props = {
 };
 
 const sizes = [
-  { name: '桌面', width: undefined, icon: Monitor },
-  { name: '平板', width: 768, icon: Tablet },
-  { name: '手机', width: 390, icon: Smartphone },
+  { get name() { return tr("桌面"); }, width: undefined, icon: Monitor },
+  { get name() { return tr("平板"); }, width: 768, icon: Tablet },
+  { get name() { return tr("手机"); }, width: 390, icon: Smartphone },
 ] as const;
 
 const message = (e: unknown) =>
@@ -191,12 +192,12 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
         </div>
         {ready && !compact && <span className="text-ink-muted text-[11px] tabular-nums">{width} px</span>}
         <div className="flex-1" />
-        {checking ? <span className="text-ink-secondary">验收当前页面</span> : dev ? (
+        {checking ? <span className="text-ink-secondary">{tr("验收当前页面")}</span> : dev ? (
           attempt > 0 && (
             <>
               <Button size="sm" variant="ghost" onClick={() => setAttempt((a) => a + 1)} disabled={!!busy}>
                 <RotateCw size={13} />
-                重启
+                {tr("重启")}
               </Button>
               <Button
                 size="sm"
@@ -206,7 +207,7 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
                 }}
               >
                 <Square size={12} />
-                停止
+                {tr("停止")}
               </Button>
             </>
           )
@@ -216,26 +217,26 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
             variant="ghost"
             aria-pressed={interactive}
             onClick={() => setInteractive(!interactive)}
-            title="仅在信任本地页面时运行它的 JavaScript。无需启动项目进程。"
+            title={tr("仅在信任本地页面时运行它的 JavaScript。无需启动项目进程。")}
           >
             {interactive ? <Shield size={14} /> : <Play size={14} />}
-            {interactive ? '关闭交互' : '开启交互'}
+            {interactive ? tr("关闭交互") : tr("开启交互")}
           </Button>
         )}
         {ready && !checking && (
           <>
             {canCheck && <CheckButton disabled={capturing || (!dev && !interactive)}
-              title={!dev && !interactive ? '请先开启交互，再验收当前网页。' : undefined}
+              title={!dev && !interactive ? tr("请先开启交互，再验收当前网页。") : undefined}
               onClick={() => { setLogs(false); setChecks(true); }}/>}
             <Button
               size="sm"
               variant="ghost"
               disabled={capturing}
-              title="保存预览截图"
+              title={tr("保存预览截图")}
               onClick={() => void capture('save')}
             >
               {saved ? <Check size={14} /> : <Camera size={14} />}
-              {saved ? '已保存' : '截图'}
+              {saved ? tr("已保存") : tr("截图")}
             </Button>
             {api.capturePage && (
               <>
@@ -244,20 +245,20 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
                   variant="ghost"
                   disabled={capturing}
                   onClick={() => void capture('pin')}
-                  title="固定当前画面，与之后的页面并排查看"
+                  title={tr("固定当前画面，与之后的页面并排查看")}
                 >
                   <Columns2 size={14} />
-                  对比
+                  {tr("对比")}
                 </Button>
                 {onAttach && (
                   <Button
                     size="sm"
                     disabled={capturing}
-                    title="截图附到当前对话草稿，不自动发送"
+                    title={tr("截图附到当前对话草稿，不自动发送")}
                     onClick={() => void capture('attach')}
                   >
                     <MessageSquarePlus size={14} />
-                    附到聊天
+                    {tr("附到聊天")}
                   </Button>
                 )}
               </>
@@ -281,7 +282,7 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
               <p className="text-err">{error}</p>
               {dev && !!status?.logs.length && (
                 <Button className="mt-3" size="sm" onClick={() => setLogs(true)}>
-                  查看启动日志
+                  {tr("查看启动日志")}
                 </Button>
               )}
             </div>
@@ -289,20 +290,20 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
             <section className="m-4 max-w-md rounded-xl border border-line bg-surface p-5 shadow-sm">
               <div className="flex items-center gap-2 text-sm font-medium">
                 <Terminal size={17} />
-                {dev.framework} 开发预览
+                {dev.framework}{tr(" 开发预览")}
               </div>
               <p className="text-ink-secondary mt-3 leading-relaxed">
-                {dev.unavailable || '启动本地 Vite 服务后，保存代码即可查看更新。关闭预览或切换文件会停止服务。'}
+                {dev.unavailable || tr("启动本地 Vite 服务后，保存代码即可查看更新。关闭预览或切换文件会停止服务。")}
               </p>
               {canStart && (
                 <>
                   <code className="select-text block px-3 py-2.5 mt-4 bg-hover rounded-lg break-all text-[11px]">
                     {dev.command}
                   </code>
-                  <p className="text-ink-muted mt-3 text-[11px]">将执行项目配置和插件。只启动你信任的项目。</p>
+                  <p className="text-ink-muted mt-3 text-[11px]">{tr("将执行项目配置和插件。只启动你信任的项目。")}</p>
                   <Button className="mt-4" variant="primary" onClick={() => setAttempt(1)}>
                     <Play size={14} />
-                    启动开发预览
+                    {tr("启动开发预览")}
                   </Button>
                 </>
               )}
@@ -310,7 +311,7 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
           ) : busy ? (
             <div className="flex gap-2 items-center text-ink-muted">
               <Loader2 size={18} className="animate-spin" />
-              {dev ? '等待确认或服务启动…' : '正在打开…'}
+              {dev ? tr("等待确认或服务启动…") : tr("正在打开…")}
             </div>
           ) : null}
         </div>
@@ -327,25 +328,25 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
           {saveError ||
             (dev
               ? ready
-                ? '本机服务运行中 · 保存代码后自动更新'
-                : '不自动安装依赖 · 启动前需要确认'
-              : (interactive ? '已运行本地页面脚本，外部请求已限制。' : '静态预览 · 信任页面后，开启交互即可验收。') +
-                (electron ? ' 仅显示 Electron 界面，未接入主进程和数据库。' : ' 需要服务端的功能可能不可用。'))}
+                ? tr("本机服务运行中 · 保存代码后自动更新")
+                : tr("不自动安装依赖 · 启动前需要确认")
+              : (interactive ? tr("已运行本地页面脚本，外部请求已限制。") : tr("静态预览 · 信任页面后，开启交互即可验收。")) +
+                (electron ? tr(" 仅显示 Electron 界面，未接入主进程和数据库。") : tr(" 需要服务端的功能可能不可用。")))}
         </span>
         {dev && !waiting && !checking && (
           <Button size="sm" variant="ghost" aria-expanded={logs} onClick={() => setLogs(!logs)}>
             <Terminal size={13} />
-            服务日志
+            {tr("服务日志")}
           </Button>
         )}
       </div>
       {dev && !waiting && !checking && logs && (
         <pre
           role="log"
-          aria-label="开发服务日志"
+          aria-label={tr("开发服务日志")}
           className="bg-canvas border-t border-line h-28 max-h-[24%] shrink-0 select-text overflow-auto px-4 py-2 text-[11px] whitespace-pre-wrap break-all"
         >
-          {[status?.command, ...(status?.logs ?? [])].filter(Boolean).join('\n') || '等待服务输出…'}
+          {[status?.command, ...(status?.logs ?? [])].filter(Boolean).join('\n') || tr("等待服务输出…")}
         </pre>
       )}
     </>

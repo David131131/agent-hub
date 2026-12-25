@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import type { AgentId, LiveTaskRecord, LiveTaskStatus } from '../../shared/types.js';
 import { preferred, requestStatus, type Card } from '../assistance/displayState.js';
 import { controlWait, isWaiting, pendingRetry, silentFor, taskControl } from '../taskProgress.js';
@@ -73,7 +74,7 @@ export function studioSlotsForTasks(
     const waiting = records.find(isWaiting);
     const primary = request ? records.find(t => requests?.get(t.task.id) === request)!
       : waiting && !['running', 'merging'].includes(sorted[0]?.status) ? waiting : sorted[0]!;
-    const waitLabel = !request && isWaiting(primary) ? controlWait(primary) ?? '等待重试' : undefined;
+    const waitLabel = !request && isWaiting(primary) ? controlWait(primary) ?? tr("等待重试") : undefined;
     const activeCount = available.filter((r) => r.status === 'running' || r.status === 'merging').length;
     const doneCount = records.filter((r) => r.status === 'done').length;
     const hasError = records.some((r) => r.status === 'failed' || r.status === 'held' || r.status === 'merge-failed');
@@ -132,7 +133,7 @@ export function studioSlotsForTasks(
       waitLabel,
       waitingText: request
         ? activeCount
-          ? '另有 ' + activeCount + ' 项执行中'
+          ? tr("另有 ") + activeCount + tr(" 项执行中")
           : request.query.question || primary.task.id
         : waitLabel ? taskControl(primary)?.reason || pendingRetry(primary)?.reason || primary.task.id
         : status === 'queued' && waitReason

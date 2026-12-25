@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConsultationClient, ConsultationCommand, ConsultationState } from '../../shared/consultations';
 import { acceptState } from './model';
@@ -28,7 +29,7 @@ export function useConsultations(dir: string, client: ConsultationClient) {
       apply(next, id, true);
       setError('');
     } catch (e) {
-      if (alive.current && lastList.current === id) setError((e as Error).message || '无法读取独立话题。');
+      if (alive.current && lastList.current === id) setError((e as Error).message || tr("无法读取独立话题。"));
     }
   }, [client, dir, apply]);
 
@@ -40,12 +41,12 @@ export function useConsultations(dir: string, client: ConsultationClient) {
   }, [dir, client, refresh]);
 
   const change = useCallback(async (command: Mutation) => {
-    if (current.current?.projectKey !== command.projectKey) throw Error('项目已切换。');
+    if (current.current?.projectKey !== command.projectKey) throw Error(tr("项目已切换。"));
     const id = ++issued.current;
     const next = await client.consultations(dir, command);
     if (next.projectKey !== command.projectKey || current.current?.projectKey !== command.projectKey) {
       if (alive.current) void refresh();
-      throw Error('项目已变更，请重新选择话题。');
+      throw Error(tr("项目已变更，请重新选择话题。"));
     }
     apply(next, id, false);
     return next;

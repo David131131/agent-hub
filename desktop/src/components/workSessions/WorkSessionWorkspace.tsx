@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { WorkDraftAction } from '../inspection/ContinueHere';
 import { RoundActions } from '../inspection/RoundActions';
@@ -44,8 +45,8 @@ export function WorkSessionWorkspace(props: Props) {
   return <>
     {visible && (!ready || state?.warning) && <div role="status"
       className="app-no-drag max-h-20 overflow-auto bg-warn-soft text-warn text-xs px-4 py-2 break-all shrink-0">
-      {error ? '读取工作会话失败 · ' + error : state?.warning || '正在读取工作会话…'}
-      {(error || state?.warning) && <Button size="sm" className="ml-2" onClick={refresh}>重新连接</Button>}
+      {error ? tr("读取工作会话失败 · ") + error : state?.warning || tr("正在读取工作会话…")}
+      {(error || state?.warning) && <Button size="sm" className="ml-2" onClick={refresh}>{tr("重新连接")}</Button>}
     </div>}
     {state && <Desk key={state.projectKey} {...props} visible={show} state={state} channel={channel}/>}
   </>;
@@ -133,7 +134,7 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
       if (version !== intent.current) return;
       const first = snapshot.sessions[0];
       if (!first || first.member.id !== member.id || first.member.fingerprint !== member.fingerprint) {
-        throw Error('新会话的成员信息已变化，请刷新后核对。');
+        throw Error(tr("新会话的成员信息已变化，请刷新后核对。"));
       }
       go(first.id);
     });
@@ -144,19 +145,19 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
     act(command.id,async()=>{
       await drafts.flush(command.id);
       if (version!==intent.current) return;
-      if (drafts.error(command.id)) throw Error('原草稿尚未保存，请先重新保存。');
+      if (drafts.error(command.id)) throw Error(tr("原草稿尚未保存，请先重新保存。"));
       const latest=channel.current.current;
       const source=latest?.sessions.find(s=>s.id===command.id);
       const pin=latest && source && forkRequest(latest,source);
       if (!pin || pin.projectKey!==command.projectKey || pin.candidateId!==command.candidateId ||
-        pin.head!==command.head || pin.fingerprint!==command.fingerprint) throw Error('原候选已变化，请重新核对。');
+        pin.head!==command.head || pin.fingerprint!==command.fingerprint) throw Error(tr("原候选已变化，请重新核对。"));
       const next=await channel.change(command);
       if (version!==intent.current) return;
       const first=next.sessions[0];
       const from=first?.forkedFrom;
       if (!from || first.member.fingerprint!==command.fingerprint || first.member.id!==source?.member.id ||
         from.sessionId!==command.id || from.head!==command.head || from.candidateId!==command.candidateId ||
-        sessions.some(s=>s.id===first.id)) throw Error('无法确认新会话来源，请刷新工作会话。');
+        sessions.some(s=>s.id===first.id)) throw Error(tr("无法确认新会话来源，请刷新工作会话。"));
       go(first.id);
     });
   }
@@ -180,16 +181,16 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
   });
 
   function review(id:string) {
-    if (!channel.ready) return fail('请重新连接并核对工作版本。');
+    if (!channel.ready) return fail(tr("请重新连接并核对工作版本。"));
     try { if (!inspectVersion(id,'changes')) onReview(id); } catch (e) { fail(failure(e)); }
   }
 
   return <div data-work-sessions="" className="app-no-drag flex flex-1 min-h-0 min-w-0 text-xs text-ink">
     {!shell && (!compact || list) && <aside className="w-[clamp(174px,19vw,252px)] flex flex-col shrink-0 p-2.5 gap-2 bg-sidebar border-r border-line">
-      <Button onClick={() => go('')}><FolderPlus size={14}/>新建工作会话</Button>
+      <Button onClick={() => go('')}><FolderPlus size={14}/>{tr("新建工作会话")}</Button>
       <label className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-ink-muted focus-within:bg-surface">
         <Search size={14} className="shrink-0"/>
-        <input type="search" aria-label="搜索工作会话" placeholder="搜索成员、任务或会话" className="min-w-0 w-full text-ink outline-none"
+        <input type="search" aria-label={tr("搜索工作会话")} placeholder={tr("搜索成员、任务或会话")} className="min-w-0 w-full text-ink outline-none"
           value={query} onChange={e => search(e.target.value)}/>
       </label>
       <div className="flex-1 min-h-0 overflow-auto space-y-1">
@@ -202,22 +203,22 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
             <Phase round={s.rounds.at(-1)}/>
           </span>
           <span className="block truncate font-medium text-[13px] mt-1">{s.title}</span>
-          {!!drafts.text(s) && <span className="text-[11px] text-ink-muted">有草稿</span>}
+          {!!drafts.text(s) && <span className="text-[11px] text-ink-muted">{tr("有草稿")}</span>}
         </button>)}
-        {!matches.length && <p className="text-ink-muted p-2">{sessions.length ? '未找到相关会话' : '项目尚无工作会话'}</p>}
+        {!matches.length && <p className="text-ink-muted p-2">{sessions.length ? tr("未找到相关会话") : tr("项目尚无工作会话")}</p>}
       </div>
       <div className="flex items-center text-ink-secondary pl-1 gap-1">
-        <span className="flex-1">今日{state.remaining != null ? '剩余 ' + state.remaining + ' 次' : state.warning || !channel.ready ? '额度待核对' : '未设调用上限'}</span>
-        <Button size="sm" variant="ghost" aria-label="刷新工作会话" onClick={channel.refresh}><RefreshCw size={13}/></Button>
+        <span className="flex-1">{tr("今日")}{state.remaining != null ? tr("剩余 ") + state.remaining + tr(" 次") : state.warning || !channel.ready ? tr("额度待核对") : tr("未设调用上限")}</span>
+        <Button size="sm" variant="ghost" aria-label={tr("刷新工作会话")} onClick={channel.refresh}><RefreshCw size={13}/></Button>
       </div>
     </aside>}
     <section className="flex-1 flex flex-col min-w-0 min-h-0">
       {!shell && compact && <div className="flex gap-1 items-center text-ink-secondary px-3 pt-1.5 shrink-0">
-        <Button size="sm" variant="ghost" aria-pressed={list} onClick={() => showList(!list)}><Search size={13}/>会话列表</Button>
-        <Button variant="ghost" size="sm" onClick={() => go('')}><FolderPlus size={13}/>新建工作会话</Button>
-        <span className="ml-auto truncate">{state.remaining != null ? '今日剩余 ' + state.remaining + ' 次' :
-          state.warning || !channel.ready ? '额度待核对' : '今日未设调用上限'}</span>
-        <Button size="sm" variant="ghost" aria-label="刷新工作会话" onClick={channel.refresh}><RefreshCw size={13}/></Button>
+        <Button size="sm" variant="ghost" aria-pressed={list} onClick={() => showList(!list)}><Search size={13}/>{tr("会话列表")}</Button>
+        <Button variant="ghost" size="sm" onClick={() => go('')}><FolderPlus size={13}/>{tr("新建工作会话")}</Button>
+        <span className="ml-auto truncate">{state.remaining != null ? tr("今日剩余 ") + state.remaining + tr(" 次") :
+          state.warning || !channel.ready ? tr("额度待核对") : tr("今日未设调用上限")}</span>
+        <Button size="sm" variant="ghost" aria-label={tr("刷新工作会话")} onClick={channel.refresh}><RefreshCw size={13}/></Button>
       </div>}
       {error && <p role="alert" className="shrink-0 max-h-16 overflow-auto text-err break-all px-4 py-2">{error}</p>}
       {session ? <div className="flex flex-col flex-1 min-h-0" key={session.id}>
@@ -227,22 +228,22 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
           draft={drafts.text(session)} update={value=>drafts.update(session.id,value)}/>} opened={opened} toggle={() => showScene(!opened)} disabled={!!pending || !channel.ready} rename={title => act(session.id,async () => {
           await channel.change({type:'rename',projectKey,id:session.id,title});
         })}/>
-          {shell && <Button size="sm" variant="ghost" aria-label="刷新工作会话"
-            title={state.remaining!=null?'今日剩余 '+state.remaining+' 次':'刷新工作会话'} onClick={channel.refresh}>
+          {shell && <Button size="sm" variant="ghost" aria-label={tr("刷新工作会话")}
+            title={state.remaining!=null?tr("今日剩余 ")+state.remaining+tr(" 次"):tr("刷新工作会话")} onClick={channel.refresh}>
             <RefreshCw size={13}/></Button>}
           {shell && active(session.rounds.at(-1)) && <Button variant="danger" size="sm" className="shrink-0"
-            disabled={stopping || session.rounds.at(-1)?.phase==='stopping'} aria-label="停止当前工作"
+            disabled={stopping || session.rounds.at(-1)?.phase==='stopping'} aria-label={tr("停止当前工作")}
             onClick={()=>act(session.id,async()=>{
               await channel.change({type:'stop',projectKey,id:session.id,requestId:session.rounds.at(-1)!.id});
-            },true)}><Square size={11}/>{stopping ? '正在停止' : session.rounds.at(-1)?.phase==='waiting' &&
-              /排队|等待名额|并发/.test(session.rounds.at(-1)!.message) ? '取消排队' : '停止'}</Button>}
+            },true)}><Square size={11}/>{stopping ? tr("正在停止") : session.rounds.at(-1)?.phase==='waiting' &&
+              /排队|等待名额|并发/.test(session.rounds.at(-1)!.message) ? tr("取消排队") : tr("停止")}</Button>}
         </TitleSlot>
         <GroupBar key={groupOf(state,session.id)?.id ?? 'solo'} {...{session,state,channel,drafts,go,review,
           reviewers,onConsultDraft,onLeadDraft,onPreview:previewVersion,focus,dock,act,stoppingRound}} actionError={error}/>
         {session.forkedFrom && <div className="px-4 py-1.5 flex items-center gap-2 text-ink-secondary bg-hover">
-          <span className="min-w-0 truncate" title={session.forkedFrom.head}>从摘要新开 · {session.forkedFrom.candidateId} · {session.forkedFrom.head.slice(0,10)}</span>
+          <span className="min-w-0 truncate" title={session.forkedFrom.head}>{tr("从摘要新开 · ")}{session.forkedFrom.candidateId} · {session.forkedFrom.head.slice(0,10)}</span>
           {sessions.some(s=>s.id===session.forkedFrom?.sessionId) && <Button size="sm" variant="ghost"
-            onClick={()=>go(session.forkedFrom!.sessionId)}>查看原会话</Button>}
+            onClick={()=>go(session.forkedFrom!.sessionId)}>{tr("查看原会话")}</Button>}
         </div>}
         <History session={session} review={review} rechecking={state.rechecking}
           draft={drafts.text(session)} update={text=>drafts.update(session.id,text)}
@@ -258,9 +259,9 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
           evidence={evidence?.id===session.id && evidence.projectKey===projectKey ? evidence : undefined}/>
       </div> : <div className="overflow-auto min-h-0 flex-1">
         <div className="max-w-2xl mx-auto p-5">
-          {selected && <p role="alert" className="text-warn mb-3">未找到指定会话，请刷新或选择已有会话。</p>}
-          <h2 className="font-semibold text-base">找一位成员完成修改</h2>
-          <p className="text-ink-secondary mt-1 mb-4 leading-relaxed">选择执行者后填写目标。新建会话不会调用模型，确认执行后才开始工作。</p>
+          {selected && <p role="alert" className="text-warn mb-3">{tr("未找到指定会话，请刷新或选择已有会话。")}</p>}
+          <h2 className="font-semibold text-base">{tr("找一位成员完成修改")}</h2>
+          <p className="text-ink-secondary mt-1 mb-4 leading-relaxed">{tr("选择执行者后填写目标。新建会话不会调用模型，确认执行后才开始工作。")}</p>
           {state.busy && <p className="text-warn mb-3 break-all">{state.busy}</p>}
           <div className="divide-y divide-line">
             {state.members.map(member => {
@@ -269,7 +270,7 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
                 open={go} create={() => create(member)}/>;
             })}
           </div>
-          {!state.members.length && <p className="text-ink-secondary">暂无可执行修改的成员，请检查团队配置和授权。</p>}
+          {!state.members.length && <p className="text-ink-secondary">{tr("暂无可执行修改的成员，请检查团队配置和授权。")}</p>}
         </div>
       </div>}
     </section>
@@ -293,12 +294,12 @@ function Member({ member, running, disabled, open, create }: {
         <strong className="block text-[13px]">{member.label}</strong>
         <span className="block text-ink-secondary">{modelLabel(member)}</span>
         {member.note && <span className="block text-ink-secondary">{member.note}</span>}
-        {member.blocked && <span className="block text-warn">{member.blocked}</span>}
-        {running && <span className="block text-activity truncate">查看工作 · {running.title}</span>}
+        {member.blocked && <span className="block text-warn">{tr(member.blocked)}</span>}
+        {running && <span className="block text-activity truncate">{tr("查看工作 · ")}{running.title}</span>}
       </span>
     </button>
     <Button variant="ghost" size="sm" className="shrink-0" disabled={!!member.blocked || disabled}
-      aria-label={'选择 ' + member.label} onClick={create}>选择<ArrowRight size={13}/></Button>
+      aria-label={tr("选择 ") + member.label} onClick={create}>{tr("选择")}<ArrowRight size={13}/></Button>
   </div>;
 }
 
@@ -313,15 +314,15 @@ function SessionHeader({session,disabled,rename,opened,toggle,files,currentMembe
   const shell=useWorkbench();
   return <div className={shell?'flex-1 flex items-center min-w-0 gap-1':'px-4 py-2.5 border-b border-line flex items-center gap-2 shrink-0'}>
     {shell ? <>
-      <span className="shrink-0 text-ink-muted">工作</span>
-      <button type="button" title={session.title} aria-label="重命名工作会话" disabled={disabled}
+      <span className="shrink-0 text-ink-muted">{tr("工作")}</span>
+      <button type="button" title={session.title} aria-label={tr("重命名工作会话")} disabled={disabled}
         className="group min-w-0 flex flex-1 items-center gap-1 text-[13px] font-medium cursor-pointer"
         onClick={()=>{update(session.title);set(true);}}>
         <span className="truncate">{session.title}</span><Pencil size={12} className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"/>
       </button>
       <span className="bg-hover flex gap-1.5 items-center shrink-0 max-w-[46%] rounded-full px-2.5 py-1.5"
         title={[member.label,modelLabel(member),member.note].filter(Boolean).join(' · ')}>
-        <AgentDot agent={member.id}/><span className="truncate">{currentMember ? agentMeta(member.id).shortName : member.label}</span>{currentMember && <MemberModel agent={member.id}/>}<span className="shrink-0">· 修改副本</span>
+        <AgentDot agent={member.id}/><span className="truncate">{currentMember ? agentMeta(member.id).shortName : member.label}</span>{currentMember && <MemberModel agent={member.id}/>}<span className="shrink-0">{tr("· 修改副本")}</span>
       </span>
     </> :
     <div className="flex-1 min-w-0">
@@ -332,17 +333,17 @@ function SessionHeader({session,disabled,rename,opened,toggle,files,currentMembe
     </div>}
     {files}
     {!shell?.onInspect && <Button size="sm" variant="ghost" className="shrink-0" aria-expanded={opened} onClick={toggle}
-      title="查看工具、文件与活动" aria-label="工作现场">
-      <PanelRight size={14}/>{!shell && '工作现场'}
+      title={tr("查看工具、文件与活动")} aria-label={tr("工作现场")}>
+      <PanelRight size={14}/>{!shell && tr("工作现场")}
     </Button>}
-    {!shell && <Button size="sm" variant="ghost" aria-label="重命名工作会话" disabled={disabled}
+    {!shell && <Button size="sm" variant="ghost" aria-label={tr("重命名工作会话")} disabled={disabled}
       onClick={() => { update(session.title); set(true); }}><Pencil size={14}/></Button>}
-    {editing && <Panel title="重命名工作会话" close={() => set(false)}>
-      <input value={title} autoFocus aria-label="工作会话名称" maxLength={80} onChange={e => update(e.target.value)}
+    {editing && <Panel title={tr("重命名工作会话")} close={() => set(false)}>
+      <input value={title} autoFocus aria-label={tr("工作会话名称")} maxLength={80} onChange={e => update(e.target.value)}
         className="rounded-lg p-2 bg-canvas border border-line"/>
       <div className="flex gap-2 justify-end">
-        <Button onClick={() => set(false)}>取消</Button>
-        <Button variant="primary" disabled={!title.trim() || disabled} onClick={() => { set(false); rename(title.trim()); }}>保存名称</Button>
+        <Button onClick={() => set(false)}>{tr("取消")}</Button>
+        <Button variant="primary" disabled={!title.trim() || disabled} onClick={() => { set(false); rename(title.trim()); }}>{tr("保存名称")}</Button>
       </div>
     </Panel>}
   </div>;
@@ -394,10 +395,10 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
   const actions=<>
       {source && <div className="flex items-center gap-2 flex-wrap text-xs text-ink-secondary">
         <Button size="sm" disabled={disabled || !restored} onClick={()=>restored && update(restored)}>
-          {retry ? (draft?'追加原指令到草稿':'恢复原指令到草稿') : '生成修复草稿'}
+          {retry ? (draft?tr("追加原指令到草稿"):tr("恢复原指令到草稿")) : tr("生成修复草稿")}
         </Button>
-        <span>{!restored ? draft.trimEnd().endsWith(source.trim()) ? '已在草稿中' : '草稿过长，请先精简' :
-          retry ? '请先核对上次改动。仅恢复文字，不自动执行。' : '保留现有草稿，附上首次失败摘要，不自动发送。'}</span>
+        <span>{!restored ? draft.trimEnd().endsWith(source.trim()) ? tr("已在草稿中") : tr("草稿过长，请先精简") :
+          retry ? tr("请先核对上次改动。仅恢复文字，不自动执行。") : tr("保留现有草稿，附上首次失败摘要，不自动发送。")}</span>
       </div>}
       {last?.head && last.ended && session.candidateId===last.id && last.canReview && last.phase==='pending' &&
         <div className="text-xs text-ink-secondary space-y-1.5">
@@ -405,22 +406,22 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
             {rechecking?.candidateId === last.id && rechecking.head === last.head
               ? <span className="flex flex-wrap items-center gap-2 text-activity break-all">
                   <RefreshCw size={12} className="motion-safe:animate-spin"/>
-                  <span role="status">正在复验 · {rechecking.stage} · 不调用模型</span>
+                  <span role="status">{tr("正在复验 · ")}{rechecking.stage}{tr(" · 不调用模型")}</span>
                   {rechecking.checkProgress ? <CheckActivity progress={rechecking.checkProgress}/> :
-                    <ActivityClock started={rechecking.started} label="复验已过" />}
+                    <ActivityClock started={rechecking.started} label={tr("复验已过")} />}
                 </span>
               : <>
                   <Button size="sm" variant="ghost" disabled={disabled} onClick={()=>startCheck()}>
-                    <RefreshCw size={12}/> 重新检查候选
+                    <RefreshCw size={12}/>{tr(" 重新检查候选")}
                   </Button>
-                  <span>重新检查在副本中逐项确认，不调用模型，不更改采纳条件。</span>
+                  <span>{tr("重新检查在副本中逐项确认，不调用模型，不更改采纳条件。")}</span>
                 </>}
           </div>
 
           {fix && single && !rechecking && (last.checkPlan ? <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={disabled} onClick={()=>startCheck(true)}>按原计划重新验收</Button>
-            <span>本地重跑原检查，全部通过后另建待审阅记录。保留首次结果，不自动采纳。</span>
-          </div> : <p>这份旧记录缺少原检查参数，只能补充复验或继续修改。</p>)}
+            <Button size="sm" disabled={disabled} onClick={()=>startCheck(true)}>{tr("按原计划重新验收")}</Button>
+            <span>{tr("本地重跑原检查，全部通过后另建待审阅记录。保留首次结果，不自动采纳。")}</span>
+          </div> : <p>{tr("这份旧记录缺少原检查参数，只能补充复验或继续修改。")}</p>)}
         </div>}
   </>;
   return <div ref={scroll} onScroll={event => {
@@ -429,12 +430,12 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
   }} className="overflow-auto flex-1 min-h-0 px-4 py-3">
     <div className="mx-auto max-w-3xl space-y-3">
       {!rounds.length && <div className="space-y-2 pt-3 text-ink-secondary leading-relaxed break-all">
-        <h3 className="text-[14px] font-medium text-ink">由 {session.member.label} 执行</h3>
-        {session.forkedFrom && <p>已生成接续草稿，尚未发送。请核对候选来源和草稿。</p>}
-        <p>只交给这位成员。先在隔离环境修改并检查，审阅后再决定是否采纳。</p>
+        <h3 className="text-[14px] font-medium text-ink">{tr("由 ")}{session.member.label}{tr(" 执行")}</h3>
+        {session.forkedFrom && <p>{tr("已生成接续草稿，尚未发送。请核对候选来源和草稿。")}</p>}
+        <p>{tr("只交给这位成员。先在隔离环境修改并检查，审阅后再决定是否采纳。")}</p>
         {session.member.note && <p>{session.member.note}</p>}
       </div>}
-      {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>查看更早轮次</Button>}
+      {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>{tr("查看更早轮次")}</Button>}
       {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round} member={agentMeta(session.member.id).shortName}
         consult={checks && round.id===last?.id && !runningCheck ? consult : null}
         {...(shell?.onInspect && shell.dir ? {onInspect:(tab:NonNullable<WorkbenchTarget['tab']>)=>
@@ -442,7 +443,7 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
         index={Math.max(0, rounds.length-limit)+i+1} current={last?.id === round.id} candidate={session.candidateId === round.id} review={review}/>)}
       {last && (source || checks) && <RoundActions sessionId={session.id} runId={last.id} head={last.head}>
         {shell && !runningCheck ? <details key={last.id} className="rounded-xl border border-line px-3 py-2 text-xs">
-          <summary className="cursor-pointer font-medium">检查选项{fix?' · 可生成修复草稿':retry?' · 可恢复指令':''}</summary>
+          <summary className="cursor-pointer font-medium">{tr("检查选项")}{fix?tr(" · 可生成修复草稿"):retry?tr(" · 可恢复指令"):''}</summary>
           <div className="space-y-2 mt-2">{actions}</div>
         </details> : actions}
       </RoundActions>}

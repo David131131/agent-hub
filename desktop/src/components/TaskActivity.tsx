@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { useEffect, useState } from 'react';
 import type { LiveTaskRecord } from '../shared/types';
 import { formatDuration } from '../shared/routing';
@@ -13,25 +14,25 @@ export function TaskActivity({ record, now }: { record: LiveTaskRecord; now?: nu
   }, [record.status, externalClock]);
   if (record.status !== 'running') return <>{formatDuration(record.durationMs)}</>;
   if (controlWait(record)) return <>{controlWait(record)}</>;
-  if (pendingRetry(record)) return <>等待重试</>;
+  if (pendingRetry(record)) return <>{tr("等待重试")}</>;
   const current = now ?? clock;
   const elapsed = record.startedAt === undefined ? undefined : Math.max(0, current - record.startedAt);
   const quiet = silentFor(record, current);
   const silent = quiet !== undefined && quiet >= quietAfterMs;
   const note = quiet === undefined
-    ? '暂无活动时间'
+    ? tr("暂无活动时间")
     : quiet >= 60000
-      ? Math.floor(quiet / 60000) + ' 分钟无输出'
+      ? Math.floor(quiet / 60000) + tr(" 分钟无输出")
       : latestActivity(record) === undefined
-        ? '等待首次输出'
+        ? tr("等待首次输出")
         : quiet < 5000
-          ? '刚有活动'
-          : Math.floor(quiet / 1000) + ' 秒前有活动';
+          ? tr("刚有活动")
+          : Math.floor(quiet / 1000) + tr(" 秒前有活动");
   return (
-    <span className="inline-flex flex-wrap gap-x-2 tabular-nums" title="部分工具会在执行结束时集中返回结果。点开任务可查看日志。">
-      {elapsed !== undefined && <span>已运行 {elapsed < 1000 ? '0s' : formatDuration(elapsed)}</span>}
+    <span className="inline-flex flex-wrap gap-x-2 tabular-nums" title={tr("部分工具会在执行结束时集中返回结果。点开任务可查看日志。")}>
+      {elapsed !== undefined && <span>{tr("已运行 ")}{elapsed < 1000 ? '0s' : formatDuration(elapsed)}</span>}
       <span className={silent ? 'text-warn' : 'text-ink-muted'}>{note}</span>
-      {silent && <span className="text-warn">工具可能仍在运行，可查看日志</span>}
+      {silent && <span className="text-warn">{tr("工具可能仍在运行，可查看日志")}</span>}
     </span>
   );
 }

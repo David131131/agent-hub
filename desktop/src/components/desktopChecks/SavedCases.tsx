@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useState } from 'react';
 import { ListChecks, Trash2 } from 'lucide-react';
 import type { DesktopCase } from '../../shared/desktopChecks';
@@ -37,7 +38,7 @@ function Launcher(props: Props) {
     <>
       <Button size="sm" type="button" disabled={props.disabled} aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <ListChecks size={14} />
-        项目用例
+        {tr("项目用例")}
       </Button>
       {open && !props.disabled && <CasePanel {...props} close={() => setOpen(false)} />}
     </>
@@ -78,7 +79,7 @@ function CasePanel({ dir, client, steps, onLoad, close }: Props & { close: () =>
     setError('');
     try {
       setRows(await client.desktopCases!(dir, change));
-      setNotice(('remove' in change ? '已删除' : '已保存') + '「' + change.name + '」');
+      setNotice(('remove' in change ? tr("已删除") : tr("已保存")) + '「' + change.name + '」');
       setInput('');
     } catch (cause) {
       setError(failureMessage(cause));
@@ -88,9 +89,9 @@ function CasePanel({ dir, client, steps, onLoad, close }: Props & { close: () =>
   }
 
   return (
-    <Panel title="项目用例" close={close}>
+    <Panel title={tr("项目用例")} close={close}>
       <p className="text-xs leading-5 text-ink-secondary">
-        仅在本机保存本项目的检查步骤，不含截图和授权。载入后可修改，需确认后才会开始验收。
+        {tr("仅在本机保存本项目的检查步骤，不含截图和授权。载入后可修改，需确认后才会开始验收。")}
       </p>
       {error && (
         <p role="alert" className="break-all text-xs text-err">
@@ -98,18 +99,18 @@ function CasePanel({ dir, client, steps, onLoad, close }: Props & { close: () =>
         </p>
       )}
       {!rows ? (
-        !error && <span role="status">正在读取用例…</span>
+        !error && <span role="status">{tr("正在读取用例…")}</span>
       ) : pending ? (
         <>
           <p className="break-all">
-            确定{'remove' in pending ? '删除' : '用当前步骤覆盖'}「{pending.name}」吗？此操作无法撤销。
+            {tr("确定")}{'remove' in pending ? tr("删除") : tr("用当前步骤覆盖")}「{pending.name}{tr("」吗？此操作无法撤销。")}
           </p>
           <div className="flex justify-end gap-2">
             <Button type="button" onClick={() => setPending(undefined)}>
-              取消
+              {tr("取消")}
             </Button>
             <Button type="button" variant="danger" onClick={() => void apply(pending)}>
-              {'remove' in pending ? '确认删除' : '确认覆盖'}
+              {'remove' in pending ? tr("确认删除") : tr("确认覆盖")}
             </Button>
           </div>
         </>
@@ -119,7 +120,7 @@ function CasePanel({ dir, client, steps, onLoad, close }: Props & { close: () =>
             <div className="flex items-center gap-2">
               <input
                 className="min-w-0 flex-1 h-8 rounded-lg px-2 border border-line bg-surface placeholder:text-ink-muted"
-                aria-label="用例名称"
+                aria-label={tr("用例名称")}
                 maxLength={MAX_CASE_NAME}
                 value={input}
                 autoComplete="off"
@@ -128,7 +129,7 @@ function CasePanel({ dir, client, steps, onLoad, close }: Props & { close: () =>
                   setInput(e.target.value);
                   setNotice('');
                 }}
-                placeholder="用例名称，例如账单搜索"
+                placeholder={tr("用例名称，例如账单搜索")}
               />
               <Button
                 type="button"
@@ -139,18 +140,18 @@ function CasePanel({ dir, client, steps, onLoad, close }: Props & { close: () =>
                     : void apply({ name, steps: plan })
                 }
               >
-                {existing ? '覆盖用例' : '保存当前步骤'}
+                {existing ? tr("覆盖用例") : tr("保存当前步骤")}
               </Button>
             </div>
             <p role="status" className="text-xs break-all text-ink-muted">
               {saving
-                ? '正在保存…'
+                ? tr("正在保存…")
                 : notice ||
                   (!valid
-                    ? '请先补全当前步骤再保存。'
+                    ? tr("请先补全当前步骤再保存。")
                     : input && !validCaseName(name)
-                      ? '请使用可见的用例名称。'
-                      : '已保存 ' + rows.length + ' / ' + MAX_SAVED_CASES)}
+                      ? tr("请使用可见的用例名称。")
+                      : tr("已保存 ") + rows.length + ' / ' + MAX_SAVED_CASES)}
             </p>
           </div>
           {rows.length > 0 && (
@@ -160,24 +161,24 @@ function CasePanel({ dir, client, steps, onLoad, close }: Props & { close: () =>
                   <span className="flex-1 min-w-0 truncate" title={row.name}>
                     {row.name}
                   </span>
-                  <span className="text-ink-muted text-xs">{row.steps.length} 步</span>
+                  <span className="text-ink-muted text-xs">{row.steps.length}{tr(" 步")}</span>
                   <Button
                     size="sm"
                     type="button"
-                    aria-label={'载入 ' + row.name}
+                    aria-label={tr("载入 ") + row.name}
                     disabled={saving}
                     onClick={() => {
                       close();
                       onLoad(planOf(row.steps));
                     }}
                   >
-                    载入
+                    {tr("载入")}
                   </Button>
                   <Button
                     size="sm"
                     type="button"
                     variant="ghost"
-                    aria-label={'删除 ' + row.name}
+                    aria-label={tr("删除 ") + row.name}
                     disabled={saving}
                     onClick={() => setPending({ name: row.name, remove: true, expectedUpdatedAt: row.updatedAt })}
                   >

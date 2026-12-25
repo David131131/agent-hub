@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { frame, H, W, parseModel } from '../../../src/core/mesh';
 
@@ -21,12 +22,12 @@ export function ModelPreview({ text }: { text: string }) {
     });
     return () => cancelAnimationFrame(handle);
   }, [mesh, angle]);
-  if (!mesh) return <p className="text-err mt-2">无法预览模型，请检查文件。</p>;
+  if (!mesh) return <p className="text-err mt-2">{tr("无法预览模型，请检查文件。")}</p>;
   return (
     <div className="mx-auto mt-2 max-w-[420px]">
-      <canvas ref={canvas} width={W} height={H} aria-label="3D 模型预览" className="rounded-lg w-full" />
+      <canvas ref={canvas} width={W} height={H} aria-label={tr("3D 模型预览")} className="rounded-lg w-full" />
       <label className="mt-2 flex items-center gap-2 text-ink-secondary">
-        旋转模型
+        {tr("旋转模型")}
         <input
           className="min-w-0 flex-1"
           type="range"

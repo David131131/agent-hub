@@ -1,3 +1,4 @@
+import { tr } from '../src/i18n/index.js';
 import { app, dialog, safeStorage, type BrowserWindow } from 'electron';
 import {
   apiChange,
@@ -37,14 +38,14 @@ export async function changeApi(win: BrowserWindow, form: ApiForm | null, guard:
   const label = agentMeta(change?.provider ?? 'compatible').shortName;
   const confirmation = await dialog.showMessageBox(win, {
     type: 'warning',
-    message: (value ? '保存 ' : '移除 ') + label + ' 连接？',
+    message: (value ? tr("保存 ") : tr("移除 ")) + label + tr(" 连接？"),
     detail: value
       ? value.url +
         '\n' +
         value.model +
-        '\n\n已启用此接口的项目会使用这个服务，包括对话、评审、项目说明和选中的记忆。请确认服务可信，调用可能单独计费。'
-      : '移除后依赖此服务的成员将不可用。',
-    buttons: ['取消', value ? '确认保存' : '移除'],
+        tr("\n\n已启用此接口的项目会使用这个服务，包括对话、评审、项目说明和选中的记忆。请确认服务可信，调用可能单独计费。")
+      : tr("移除后依赖此服务的成员将不可用。"),
+    buttons: [tr("取消"), value ? tr("确认保存") : tr("移除")],
     defaultId: 0,
     cancelId: 0,
   });

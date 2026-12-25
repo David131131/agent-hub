@@ -141,8 +141,8 @@ function Host(){
               <ConsultationWorkspace {...props} sessionDock={dock} work={options} onBringBack={()=>{}} onBoard={()=>{}}>
                 <ConversationBar {...controls}/>
                 <div className="p-6 text-center">
-                  <h2 className="text-2xl font-semibold">直接说你想做什么</h2>
-                  <p className="mt-2 text-sm text-ink-secondary">Claude 会先和你讨论，确认计划后再动手。</p>
+                  <h2 className="text-2xl font-semibold">描述任务或提出问题</h2>
+                  <p className="mt-2 text-sm text-ink-secondary">Claude 将先制定计划，待你确认后执行。</p>
                 </div>
                 <ModelPickerBar config={config} catalogs={[]} meetingEnabled={meeting}
                   onToggleMeeting={()=>toggle(!meeting)} onUpdateAgent={async id=>actions.push({type:'model',id})}/>

@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Users } from 'lucide-react';
 import { agentMeta, formatDuration } from '../shared/routing';
@@ -79,12 +80,12 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
   const showMascots = shouldShowMascot(mascotMode, isLive);
 
   const statusText = synthesizing
-    ? '汇总拍板中…'
+    ? tr("汇总拍板中…")
     : isLive
-      ? '团队评审中…'
+      ? tr("团队评审中…")
       : hasFailures
-        ? `${entries.filter((e) => e.status === 'ok').length} 位反馈 · 有发言失败`
-        : `${entries.filter((e) => e.status === 'ok').length} 位成员已反馈`;
+        ? tr("{0} 位反馈 · 有发言失败", entries.filter((e) => e.status === 'ok').length)
+        : tr("{0} 位成员已反馈", entries.filter((e) => e.status === 'ok').length);
 
   return (
     <div className="surface-card rounded-2xl overflow-hidden animate-fade-up">
@@ -99,7 +100,7 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-[13px] font-semibold text-ink">项目启动评审会</span>
+              <span className="text-[13px] font-semibold text-ink">{tr("项目启动评审会")}</span>
               <span className="inline-flex items-center gap-1">
                 {participants.map((id) =>
                   showMascots ? (
@@ -172,11 +173,11 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
                 <div className="flex items-center gap-2 shrink-0">
                   {entry.status === 'skipped' ? (
                     <span className="text-[10.5px] text-ink-muted bg-hover px-1.5 py-0.5 rounded">
-                      未参会
+                      {tr("未参会")}
                     </span>
                   ) : entry.status === 'failed' ? (
                     <span className="text-[10.5px] text-err bg-err-soft px-1.5 py-0.5 rounded">
-                      发言失败
+                      {tr("发言失败")}
                     </span>
                   ) : entry.durationMs > 0 ? (
                     <span className="font-mono text-[10.5px] text-ink-muted tabular-nums">
@@ -204,7 +205,7 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
                 <span>{agentMeta(id).role}</span>
                 <span className="ml-auto inline-flex items-center gap-1 text-[11px]">
                   <Loader2 className="w-3 h-3 animate-spin" />
-                  审阅项目并思考中…
+                  {tr("审阅项目并思考中…")}
                 </span>
               </div>
             ))}
@@ -212,7 +213,7 @@ export function MeetingCard({ meeting, live }: MeetingCardProps) {
           {synthesizing ? (
             <div className="px-4 py-3 bg-canvas/70 flex items-center gap-2 text-[12px] text-ink-secondary">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-claude" />
-              <span>Lead 正在汇总各位意见，调整分工与依赖并生成最终计划…</span>
+              <span>{tr("Lead 正在汇总各位意见，调整分工与依赖并生成最终计划…")}</span>
             </div>
           ) : null}
           </div>

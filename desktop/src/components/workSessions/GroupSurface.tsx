@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
@@ -30,7 +31,7 @@ export function GroupSurface({ title, children, close, footer, error, dock }: {
   const body = <div className="h-full flex flex-col">
       <header className="flex items-center gap-3 px-5 py-3 border-b border-line">
         <h2 className="flex-1 truncate text-[15px] font-semibold">{title}</h2>
-        <Button size="sm" variant="ghost" aria-label={'关闭' + title} onClick={close}><X size={16}/></Button>
+        <Button size="sm" variant="ghost" aria-label={tr("关闭") + title} onClick={close}><X size={16}/></Button>
       </header>
       <div className="min-h-0 flex-1 overflow-auto px-5 py-4 space-y-4 [overflow-wrap:anywhere]">{children}</div>
       {error && <p role="alert" className="shrink-0 text-xs text-err bg-err-soft px-5 py-2 max-h-24 overflow-auto break-all">{error}</p>}

@@ -1,3 +1,4 @@
+import { tr, language } from '../i18n/index.js';
 import { ArtifactStorage } from './ArtifactStorage';
 import { trash } from '../shared/platform';
 import { useEffect, useState } from 'react';
@@ -50,7 +51,7 @@ export function StoragePanel({ client, dir, disabled, setSaving }: Props) {
   async function clean() {
     if (disabled || !selected.length) return;
     setSaving(true);
-    setNotice('正在重新核对所选文件，请稍候…');
+    setNotice(tr("正在重新核对所选文件，请稍候…"));
     setError('');
     try {
       const result = await client.cleanStorage(
@@ -59,18 +60,12 @@ export function StoragePanel({ client, dir, disabled, setSaving }: Props) {
         selected.map((r) => r.id),
       );
       if (!result.moved && !result.failed) {
-        setNotice('已取消，没有移走任何文件。');
+        setNotice(tr("已取消，没有移走任何文件。"));
         return;
       }
       setNotice(
-        '已将 ' +
-          result.moved +
-          ' 项（' +
-          fileSize(result.bytes) +
-          '）移至' +
-          trash +
-          '。' +
-          (result.failed ? '另有 ' + result.failed + ' 项未能移走，已保留。' : ''),
+        tr("已将 {0} 项（{1}）移至{2}。", result.moved, fileSize(result.bytes), tr(trash)) +
+          (result.failed ? tr("另有 ") + result.failed + tr(" 项未能移走，已保留。") : ''),
       );
       refresh((n) => n + 1);
     } catch (err) {
@@ -85,7 +80,7 @@ export function StoragePanel({ client, dir, disabled, setSaving }: Props) {
     <div className="mt-4">
       <div className="flex gap-2 items-center mb-2">
         <HardDrive className="text-ink-muted" size={16} />
-        <h3 className="font-medium">本项目的本地数据</h3>
+        <h3 className="font-medium">{tr("本项目的本地数据")}</h3>
         <span className="font-semibold text-base tabular-nums mr-auto">{report ? fileSize(total) : ''}</span>
         <Button
           size="sm"
@@ -97,7 +92,7 @@ export function StoragePanel({ client, dir, disabled, setSaving }: Props) {
           }}
         >
           <RefreshCw size={13} />
-          刷新
+          {tr("刷新")}
         </Button>
       </div>
       {error && (
@@ -106,7 +101,7 @@ export function StoragePanel({ client, dir, disabled, setSaving }: Props) {
         </div>
       )}
       {!report ? (
-        !error && <div className="py-8 text-center text-ink-muted">正在核对对话、任务和文件…</div>
+        !error && <div className="py-8 text-center text-ink-muted">{tr("正在核对对话、任务和文件…")}</div>
       ) : (
         <>
           <div className="flex rounded-full bg-hover gap-px overflow-hidden h-2.5 mt-3 mb-4" aria-hidden>
@@ -125,15 +120,15 @@ export function StoragePanel({ client, dir, disabled, setSaving }: Props) {
           </div>
           <ArtifactStorage key={dir + ':' + tick} client={client} dir={dir} disabled={disabled} setSaving={setSaving} />
           {report.incomplete && (
-            <div className="text-xs text-warn mt-3">部分记录无法核对，统计可能不完整。无法确认用途的文件已保留。</div>
+            <div className="text-xs text-warn mt-3">{tr("部分记录无法核对，统计可能不完整。无法确认用途的文件已保留。")}</div>
           )}
           <div className="mt-5 pt-4 border-t border-line flex items-center gap-2">
-            <h3 className="font-semibold">可清理</h3>
+            <h3 className="font-semibold">{tr("可清理")}</h3>
             <span className="mr-auto text-ink-muted text-xs">
-              {rows.length} 项 · {fileSize(rows.reduce((n, r) => n + r.size, 0))}
+              {rows.length}{tr(" 项 · ")}{fileSize(rows.reduce((n, r) => n + r.size, 0))}
             </span>
             <select
-              aria-label="清理范围"
+              aria-label={tr("清理范围")}
               value={days}
               disabled={disabled}
               className="bg-canvas border border-line rounded-lg px-2 h-7 text-xs cursor-pointer"
@@ -144,13 +139,13 @@ export function StoragePanel({ client, dir, disabled, setSaving }: Props) {
             >
               {[7, 30, 90].map((n) => (
                 <option key={n} value={n}>
-                  超过 {n} 天
+                  {tr("超过 ")}{n}{tr(" 天")}
                 </option>
               ))}
             </select>
           </div>
           <p className="text-xs text-ink-muted my-2 leading-5">
-            仅列出已结束任务的旧日志、对话未引用的附件和已失效的快照。保留源文件、对话、用量、待审阅成果和撤销所需的数据。
+            {tr("仅列出已结束任务的旧日志、对话未引用的附件和已失效的快照。保留源文件、对话、用量、待审阅成果和撤销所需的数据。")}
           </p>
           {rows.length ? (
             <>
@@ -177,14 +172,14 @@ export function StoragePanel({ client, dir, disabled, setSaving }: Props) {
                       {r.name}
                     </span>
                     <span className="text-ink-muted tabular-nums">
-                      {new Date(r.modified).toLocaleDateString('zh-CN')}
+                      {new Date(r.modified).toLocaleDateString(language())}
                     </span>
                     <span className="w-16 text-right tabular-nums">{fileSize(r.size)}</span>
                   </label>
                 ))}
                 {limit < rows.length && (
                   <Button variant="ghost" size="sm" onClick={() => setLimit((n) => n + 50)}>
-                    显示更多
+                    {tr("显示更多")}
                   </Button>
                 )}
               </div>
@@ -199,19 +194,19 @@ export function StoragePanel({ client, dir, disabled, setSaving }: Props) {
                       setNotice('');
                     }}
                   />
-                  {visible.length > 500 ? '最多选 500 项' : '全选已显示项'}
+                  {visible.length > 500 ? tr("最多选 500 项") : tr("全选已显示项")}
                 </label>
                 <span className="mr-auto text-ink-muted">
-                  已选 {selected.length} 项 · {fileSize(selected.reduce((n, r) => n + r.size, 0))}
+                  {tr("已选 ")}{selected.length}{tr(" 项 · ")}{fileSize(selected.reduce((n, r) => n + r.size, 0))}
                 </span>
                 <Button variant="danger" disabled={disabled || !selected.length} onClick={clean}>
                   <Trash2 size={14} />
-                  移至{trash}
+                  {tr("移至{0}", tr(trash))}
                 </Button>
               </div>
             </>
           ) : (
-            <div className="text-ink-muted text-center py-6 bg-canvas rounded-xl mt-3">没有符合条件的文件</div>
+            <div className="text-ink-muted text-center py-6 bg-canvas rounded-xl mt-3">{tr("没有符合条件的文件")}</div>
           )}
         </>
       )}

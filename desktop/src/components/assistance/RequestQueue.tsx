@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useLayoutEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight, PencilLine } from 'lucide-react';
 import { agentMeta } from '../../shared/routing';
@@ -14,12 +15,12 @@ export function RequestQueue({ ui, selected }: { ui: Assistance; selected: Card 
   if (cards.length < 2) return null;
   const step = (n: number) => choose(cards[(index + n + cards.length) % cards.length]);
   return (
-    <nav aria-label="协助请求列表" className="flex gap-2 items-center border-b border-line px-3 py-2 text-xs">
+    <nav aria-label={tr("协助请求列表")} className="flex gap-2 items-center border-b border-line px-3 py-2 text-xs">
       <div className="min-w-0 flex-1 flex gap-1 overflow-x-auto">
         {cards.map((c) => {
           const first = c.participants[0];
           const status = requestStatus(c);
-          const name = first ? agentMeta(first.agent).shortName : '成员';
+          const name = first ? agentMeta(first.agent).shortName : tr("成员");
           return (
             <button
               type="button"
@@ -37,10 +38,10 @@ export function RequestQueue({ ui, selected }: { ui: Assistance; selected: Card 
               <span className="size-1.5 rounded-full" style={{ backgroundColor: statusColor(c) }} />
               <span className="max-w-44 truncate">
                 {name}
-                {c.participants.length > 1 ? ' 等' : ''} · {labels[c.query.kind]}
-                {status.label !== '等待你处理' && ' · ' + status.label}
+                {c.participants.length > 1 ? tr(" 等") : ''} · {labels[c.query.kind]}
+                {status.label !== tr("等待你处理") && ' · ' + status.label}
               </span>
-              {ui.hasDraft(c) && <PencilLine size={12} aria-label="有草稿" />}
+              {ui.hasDraft(c) && <PencilLine size={12} aria-label={tr("有草稿")} />}
             </button>
           );
         })}
@@ -49,7 +50,7 @@ export function RequestQueue({ ui, selected }: { ui: Assistance; selected: Card 
         <button
           type="button"
           className="hover:bg-hover p-1.5 rounded-md cursor-pointer"
-          aria-label="上一项请求"
+          aria-label={tr("上一项请求")}
           onClick={() => step(-1)}
         >
           <ChevronLeft size={14} />
@@ -58,7 +59,7 @@ export function RequestQueue({ ui, selected }: { ui: Assistance; selected: Card 
         <button
           type="button"
           className="hover:bg-hover p-1.5 rounded-md cursor-pointer"
-          aria-label="下一项请求"
+          aria-label={tr("下一项请求")}
           onClick={() => step(1)}
         >
           <ChevronRight size={14} />

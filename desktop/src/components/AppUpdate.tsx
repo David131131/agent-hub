@@ -1,3 +1,4 @@
+import { tr, language } from '../i18n/index.js';
 import { isWindows } from '../shared/platform';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -23,7 +24,7 @@ export function AppUpdate({ blocker }: { blocker: string }) {
   const progress = phase === 'downloading' ? Math.floor((100 * (received || 0)) / (size || 1)) : 0;
   const act = (action: UpdateAction) => {
     setError('');
-    void api?.appUpdate?.(action).catch(() => setError('无法连接更新服务，请稍后再试。'));
+    void api?.appUpdate?.(action).catch(() => setError(tr("无法连接更新服务，请稍后再试。")));
   };
   useEffect(() => {
     if (!api?.appUpdate) return;
@@ -42,7 +43,7 @@ export function AppUpdate({ blocker }: { blocker: string }) {
         if (start.rollback) setOpen(true);
       })
       .catch(() => {
-        if (alive) setError('暂时无法读取版本信息。');
+        if (alive) setError(tr("暂时无法读取版本信息。"));
       });
     return () => {
       alive = false;
@@ -81,31 +82,31 @@ export function AppUpdate({ blocker }: { blocker: string }) {
   const actionable = phase === 'available' || phase === 'ready';
   const badge =
     phase === 'available'
-      ? '有更新'
+      ? tr("有更新")
       : phase === 'ready'
-        ? '待安装'
+        ? tr("待安装")
         : phase === 'downloading'
           ? progress + '%'
           : phase === 'verifying'
-            ? '校验中'
-            : phase === 'installing' ? '安装中' : null;
+            ? tr("校验中")
+            : phase === 'installing' ? tr("安装中") : null;
   const title = {
-    idle: '检查软件更新',
-    current: current === latest ? '已是最新版本' : '当前版本高于公开版 v' + latest,
-    checking: '正在检查更新…',
-    available: '发现新版 v' + latest,
-    downloading: '正在下载 v' + latest,
-    verifying: '正在校验安装包…',
-    ready: 'v' + latest + ' 已准备好',
-    installing: '正在安装并重启…',
-    failed: '更新未完成',
+    idle: tr("检查软件更新"),
+    current: current === latest ? tr("已是最新版本") : tr("当前版本高于公开版 v") + latest,
+    checking: tr("正在检查更新…"),
+    available: tr("发现新版 v") + latest,
+    downloading: tr("正在下载 v") + latest,
+    verifying: tr("正在校验安装包…"),
+    ready: 'v' + latest + tr(" 已准备好"),
+    installing: tr("正在安装并重启…"),
+    failed: tr("更新未完成"),
   }[phase];
   return (
     <>
       <button
         type="button"
-        title={badge ? title : 'Agent Hub v' + current + ' · 检查更新'}
-        aria-label={'软件更新，当前版本 v' + current + (badge ? '，' + title : '')}
+        title={badge ? title : 'Agent Hub v' + current + tr(" · 检查更新")}
+        aria-label={tr("软件更新，当前版本 v") + current + (badge ? '，' + title : '')}
         className={
           'app-no-drag cursor-pointer inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 text-[11px] font-medium transition-colors ' +
           (badge ? 'text-ink bg-surface hover:bg-hover' : 'text-ink-muted hover:bg-hover hover:text-ink')
@@ -139,12 +140,12 @@ export function AppUpdate({ blocker }: { blocker: string }) {
           >
             <header className="flex items-center justify-between pl-5 pr-3 py-3 border-b border-line">
               <h2 id="updateTitle" className="text-sm font-semibold">
-                软件更新
+                {tr("软件更新")}
               </h2>
               <Button
                 variant="ghost"
                 size="sm"
-                aria-label="关闭软件更新"
+                aria-label={tr("关闭软件更新")}
                 disabled={phase === 'installing'}
                 onClick={() => setOpen(false)}
               >
@@ -177,7 +178,7 @@ export function AppUpdate({ blocker }: { blocker: string }) {
                     className="w-full h-1.5 accent-current"
                     value={progress}
                     max={100}
-                    aria-label="更新下载进度"
+                    aria-label={tr("更新下载进度")}
                   />
                   <div className="flex justify-between mt-1 text-xs text-ink-secondary tabular-nums">
                     <span>
@@ -199,7 +200,7 @@ export function AppUpdate({ blocker }: { blocker: string }) {
               )}
               {phase === 'ready' && (
                 <p className="text-xs text-ink-secondary">
-                  {blocker || '已验证 SHA-256 和应用签名。安装后会重新打开 Agent Hub。'}
+                  {blocker || tr("已验证 SHA-256 和应用签名。安装后会重新打开 Agent Hub。")}
                 </p>
               )}
               {manual && <p className="text-xs text-ink-secondary">{manual}</p>}
@@ -214,42 +215,42 @@ export function AppUpdate({ blocker }: { blocker: string }) {
                       localStorage.setItem(pref, e.target.checked ? 'on' : 'off');
                     }}
                   />
-                  自动检查更新
+                  {tr("自动检查更新")}
                 </label>
                 <span className="text-xs text-ink-muted">
                   {checkedAt
-                    ? '上次检查 ' + new Date(checkedAt).toLocaleString('zh-CN', { hour12: false }) + ' · '
+                    ? tr("上次检查 ") + new Date(checkedAt).toLocaleString(language(), { hour12: false }) + ' · '
                     : ''}
-                  仅在确认后下载和安装
+                  {tr("仅在确认后下载和安装")}
                 </span>
               </div>
             </div>
             <footer className="flex items-center justify-between gap-2 px-4 py-3 border-t border-line bg-canvas">
               <Button size="sm" variant="ghost" disabled={phase === 'installing'} onClick={() => act('releases')}>
                 <ExternalLink size={13} />
-                GitHub 发布页
+                {tr("GitHub 发布页")}
               </Button>
               {phase === 'ready' && (
                 <Button variant="ghost" size="sm" onClick={() => act('cancel')}>
-                  移除下载
+                  {tr("移除下载")}
                 </Button>
               )}
               {phase === 'downloading' ? (
-                <Button onClick={() => act('cancel')}>取消下载</Button>
+                <Button onClick={() => act('cancel')}>{tr("取消下载")}</Button>
               ) : phase === 'available' && !manual ? (
                 <Button variant="primary" onClick={() => act('download')}>
                   <Download size={14} />
-                  下载更新
+                  {tr("下载更新")}
                 </Button>
               ) : phase === 'ready' ? (
                 <Button variant="primary" disabled={!!blocker} onClick={() => act('install')}>
                   <RotateCw size={14} />
-                  安装并重启
+                  {tr("安装并重启")}
                 </Button>
               ) : (
                 <Button variant="primary" disabled={busy} onClick={() => act('check')}>
                   <RefreshCw size={13} />
-                  {phase === 'failed' ? '重新检查' : '检查更新'}
+                  {phase === 'failed' ? tr("重新检查") : tr("检查更新")}
                 </Button>
               )}
             </footer>

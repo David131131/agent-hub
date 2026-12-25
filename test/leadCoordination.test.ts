@@ -79,8 +79,8 @@ beforeEach(async () => {
             "{filteredProjects.filter(p=>!activeOnly || p.path===currentProject?.path || (projectActivities[p.path]??'idle')!=='idle' || sessions[p.path]?.requests?.length).map((proj) => {",
           )
           .replace(
-            '项目工作区</h2>',
-            '项目工作区</h2><label><input type="checkbox" checked={activeOnly} onChange={e=>setActiveOnly(e.target.checked)}/>只看活跃项目</label>',
+            '{tr("项目工作区")}</h2>',
+            '{tr("项目工作区")}</h2><label><input type="checkbox" checked={activeOnly} onChange={e=>setActiveOnly(e.target.checked)}/>只看活跃项目</label>',
           );
         writeFileSync(path, source);
         return { sessionId: randomUUID(), text: '已添加活跃筛选', tokens: 11 };

@@ -1,3 +1,5 @@
+import { phaseLabelFor } from '../../i18n/phase.js';
+import { tr } from '../../i18n/index.js';
 import { pinnedFirst } from '../../shared/pins.js';
 import type { ConsultationState } from '../../shared/consultations.js';
 import type { WorkspaceState } from '../../shared/types.js';
@@ -10,6 +12,7 @@ export type Page = 'lead' | 'consult' | 'work';
 export type Entry = {
   key: string; page: Page; id: string; title: string; member: string;
   stamp: string; updated: number; status: string; live: boolean;
+  urgent?: boolean; showStatus?: boolean; waiting?: boolean;
 };
 export type Preferences = {
   pinned: string[]; recent: string[]; seen: Record<string,string>; collapsed: boolean;
@@ -37,8 +40,8 @@ function helpStatus(workspace: WorkspaceState, runId?: string) {
   const card=workspace.requests?.find(r=>r.runId===runId);
   if (!card) return '';
   const {label}=requestStatus(card);
-  if (label!=='等待你处理') return label;
-  return card.query.kind==='github' || card.query.kind==='login' ? '等你登录' : '等你处理';
+  if (label!==tr("等待你处理")) return label;
+  return card.query.kind==='github' || card.query.kind==='login' ? tr("待登录") : tr("待处理");
 }
 
 // Keep topic and work IDs separate. Persist only IDs and receipt markers.
@@ -46,9 +49,11 @@ export function directory(workspace: WorkspaceState, state: ConsultationState, w
   const lead = workspace.messages.at(-1);
   const entries: Entry[] = [{
     key: 'lead:' + workspace.conversationId, page: 'lead', id: workspace.conversationId,
-    title: workspace.conversationTitle || 'Lead 主对话', member: 'Lead', updated: 0,
+    title: workspace.conversationTitle || tr("Lead 主对话"), member: 'Lead', updated: 0,
+    urgent: workspace.notice === '待审阅' || !!workspace.requests?.length,
+    waiting: !!workspace.requests?.length,
     live: workspace.activity !== 'idle', status: helpStatus(workspace,workspace.runId ?? undefined) ||
-      (workspace.activity !== 'idle' ? workspace.phase || '进行中' : workspace.notice==='待审阅' ? '等你审阅' : ''),
+      (workspace.activity !== 'idle' ? phaseLabelFor(workspace.phase) || tr("进行中") : workspace.notice==='待审阅' ? tr("待审阅") : ''),
     stamp: lead && lead.role !== 'user' ? lead.id + ':' + workspace.activity : '',
   }];
   for (const topic of state.topics) {
@@ -56,7 +61,8 @@ export function directory(workspace: WorkspaceState, state: ConsultationState, w
     const failure = ['failed','interrupted','stopped'].includes(topic.phase);
     entries.push({ key: 'consult:' + topic.id, page: 'consult', id: topic.id, title: topic.title,
       member: topic.member.name, updated: topic.updated, live: busy(topic),
-      status: phaseLabel[topic.phase] || binding(topic,state).badge || (topic.draft ? '草稿' : ''),
+      showStatus: topic.phase === 'failed' || topic.phase === 'interrupted' || !!topic.draft,
+      status: phaseLabel[topic.phase] || binding(topic,state).badge || (topic.draft ? tr("草稿") : ''),
       stamp: failure ? (message?.id ?? '') + ':' + topic.phase : message?.role === 'assistant' ? message.id : '' });
   }
   for (const session of work?.sessions ?? []) {
@@ -65,17 +71,20 @@ export function directory(workspace: WorkspaceState, state: ConsultationState, w
     const transfer = group?.transfer;
     const offer = transfer && !transfer.accepted && transfer.from !== session.id;
     const combo = group?.combination;
-    const phase = last?.phase==='pending' && last.canReview ? '等你审阅' : last ? phaseName[last.phase] : '';
+    const phase = last?.phase==='pending' && last.canReview ? tr("待审阅") : last ? phaseName[last.phase] : '';
     const member=work?.members.find(m=>m.id===session.member.id);
-    const unavailable=!member ? (work?.warning ? '待核对' : '成员已移除')
-      : member.fingerprint!==session.member.fingerprint ? '旧配置'
-      : session.blocked || member.blocked ? '暂不可执行' : '';
-    const status=offer ? '待接手' : helpStatus(workspace,last?.id) ||
+    const unavailable=!member ? (work?.warning ? tr("待核对") : tr("成员已移除"))
+      : member.fingerprint!==session.member.fingerprint ? tr("旧配置")
+      : session.blocked || member.blocked ? tr("暂不可执行") : '';
+    const status=offer ? tr("待接手") : helpStatus(workspace,last?.id) ||
       (active(last) || last?.canReview || last?.phase==='failed' ? phase :
-        unavailable || phase || (session.draft ? '草稿' : '未开始'));
+        unavailable || phase || (session.draft ? tr("草稿") : tr("未开始")));
     entries.push({ key: 'work:' + session.id, page: 'work', id: session.id, title: session.title,
       member: session.member.label, updated: session.updated, live: active(last),
       status,
+      urgent: !!offer || !!last?.canReview || last?.phase === 'waiting',
+      waiting: last?.phase === 'confirming' || last?.phase === 'waiting',
+      showStatus: !!offer || last?.phase === 'failed' || last?.phase === 'interrupted' || (!last && !!session.draft),
       stamp: [last && (!active(last) || last.phase === 'waiting') ? last.id + ':' + last.phase : '',
         offer ? transfer.candidateId : '', combo && combo.phase !== 'checking' ? combo.id + ':' + combo.phase : '']
         .filter(Boolean).join('|') });

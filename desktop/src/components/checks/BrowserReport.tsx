@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Camera, Check, ChevronDown, Circle, CircleX, ClipboardCheck,
   LoaderCircle, MinusCircle, RefreshCw } from 'lucide-react';
@@ -29,8 +30,8 @@ function Count({ name, steps }: { name: string; steps: BrowserStep[] }) {
   return <div className="min-w-0">
     <div className="text-[11px] text-ink-muted">{name}</div>
     <div className="mt-1 font-medium tabular-nums">{judged.length
-      ? judged.filter(s => s.state === 'passed').length + '/' + judged.length + ' 通过'
-      : '未验证'}</div>
+      ? judged.filter(s => s.state === 'passed').length + '/' + judged.length + tr(" 通过")
+      : tr("未验证")}</div>
   </div>;
 }
 
@@ -58,21 +59,21 @@ export function CheckResult({ report, client, onFeedback }: Required<Pick<Browse
         <Count name="模型分析" steps={steps.filter(s => s.kind === 'model')}/>
       </div>
       <p className="text-[11px] text-ink-muted">
-        {issues.length} 项需处理 · {skipped} 项未验证 · {report.rounds} 轮修复
+        {issues.length}{tr(" 项需处理 · ")}{skipped}{tr(" 项未验证 · ")}{report.rounds}{tr(" 轮修复")}
         {report.endedAt != null && report.endedAt >= report.startedAt &&
-          ' · ' + ((report.endedAt - report.startedAt) / 1000).toFixed(1) + ' 秒'}
+          ' · ' + ((report.endedAt - report.startedAt) / 1000).toFixed(1) + tr(" 秒")}
       </p>
     </>}
     {report.message && <p role="status" className="rounded-lg bg-hover p-2 text-ink-secondary leading-relaxed select-text">{report.message}</p>}
     <div className="flex items-center gap-2">
-      <b className="font-medium mr-auto">验收步骤 <span className="text-ink-muted tabular-nums">{steps.length}</span></b>
+      <b className="font-medium mr-auto">{tr("验收步骤 ")}<span className="text-ink-muted tabular-nums">{steps.length}</span></b>
       {!inProgress && !!issues.length && <button type="button" className="cursor-pointer text-[11px] text-ink-secondary hover:text-ink"
         aria-pressed={issueOnly} onClick={() => { filter(!issueOnly); select(undefined); }}>
-        {issueOnly ? '显示全部' : '只看问题'}
+        {issueOnly ? tr("显示全部") : tr("只看问题")}
       </button>}
     </div>
-    {!steps.length && <p className="text-ink-muted">{inProgress ? '等待首条步骤记录…' : '没有记录到验收步骤。'}</p>}
-    <ol aria-label="验收步骤" className="space-y-1.5">
+    {!steps.length && <p className="text-ink-muted">{inProgress ? tr("等待首条步骤记录…") : tr("没有记录到验收步骤。")}</p>}
+    <ol aria-label={tr("验收步骤")} className="space-y-1.5">
       {steps.map((s, i) => {
         if (issueOnly && !problem(s)) return null;
         const state = stepStatus(s, inProgress);
@@ -90,20 +91,20 @@ export function CheckResult({ report, client, onFeedback }: Required<Pick<Browse
             <span className="min-w-0 flex-1">
               <span className="block font-medium leading-5">{s.title}</span>
               <span className="flex items-center flex-wrap gap-1.5 text-[11px] text-ink-muted mt-0.5">
-                <span>{stepLabel(s)}</span><span>{waiting ? phases[report.phase] : labels[state]}</span>{s.shot && <Camera size={12} aria-label="有截图"/>}
+                <span>{stepLabel(s)}</span><span>{waiting ? phases[report.phase] : labels[state]}</span>{s.shot && <Camera size={12} aria-label={tr("有截图")}/>}
               </span>
             </span>
             <ChevronDown size={14} className={'shrink-0 mt-1 text-ink-muted ' + (open ? 'rotate-180' : '')}/>
           </button>
           {open && <div className="space-y-2 px-2.5 pb-2.5">
-            <p className="whitespace-pre-wrap leading-relaxed select-text text-ink-secondary">{s.detail || '没有更多记录。'}</p>
+            <p className="whitespace-pre-wrap leading-relaxed select-text text-ink-secondary">{s.detail || tr("没有更多记录。")}</p>
             <Evidence key={s.shot || 'none'} client={client} check={report} step={s} onFeedback={inProgress ? undefined : onFeedback}/>
           </div>}
         </li>;
       })}
     </ol>
     {!inProgress && onFeedback && <div className="border-t border-line pt-2">
-      <div className="text-[11px] text-ink-muted mb-2">整份报告</div>
+      <div className="text-[11px] text-ink-muted mb-2">{tr("整份报告")}</div>
       <Evidence check={report} client={client} onFeedback={onFeedback}/>
     </div>}
   </div>;
@@ -120,15 +121,15 @@ function StoredReport({ client, source, onFeedback }: { client: CheckClient; sou
     note('');
     void client.latestBrowserCheck!({ dir, ...(runId ? {runId} : {}) }).then(result => {
       if (!live) return;
-      if (!result || result.runId !== runId) note('没有与此版本对应的网页验收报告。');
+      if (!result || result.runId !== runId) note(tr("没有与此版本对应的网页验收报告。"));
       else set(result);
     }, e => { if (live) note(failureMessage(e)); });
     return () => { live = false; };
   }, [dir, runId, client, retry]);
   return <div className="space-y-2 border-t border-line p-3 max-h-[55vh] overflow-auto">
     <div className="flex gap-2 items-center">
-      <span className="min-w-0 flex-1 break-all">{report ? report.title + ' · ' + phases[report.phase] : message || '读取报告中…'}</span>
-      <Button size="sm" variant="ghost" aria-label="刷新网页验收报告" onClick={() => refresh(retry + 1)}><RefreshCw size={13}/></Button>
+      <span className="min-w-0 flex-1 break-all">{report ? report.title + ' · ' + phases[report.phase] : message || tr("读取报告中…")}</span>
+      <Button size="sm" variant="ghost" aria-label={tr("刷新网页验收报告")} onClick={() => refresh(retry + 1)}><RefreshCw size={13}/></Button>
     </div>
     {report && <CheckResult key={report.id} report={report} client={client} onFeedback={onFeedback}/>}
   </div>;
@@ -138,16 +139,16 @@ export function BrowserReport({ source, report, client, onFeedback }: BrowserRep
   const [open, toggle] = useState(false);
   const api = client ?? (typeof window !== 'undefined' ? window.agentHub as CheckClient | undefined : undefined);
   if (report && (!source || source.runId === report.runId))
-    return <section className="min-w-0 space-y-2 text-xs" aria-label="网页验收报告">
+    return <section className="min-w-0 space-y-2 text-xs" aria-label={tr("网页验收报告")}>
       <h3 className="font-medium break-all">{report.title} · {phases[report.phase]}</h3>
       <CheckResult key={report.id} report={report} client={api ?? {}} onFeedback={onFeedback}/>
     </section>;
   if (!source || !api?.latestBrowserCheck) return null;
-  return <section aria-label="网页验收报告" className="min-w-0 rounded-xl bg-surface border border-line text-xs">
+  return <section aria-label={tr("网页验收报告")} className="min-w-0 rounded-xl bg-surface border border-line text-xs">
     <button type="button" aria-expanded={open} onClick={() => toggle(!open)}
       className="flex gap-2 items-center w-full p-3 cursor-pointer hover:bg-hover rounded-xl">
       <ClipboardCheck size={15} className="text-activity"/>
-      <span className="font-medium mr-auto">网页验收报告</span>
+      <span className="font-medium mr-auto">{tr("网页验收报告")}</span>
       <ChevronDown size={14} className={open ? 'rotate-180' : ''}/>
     </button>
     {open && <StoredReport key={JSON.stringify([source.dir, source.runId])} source={source} client={api} onFeedback={onFeedback}/>}

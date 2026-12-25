@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { quietAfterMs } from '../taskProgress';
 import { requestStatus, statusColor, toneClass } from '../assistance/displayState';
 import { formatDuration, agentMeta } from '../../shared/routing';
@@ -74,17 +75,17 @@ export function PixelDesk({
         ? formatDuration(task.durationMs)
         : undefined;
 
-  const statusTag = !slot.task ? slot.label : slot.waitLabel || (isQuiet ? '长时静默' : help ? (slot.requestCount!>1 ? slot.requestCount+' 项请求' : help.label) : isRunning
+  const statusTag = !slot.task ? slot.label : slot.waitLabel || (isQuiet ? tr("长时静默") : help ? (slot.requestCount!>1 ? slot.requestCount+tr(" 项请求") : help.label) : isRunning
     ? elapsed
       ? `${elapsed}`
-      : '工作中'
+      : tr("工作中")
     : isMerging
-      ? '待合并'
+      ? tr("待合并")
       : isDone
-        ? '已完成'
+        ? tr("已完成")
         : isError
-          ? '异常'
-          : '待轮到');
+          ? tr("异常")
+          : tr("待轮到"));
 
   const bubblePositionClass =
     bubbleAlign === 'left'
@@ -112,8 +113,8 @@ export function PixelDesk({
   const tooltip = [
     `${name} · ${persona}`,
     task && `${task.task.id} · ${task.task.title}`,
-    waitingText || (isQuiet ? `${Math.floor((quietSeconds ?? 0) / 60)} 分钟无输出` : statusTag),
-    !task ? '点击名字打开会话' : help ? '点击查看协助请求' : slot.waitLabel ? '点击查看日志' : '点击角色互动，点击下方标签看日志',
+    waitingText || (isQuiet ? tr("{0} 分钟无输出", Math.floor((quietSeconds ?? 0) / 60)) : statusTag),
+    !task ? tr("点击名字打开会话") : help ? tr("点击查看协助请求") : slot.waitLabel ? tr("点击查看日志") : tr("点击角色互动，点击下方标签看日志"),
   ]
     .filter(Boolean)
     .join('\n');
@@ -163,7 +164,7 @@ export function PixelDesk({
           type="button"
           onClick={onPoke}
           title={tooltip}
-          aria-label={help ? '处理 '+name+' 的协助请求' : slot.waitLabel ? '查看 ' + name + ' 的任务日志' : `与 ${name}（${persona}）互动`}
+          aria-label={help ? tr("处理 ")+name+tr(" 的协助请求") : slot.waitLabel ? tr("查看 ") + name + tr(" 的任务日志") : tr("与 {0}（{1}）互动", name, persona)}
           className={`studio-character absolute bottom-[6px] left-1/2 -ml-[32px] cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-line-strong ${
             seated ? 'z-10' : 'z-30'
           }`}
@@ -260,7 +261,7 @@ export function PixelDesk({
       <button
         type="button"
         onClick={onOpenTask}
-        aria-label={task ? undefined : '找 ' + agentMeta(agent).name}
+        aria-label={task ? undefined : tr("选择 ") + agentMeta(agent).name}
         title={tooltip}
         className="mt-1.5 max-w-full inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-hover text-[11px] transition-colors cursor-pointer"
       >
@@ -277,15 +278,15 @@ export function PixelDesk({
           }}
         />
         <span className="font-medium text-ink truncate">{name}</span>
-        <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0">{help && slot.requestCount===1 ? '查看请求' : statusTag}</span>
+        <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0">{help && slot.requestCount===1 ? tr("查看请求") : statusTag}</span>
       </button>
       <div title={waitingText ?? task?.steps?.at(-1)?.label} className="text-[10px] text-ink-muted truncate max-w-[126px] leading-tight">
         {!task ? waitingText || persona : waitingText
           ? waitingText
           : isRunning
-            ? isQuiet ? Math.floor(quietSeconds! / 60) + ' 分钟无输出' : task.steps?.at(-1)?.label || task.task.id
+            ? isQuiet ? Math.floor(quietSeconds! / 60) + tr(" 分钟无输出") : task.steps?.at(-1)?.label || task.task.id
             : totalTasks > 1
-              ? `${doneCount}/${totalTasks} 完成`
+              ? tr("{0}/{1} 完成", doneCount, totalTasks)
               : task.task.id}
       </div>
     </div>

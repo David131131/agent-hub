@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { sessionTitle } from './sessionTitle.js';
 import type { ChatMessage, ConversationSummary, PersistedWorkspace } from './types.js';
 
@@ -10,7 +11,7 @@ export interface ConversationArchive {
 
 export function conversationTitle(chat: Pick<PersistedWorkspace, 'conversationTitle' | 'messages'>): string {
   const first = chat.messages.find((m) => m.role === 'user')?.content;
-  return chat.conversationTitle || sessionTitle(first ?? '', 60) || '新对话';
+  return chat.conversationTitle || sessionTitle(first ?? '', 60) || tr("新对话");
 }
 
 function searchableText(message: ChatMessage) {

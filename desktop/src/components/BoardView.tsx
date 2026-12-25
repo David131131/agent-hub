@@ -1,3 +1,5 @@
+import { phaseLabelFor } from '../i18n/phase';
+import { tr } from '../i18n/index.js';
 import { byTask, taskGroups } from './assistance/displayState';
 import { PlanReviews } from './PlanReviews';
 import { ResultsGallery } from './ResultsGallery';
@@ -100,12 +102,12 @@ export function BoardView({
         <div className="my-auto">
           <EmptyState
             icon={<KanbanSquare className="w-5 h-5" />}
-            title="还没有正在执行或完成的任务"
-            description="主线计划开始执行后，这里会显示各项任务的进度。"
+            title={tr("暂无执行中或已完成的任务")}
+            description={tr("主线计划开始执行后，这里会显示各项任务的进度。")}
             action={
               <Button variant="primary" size="sm" onClick={onGoChat}>
                 <MessageSquare className="w-3.5 h-3.5" />
-                前往对话
+                {tr("前往对话")}
               </Button>
             }
           />
@@ -133,26 +135,26 @@ export function BoardView({
   const maxWave = Math.max(...tasks.map((t) => t.waveIndex), 0);
   const waveGroups = Array.from({ length: maxWave + 1 }, (_, idx) => ({
     key: `wave-${idx}`,
-    label: `第 ${idx + 1} 批`,
-    sub: `${tasks.filter((t) => t.waveIndex === idx).length} 项任务`,
+    label: tr("第 {0} 批", idx + 1),
+    sub: tr("{0} 项任务", tasks.filter((t) => t.waveIndex === idx).length),
     items: tasks.filter((t) => t.waveIndex === idx),
   }));
 
   const waiting = [...queued, ...running, ...merging].filter(isWaiting);
   const statusGroups = [
-    ...(help.length ? [{ key:'help', label:'协助请求', sub:help.length+' 项任务',items:help }] : []),
-    ...(waiting.length ? [{ key: 'paused', label: '暂停与等待', sub: '暂停 / 受阻 / 重试', items: waiting }] : []),
-    { key: 'queued', label: '待执行', sub: '排队或等待依赖', items: queued.filter(t => !isWaiting(t)) },
+    ...(help.length ? [{ key:'help', label:tr("协助请求"), sub:help.length+tr(" 项任务"),items:help }] : []),
+    ...(waiting.length ? [{ key: 'paused', label: tr("暂停与等待"), sub: tr("暂停 / 受阻 / 重试"), items: waiting }] : []),
+    { key: 'queued', label: tr("待执行"), sub: tr("排队或等待依赖"), items: queued.filter(t => !isWaiting(t)) },
     {
       key: 'running',
-      label: '执行中',
-      sub: merging.some(t => !isWaiting(t)) ? merging.filter(t => !isWaiting(t)).length + ' 项待合并' : mode === 'in-place' ? '依次执行' : '独立执行',
+      label: tr("执行中"),
+      sub: merging.some(t => !isWaiting(t)) ? merging.filter(t => !isWaiting(t)).length + tr(" 项待合并") : mode === 'in-place' ? tr("依次执行") : tr("独立执行"),
       items: [...running, ...merging].filter(t => !isWaiting(t)),
     },
     {
       key: 'finished',
-      label: '已结束',
-      sub: '完成 / 异常 / 跳过',
+      label: tr("已结束"),
+      sub: tr("完成 / 异常 / 跳过"),
       items: finished,
     },
   ];
@@ -174,24 +176,24 @@ export function BoardView({
             className="flex-1 min-w-0 truncate font-semibold text-[15px]"
             title={[planTitle, runId, mode].filter(Boolean).join(' · ')}
           >
-            {planTitle || '当前执行计划'}
+            {planTitle || tr("当前执行计划")}
           </h2>
           {isRunning && phase && !help.length && (
             <span className="text-xs text-activity truncate max-w-[32%]" role="status">
-              {phase}
+              {phaseLabelFor(phase)}
             </span>
           )}
           <span className="text-xs text-ink-secondary tabular-nums shrink-0">
-            {doneCount}/{tasks.length} 完成{failCount > 0 && <span className="text-err ml-1.5">{failCount} 异常</span>}
+            {doneCount}/{tasks.length}{tr(" 完成")}{failCount > 0 && <span className="text-err ml-1.5">{failCount}{tr(" 异常")}</span>}
           </span>
         </div>
         <div
           className="h-1 rounded-full bg-hover overflow-hidden"
           role="progressbar"
-          aria-label="任务进度"
+          aria-label={tr("任务进度")}
           aria-valuenow={finished.length}
           aria-valuemax={tasks.length}
-          aria-valuetext={finished.length + ' 项已结束，' + doneCount + ' 项完成'}
+          aria-valuetext={finished.length + tr(" 项已结束，") + doneCount + tr(" 项完成")}
         >
           <div
             className={
@@ -209,15 +211,15 @@ export function BoardView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           {onInspect && delivery ? <div className="flex items-center gap-2">
             <Button size="sm" variant="secondary" onClick={()=>onInspect(delivery.outcome==='pending'?'changes':'checks')}>
-              {delivery.outcome==='pending'?'审阅改动':'查看检查结果'}
+              {delivery.outcome==='pending'?tr("审阅改动"):tr("查看检查结果")}
             </Button>
-            {hasResults && <Button size="sm" variant="ghost" onClick={()=>onInspect('preview')}>预览</Button>}
-          </div> : <div role="group" aria-label="看板内容" className="inline-flex items-center rounded-lg p-0.5 bg-hover">
+            {hasResults && <Button size="sm" variant="ghost" onClick={()=>onInspect('preview')}>{tr("预览")}</Button>}
+          </div> : <div role="group" aria-label={tr("看板内容")} className="inline-flex items-center rounded-lg p-0.5 bg-hover">
             {(
               [
-                { id: 'tasks', label: '任务', enabled: true },
-                { id: 'report', label: '验收与总结', enabled: hasReport },
-                { id: 'results', label: '成果', enabled: hasResults },
+                { id: 'tasks', label: tr("任务"), enabled: true },
+                { id: 'report', label: tr("验收与总结"), enabled: hasReport },
+                { id: 'results', label: tr("成果"), enabled: hasResults },
               ] as const
             ).map((item) => (
               <button
@@ -228,8 +230,8 @@ export function BoardView({
                   item.enabled
                     ? undefined
                     : item.id === 'results'
-                      ? '本次运行暂无可查看的成果'
-                      : '验收或评审完成后可查看'
+                      ? tr("本次运行暂无可查看的成果")
+                      : tr("验收或评审完成后可查看")
                 }
                 onClick={() => setSection(item.id)}
                 className={
@@ -241,7 +243,7 @@ export function BoardView({
               >
                 {item.label}
                 {item.id === 'report' && delivery?.outcome === 'pending' && (
-                  <span aria-label="待审阅" className="rounded-full size-1.5 bg-warn" />
+                  <span aria-label={tr("待审阅")} className="rounded-full size-1.5 bg-warn" />
                 )}
               </button>
             ))}
@@ -250,16 +252,16 @@ export function BoardView({
             <div className="flex items-center gap-2">
               {canRetry && runId && onRetry && (
                 <Button variant="primary" size="sm" onClick={() => onRetry(runId)}>
-                  重跑未完成任务（{retryCount}）
+                  {tr("重跑未完成任务（")}{retryCount}）
                 </Button>
               )}
 
-              <div role="group" aria-label="任务分组" className="inline-flex items-center gap-0.5">
+              <div role="group" aria-label={tr("任务分组")} className="inline-flex items-center gap-0.5">
                 {(
                   [
-                    { id: 'waves', label: '按批次' },
-                    { id: 'status', label: '按状态' },
-                    { id: 'agent', label: '按 Agent' },
+                    { id: 'waves', label: tr("按批次") },
+                    { id: 'status', label: tr("按状态") },
+                    { id: 'agent', label: tr("按 Agent") },
                   ] as const
                 ).map((item) => (
                   <button
@@ -295,7 +297,7 @@ export function BoardView({
         ) : null}
         {onInspect && delivery && (review || !!planReviews?.length) && (
           <details key={runId} className="space-y-2">
-            <summary className="cursor-pointer text-xs text-ink-secondary">{review ? '本次工作总结' : '计划评审'}</summary>
+            <summary className="cursor-pointer text-xs text-ink-secondary">{review ? tr("本次工作总结") : tr("计划评审")}</summary>
             {review && <RichText text={review} compact />}
             <PlanReviews reviews={planReviews} />
           </details>
@@ -306,7 +308,7 @@ export function BoardView({
               {runId}{' '}
               {mode &&
                 ' · ' +
-                  (mode === 'snapshot' ? '快照并行隔离' : mode === 'worktree' ? 'worktree 并行隔离' : '原目录串行')}
+                  (mode === 'snapshot' ? tr("快照并行隔离") : mode === 'worktree' ? tr("worktree 并行隔离") : tr("原目录串行"))}
             </p>
             {delivery && <DeliveryReport delivery={delivery} runId={runId ?? undefined} />}
             <PlanReviews reviews={planReviews} />
@@ -322,7 +324,7 @@ export function BoardView({
                     <AgentDot agent={reviewer} size="sm" />
                   )}
                   <span className="text-[13px] font-semibold text-ink">
-                    {agentMeta(reviewer).shortName} 工作总结（做了什么 / 还没做什么）
+                    {agentMeta(reviewer).shortName}{tr(" 工作总结（已完成与待处理事项）")}
                   </span>
                 </div>
                 <div className="pl-4">
@@ -345,7 +347,7 @@ export function BoardView({
             />
           ) : (
             <p className="text-sm text-ink-muted py-8 text-center">
-              本次未记录文件改动，可在「验收与总结」中查看交付说明。
+              {tr("本次未记录文件改动，可在「验收与总结」中查看交付说明。")}
             </p>
           ))}
         {page === 'tasks' && (
@@ -393,7 +395,7 @@ export function BoardView({
                     ))
                   ) : (
                     <div className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-[12px] text-ink-muted">
-                      暂无任务
+                      {tr("暂无任务")}
                     </div>
                   )}
                 </div>

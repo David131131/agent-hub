@@ -1,3 +1,4 @@
+import { tr, language } from '../i18n/index.js';
 import { PageContext, TitleSlot, useWorkbench, useWorkbenchTarget } from './workbench';
 import { useContext, useLayoutEffect } from 'react';
 import { shortcut } from '../shared/platform';
@@ -23,9 +24,9 @@ export function dateLabel(value?: string) {
   if (!Number.isFinite(date.valueOf())) return '';
   const now = new Date();
   if (date.toDateString() === now.toDateString()) {
-    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString(language(), { hour: '2-digit', minute: '2-digit' });
   }
-  return date.toLocaleDateString('zh-CN', {
+  return date.toLocaleDateString(language(), {
     year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
     month: 'short',
     day: 'numeric',
@@ -79,7 +80,7 @@ function HistoryDialog({
             setCursor(0);
           })
           .catch(() => {
-            if (current) setError('暂时无法读取对话历史，请检查工作区目录。');
+            if (current) setError(tr("暂时无法读取对话历史，请检查工作区目录。"));
           })
           .finally(() => {
             if (current) setLoading(false);
@@ -104,7 +105,7 @@ function HistoryDialog({
     <dialog
       ref={ref}
       onCancel={close}
-      aria-label="对话历史"
+      aria-label={tr("对话历史")}
       onClick={(e) => {
         if (e.target === e.currentTarget) close();
       }}
@@ -113,11 +114,11 @@ function HistoryDialog({
       <div className="flex flex-col max-h-[min(72vh,600px)]">
         <div className="flex items-center gap-2 px-5 pt-4 pb-3">
           <History className="w-4 h-4 text-ink-secondary" />
-          <h2 className="font-semibold text-sm">对话历史</h2>
-          <span className="text-[11px] text-ink-muted">当前项目</span>
+          <h2 className="font-semibold text-sm">{tr("对话历史")}</h2>
+          <span className="text-[11px] text-ink-muted">{tr("当前项目")}</span>
           <button
             onClick={close}
-            aria-label="关闭对话历史"
+            aria-label={tr("关闭对话历史")}
             className="ml-auto p-1 text-ink-muted hover:bg-hover rounded-md cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -127,9 +128,9 @@ function HistoryDialog({
           <Search className="w-4 h-4 text-ink-muted" />
           <input
             type="search"
-            aria-label="搜索对话"
+            aria-label={tr("搜索对话")}
             value={query}
-            placeholder="搜索标题、消息或计划内容"
+            placeholder={tr("搜索标题、消息或计划内容")}
             autoComplete="off"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -149,7 +150,7 @@ function HistoryDialog({
         <div className="overflow-y-auto min-h-0 px-2 pb-2" aria-live="polite">
           {error || loading || rows.length === 0 ? (
             <div className="text-center py-10 px-4 text-[13px] text-ink-muted">
-              {error || (loading ? '正在查找…' : '没找到匹配的对话，试试其他关键词。')}
+              {error || (loading ? tr("正在查找…") : tr("未找到匹配的对话，请更换关键词。"))}
             </div>
           ) : (
             rows.map((row, i) => (
@@ -170,22 +171,22 @@ function HistoryDialog({
                     {row.id === id && (
                       <span className="inline-flex items-center gap-0.5 shrink-0 text-[10.5px] text-ok">
                         <Check className="w-3 h-3" />
-                        当前
+                        {tr("当前")}
                       </span>
                     )}
-                    {!!row.pendingAssistance && <span className="text-warn shrink-0 text-[11px]">待协助 {row.pendingAssistance}</span>}
-                    {!!row.interruptedAssistance && <span className="text-warn shrink-0 text-[11px]">待恢复 {row.interruptedAssistance}</span>}
+                    {!!row.pendingAssistance && <span className="text-warn shrink-0 text-[11px]">{tr("待协助 ")}{row.pendingAssistance}</span>}
+                    {!!row.interruptedAssistance && <span className="text-warn shrink-0 text-[11px]">{tr("待恢复 ")}{row.interruptedAssistance}</span>}
                     {row.pending > 0 && (
                       <span className="shrink-0 text-[10.5px] rounded-md bg-warn-soft text-warn px-1.5">
-                        {row.pending} 项待确认
+                        {row.pending}{tr(" 项待确认")}
                       </span>
                     )}
                     <span className="ml-auto text-[11px] text-ink-muted shrink-0">{dateLabel(row.updatedAt)}</span>
                   </span>
                   <span className="flex gap-2 text-xs mt-1 text-ink-muted">
-                    <span className="shrink-0">{row.count} 条</span>
+                    <span className="shrink-0">{row.count}{tr(" 条")}</span>
                     <span className="truncate">
-                      <Highlight text={row.snippet || '还没有消息'} query={query} />
+                      <Highlight text={row.snippet || tr("暂无消息")} query={query} />
                     </span>
                   </span>
                 </span>
@@ -195,8 +196,8 @@ function HistoryDialog({
           )}
         </div>
         <div className="border-t border-line px-5 py-2.5 flex items-center justify-between text-[11px] text-ink-muted">
-          <span>{loading || error ? '' : `共 ${rows.length} 段对话`}</span>
-          <span>↑ ↓ 选择　↵ 打开　Esc 关闭</span>
+          <span>{loading || error ? '' : tr("共 {0} 段对话", rows.length)}</span>
+          <span>{tr("↑ ↓ 选择　↵ 打开　Esc 关闭")}</span>
         </div>
       </div>
     </dialog>
@@ -249,7 +250,7 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
     <TitleSlot>
     <div className={shell?'min-w-0 flex-1':'shrink-0 px-6 pt-1 pb-0.5'}>
       <div className={shell?'flex items-center gap-2':'flex items-center gap-2 max-w-[780px] mx-auto'}>
-        {shell && <span className="text-ink-muted shrink-0">主线</span>}
+        {shell && <span className="text-ink-muted shrink-0">{tr("主线")}</span>}
         {editing ? (
           <form
             className="flex items-center gap-1 min-w-0 flex-1"
@@ -263,7 +264,7 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
             <input
               autoFocus
               onFocus={(e) => e.target.select()}
-              aria-label="对话标题"
+              aria-label={tr("对话标题")}
               value={value}
               maxLength={80}
               onChange={(e) => setValue(e.target.value)}
@@ -272,10 +273,10 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
               }}
               className="min-w-0 flex-1 border border-line-strong rounded-lg bg-surface px-2 py-1 text-[13px] focus:outline-none"
             />
-            <Button type="submit" variant="ghost" size="sm" aria-label="保存标题" disabled={!value.trim() || busy}>
+            <Button type="submit" variant="ghost" size="sm" aria-label={tr("保存标题")} disabled={!value.trim() || busy}>
               <Check className="w-4 h-4" />
             </Button>
-            <Button type="button" variant="ghost" size="sm" aria-label="取消重命名" onClick={() => setEditing(false)}>
+            <Button type="button" variant="ghost" size="sm" aria-label={tr("取消重命名")} onClick={() => setEditing(false)}>
               <X className="w-4 h-4" />
             </Button>
           </form>
@@ -286,8 +287,8 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
               setValue(title);
               setEditing(true);
             }}
-            title="重命名对话"
-            aria-label={`重命名对话，${title}`}
+            title={tr("重命名对话")}
+            aria-label={tr("重命名对话，{0}", title)}
             disabled={busy}
           >
             <span className="truncate">{title}</span>
@@ -300,18 +301,18 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
             size="sm"
             disabled={busy}
             onClick={() => setOpen(true)}
-            title={busy ? '当前任务结束后可切换对话' : `搜索和切换对话 (${shortcut}Alt + K)`}
+            title={busy ? tr("当前任务结束后可切换对话") : tr("搜索和切换对话 ({0}Alt + K)", shortcut)}
           >
             <History className="w-3.5 h-3.5" />
-            <span className="text-xs">对话历史</span>
+            <span className="text-xs">{tr("对话历史")}</span>
           </Button>
           <Button
             variant="ghost"
             size="sm"
-            aria-label="新对话"
+            aria-label={tr("新对话")}
             disabled={busy || !canCreate}
             onClick={create}
-            title="保留当前记录，开启新对话"
+            title={tr("保留当前记录，开启新对话")}
           >
             <SquarePen className="w-3.5 h-3.5" />
           </Button>

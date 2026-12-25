@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { useReviewRecovery } from './useReviewRecovery';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -20,7 +21,7 @@ import { agentShortName } from '../shared/routing';
 import { diffLines } from '../shared/diffLines';
 import { Button } from './ui/Button';
 
-const label = { A: '新增', D: '删除', M: '修改', T: '类型' };
+const label = { get A() { return tr("新增"); }, get D() { return tr("删除"); }, get M() { return tr("修改"); }, get T() { return tr("类型"); } };
 function Counts({ files }: { files: ChangeFile[] }) {
   const plus = files.reduce((n, f) => n + f.added, 0);
   const minus = files.reduce((n, f) => n + f.removed, 0);
@@ -53,9 +54,9 @@ export function FilePatchView({ id, file, task, client=window.agentHub }: {
     };
   }, [id, file.name, task, file.binary, file.restricted, client]);
   const note = file.restricted
-    ? '此路径可能含有敏感信息，已隐藏内容。'
+    ? tr("此路径可能含有敏感信息，已隐藏内容。")
     : file.binary
-      ? '二进制文件没有逐行差异，可在成果预览中检查支持的文件。'
+      ? tr("二进制文件没有逐行差异，可在成果预览中检查支持的文件。")
       : error;
   if (note || !patch)
     return (
@@ -63,7 +64,7 @@ export function FilePatchView({ id, file, task, client=window.agentHub }: {
         role="status"
         className={'flex items-center justify-center flex-1 text-[13px] p-6 ' + (error ? 'text-err' : 'text-ink-muted')}
       >
-        {note || '正在读取改动…'}
+        {note || tr("正在读取改动…")}
       </div>
     );
   const rows = diffLines(patch.text);
@@ -72,10 +73,10 @@ export function FilePatchView({ id, file, task, client=window.agentHub }: {
     <>
       {truncated && (
         <div className="bg-warn-soft text-warn px-4 py-2 text-xs">
-          内容过长，仅显示开头部分。采纳将包含整个文件，请先核对完整改动。
+          {tr("内容过长，仅显示开头部分。采纳将包含整个文件，请先核对完整改动。")}
         </div>
       )}
-      <div className="flex-1 overflow-auto select-text py-2" tabIndex={0} aria-label="逐行差异">
+      <div className="flex-1 overflow-auto select-text py-2" tabIndex={0} aria-label={tr("逐行差异")}>
         <div className="w-full font-mono text-[12.5px] leading-[22px]">
           {rows.map(({ line, before, after, kind }, i) => (
             <div
@@ -99,7 +100,7 @@ export function FilePatchView({ id, file, task, client=window.agentHub }: {
                 <span className="w-[6ch]">{after}</span>
               </div>
               <span className={kind === 'add' ? 'text-ok' : kind === 'remove' ? 'text-err' : ''}>
-                {line === '\\ No newline at end of file' ? '文件末尾没有换行符' : line}
+                {line === '\\ No newline at end of file' ? tr("文件末尾没有换行符") : line}
               </span>
             </div>
           ))}
@@ -142,7 +143,7 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
       .then((result) => {
         if (!alive) return;
         if (!task && (range.head !== result.head || range.base !== result.base))
-          throw new Error('候选版本已变化，请重新打开记录。');
+          throw new Error(tr("候选版本已变化，请重新打开记录。"));
         setList(result);
       })
       .catch((e) => {
@@ -201,27 +202,27 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
           <GitCompareArrows size={19} />
           <div className="mr-auto">
             <h2 id="review-heading" className="text-[15px] font-semibold">
-              {pending ? '审阅改动' : '查看改动'}
+              {pending ? tr("审阅改动") : tr("查看改动")}
             </h2>
             <div className="text-[11px] font-mono text-ink-muted mt-0.5 select-text">
               {id} · {(list ?? range).base.slice(0, 8)} → {(list ?? range).head.slice(0, 8)}
             </div>
           </div>
           <select
-            aria-label="按任务查看"
+            aria-label={tr("按任务查看")}
             className="max-w-[40%] truncate bg-hover text-ink rounded-lg px-2 py-1.5 border border-line"
             value={task ?? ''}
             disabled={busy}
             onChange={(e) => switchTask(e.target.value || undefined)}
           >
-            <option value="">全部改动 · 最终版本</option>
+            <option value="">{tr("全部改动 · 最终版本")}</option>
             {list?.tasks.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.id} · {agentShortName(t.agent)} · {t.title}
               </option>
             ))}
           </select>
-          <Button variant="ghost" size="sm" aria-label="关闭改动对比" onClick={close} disabled={busy}>
+          <Button variant="ghost" size="sm" aria-label={tr("关闭改动对比")} onClick={close} disabled={busy}>
             <X size={16} />
           </Button>
         </header>
@@ -229,14 +230,14 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
           <aside className="w-[29%] min-w-[220px] max-w-[340px] bg-canvas border-r border-line flex flex-col">
             <div className="p-3 border-b border-line space-y-3">
               <div className="flex justify-between items-center px-1">
-                <b>改动文件 {list?.files.length ?? '…'}</b>
+                <b>{tr("改动文件 ")}{list?.files.length ?? '…'}</b>
                 {list && <Counts files={list.files} />}
               </div>
               <label className="flex gap-2 items-center bg-surface border border-line px-2.5 rounded-lg focus-within:border-line-strong">
                 <Search className="text-ink-muted" size={14} />
                 <input
-                  aria-label="搜索文件"
-                  placeholder="搜索文件"
+                  aria-label={tr("搜索文件")}
+                  placeholder={tr("搜索文件")}
                   value={query}
                   onChange={(e) => {
                     setVisible(200);
@@ -246,8 +247,8 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
                 />
               </label>
             </div>
-            <nav aria-label="改动文件" className="flex-1 min-h-0 overflow-auto p-2 space-y-1">
-              {list && !files.length && <div className="p-3 text-ink-muted">没有匹配的文件</div>}
+            <nav aria-label={tr("改动文件")} className="flex-1 min-h-0 overflow-auto p-2 space-y-1">
+              {list && !files.length && <div className="p-3 text-ink-muted">{tr("没有匹配的文件")}</div>}
               {files.slice(0, visibleCount).map((f) => (
                 <button
                   key={f.name}
@@ -280,12 +281,12 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
                       </span>
                     )}
                   </span>
-                  {f.binary ? <span className="text-[10px] text-ink-muted">二进制</span> : <Counts files={[f]} />}
+                  {f.binary ? <span className="text-[10px] text-ink-muted">{tr("二进制")}</span> : <Counts files={[f]} />}
                 </button>
               ))}
               {files.length > visibleCount && (
                 <Button size="sm" className="w-full" onClick={() => setVisible(visibleCount + 200)}>
-                  显示更多文件（剩余 {files.length - visibleCount}）
+                  {tr("显示更多文件（剩余 ")}{files.length - visibleCount}）
                 </Button>
               )}
             </nav>
@@ -305,8 +306,8 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
                     <Button
                       variant="ghost"
                       size="sm"
-                      aria-label="上一个文件"
-                      title="上一个文件"
+                      aria-label={tr("上一个文件")}
+                      title={tr("上一个文件")}
                       disabled={position === 0}
                       onClick={() => setSelected(files[position - 1].name)}
                     >
@@ -315,8 +316,8 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
                     <Button
                       variant="ghost"
                       size="sm"
-                      aria-label="下一个文件"
-                      title="下一个文件"
+                      aria-label={tr("下一个文件")}
+                      title={tr("下一个文件")}
                       disabled={position === files.length - 1}
                       onClick={() => setSelected(files[position + 1].name)}
                     >
@@ -331,9 +332,9 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
                 {!list && !error ? (
                   <Loader2 size={18} className="animate-spin" />
                 ) : missing ? (
-                  '该文件没有单独的合并差异，请从左侧选择文件。'
+                  tr("该文件没有单独的合并差异，请从左侧选择文件。")
                 ) : (
-                  '请选择文件'
+                  tr("请选择文件")
                 )}
               </div>
             )}
@@ -347,29 +348,29 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
         <footer className="flex gap-2 items-center px-5 py-3.5 border-t border-line">
           <div className="flex-1 text-ink-secondary">
             {task ? (
-              '当前只显示这个任务合并时产生的改动。'
+              tr("当前只显示这个任务合并时产生的改动。")
             ) : recovery ? (
               <span className="text-warn">{recovery.reason}</span>
             ) : pending ? (
               <>
-                {d.verification.status !== 'passed' && <strong className="text-warn mr-2">未完整验证</strong>}
-                {range.incomplete ? <strong className="text-warn mr-2">部分任务未完成</strong> : null}
-                原项目尚未更新。采纳会应用全部改动。
+                {d.verification.status !== 'passed' && <strong className="text-warn mr-2">{tr("未完整验证")}</strong>}
+                {range.incomplete ? <strong className="text-warn mr-2">{tr("部分任务未完成")}</strong> : null}
+                {tr("原项目尚未更新。采纳会应用全部改动。")}
               </>
             ) : d.published ? (
-              '已采纳 · 撤销前会检查项目是否有新改动。'
+              tr("已采纳 · 撤销前会检查项目是否有新改动。")
             ) : d.outcome === 'reverted' ? (
-              '已撤销 · 此处展示当时的改动。'
+              tr("已撤销 · 此处展示当时的改动。")
             ) : (
-              '仅供查看，无法直接采纳。'
+              tr("仅供查看，无法直接采纳。")
             )}
           </div>
           {task ? (
-            <Button onClick={() => switchTask()}>返回全部改动</Button>
+            <Button onClick={() => switchTask()}>{tr("返回全部改动")}</Button>
           ) : recovery ? (
             <>
               <Button disabled={busy} onClick={recheck}>
-                重新核对
+                {tr("重新核对")}
               </Button>
               {recovery.actions.map((action) => (
                 <Button
@@ -380,11 +381,11 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
                 >
                   {action === 'accept'
                     ? recovery.actions.includes('undo')
-                      ? '补记采纳'
-                      : '重新采纳'
+                      ? tr("补记采纳")
+                      : tr("重新采纳")
                     : action === 'undo'
-                      ? '恢复原文件'
-                      : '丢弃候选版本'}
+                      ? tr("恢复原文件")
+                      : tr("丢弃候选版本")}
                 </Button>
               ))}
             </>
@@ -392,20 +393,20 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
             <>
               <Button variant="danger" disabled={busy} onClick={() => void decide('discard')}>
                 <Trash2 size={14} />
-                丢弃
+                {tr("丢弃")}
               </Button>
               <Button variant="primary" disabled={busy || !list?.files.length || d.verification.status === 'failed'} onClick={() => void decide('accept')}>
                 <Check size={15} />
-                {busy ? '处理中…' : d.verification.status === 'failed' ? '检查失败，需先修正' : '采纳全部改动'}
+                {busy ? tr("处理中…") : d.verification.status === 'failed' ? tr("检查失败，需先修正") : tr("采纳全部改动")}
               </Button>
             </>
           ) : d.published ? (
             <Button disabled={busy} onClick={() => void decide('undo')}>
               <RotateCcw size={14} />
-              撤销本次改动
+              {tr("撤销本次改动")}
             </Button>
           ) : (
-            <Button onClick={close}>关闭</Button>
+            <Button onClick={close}>{tr("关闭")}</Button>
           )}
         </footer>
       </div>

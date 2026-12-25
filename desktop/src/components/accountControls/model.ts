@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { verifiedTarget } from '../../shared/setup.js';
 import {
   AGENT_IDS, agentMeta, modelSettings, providerId,
@@ -38,8 +39,8 @@ export function connectionState(id: AgentId, statuses: readonly AgentSnapshot[],
 export function roles(id: ProviderId, config?: HubConfig) {
   if (!config) return '';
   const names = [];
-  if (providerId(config.lead) === id) names.push('负责人');
-  if (providerId(config.reviewer) === id) names.push('总结人');
+  if (providerId(config.lead) === id) names.push(tr("负责人"));
+  if (providerId(config.reviewer) === id) names.push(tr("总结人"));
   const members = config.enabledAgents.filter(agent => providerId(agent) === id);
   if (members.length) names.push(...members.map(agent => agentMeta(agent).shortName));
   return names.join('、');

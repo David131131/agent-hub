@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { agentMeta } from '../../shared/routing';
 import { DSH_MODELS, EFFORT_LABELS, modelSettings, providerId, type AgentId, type HubConfig } from '../../shared/types';
 import { useWorkbench } from './index';
@@ -17,5 +18,5 @@ export function modelLabel(config: HubConfig | undefined, agent: AgentId) {
 
 export function MemberModel({agent}:{agent:AgentId}) {
   const label = modelLabel(useWorkbench()?.config, agent);
-  return label ? <span className="truncate text-ink-secondary max-w-[16vw]" title={'项目配置 · '+label}>{label}</span> : null;
+  return label ? <span className="truncate text-ink-secondary max-w-[16vw]" title={tr("项目配置 · ")+label}>{label}</span> : null;
 }

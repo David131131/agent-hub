@@ -33,7 +33,7 @@ const plan = {
 };
 const setup = {
   projectKey:'local',base:'bda241ec7817fed58a4ce457ee1be756a11da1bb',ref:'main',revision:'rev1',
-  members:[codex,claude],remaining:8,permission:'每次询问',
+  members:[codex,claude],remaining:8,permission:'请求批准',
   sessions:[
     {id:'sessionA',member:'codex',title:'项目状态',lastId:'round0'},
     {id:'empty',member:'codex',title:'项目列表'},

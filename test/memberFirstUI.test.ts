@@ -58,6 +58,6 @@ describe('member-first choices', () => {
     const queued: WorkSession = {...session,rounds:[{id:'queue',taskId:'t',phase:'waiting',started:1,
       prompt:'月报',message:'等待资源',files:[],activity:[],checks:[]}]};
     const active={...work,sessions:[queued,{...queued,id:'other',rounds:[{...queued.rounds[0],id:'run'}]}]};
-    expect(directory(state,topics,active).filter(e=>e.page==='work').map(e=>e.status)).toEqual(['等待中','等你登录']);
+    expect(directory(state,topics,active).filter(e=>e.page==='work').map(e=>e.status)).toEqual(['等待中','待登录']);
   });
 });

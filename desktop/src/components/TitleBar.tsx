@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { PanelsTopLeft, FolderOpen, GitBranch, Square, GitPullRequest, ListOrdered } from 'lucide-react';
 import type { NavTab, ProjectActivity, ProjectEntry } from '../shared/types';
 import { useWorkbench } from './workbench';
@@ -5,19 +6,19 @@ import { PanelRight } from 'lucide-react';
 import { Button } from './ui/Button';
 
 const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
-  thinking: '思考中',
-  meeting: '讨论中',
-  running: '工作中',
-  reviewing: '总结中',
+  get thinking() { return tr("思考中"); },
+  get meeting() { return tr("讨论中"); },
+  get running() { return tr("工作中"); },
+  get reviewing() { return tr("总结中"); },
 };
 
 const TAB_TITLES: Record<NavTab, string> = {
-  chat: '对话与计划',
-  board: '任务看板',
-  deliverables: '成果中心',
-  projects: '项目与历史',
-  accounts: '账号与工具',
-  config: '路由与配置',
+  get chat() { return tr("对话与计划"); },
+  get board() { return tr("任务看板"); },
+  get deliverables() { return tr("成果中心"); },
+  get projects() { return tr("项目与历史"); },
+  get accounts() { return tr("账号与工具"); },
+  get config() { return tr("路由与配置"); },
 };
 
 interface TitleBarProps {
@@ -52,14 +53,14 @@ export function TitleBar({
   const shell=useWorkbench();
   const unified=shell && project && activeTab==='chat';
   const gitState = project?.gitState;
-  const detail = gitState==='unchecked' ? '尚未检查 Git 状态'
-    : gitState==='checking' ? '正在检查 Git 状态'
-    : gitState==='unavailable' ? '暂时无法读取 Git 状态'
+  const detail = gitState==='unchecked' ? tr("尚未检查 Git 状态")
+    : gitState==='checking' ? tr("正在检查 Git 状态")
+    : gitState==='unavailable' ? tr("暂时无法读取 Git 状态")
     : !project?.isGit
-    ? '非 Git 目录，任务将依次执行'
+    ? tr("非 Git 目录，任务将依次执行")
     : project.isClean
-      ? '工作区干净，可并行执行'
-      : '有未提交改动，执行前会请求确认';
+      ? tr("工作区干净，可并行执行")
+      : tr("有未提交改动，执行前会请求确认");
   const ProjectIcon = gitState ? FolderOpen : !project?.isGit ? ListOrdered : project.isClean ? GitBranch : GitPullRequest;
   return (
     <header className="app-drag h-11 shrink-0 bg-canvas px-4 flex items-center gap-2 select-none">
@@ -77,7 +78,7 @@ export function TitleBar({
           <span role="status" className="text-activity text-xs">{ACTIVITY_LABEL[projectActivity]}</span>}
       </> : <div className="flex items-center gap-2 min-w-0">
         <h1 className="text-[13px] font-semibold text-ink tracking-[-0.01em] whitespace-nowrap">
-          {shell && activeTab==='board' ? '总览' : shell && activeTab==='chat' ? '工作台' : TAB_TITLES[activeTab]}
+          {shell && activeTab==='board' ? tr("总览") : shell && activeTab==='chat' ? tr("工作台") : TAB_TITLES[activeTab]}
         </h1>
         {project ? (
           <>
@@ -121,18 +122,18 @@ export function TitleBar({
 
       <div className="app-no-drag ml-auto shrink-0 flex items-center gap-0.5">
         {shell && unified && shell.onInspect && shell.target && <Button size="sm" variant="ghost"
-          aria-label="检查" aria-expanded={!!shell.inspectOpen} onClick={()=>shell.onInspect?.(shell.target!)}>
-          <PanelRight size={14}/>{shell.target.live || (shell.target.kind==='lead' && projectActivity!=='idle') ? '看进度' : '看结果'}</Button>}
+          aria-label={tr("检查")} aria-expanded={!!shell.inspectOpen} onClick={()=>shell.onInspect?.(shell.target!)}>
+          <PanelRight size={14}/>{shell.target.live || (shell.target.kind==='lead' && projectActivity!=='idle') ? tr("看进度") : tr("看结果")}</Button>}
         {onPreview && (!unified || !shell?.onInspect || !shell.target) && (
           <Button
             variant="ghost"
             size="sm"
             onClick={onPreview}
-            title="预览项目和生成的图片 · /preview"
+            title={tr("预览项目和生成的图片 · /preview")}
             className="whitespace-nowrap"
           >
             <PanelsTopLeft size={14} />
-            预览
+            {tr("预览")}
           </Button>
         )}
         {team}
@@ -140,9 +141,9 @@ export function TitleBar({
           <span
             className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-medium uppercase tracking-[0.04em]"
             style={{ color: 'var(--status-warn)', backgroundColor: 'var(--status-warn-soft)' }}
-            title="当前运行在浏览器预览模式，使用内置 Mock 数据演示完整流程；在 Electron 中会自动连接本机 src/core。"
+            title={tr("当前运行在浏览器预览模式，使用内置 Mock 数据演示完整流程；在 Electron 中会自动连接本机 src/core。")}
           >
-            演示
+            {tr("演示")}
           </span>
         ) : null}
         {isRunning && (!unified || shell?.target?.kind==='lead') ? (
@@ -150,15 +151,15 @@ export function TitleBar({
             variant="danger"
             className="ml-2 whitespace-nowrap"
             size="sm"
-            title={`只停止「${project?.name}」的主任务，独立咨询会继续`}
+            title={tr("只停止「{0}」的主任务，独立咨询会继续", project?.name)}
             onClick={onStopRun}
           >
             <Square className="w-3 h-3 fill-current" />
             {projectActivity === 'thinking' || projectActivity === 'meeting'
-              ? '停止主对话'
+              ? tr("停止主对话")
               : projectActivity === 'reviewing'
-                ? '停止总结'
-                : '停止执行'}
+                ? tr("停止总结")
+                : tr("停止执行")}
           </Button>
         ) : null}
       </div>

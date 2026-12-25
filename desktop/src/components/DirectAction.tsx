@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { useEffect, useRef, useState } from 'react';
 import { Ellipsis, TriangleAlert } from 'lucide-react';
 
@@ -48,8 +49,8 @@ export function DirectAction({
       <button
         ref={trigger}
         type="button"
-        title="更多发送方式"
-        aria-label="更多发送方式"
+        title={tr("更多发送方式")}
+        aria-label={tr("更多发送方式")}
         aria-expanded={open}
         className="grid place-items-center h-8 w-8 rounded-lg text-ink-muted hover:bg-hover hover:text-ink cursor-pointer"
         disabled={disabled || running}
@@ -61,10 +62,10 @@ export function DirectAction({
         <div className="absolute bottom-10 right-0 z-30 w-64 rounded-xl border border-line bg-surface shadow-lg p-3 space-y-2 text-xs">
           <p className="flex gap-1.5 items-center font-medium">
             <TriangleAlert size={14} className="text-warn" />
-            直接执行 · {recipient}
+            {tr("直接执行 · ")}{recipient}
           </p>
           <p id="direct-notice" className="leading-relaxed text-ink-secondary">
-            本次会直接修改原项目，跳过计划与审阅，无法一键撤销。
+            {tr("本次会直接修改原项目，跳过计划与审阅，无法一键撤销。")}
           </p>
           <button
             type="button"
@@ -84,7 +85,7 @@ export function DirectAction({
               }
             }}
           >
-            确认直接执行这一次
+            {tr("确认直接执行这一次")}
           </button>
         </div>
       )}

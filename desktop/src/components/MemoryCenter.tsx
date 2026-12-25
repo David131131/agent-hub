@@ -1,3 +1,4 @@
+import { tr, language } from '../i18n/index.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   NotebookTabs,
@@ -39,9 +40,9 @@ const tones = {
 
 export function MemoryButton({ open }: { open: () => void }) {
   return (
-    <Button size="sm" variant="ghost" className="whitespace-nowrap" title="项目记忆与存储管理" onClick={open}>
+    <Button size="sm" variant="ghost" className="whitespace-nowrap" title={tr("项目记忆与存储管理")} onClick={open}>
       <NotebookTabs size={15} />
-      <span className="max-[1040px]:sr-only">记忆</span>
+      <span className="max-[1040px]:sr-only">{tr("记忆")}</span>
     </Button>
   );
 }
@@ -63,7 +64,7 @@ function Editor({
   const length = draft.text.trim().length;
   return (
     <div className="mt-5">
-      <div className="font-semibold mb-3">{draft.id ? '编辑记忆' : '新建记忆'}</div>
+      <div className="font-semibold mb-3">{draft.id ? tr("编辑记忆") : tr("新建记忆")}</div>
       <div className="flex items-center gap-1.5 mb-3">
         {Object.entries(categories).map(([key, label]) => (
           <Button
@@ -79,20 +80,20 @@ function Editor({
       </div>
       <textarea
         autoFocus
-        aria-label="记忆内容"
+        aria-label={tr("记忆内容")}
         className="block w-full min-h-32 border border-line-strong rounded-xl p-3 resize-y bg-canvas text-ink leading-relaxed"
         rows={5}
         value={draft.text}
-        placeholder="例如，界面默认使用简体中文，日期按年、月、日显示。"
+        placeholder={tr("例如，界面默认使用简体中文，日期按年、月、日显示。")}
         onChange={(e) => edit({ ...draft, text: e.target.value })}
       />
       <div className="flex justify-between gap-3 items-start mt-2 text-xs text-ink-muted">
         <span className={secret || length > memoryLimit ? 'text-err' : ''}>
           {secret
-            ? '可能包含密钥或凭据，请移除敏感内容后再保存。'
+            ? tr("可能包含密钥或凭据，请移除敏感内容后再保存。")
             : length > memoryLimit
-              ? '请精简内容，原文不会被自动截断。'
-              : '保存后可用于后续对话和任务。请勿写入密码、密钥或私人信息。'}
+              ? tr("请精简内容，原文不会被自动截断。")
+              : tr("保存后可用于后续对话和任务。请勿写入密码、密钥或私人信息。")}
         </span>
         <span className="tabular-nums">
           {length}/{memoryLimit}
@@ -105,12 +106,12 @@ function Editor({
             checked={draft.pinned}
             onChange={(e) => edit({ ...draft, pinned: e.target.checked })}
           />
-          置顶，优先使用
+          {tr("置顶，优先使用")}
         </label>
-        <Button onClick={cancel}>取消</Button>
+        <Button onClick={cancel}>{tr("取消")}</Button>
         <Button variant="primary" disabled={disabled || !length || secret || length > memoryLimit} onClick={save}>
           <Check size={15} />
-          保存记忆
+          {tr("保存记忆")}
         </Button>
       </div>
     </div>
@@ -189,18 +190,18 @@ export function MemoryDialog({ client, dir, name, busy, seed, close }: Props) {
           {item.pinned && (
             <span className="text-xs text-activity inline-flex gap-1 items-center">
               <Pin size={12} />
-              置顶
+              {tr("置顶")}
             </span>
           )}
-          {!item.enabled && <span className="text-xs text-ink-muted">已暂停</span>}
+          {!item.enabled && <span className="text-xs text-ink-muted">{tr("已暂停")}</span>}
           <span className="text-[11px] text-ink-muted mr-auto">
-            {new Date(item.updatedAt).toLocaleDateString('zh-CN')}
+            {new Date(item.updatedAt).toLocaleDateString(language())}
           </span>
           {remove === item.id ? (
             <>
-              <span className="text-xs text-err">删除这条记忆？</span>
+              <span className="text-xs text-err">{tr("删除这条记忆？")}</span>
               <Button size="sm" variant="ghost" onClick={() => ask(undefined)}>
-                取消
+                {tr("取消")}
               </Button>
               <Button
                 size="sm"
@@ -208,24 +209,24 @@ export function MemoryDialog({ client, dir, name, busy, seed, close }: Props) {
                 disabled={disabled}
                 onClick={() => void commit({ type: 'remove', id: item.id })}
               >
-                确认删除
+                {tr("确认删除")}
               </Button>
             </>
           ) : (
             <div className="flex items-center gap-0.5">
-              {button(item.pinned ? '取消置顶' : '置顶', item.pinned ? <PinOff size={14} /> : <Pin size={14} />, () =>
+              {button(item.pinned ? tr("取消置顶") : tr("置顶"), item.pinned ? <PinOff size={14} /> : <Pin size={14} />, () =>
                 save({ ...item, pinned: !item.pinned }),
               )}
               {button(
-                item.enabled ? '暂停此条' : '启用此条',
+                item.enabled ? tr("暂停此条") : tr("启用此条"),
                 item.enabled ? <Pause size={14} /> : <Play size={14} />,
                 () => save({ ...item, enabled: !item.enabled }),
               )}
-              {button('编辑记忆', <Pencil size={14} />, () => {
+              {button(tr("编辑记忆"), <Pencil size={14} />, () => {
                 edit(item);
                 ask(undefined);
               })}
-              {button('删除记忆', <Trash2 size={14} />, () => ask(item.id))}
+              {button(tr("删除记忆"), <Trash2 size={14} />, () => ask(item.id))}
             </div>
           )}
         </div>
@@ -242,7 +243,7 @@ export function MemoryDialog({ client, dir, name, busy, seed, close }: Props) {
   return (
     <dialog
       ref={dialog}
-      aria-label="记忆与存储"
+      aria-label={tr("记忆与存储")}
       onCancel={(e) => {
         if (saving) e.preventDefault();
         else close();
@@ -251,11 +252,11 @@ export function MemoryDialog({ client, dir, name, busy, seed, close }: Props) {
     >
       <div className="flex items-center gap-2.5">
         <NotebookTabs size={18} className="shrink-0 text-activity" />
-        <h2 className="font-semibold text-base whitespace-nowrap">记忆与存储</h2>
+        <h2 className="font-semibold text-base whitespace-nowrap">{tr("记忆与存储")}</h2>
         <span className="text-ink-muted truncate mr-auto">{name}</span>
         <button
-          title="关闭"
-          aria-label="关闭记忆与存储"
+          title={tr("关闭")}
+          aria-label={tr("关闭记忆与存储")}
           disabled={saving}
           onClick={close}
           className="text-ink-muted cursor-pointer hover:text-ink p-1"
@@ -278,11 +279,11 @@ export function MemoryDialog({ client, dir, name, busy, seed, close }: Props) {
               (tab === key ? 'text-ink border-ink' : 'text-ink-muted border-transparent hover:text-ink')
             }
           >
-            {key === 'memory' ? '项目记忆' : '存储管理'}
+            {key === 'memory' ? tr("项目记忆") : tr("存储管理")}
           </button>
         ))}
       </div>
-      {busy && <div className="mt-3 text-warn text-xs">项目正在工作，结束后可以修改记忆或清理存储。</div>}
+      {busy && <div className="mt-3 text-warn text-xs">{tr("项目正在工作，结束后可以修改记忆或清理存储。")}</div>}
       {tab === 'storage' ? (
         <StoragePanel client={client} dir={dir} disabled={disabled} setSaving={setSaving} />
       ) : (
@@ -292,12 +293,12 @@ export function MemoryDialog({ client, dir, name, busy, seed, close }: Props) {
               {error}
               <Button size="sm" disabled={saving} onClick={() => refresh((r) => r + 1)}>
                 <RefreshCw size={13} />
-                刷新
+                {tr("刷新")}
               </Button>
             </div>
           )}
           {!book ? (
-            !error && <div className="py-8 text-ink-muted text-center">正在读取项目记忆…</div>
+            !error && <div className="py-8 text-ink-muted text-center">{tr("正在读取项目记忆…")}</div>
           ) : draft ? (
             <Editor
               draft={draft}
@@ -314,19 +315,19 @@ export function MemoryDialog({ client, dir, name, busy, seed, close }: Props) {
               <div className="flex items-center gap-4 justify-between py-4">
                 <div>
                   <div className="font-medium mb-1">
-                    {book.enabled ? '跨对话使用记忆' : '项目记忆已暂停'}
+                    {book.enabled ? tr("跨对话使用记忆") : tr("项目记忆已暂停")}
                     <span className="ml-2 text-ink-muted font-normal text-xs">{book.items.length} / 100</span>
                   </div>
                   <p className="text-xs leading-5 text-ink-muted">
                     {book.enabled
-                      ? '只保存你确认的内容。每次最多向本项目的 Agent 发送 8 条，优先置顶和相关内容。'
-                      : '暂停期间不再向 Agent 添加项目记忆，已发送的历史内容会保留。'}
+                      ? tr("只保存你确认的内容。每次最多向本项目的 Agent 发送 8 条，优先置顶和相关内容。")
+                      : tr("暂停期间不再向 Agent 添加项目记忆，已发送的历史内容会保留。")}
                   </p>
                 </div>
                 <button
                   role="switch"
                   aria-checked={book.enabled}
-                  aria-label="跨对话使用记忆"
+                  aria-label={tr("跨对话使用记忆")}
                   disabled={disabled}
                   onClick={() => void commit({ type: 'toggle', enabled: !book.enabled })}
                   className={
@@ -346,8 +347,8 @@ export function MemoryDialog({ client, dir, name, busy, seed, close }: Props) {
                 <label className="flex gap-2 items-center rounded-lg bg-canvas border border-line px-3 h-8.5 grow text-ink-muted">
                   <Search size={14} />
                   <input
-                    aria-label="搜索记忆"
-                    placeholder="搜索记忆或分类"
+                    aria-label={tr("搜索记忆")}
+                    placeholder={tr("搜索记忆或分类")}
                     className="outline-none text-ink w-full bg-transparent"
                     value={query}
                     onChange={(e) => {
@@ -365,7 +366,7 @@ export function MemoryDialog({ client, dir, name, busy, seed, close }: Props) {
                   }}
                 >
                   <Plus size={15} />
-                  新建记忆
+                  {tr("新建记忆")}
                 </Button>
               </div>
               {items.length ? (
@@ -374,9 +375,9 @@ export function MemoryDialog({ client, dir, name, busy, seed, close }: Props) {
                 <div className="text-center text-ink-muted py-10">
                   <BookmarkPlus className="mx-auto mb-3" size={24} />
                   <div className="font-medium text-ink mb-1">
-                    {query ? '没有匹配的记忆' : '把值得记住的决定留在项目里'}
+                    {query ? tr("没有匹配的记忆") : tr("保存项目决策，供后续会话参考")}
                   </div>
-                  {query ? '试试其他关键词或分类。' : '新建一条记忆，或将鼠标移到聊天消息上，点击书签后编辑保存。'}
+                  {query ? tr("请更换关键词或分类。") : tr("新建一条记忆，或将鼠标移到聊天消息上，点击书签后编辑保存。")}
                 </div>
               )}
             </>

@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { createContext, useContext } from 'react';
 import type { LiveTaskStatus } from '../../shared/types.js';
 import type { MascotPose } from './profiles.js';
@@ -10,9 +11,9 @@ export type MascotVisualState = 'idle' | 'thinking' | 'working' | 'merging' | 'd
 export const MASCOT_MODE_STORAGE_KEY = 'agent-hub-mascot-mode';
 
 export const MASCOT_MODE_LABELS: Record<MascotMode, string> = {
-  always: '常驻',
-  running: '仅运行',
-  off: '关',
+  get always() { return tr("常驻"); },
+  get running() { return tr("仅运行"); },
+  get off() { return tr("关"); },
 };
 
 export function nextMascotMode(current: MascotMode): MascotMode {

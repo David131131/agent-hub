@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useRef, useState } from 'react';
 import { ClipboardCheck, Hand, Monitor, Moon, Pause, Play, Smartphone, Square, Sun, Tablet, X } from 'lucide-react';
 import { compareReplay } from './replayDiff';
@@ -14,15 +15,15 @@ export function supportsChecks(client: CheckClient) {
 }
 
 export function CheckButton({ onClick, disabled, title }: { onClick: () => void; disabled?: boolean; title?: string }) {
-  return <Button size="sm" disabled={disabled} onClick={onClick} title={title ?? '检查当前本地预览的界面与功能'}>
-    <ClipboardCheck size={14}/>网页验收
+  return <Button size="sm" disabled={disabled} onClick={onClick} title={title ?? tr("检查当前本地预览的界面与功能")}>
+    <ClipboardCheck size={14}/>{tr("网页验收")}
   </Button>;
 }
 
 const devicesUI = { desktop: Monitor, tablet: Tablet, phone: Smartphone };
 const schemesUI = { light: Sun, dark: Moon };
 const commands = {
-  pause: ['暂停', Pause], takeover: ['我来操作', Hand], resume: ['继续', Play], stop: ['停止验收', Square],
+  pause: ['暂停', Pause], takeover: ['手动接管', Hand], resume: ['继续', Play], stop: ['停止验收', Square],
 } as const;
 
 function change<T>(list: T[], pick: T) {
@@ -33,7 +34,7 @@ function Choice<T extends Device | Scheme>({ labels, icons, value, select, title
   labels: Record<T, string>; icons: Record<T, typeof Monitor>; value: T[]; select: (items: T[]) => void; title: string;
 }) {
   return <fieldset className="min-w-0">
-    <legend className="sr-only">{title}，可多选</legend>
+    <legend className="sr-only">{title}{tr("，可多选")}</legend>
     <div className="flex items-center gap-1.5">
       <span className="font-medium mr-1" aria-hidden="true">{title}</span>{(Object.keys(labels) as T[]).map(v => {
       const Icon: typeof Monitor = icons[v];
@@ -99,48 +100,48 @@ function Panel({ source, token, client, onFeedback, close }: Props) {
   useEffect(() => {
     if (scroll.current && !polling) scroll.current.scrollTop = 0;
   }, [settings, report?.id, polling]);
-  return <aside aria-label="网页验收" data-checks-panel=""
+  return <aside aria-label={tr("网页验收")} data-checks-panel=""
     className="flex flex-col min-h-0 min-w-0 shrink-0 w-[min(46%,354px)] bg-surface border-l border-line text-xs text-ink overflow-hidden">
     <div className="flex items-center gap-1.5 py-2 px-3 border-b border-line">
       <ClipboardCheck size={16} className="text-activity"/>
-      <h3 className="font-semibold text-[13px] mr-auto">{settings ? '网页验收' : '验收记录'}</h3>
-      {settings && <select aria-label="截图范围" className="text-xs bg-surface rounded-md px-1 py-1"
+      <h3 className="font-semibold text-[13px] mr-auto">{settings ? tr("网页验收") : tr("验收记录")}</h3>
+      {settings && <select aria-label={tr("截图范围")} className="text-xs bg-surface rounded-md px-1 py-1"
           value={fullPage ? 'full' : 'visible'} disabled={awaiting}
           onChange={e => setFullPage(e.target.value === 'full')}>
-        <option value="visible">可见区域</option><option value="full">整页截图</option>
+        <option value="visible">{tr("可见区域")}</option><option value="full">{tr("整页截图")}</option>
       </select>}
       {!settings && phase && <span role="status" className={'text-[11px] px-2 py-1 rounded-md ' +
         (phase === 'passed' ? 'text-ok bg-ok-soft' : phase === 'failed' ? 'text-err bg-err-soft' :
           phase === 'running' ? 'text-activity bg-activity-soft' : 'text-warn bg-warn-soft')}>{phases[phase]}</span>}
-      {!polling && <Button size="sm" variant="ghost" aria-label="关闭验收面板" onClick={close}><X size={14}/></Button>}
+      {!polling && <Button size="sm" variant="ghost" aria-label={tr("关闭验收面板")} onClick={close}><X size={14}/></Button>}
     </div>
     {replay.error && <p role="alert" className="px-3 py-2 text-warn bg-warn-soft max-h-16 overflow-auto break-all">{replay.error}</p>}
     {error && <p role="alert" className="px-3 py-2 text-warn bg-warn-soft max-h-16 overflow-auto break-all">{error}</p>}
-    {phase === 'manual' && <p className="px-3 pt-2 text-ink-secondary leading-5">现在可以操作左侧页面。完成后点「继续」交还控制。</p>}
+    {phase === 'manual' && <p className="px-3 pt-2 text-ink-secondary leading-5">{tr("现在可以操作左侧页面。完成后点「继续」交还控制。")}</p>}
     <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3" ref={scroll}>
       {settings ? <fieldset disabled={awaiting} className="space-y-3 min-w-0">
         <ReplayOptions session={replay} baseline={baseline} load={load}/>
         <fieldset className="space-y-3 min-w-0" disabled={!!baseline}>
-        <Choice title="设备" labels={devices} icons={devicesUI} value={screens} select={pickScreens}/>
-        <Choice title="主题" labels={schemes} icons={schemesUI} value={themes} select={pickThemes}/>
+        <Choice title={tr("设备")} labels={devices} icons={devicesUI} value={screens} select={pickScreens}/>
+        <Choice title={tr("主题")} labels={schemes} icons={schemesUI} value={themes} select={pickThemes}/>
         <label className="block">
-          <span className="font-medium">验收目标</span><span className="text-ink-muted ml-2 text-[11px]">可选</span>
-          <textarea value={goal} onChange={e => describe(e.target.value)} maxLength={600} rows={2} aria-label="验收目标"
+          <span className="font-medium">{tr("验收目标")}</span><span className="text-ink-muted ml-2 text-[11px]">{tr("可选")}</span>
+          <textarea value={goal} onChange={e => describe(e.target.value)} maxLength={600} rows={2} aria-label={tr("验收目标")}
             className="block mt-1.5 w-full rounded-lg bg-canvas border border-line py-1.5 px-2.5 resize-none leading-[18px]"
-            placeholder="例如，检查手机端导航是否被遮挡"/>
+            placeholder={tr("例如，检查手机端导航是否被遮挡")}/>
         </label>
         </fieldset>
         <div className="border-t border-line pt-2.5 space-y-2.5">
           <label className="flex gap-2 items-start cursor-pointer">
             <input className="mt-0.5" type="checkbox" checked={interact} disabled={baseline && !baseline.testedInteraction} onChange={e => setInteract(e.target.checked)}/>
-            <span><span className="block font-medium">交互测试</span>
-              <span className="block text-ink-muted text-[11px] leading-4 mt-1">用演示数据点击和填写。仅在测试环境启用。</span>
+            <span><span className="block font-medium">{tr("交互测试")}</span>
+              <span className="block text-ink-muted text-[11px] leading-4 mt-1">{tr("用演示数据点击和填写。仅在测试环境启用。")}</span>
             </span>
           </label>
           <label className="flex gap-2 items-start cursor-pointer">
             <input className="mt-0.5" type="checkbox" checked={vision} onChange={e => setVision(e.target.checked)}/>
-            <span><span className="block font-medium">模型视觉分析</span>
-              <span className="block text-ink-muted text-[11px] leading-4 mt-1">确认接收方后发送首张截图和目标，可能消耗额度。</span>
+            <span><span className="block font-medium">{tr("模型视觉分析")}</span>
+              <span className="block text-ink-muted text-[11px] leading-4 mt-1">{tr("确认接收方后发送首张截图和目标，可能消耗额度。")}</span>
             </span>
           </label>
         </div>
@@ -151,15 +152,15 @@ function Panel({ source, token, client, onFeedback, close }: Props) {
     </div>
     <div className="flex flex-wrap gap-1 items-center justify-between shrink-0 p-2.5 border-t border-line">
       {settings ? <>
-        <span className="text-ink-muted text-[11px]">{screens.length && themes.length ? screens.length * themes.length + ' 种组合' : '请选择设备和主题'}</span>
-        <Button size="sm" variant="primary" disabled={!ready} onClick={() => void submit()}><Play size={12}/>{awaiting ? '等待确认…' : baseline ? '开始复验' : '开始验收'}</Button>
+        <span className="text-ink-muted text-[11px]">{screens.length && themes.length ? screens.length * themes.length + tr(" 种组合") : tr("请选择设备和主题")}</span>
+        <Button size="sm" variant="primary" disabled={!ready} onClick={() => void submit()}><Play size={12}/>{awaiting ? tr("等待确认…") : baseline ? tr("开始复验") : tr("开始验收")}</Button>
       </> : polling ? commandsNow.map(cmd => {
         const [name, Icon] = commands[cmd];
         return <Button key={cmd} size="sm" variant={cmd === 'stop' ? 'danger' : 'secondary'}
-          disabled={!!busy} onClick={() => void issue(cmd)}><Icon size={12}/>{name}</Button>;
+          disabled={!!busy} onClick={() => void issue(cmd)}><Icon size={12}/>{tr(name)}</Button>;
       }) : <>
-        <Button size="sm" variant="ghost" onClick={close}>返回预览</Button>
-        <Button size="sm" onClick={() => { load(); configure(true); }}>再次验收</Button>
+        <Button size="sm" variant="ghost" onClick={close}>{tr("返回预览")}</Button>
+        <Button size="sm" onClick={() => { load(); configure(true); }}>{tr("再次验收")}</Button>
       </>}
     </div>
   </aside>;

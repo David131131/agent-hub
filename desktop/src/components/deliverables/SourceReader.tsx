@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useMemo, useState } from 'react';
 import { Button } from '../ui/Button';
 
@@ -14,7 +15,7 @@ function JsonValue({ value, name, depth = 0 }: { value: unknown; name: string; d
     </button>
     {show && <div className="ml-2 pl-3 border-l border-line">
       {keys.slice(0, limit).map(key => <JsonValue key={key} name={key} depth={depth + 1} value={(value as Record<string, unknown>)[key]}/>)}
-      {keys.length > limit && <Button size="sm" variant="ghost" onClick={() => more(limit + 40)}>继续显示</Button>}
+      {keys.length > limit && <Button size="sm" variant="ghost" onClick={() => more(limit + 40)}>{tr("继续显示")}</Button>}
     </div>}
   </div>;
 }
@@ -36,8 +37,8 @@ export function SourceReader({ body, json }: { body: string; json: boolean }) {
   const lines = useMemo(() => body.split(/\r?\n/), [body]);
   return <div className="p-4 font-mono text-xs leading-5">
     {json && <div className="mb-3">
-      {parsed !== undefined ? <Button size="sm" onClick={() => toggle(!raw)}>{raw ? '查看结构' : '查看原文'}</Button>
-        : <span className="text-warn">JSON 不完整或格式异常，显示原文。</span>}
+      {parsed !== undefined ? <Button size="sm" onClick={() => toggle(!raw)}>{raw ? tr("查看结构") : tr("查看原文")}</Button>
+        : <span className="text-warn">{tr("JSON 不完整或格式异常，显示原文。")}</span>}
     </div>}
     {parsed !== undefined && !raw ? <JsonValue name="JSON" value={parsed}/> :
       <>
@@ -45,7 +46,7 @@ export function SourceReader({ body, json }: { body: string; json: boolean }) {
           <span className="shrink-0 w-8 text-right text-ink-muted select-none">{i + 1}</span>
           <code className="min-w-0 whitespace-pre-wrap">{highlight(line)}</code>
         </div>)}
-        {limit < lines.length && <Button size="sm" onClick={() => more(limit + 300)}>继续阅读 · 剩余 {lines.length - limit} 行</Button>}
+        {limit < lines.length && <Button size="sm" onClick={() => more(limit + 300)}>{tr("继续阅读 · 剩余 ")}{lines.length - limit}{tr(" 行")}</Button>}
       </>}
   </div>;
 }

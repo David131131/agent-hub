@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { groupOf, outdated } from '../workSessions/groups';
 import { PageContext, TitleSlot, useWorkbench, useWorkbenchTarget, workTarget } from '../workbench';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -111,7 +112,7 @@ function Project(props: WorkspaceProps) {
     const version=intent.current;
     const current=session.current.current;
     if (!current || !matchesRoute(route,current,channel.current.current))
-      throw Error('成员配置已变化，请重新选择。');
+      throw Error(tr("成员配置已变化，请重新选择。"));
     const previous=route.page==='work' ? channel.current.current?.sessions : current.topics;
     const command={type:'create' as const,projectKey:route.projectKey,member:route.id,fingerprint:route.fingerprint};
     const created=route.page==='work'
@@ -120,16 +121,16 @@ function Project(props: WorkspaceProps) {
     const topics=session.current.current;
     const updated=channel.current.current;
     const entries=route.page==='work' ? updated?.sessions : topics?.topics;
-    if (intent.current!==version) throw Error('当前会话已变化，请从列表查看新会话。');
+    if (intent.current!==version) throw Error(tr("当前会话已变化，请从列表查看新会话。"));
     if (!created || previous?.some(row=>row.id===created.id) || !topics || !matchesRoute(route,topics,updated) || !boundTo(created.member,route) ||
         !entries?.some(row=>row.id===created.id && boundTo(row.member,route)))
-      throw Error('无法确认新会话的成员，请重新查看列表。');
+      throw Error(tr("无法确认新会话的成员，请重新查看列表。"));
     return created.id;
   }
   const switcher=state && <SessionSwitcher key={'sessions:'+state.projectKey} dock={props.sessionDock} workspace={workspace}
         state={state} work={channel.state} pickerActions={{
           create:createFor, consultationError:error,
-          workError:work ? channel.error || (!channel.ready ? '正在读取可修改项目的成员…' : '') : undefined,
+          workError:work ? channel.error || (!channel.ready ? tr("正在读取可修改项目的成员…") : '') : undefined,
           retry:()=>{void refresh();if(work)void channel.refresh();},
         }} hasWork={!!work} waitingForWork={!!work && !channel.state && !channel.error} current={current} intent={intent}
         ready={!error && (!work || channel.ready)} open={entry => {
@@ -140,22 +141,22 @@ function Project(props: WorkspaceProps) {
   const memberPage = shell && (state || !error || open || working || unavailablePicker) ? page : null;
   return <PageContext.Provider value={memberPage}>
   <div className="h-full min-h-0 flex flex-col text-ink" data-consultations="">
-    {!shell && <nav aria-label="对话工作区" className="app-no-drag shrink-0 flex items-center gap-1 px-3 py-1.5 border-b border-line text-xs">
+    {!shell && <nav aria-label={tr("对话工作区")} className="app-no-drag shrink-0 flex items-center gap-1 px-3 py-1.5 border-b border-line text-xs">
       <button className={tab(!open && !working)} aria-pressed={!open && !working} onClick={() => navigate(false)}>
-        <MessageCircle size={14}/>Lead 主对话
+        <MessageCircle size={14}/>{tr("Lead 主对话")}
       </button>
       <button className={tab(open)} aria-pressed={open} onClick={() => go(selectedId)}>
-        <Users size={14}/>独立问问
+        <Users size={14}/>{tr("独立咨询")}
       </button>
       {work && <button className={tab(working)} aria-pressed={working} onClick={showWork}>
-        <BriefcaseBusiness size={14}/>工作会话
+        <BriefcaseBusiness size={14}/>{tr("工作会话")}
       </button>}
       {switcher}
       {(running || !!tasks.length) && <div className="flex gap-2 items-center text-xs px-3">
       {running && <button className="truncate text-activity cursor-pointer hover:underline px-1"
         onClick={() => go(running.id)}>{running.member.name} · {phaseLabel[running.phase]}</button>}
       {!!tasks.length && <Button className="ml-auto shrink-0" variant="ghost" size="sm" onClick={onBoard}>
-        <ListTodo size={14}/>原任务 · {tasks.length}<ArrowUpRight size={13}/>
+        <ListTodo size={14}/>{tr("原任务 · ")}{tasks.length}<ArrowUpRight size={13}/>
       </Button>}
     </div>}
     </nav>}
@@ -170,14 +171,14 @@ function Project(props: WorkspaceProps) {
         }
       }}/>}
     {shell && !state && error && <div role="alert" className="px-4 py-2 text-xs bg-warn-soft text-warn">
-      暂时无法读取会话。{error}
-      <Button size="sm" variant="ghost" onClick={refresh}>重新读取</Button>
-      {working || open ? <Button size="sm" onClick={()=>navigate(false)}>回主线</Button> :
-        work && <Button size="sm" onClick={showWork}>打开工作会话</Button>}
+      {tr("暂时无法读取会话。")}{error}
+      <Button size="sm" variant="ghost" onClick={refresh}>{tr("重新读取")}</Button>
+      {working || open ? <Button size="sm" onClick={()=>navigate(false)}>{tr("回主线")}</Button> :
+        work && <Button size="sm" onClick={showWork}>{tr("打开工作会话")}</Button>}
     </div>}
     {shell && ((working && !resolved) || (open && !visibleTopic)) && <TitleSlot>
-      <span className="text-ink-muted">{working?'工作':'问问'}</span>
-      <span className="font-medium text-[13px]">{working?'选择执行成员':'选择咨询成员'}</span>
+      <span className="text-ink-muted">{working?tr("工作"):tr("咨询")}</span>
+      <span className="font-medium text-[13px]">{working?tr("选择执行成员"):tr("选择咨询成员")}</span>
     </TitleSlot>}
     <div className={open || working ? 'hidden' : 'flex-1 min-h-0'} inert={open || working}>{children}</div>
     {work && <WorkSessionWorkspace {...work} channel={channel} selected={chosen} select={pickWork} visible={working} compact={!!props.sessionDock}
@@ -185,8 +186,8 @@ function Project(props: WorkspaceProps) {
       onAssistance={requestId => { navigate(false); work.onAssistance(requestId); }}/>}
     {open && (error || state?.warning || !state) && <div role="status"
       className="px-4 py-2 text-xs bg-warn-soft text-warn max-h-20 overflow-auto break-all shrink-0">
-      {error || state?.warning || '正在读取话题…'}
-      {(error || state?.warning) && <Button className="ml-2" size="sm" onClick={refresh}>刷新</Button>}
+      {error || state?.warning || tr("正在读取话题…")}
+      {(error || state?.warning) && <Button className="ml-2" size="sm" onClick={refresh}>{tr("刷新")}</Button>}
     </div>}
     {state && <Topics key={state.projectKey} {...props} session={session} state={state} open={open}
       workChannel={work ? channel : undefined} onOpenWork={work ? id=>{pickWork(id);showWork();} : undefined}
@@ -240,7 +241,7 @@ function Topics({ state, session, workChannel, onOpenWork, intent, go, lead, ope
     try {
       await operation();
     } catch (e) {
-      if (alive.current && version === intent.current) fail((e as Error).message || '操作未完成，请检查话题。');
+      if (alive.current && version === intent.current) fail((e as Error).message || tr("操作未完成，请检查话题。"));
     } finally {
       lock.current = false;
       if (alive.current) {
@@ -257,7 +258,7 @@ function Topics({ state, session, workChannel, onOpenWork, intent, go, lead, ope
       if (alive.current && version === intent.current) lead();
     } catch (e) {
       if (alive.current && version === intent.current) {
-        fail('未能追加到 Lead 草稿。' + (e instanceof Error ? e.message : '请检查主对话的输入模式。'));
+        fail(tr("未能追加到 Lead 草稿。") + (e instanceof Error ? e.message : tr("请检查主对话的输入模式。")));
       }
     }
   }
@@ -273,7 +274,7 @@ function Topics({ state, session, workChannel, onOpenWork, intent, go, lead, ope
       if (version !== intent.current || !alive.current) return;
       const first = result.topics[0];
       if (!first || first.member.id !== member.id || first.member.fingerprint !== member.fingerprint) {
-        throw Error('未找到刚创建的话题，请刷新列表。');
+        throw Error(tr("未找到刚创建的话题，请刷新列表。"));
       }
       search('');
       go(first.id);
@@ -288,41 +289,41 @@ function Topics({ state, session, workChannel, onOpenWork, intent, go, lead, ope
   return <div className="app-no-drag flex flex-1 min-h-0 text-xs" data-topics="">
     {!shell && (!sessionDock || listOpen) && <aside className="flex flex-col w-[clamp(172px,19vw,252px)] shrink-0 border-r border-line bg-sidebar p-2.5 gap-2">
       <Button size="md" className="w-full" onClick={() => { search(''); go(''); }}>
-        <MessageSquarePlus size={14}/>新话题
+        <MessageSquarePlus size={14}/>{tr("新话题")}
       </Button>
       <label className="flex items-center gap-1.5 px-2 py-1.5 text-ink-muted rounded-lg focus-within:bg-surface">
         <Search size={14} className="shrink-0"/>
-        <input type="search" value={query} aria-label="搜索话题" placeholder="搜索成员、话题或正文"
+        <input type="search" value={query} aria-label={tr("搜索话题")} placeholder={tr("搜索成员、话题或正文")}
           onChange={e => search(e.target.value)} className="min-w-0 w-full text-ink outline-none placeholder:text-ink-muted"/>
       </label>
       <div className="flex-1 min-h-0 overflow-auto space-y-1">
         {list.map(t => <TopicRow key={t.id} topic={t} active={selected === t.id} onClick={() => go(t.id)}
           old={binding(t, state).badge} draft={!!drafts.text(t) || drafts.files.has(t.id)} />)}
-        {!list.length && <p className="p-2 text-ink-muted">{topics.length ? '没有匹配的话题' : '暂无话题'}</p>}
+        {!list.length && <p className="p-2 text-ink-muted">{topics.length ? tr("没有匹配的话题") : tr("暂无话题")}</p>}
       </div>
     </aside>}
     <div className="flex-1 min-w-0 flex flex-col">
       {!shell && sessionDock && <div className="flex gap-1 px-3 pt-1.5 shrink-0">
-        <Button variant="ghost" size="sm" aria-pressed={listOpen} onClick={() => showList(!listOpen)}><Search size={13}/>话题列表</Button>
-        <Button variant="ghost" size="sm" onClick={() => { search(''); go(''); }}><MessageSquarePlus size={13}/>新话题</Button>
+        <Button variant="ghost" size="sm" aria-pressed={listOpen} onClick={() => showList(!listOpen)}><Search size={13}/>{tr("话题列表")}</Button>
+        <Button variant="ghost" size="sm" onClick={() => { search(''); go(''); }}><MessageSquarePlus size={13}/>{tr("新话题")}</Button>
       </div>}
       {error && <p role="alert" className="px-4 py-2 text-err break-all max-h-20 overflow-auto shrink-0">{error}</p>}
       {topic ? <TopicView key={topic.id} {...{ workChannel, onOpenWork, visible:open, state, topic, session, drafts, workspace, create, creating, act, pending, stopping }}
         onDeleted={() => go('')} onBringBack={bringBack} jump={go}/>
       : <div className="flex-1 min-h-0 overflow-auto">
         <div className="mx-auto max-w-2xl p-5">
-          {selected && <p role="status" className="text-warn mb-3">找不到此话题，可能已被删除。
-            <Button size="sm" onClick={session.refresh}>重新加载</Button></p>}
-          <h2 className="text-base font-semibold">想问哪位成员？</h2>
+          {selected && <p role="status" className="text-warn mb-3">{tr("找不到此话题，可能已被删除。")}
+            <Button size="sm" onClick={session.refresh}>{tr("重新加载")}</Button></p>}
+          <h2 className="text-base font-semibold">{tr("想问哪位成员？")}</h2>
           <p className="mt-1 mb-4 leading-relaxed text-ink-secondary">
-            问问只读，与原任务分开。查看原任务会打开总览。只有发送问题才会调用模型。
+            {tr("仅限只读咨询，不影响原任务。可在总览中查看原任务。发送问题后才会调用模型。")}
           </p>
           <div className="divide-y divide-line">
             {state.members.map(member => <MemberRow key={member.id} member={member} workspace={workspace}
               ready={statuses.some(s => verifiedTarget(s, member.id, member.model))}
               disabled={creating || !!session.error} onBoard={onBoard} create={create}/>)}
           </div>
-          {!state.members.length && <p className="py-4 text-ink-secondary">暂无可咨询的成员，请先检查团队配置。</p>}
+          {!state.members.length && <p className="py-4 text-ink-secondary">{tr("暂无可咨询的成员，请先检查团队配置。")}</p>}
         </div>
       </div>}
     </div>
@@ -337,7 +338,7 @@ function TopicRow({ topic, active, onClick, old, draft }: {
     <span className="flex items-center gap-1.5 text-[11px] text-ink-secondary">
       <AgentDot agent={topic.member.id} size="xs"/><span className="truncate">{topic.member.name}</span>
       <span className={'ml-auto shrink-0 ' + (busy(topic) ? 'text-activity' : 'text-ink-muted')}>
-        {busy(topic) ? phaseLabel[topic.phase] : old || (draft ? '草稿' : phaseLabel[topic.phase])}
+        {busy(topic) ? phaseLabel[topic.phase] : old || (draft ? tr("草稿") : phaseLabel[topic.phase])}
       </span>
     </span>
     <span className="block truncate font-medium text-[13px] mt-1">{topic.title}</span>
@@ -358,16 +359,16 @@ function MemberRow({ member, workspace, ready, disabled, onBoard, create }: {
       {mascot ? <AgentSprite agent={member.id} size={38}/> : <AgentDot agent={member.id}/>}
       <span className="min-w-0 flex-1">
         <span className="block text-[13px] font-medium break-all">{member.name}
-          {ready && <span className="ml-2 text-ok text-[11px]">已测试</span>}
+          {ready && <span className="ml-2 text-ok text-[11px]">{tr("已测试")}</span>}
         </span>
         <span className="block text-ink-secondary break-all">{memberDetail(member)}</span>
         {task && <span className="flex gap-1 items-center text-activity mt-1">
-          <span className="truncate">查看原任务 · {task.task.title}</span><ArrowUpRight size={13} className="shrink-0"/>
+          <span className="truncate">{tr("查看原任务 · ")}{task.task.title}</span><ArrowUpRight size={13} className="shrink-0"/>
         </span>}
-        {member.blocked && <span className="block text-warn break-all">{member.blocked}</span>}
+        {member.blocked && <span className="block text-warn break-all">{tr(member.blocked)}</span>}
       </span>
     </button>
     <Button size="sm" variant="ghost" className="shrink-0" onClick={start} disabled={blocked}
-      aria-label={'独立问问 ' + member.name}>独立问问<ChevronRight size={13}/></Button>
+      aria-label={tr("独立咨询 ") + member.name}>{tr("独立咨询")}<ChevronRight size={13}/></Button>
   </div>;
 }

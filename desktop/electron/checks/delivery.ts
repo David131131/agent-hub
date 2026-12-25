@@ -1,3 +1,4 @@
+import { tr } from '../../src/i18n/index.js';
 import { BrowserWindow, dialog } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
@@ -53,11 +54,11 @@ async function runtimePage(
   // and never start dev tooling or write generated files in the review checkout.
   const consent = await dialog.showMessageBox(owner, {
     type: 'question',
-    message: '复制候选项目以检查 ' + detection.title + '？',
-    detail: [source, '创建本机临时副本，最多 1 GB。排除常见密钥、数据库和链接。跳过后可自行在成果中心试运行。'].join(
+    message: tr("复制候选项目以检查 ") + detection.title + '？',
+    detail: [source, tr("创建本机临时副本，最多 1 GB。排除常见密钥、数据库和链接。跳过后可自行在成果中心试运行。")].join(
       '\n',
     ),
-    buttons: ['跳过', '创建副本'],
+    buttons: [tr("跳过"), tr("创建副本")],
     defaultId: 0,
     cancelId: 0,
     signal,
@@ -71,14 +72,14 @@ async function runtimePage(
     confirm: async (_request, selected, plan) => {
       const answer = await dialog.showMessageBox(owner, {
         type: 'warning',
-        message: '启动 ' + selected.title + ' 并验收页面？',
+        message: tr("启动 ") + selected.title + tr(" 并验收页面？"),
         detail: [
           source,
           plan.cwd,
           [plan.executable, ...plan.args].map((s) => JSON.stringify(s)).join(' '),
-          '项目代码和插件以当前用户权限运行，可能联网或改动本机文件。仅允许可信项目。不会自动安装依赖。',
+          tr("项目代码和插件以当前用户权限运行，可能联网或改动本机文件。仅允许可信项目。不会自动安装依赖。"),
         ].join('\n\n'),
-        buttons: ['跳过', '信任并启动'],
+        buttons: [tr("跳过"), tr("信任并启动")],
         defaultId: 0,
         cancelId: 0,
         signal,

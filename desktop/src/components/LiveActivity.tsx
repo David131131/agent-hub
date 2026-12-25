@@ -1,3 +1,5 @@
+import { phaseLabelFor } from '../i18n/phase';
+import { tr } from '../i18n/index.js';
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, ChevronDown } from 'lucide-react';
 import type { AgentId, HubConfig, WorkspaceState } from '../shared/types';
@@ -70,22 +72,22 @@ export function LiveActivity({
   const lead = state.activeAgent ?? (activity === 'reviewing' ? config.reviewer : config.lead);
   const speakers = meeting?.speaking.length ? meeting.speaking : [lead];
   const label = pending.length
-    ? requestSummary(pending) + (active.length ? ' · ' + active.length + ' 项执行中' : '')
+    ? requestSummary(pending) + (active.length ? ' · ' + active.length + tr(" 项执行中") : '')
     : activity === 'thinking'
       ? creating
-        ? '生成作品'
-        : phase || '分析需求与项目'
+        ? tr("生成作品")
+        : phaseLabelFor(phase) || tr("分析需求与项目")
       : meeting
         ? meeting.synthesizing
-          ? '汇总讨论'
-          : '评审分工'
+          ? tr("汇总讨论")
+          : tr("评审分工")
         : waiting.length
-          ? [controlWait(waiting[0]) || '等待重试', active.length ? active.length + ' 项执行中' : phase].filter(Boolean).join(' · ')
-          : phase || '准备执行';
+          ? [controlWait(waiting[0]) || tr("等待重试"), active.length ? active.length + tr(" 项执行中") : phaseLabelFor(phase)].filter(Boolean).join(' · ')
+          : phaseLabelFor(phase) || tr("准备执行");
   const total = tasks.length;
   const elapsed = (start?: number) => start === undefined ? undefined : formatDuration(Math.max(0, now - start));
   return (
-    <section aria-label="实时进度" className="shrink-0 min-w-0 px-3 py-1.5 mx-4 mb-1 rounded-lg bg-activity-soft text-xs">
+    <section aria-label={tr("实时进度")} className="shrink-0 min-w-0 px-3 py-1.5 mx-4 mb-1 rounded-lg bg-activity-soft text-xs">
       <div className="flex gap-2 items-center whitespace-nowrap overflow-hidden">
         <button
           className="inline-flex shrink-0 gap-1.5 items-center font-medium cursor-pointer text-activity disabled:cursor-default"
@@ -94,7 +96,7 @@ export function LiveActivity({
           onClick={() => setExpanded(!expanded)}
         >
           <ChevronDown size={14} className={expanded ? '' : '-rotate-90'} />
-          实时进度
+          {tr("实时进度")}
         </button>
         {first ? (
           <button
@@ -109,8 +111,8 @@ export function LiveActivity({
             {label}
           </span>
         )}
-        {!!issues.length && <span className="text-err text-[11px]">{issues.length} 异常</span>}
-        {!!quiet.length && <span className="text-warn text-[11px]">{quiet.length} 静默</span>}
+        {!!issues.length && <span className="text-err text-[11px]">{issues.length}{tr(" 异常")}</span>}
+        {!!quiet.length && <span className="text-warn text-[11px]">{quiet.length}{tr(" 静默")}</span>}
         <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
           {mascotMode !== 'off' &&
             pending.slice(0, 3).map(
@@ -120,7 +122,7 @@ export function LiveActivity({
                     key={c.id}
                     className="cursor-pointer shrink-0"
                     title={c.query.question}
-                    aria-label={'查看 ' + agentMeta(c.participants[0].agent).shortName + ' 的请求'}
+                    aria-label={tr("查看 ") + agentMeta(c.participants[0].agent).shortName + tr(" 的请求")}
                     onClick={() => onRequest(c.id)}
                   >
                     <AgentSprite
@@ -187,19 +189,19 @@ export function LiveActivity({
         </div>
         {!!total && (
           <span className="font-medium tabular-nums shrink-0">
-            {done}/{total} 完成
+            {done}/{total}{tr(" 完成")}
           </span>
         )}
         <span className="tabular-nums text-ink-muted">{elapsed(jobStartedAt)}</span>
         {execution && openBoard && (
           <button className="flex shrink-0 items-center text-activity cursor-pointer" onClick={openBoard}>
-            看板
+            {tr("看板")}
             <ArrowUpRight size={13} />
           </button>
         )}
       </div>
       {expanded && (
-        <div aria-label="成员工作区" role="region"
+        <div aria-label={tr("成员工作区")} role="region"
           className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(min(100%,270px),1fr))] items-start gap-2 max-h-[min(40vh,380px)] overflow-y-auto overscroll-contain pb-0.5">
           {unmapped.map(card => (
             <button key={card.id} type="button" onClick={() => onRequest(card.id)}

@@ -1,15 +1,16 @@
+import { tr } from '../../i18n/index.js';
 import type { Artifact, ArtifactRef, ArtifactSource, ArtifactType } from '../../shared/artifacts.js';
 
 export const sources: Record<ArtifactSource, string> = {
-  before: '修改前', candidate: '待审阅版本', snapshot: '交付快照', current: '当前项目', generated: '对话生成',
+  get before() { return tr("修改前"); }, get candidate() { return tr("待审阅版本"); }, get snapshot() { return tr("交付快照"); }, get current() { return tr("当前项目"); }, get generated() { return tr("对话生成"); },
 };
 export const types: Record<ArtifactType, string> = {
-  web: '网页', app: '应用', image: '图片', video: '视频', audio: '音频', document: '文档',
-  table: '表格', model: '模型', code: '代码', archive: '压缩包', other: '其他',
+  get web() { return tr("网页"); }, get app() { return tr("应用"); }, get image() { return tr("图片"); }, get video() { return tr("视频"); }, get audio() { return tr("音频"); }, get document() { return tr("文档"); },
+  get table() { return tr("表格"); }, get model() { return tr("模型"); }, get code() { return tr("代码"); }, get archive() { return tr("压缩包"); }, get other() { return tr("其他"); },
 };
-export const availability = { available: '可查看', missing: '文件未保存或已移除', changed: '文件已变化', limited: '预览受限' };
-export const changes = { added: '新增', modified: '修改', deleted: '删除' };
-export const orders = { default: '默认', name: '文件名', modified: '时间', size: '大小' };
+export const availability = { get available() { return tr("可查看"); }, get missing() { return tr("文件未保存或已移除"); }, get changed() { return tr("文件已变化"); }, get limited() { return tr("预览受限"); } };
+export const changes = { get added() { return tr("新增"); }, get modified() { return tr("修改"); }, get deleted() { return tr("删除"); } };
+export const orders = { get default() { return tr("默认"); }, get name() { return tr("文件名"); }, get modified() { return tr("时间"); }, get size() { return tr("大小"); } };
 
 export type FileGroup = { key: string; file: Artifact; versions: Artifact[] };
 
@@ -60,5 +61,5 @@ export function filterFiles(groups: FileGroup[], query: string, type: ArtifactTy
 
 export function failureMessage(error: unknown) {
   return (error instanceof Error ? error.message : String(error))
-    .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '').slice(0, 600) || '操作失败，请稍后重试。';
+    .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '').slice(0, 600) || tr("操作失败，请稍后重试。");
 }

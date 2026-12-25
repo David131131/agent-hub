@@ -1,3 +1,4 @@
+import { language } from '../../i18n/index.js';
 import { isAgentId, providerId, type AgentId, type ProviderId } from '../../shared/types.js';
 
 export type DialogueMood =
@@ -438,9 +439,25 @@ const FALLBACK_BANK: LineBank = {
   errorMutter: ['稍微遇到点状况'],
 };
 
+const englishLines: LineBank = {
+  working: ['Reviewing the details', 'Working through the task'],
+  done: ['Ready for review', 'Response ready'],
+  idlePoke: ['Ready when you are', 'Available for a task'],
+  workingPoke: ['Still working', 'Task in progress'],
+  donePoke: ['View the result below', 'Ready for feedback'],
+  errorPoke: ['Check the task details', 'Review the latest error'],
+  spam: ['One moment, please', 'Still here'],
+  handoff: ['Ready for handoff', 'Passing the notes along'],
+  workingMutter: ['Checking the context', 'Considering the options'],
+  quietMutter: ['Waiting for output', 'No new activity yet'],
+  idleMutter: ['Standing by', 'Ready for a new task'],
+  doneMutter: ['Task complete', 'Result available'],
+  errorMutter: ['Task interrupted', 'Needs attention'],
+};
+
 export function pickDialogue(agent: AgentId, mood: DialogueMood, previous?: string): string {
   const bank = (isAgentId(agent) && DIALOGUE_BY_PROVIDER[providerId(agent)]) || FALLBACK_BANK;
-  const options = bank[mood];
+  const options = (language() === 'en' ? englishLines : bank)[mood];
   if (options.length <= 1) return options[0] ?? '';
   const candidates = previous ? options.filter((line) => line !== previous) : options;
   const pool = candidates.length ? candidates : options;

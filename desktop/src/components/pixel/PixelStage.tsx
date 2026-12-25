@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { ArrowRight } from 'lucide-react';
 import { agentMeta } from '../../shared/routing';
 import type { AgentId, MeetingEntry } from '../../shared/types';
@@ -7,7 +8,7 @@ import { getMascotProfile } from './registry';
 export function PixelWelcomeRow({ agents }: { agents: AgentId[] }) {
   const shown = agents.slice(0, 6);
   return (
-    <div className="flex flex-wrap items-end justify-center gap-5 mb-3 px-4 py-1" aria-label="已启用团队角色">
+    <div className="flex flex-wrap items-end justify-center gap-5 mb-3 px-4 py-1" aria-label={tr("已启用团队角色")}>
       {shown.map((id) => {
         const profile = getMascotProfile(id);
         return (
@@ -69,7 +70,7 @@ export function PixelMeetingStage({
       </div>
       <div className="w-48 max-w-[75%] h-1.5 rounded-full bg-active/70" aria-hidden="true" />
       <span className="text-[11px] text-ink-muted">
-        {synthesizing ? '正在汇总各方意见并拟定最终分工…' : '正在各自审阅项目并提出分工建议…'}
+        {synthesizing ? tr("正在汇总各方意见并拟定最终分工…") : tr("正在各自审阅项目并提出分工建议…")}
       </span>
     </div>
   );
@@ -87,7 +88,7 @@ export function PixelHandoffCue({
   return (
     <div
       className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-xl bg-warn-soft/75 text-warn shrink-0"
-      title={`${agentMeta(fromAgent).shortName} 额度不足，已把进度交给 ${agentMeta(toAgent).shortName} 接力`}
+      title={tr("{0} 额度不足，已把进度交给 {1} 接力", agentMeta(fromAgent).shortName, agentMeta(toAgent).shortName)}
     >
       <AgentSprite agent={fromAgent} state="error" size={size} />
       <span className="relative flex items-center w-6 justify-center" aria-hidden="true">

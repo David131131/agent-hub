@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { agentMeta, isProvider, supportsRole, type AgentId, type AgentSnapshot } from '../shared/types';
 import { AgentDot } from './ui/Icons';
 
@@ -51,14 +52,14 @@ export function ProjectTeamChoice({ options, choice, onChange, onManageAgents }:
   const unavailable = choice?.members.length && !selectedTeam(choice, options);
   return (
     <fieldset className="min-w-0 space-y-2 text-xs text-ink-secondary">
-      <legend className="mb-1.5 font-medium text-ink">项目团队</legend>
+      <legend className="mb-1.5 font-medium text-ink">{tr("项目团队")}</legend>
       <div className="flex flex-wrap gap-x-4 gap-y-2">
         {verified && supportsRole(verified,'lead') && (
           <label className={optionStyle}>
             <input type="radio" name="team" value="verified" className="accent-current"
               checked={choice?.source === 'verified' && choice.lead === verified}
               onChange={() => onChange({ source: 'verified', members: [verified], lead: verified })} />
-            用刚验证的成员创建项目
+            {tr("用刚验证的成员创建项目")}
             <AgentDot agent={verified} size="xs" />
             <b>{agentMeta(verified).shortName}</b>
           </label>
@@ -66,29 +67,29 @@ export function ProjectTeamChoice({ options, choice, onChange, onManageAgents }:
         <label className={optionStyle}>
           <input type="radio" name="team" value="custom" className="accent-current" checked={custom}
             onChange={() => onChange({ source: 'custom', members: [] })} />
-          自选团队
+          {tr("自选团队")}
         </label>
         <label className={optionStyle}>
           <input type="radio" name="team" value="later" className="accent-current" checked={!choice} onChange={() => onChange()} />
-          稍后设置
+          {tr("稍后设置")}
         </label>
       </div>
       {!choice && onlyLead && (
         <button type="button" className="flex items-center gap-1.5 hover:underline cursor-pointer"
           onClick={()=>onChange({source:'custom', members:[onlyLead], lead:onlyLead})}>
-          <AgentDot agent={onlyLead} size="xs"/> 选择 {agentMeta(onlyLead).shortName} 担任本项目负责人
+          <AgentDot agent={onlyLead} size="xs"/>{tr(" 选择 ")}{agentMeta(onlyLead).shortName}{tr(" 担任本项目负责人")}
         </button>
       )}
       {!choice && !verified && !leads.length && (
-        <p>暂时没有可用负责人。可以先创建项目，连接并选好负责人后再发送任务。</p>
+        <p>{tr("暂时没有可用负责人。可以先创建项目，连接并选好负责人后再发送任务。")}</p>
       )}
       {custom && (
         <div className="space-y-2 p-3 rounded-xl bg-hover">
           <div className="flex items-center justify-between gap-2">
-            <span>{members.length ? '勾选要加入的成员' : '暂无已连接的成员，可先创建项目。'}</span>
+            <span>{members.length ? tr("勾选要加入的成员") : tr("暂无已连接的成员，可先创建项目。")}</span>
             {onManageAgents && (
               <button type="button" className="text-ink font-medium hover:underline cursor-pointer" onClick={onManageAgents}>
-                添加成员
+                {tr("添加成员")}
               </button>
             )}
           </div>
@@ -98,13 +99,13 @@ export function ProjectTeamChoice({ options, choice, onChange, onManageAgents }:
                 <input type="checkbox" className="accent-current" value={id} checked={selected.includes(id)} onChange={() => toggle(id)} />
                 <AgentDot agent={id} size="xs" />
                 {agentMeta(id).shortName}
-                {!members.includes(id) ? '（已断开）' : !supportsRole(id, 'worker') ? ' · 只读' : ''}
+                {!members.includes(id) ? tr("（已断开）") : !supportsRole(id, 'worker') ? tr(" · 只读") : ''}
               </label>
             ))}
           </div>
           {selected.length > 0 && (
             <label className="flex gap-2 items-center">
-              项目负责人
+              {tr("项目负责人")}
               <select className="rounded-lg border border-line bg-surface px-2 h-7" value={choice.lead}
                 onChange={e => onChange({ ...choice, lead: e.target.value as AgentId })}>
                 {selected.filter(id => supportsRole(id, 'lead')).map(id => (
@@ -115,9 +116,9 @@ export function ProjectTeamChoice({ options, choice, onChange, onManageAgents }:
           )}
         </div>
       )}
-      {!!unavailable && <p role="alert" className="text-warn">成员状态已变化，请重新选择团队。</p>}
+      {!!unavailable && <p role="alert" className="text-warn">{tr("成员状态已变化，请重新选择团队。")}</p>}
       {choice?.members.some(id => agentMeta(id).connection === 'api') && (
-        <p className="text-warn">所选 API 成员在接收任务时可能产生费用。创建项目不会发起调用。</p>
+        <p className="text-warn">{tr("所选 API 成员在接收任务时可能产生费用。创建项目不会发起调用。")}</p>
       )}
     </fieldset>
   );

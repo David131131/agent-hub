@@ -1,4 +1,5 @@
-import { DesktopPreferences } from './DesktopPreferences';
+import { tr } from '../i18n/index.js';
+import { DesktopPreferences, LanguagePicker } from './DesktopPreferences';
 import { type ReactNode, useEffect, useState } from 'react';
 import {
   ArrowDown,
@@ -72,25 +73,25 @@ function VisualSettings({ draft, onChange, children }: {
 }) {
   return (
     <>
-      <section aria-label="常用设置" className="surface-card rounded-2xl overflow-hidden divide-y divide-line/60">
+      <section aria-label={tr("常用设置")} className="surface-card rounded-2xl overflow-hidden divide-y divide-line/60">
         <SettingSwitch
           icon={GitBranch}
-          title="智能分配"
-          description="根据任务类型和剩余额度选择合适的 Agent。"
+          title={tr("智能分配")}
+          description={tr("根据任务类型和剩余额度选择合适的 Agent。")}
           checked={draft.smartRouting.enabled}
           onChange={(enabled) => onChange({ smartRouting: { ...draft.smartRouting, enabled } })}
         />
         <SettingSwitch
           icon={ListChecks}
-          title="自动验收"
-          description="对比改动前后的构建与测试结果。命令在本机执行，请仅对可信项目开启。"
+          title={tr("自动验收")}
+          description={tr("对比改动前后的构建与测试结果。命令在本机执行，请仅对可信项目开启。")}
           checked={draft.verification.enabled}
           onChange={(enabled) => onChange({ verification: { ...draft.verification, enabled } })}
         />
         <SettingSwitch
           icon={FileText}
-          title="工作总结"
-          description="任务结束时，自动汇总每位 Agent 的改动和待办事项。"
+          title={tr("工作总结")}
+          description={tr("任务结束时，自动汇总每位 Agent 的改动和待办事项。")}
           checked={draft.review}
           onChange={(review) => onChange({ review })}
         />
@@ -98,8 +99,8 @@ function VisualSettings({ draft, onChange, children }: {
       <details className="group/advanced">
         <summary className="flex items-center gap-3 cursor-pointer p-4 rounded-xl hover:bg-hover transition-colors list-none">
           <SlidersHorizontal size={16} className="text-ink-secondary shrink-0" />
-          <span className="font-medium text-[13.5px] text-ink shrink-0">高级设置</span>
-          <span className="text-[12px] text-ink-muted truncate">任务分配、动态计划、并行与降级、验收和 CLI 参数</span>
+          <span className="font-medium text-[13.5px] text-ink shrink-0">{tr("高级设置")}</span>
+          <span className="text-[12px] text-ink-muted truncate">{tr("任务分配、动态计划、并行与降级、验收和 CLI 参数")}</span>
           <ChevronDown size={16} className="ml-auto shrink-0 text-ink-muted transition-transform group-open/advanced:rotate-180" />
         </summary>
         <div className="mt-3 space-y-4">
@@ -162,14 +163,14 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
       if (viewMode === 'json') {
         const parsed = JSON.parse(jsonText);
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Error('配置根层级必须是 JSON 对象。');
+          throw new Error(tr("配置根层级必须是 JSON 对象。"));
         }
         payload = parsed as Record<string, unknown>;
       } else {
         payload = visualPayload();
       }
       await onSave(scope, payload);
-      setStatus({ kind: 'ok', text: `已保存到 ${scope === 'global' ? snapshot.globalPath : snapshot.projectPath}` });
+      setStatus({ kind: 'ok', text: tr("已保存到 {0}", scope === 'global' ? snapshot.globalPath : snapshot.projectPath) });
     } catch (e) {
       setStatus({ kind: 'err', text: (e as Error).message });
     } finally {
@@ -191,13 +192,13 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
     <div className="h-full flex flex-col min-h-0">
       <div className="flex-1 overflow-y-auto px-6 py-6">
         <div className="max-w-[920px] mx-auto space-y-6">
-          {snapshot.team && <p className="text-xs px-3 py-2 bg-hover text-ink-secondary rounded-xl">此项目已使用本机团队设置。负责人、总结、并行、模型和已指定的优先成员以「项目团队」为准，恢复跟随配置后使用这里的值。</p>}
+          {snapshot.team && <p className="text-xs px-3 py-2 bg-hover text-ink-secondary rounded-xl">{tr("此项目已使用本机团队设置。负责人、总结、并行、模型和已指定的优先成员以「项目团队」为准，恢复跟随配置后使用这里的值。")}</p>}
           {/* Header & switches */}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-ink">运行设置</h2>
+              <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-ink">{tr("运行设置")}</h2>
               <p className="text-[12.5px] font-mono text-ink-muted mt-1 break-all">
-                {activeFilePath ?? '未选择项目'}
+                {activeFilePath ?? tr("未选择项目")}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -208,7 +209,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                     scope === 'global' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
-                  全局配置
+                  {tr("全局配置")}
                 </button>
                 <button
                   onClick={() => setScope('project')}
@@ -217,7 +218,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                     scope === 'project' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
-                  项目覆盖
+                  {tr("项目覆盖")}
                 </button>
               </div>
               <div className="inline-flex items-center rounded-lg bg-hover p-0.5">
@@ -228,7 +229,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                   }`}
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
-                  可视化
+                  {tr("可视化")}
                 </button>
                 <button
                   onClick={() => {
@@ -249,15 +250,18 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
 
           {trust && <div className="rounded-xl p-3 border border-line bg-surface text-xs">
             <div className="flex items-center justify-between gap-2">
-              <b>{trust.status==='trusted'?'已信任当前项目配置':'限制模式 · 已忽略项目执行设置'}</b>
+              <b>{trust.status==='trusted'?tr("已信任当前项目配置"):tr("限制模式 · 已忽略项目执行设置")}</b>
               {reviewTrust && <button type="button" className="cursor-pointer underline" onClick={()=>void reviewTrust(trust.fingerprint).catch(e=>setStatus({kind:'err',text:(e as Error).message}))}>
-                {trust.status==='trusted'?'撤销信任':'检查并授权'}
+                {trust.status==='trusted'?tr("撤销信任"):tr("检查并授权")}
               </button>}
             </div>
-            <p className="text-ink-muted my-1 break-all">可在 JSON 中检查原始设置。变更后需重新确认。</p>
+            <p className="text-ink-muted my-1 break-all">{tr("可在 JSON 中检查原始设置。变更后需重新确认。")}</p>
             <div className="font-mono break-all max-h-20 overflow-auto">{trust.fields.join(' · ')}</div>
           </div>}
-          {scope === 'global' && viewMode === 'visual' && <DesktopPreferences />}
+          {scope === 'global' && viewMode === 'visual' && <>
+            <div className="surface-card rounded-2xl px-5 py-3"><LanguagePicker /></div>
+            <DesktopPreferences />
+          </>}
           {viewMode === 'json' ? (
             <div className="space-y-2">
               <textarea
@@ -280,13 +284,13 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
               }}
             >
               <section className="surface-card rounded-2xl p-5 space-y-3">
-                <h3 className="text-[14px] font-semibold text-ink">智能分配规则</h3>
+                <h3 className="text-[14px] font-semibold text-ink">{tr("智能分配规则")}</h3>
                 <p className="text-[12px] text-ink-muted">
-                  优先按任务分配矩阵或 Lead 建议选人。额度达到保留线时，优先交给额度充足的 Agent。未知额度按原规则处理。
+                  {tr("优先按任务分配矩阵或 Lead 建议选人。额度达到保留线时，优先交给额度充足的 Agent。未知额度按原规则处理。")}
                 </p>
                 <fieldset disabled={!draft.smartRouting.enabled} className="flex flex-wrap items-center gap-x-6 gap-y-3 text-[12.5px] text-ink-secondary disabled:opacity-50">
                   <label className="flex items-center gap-2">
-                    额度保留线
+                    {tr("额度保留线")}
                     <input type="number" min={0} max={100} value={draft.smartRouting.reservePercent}
                       onChange={e => updateSmart({ reservePercent: Math.min(100, Math.max(0, Math.round(Number(e.target.value)))) })}
                       className="w-16 h-8 px-2 rounded-lg bg-canvas border border-line font-mono text-ink" />%
@@ -294,21 +298,21 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                   <label className="flex items-center gap-2">
                     <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.smartRouting.balanceLoad}
                       onChange={e => updateSmart({balanceLoad: e.target.checked})} />
-                    优先空闲的 Agent
+                    {tr("优先空闲的 Agent")}
                   </label>
                   <label className="flex items-center gap-2">
                     <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.smartRouting.useHistory}
                       onChange={e => updateSmart({useHistory: e.target.checked})} />
-                    参考本项目同类任务记录
+                    {tr("参考本项目同类任务记录")}
                   </label>
                 </fieldset>
                 {draft.smartRouting.enabled && draft.smartRouting.useHistory && (
-                  <p className="text-[11.5px] text-ink-muted">同一 Agent 至少执行过 3 次同类任务，且成功率低于 50% 时，优先考虑其他人选。</p>
+                  <p className="text-[11.5px] text-ink-muted">{tr("同一 Agent 至少执行过 3 次同类任务，且成功率低于 50% 时，优先考虑其他人选。")}</p>
                 )}
               </section>
               <section className="surface-card rounded-2xl p-5 space-y-3">
                 <label className="flex items-center justify-between gap-3 text-[14px] font-semibold text-ink">
-                  默认启用动态计划调整
+                  {tr("默认启用动态计划调整")}
                   <input type="checkbox" className="w-4 h-4 accent-current" checked={draft.adaptivePlanning.enabled}
                     onChange={e => {
                       setDraft({...draft, adaptivePlanning: {...draft.adaptivePlanning, enabled:e.target.checked}});
@@ -316,27 +320,27 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                     }} />
                 </label>
                 <p className="text-[12px] text-ink-muted leading-relaxed">
-                  Lead 根据每批结果给未开始的任务补充说明或增加依赖，保留已有任务、验收标准和手动分配。仅在 Git 隔离副本中生效，每次复核会额外调用模型。
+                  {tr("Lead 根据每批结果给未开始的任务补充说明或增加依赖，保留已有任务、验收标准和手动分配。仅在 Git 隔离副本中生效，每次复核会额外调用模型。")}
                 </p>
                 <label className="flex items-center justify-between gap-3 text-[12.5px] text-ink-secondary">
-                  每次运行的复核上限
+                  {tr("每次运行的复核上限")}
                   <select className="rounded-lg border border-line px-2 py-1 bg-canvas text-ink"
                     value={draft.adaptivePlanning.maxReviews}
                     onChange={e => {
                       setDraft({...draft, adaptivePlanning: {...draft.adaptivePlanning, maxReviews:Number(e.target.value)}});
                       setStatus(null);
                     }}>
-                    {[1,2,3,4,5].map(n=><option key={n} value={n}>{n} 次</option>)}
+                    {[1,2,3,4,5].map(n=><option key={n} value={n}>{n}{tr(" 次")}</option>)}
                   </select>
                 </label>
-                <p className="text-[11.5px] text-ink-muted">多批次计划可在执行前单独开关，复核上限同样适用。</p>
+                <p className="text-[11.5px] text-ink-muted">{tr("多批次计划可在执行前单独开关，复核上限同样适用。")}</p>
               </section>
               {/* Task Routing Matrix */}
               <section className="surface-card rounded-2xl overflow-hidden">
                 <div className="px-5 pt-5 pb-3">
-                  <h3 className="text-[14px] font-semibold text-ink">任务分配矩阵</h3>
+                  <h3 className="text-[14px] font-semibold text-ink">{tr("任务分配矩阵")}</h3>
                   <p className="text-[12px] text-ink-muted mt-0.5">
-                    决定每种任务类型默认交给哪个 agent 执行；改完保存后下次计划立即生效。
+                    {tr("决定每种任务类型默认交给哪个 agent 执行；改完保存后下次计划立即生效。")}
                   </p>
                 </div>
                 <div className="py-2">
@@ -386,11 +390,11 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
               {/* Execution & Fallback */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <section className="surface-card rounded-2xl p-5 space-y-4">
-                  <h3 className="text-[14px] font-semibold text-ink">并行与执行</h3>
+                  <h3 className="text-[14px] font-semibold text-ink">{tr("并行与执行")}</h3>
 
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[12.5px]">
-                      <span className="text-ink-secondary">最大并发任务数</span>
+                      <span className="text-ink-secondary">{tr("最大并发任务数")}</span>
                       <span className="font-mono font-semibold text-ink tabular-nums">
                         {draft.concurrency}
                       </span>
@@ -406,11 +410,11 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                       }}
                       className="w-full accent-current"
                     />
-                    <div className="text-[11px] text-ink-muted">默认 3；并行越费额度，按需调节。</div>
+                    <div className="text-[11px] text-ink-muted">{tr("默认 3；并行越费额度，按需调节。")}</div>
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-[12.5px] text-ink-secondary block">单个任务超时（分钟）</label>
+                    <label className="text-[12.5px] text-ink-secondary block">{tr("单个任务超时（分钟）")}</label>
                     <input
                       type="number"
                       min={1}
@@ -426,27 +430,27 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
 
                   <div className="space-y-1.5">
                     <label className="flex items-center justify-between gap-2 text-[12.5px] text-ink-secondary">
-                      临时故障自动重试
+                      {tr("临时故障自动重试")}
                       <select className="rounded-lg border border-line px-2 py-1 bg-canvas text-ink"
                         value={draft.maxTaskRetries}
                         onChange={e => {
                           setDraft(prev => ({ ...prev, maxTaskRetries: Number(e.target.value) }));
                           setStatus(null);
                         }}>
-                        {[0, 1, 2, 3].map(n => <option key={n} value={n}>{n ? `最多 ${n} 次` : '关闭'}</option>)}
+                        {[0, 1, 2, 3].map(n => <option key={n} value={n}>{n ? tr("最多 {0} 次", n) : tr("关闭")}</option>)}
                       </select>
                     </label>
                     <p className="text-[11.5px] leading-relaxed text-ink-muted">
-                      仅在隔离副本遇到网络中断或服务暂时不可用时续做，可能额外消耗额度。限流由其他 Agent 接力。
+                      {tr("仅在隔离副本遇到网络中断或服务暂时不可用时续做，可能额外消耗额度。限流由其他 Agent 接力。")}
                     </p>
                   </div>
 
                   <fieldset className="border-t border-line pt-4 space-y-3 text-[12.5px]">
-                    <legend className="font-medium text-ink">验收与修复</legend>
+                    <legend className="font-medium text-ink">{tr("验收与修复")}</legend>
                     <label className="flex items-start justify-between gap-4 cursor-pointer">
-                      <span>交付前检查本地网页
+                      <span>{tr("交付前检查本地网页")}
                         <span className="block mt-1 text-[11.5px] text-ink-muted leading-relaxed">
-                          检查静态网页的桌面和手机布局、交互与报错。Vite 和 Next.js 项目会先询问是否复制和启动。截图仅在本次会话保留。明确失败时，在隔离副本中最多修复两轮，计入项目用量。
+                          {tr("检查静态网页的桌面和手机布局、交互与报错。Vite 和 Next.js 项目会先询问是否复制和启动。截图仅在本次会话保留。明确失败时，在隔离副本中最多修复两轮，计入项目用量。")}
                         </span>
                       </span>
                       <input type="checkbox" className="mt-1 accent-current" disabled={!draft.verification.enabled}
@@ -454,27 +458,27 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                         onChange={e => setDraft({ ...draft, verification: { ...draft.verification, browserChecks: e.target.checked } })} />
                     </label>
                     <label className="flex justify-between items-center">
-                      自动修复上限
+                      {tr("自动修复上限")}
                       <select className="rounded-lg border border-line px-2 py-1 bg-canvas" disabled={!draft.verification.enabled}
                         value={draft.verification.maxRepairRounds}
                         onChange={e => setDraft({ ...draft, verification: { ...draft.verification, maxRepairRounds: Number(e.target.value) } })}>
-                        {[0,1,2,3,4,5].map(n => <option key={n} value={n}>{n ? n + ' 轮' : '不修复'}</option>)}
+                        {[0,1,2,3,4,5].map(n => <option key={n} value={n}>{n ? n + tr(" 轮") : tr("不修复")}</option>)}
                       </select>
                     </label>
                     <label className="flex justify-between items-center">
-                      优先修复者
+                      {tr("优先修复者")}
                       <select className="rounded-lg border border-line px-2 py-1 bg-canvas" disabled={!draft.verification.enabled}
                         value={draft.verification.repairAgent ?? ''}
                         onChange={e => setDraft({ ...draft, verification: { ...draft.verification, repairAgent: (e.target.value || undefined) as AgentId | undefined } })}>
-                        <option value="">原任务负责人</option>
+                        <option value="">{tr("原任务负责人")}</option>
                         {roster(draft.enabledAgents,draft.agents).filter(id=>supportsRole(id,'worker')).map(id => <option key={id} value={id}>{agentMeta(id).shortName}</option>)}
                       </select>
                     </label>
-                    <p className="text-[11px] text-ink-muted">自定义命令与超时可在 JSON 中设置 verification.commands 和 timeoutSeconds。</p>
+                    <p className="text-[11px] text-ink-muted">{tr("自定义命令与超时可在 JSON 中设置 verification.commands 和 timeoutSeconds。")}</p>
                   </fieldset>
                   <div className="space-y-2.5 pt-1">
                     <label className="flex items-center justify-between gap-3">
-                      <span className="text-[12.5px] text-ink-secondary">负责总结的 Agent</span>
+                      <span className="text-[12.5px] text-ink-secondary">{tr("负责总结的 Agent")}</span>
                       <select
                         disabled={!draft.review}
                         value={draft.reviewer ?? DEFAULT_REVIEWER}
@@ -485,15 +489,15 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                         className="h-8 px-2.5 rounded-lg bg-canvas border border-line text-[12px] text-ink"
                       >
                         {roster(draft.enabledAgents,draft.agents).filter(id=>supportsRole(id,'review')).map(id=>(
-                          <option key={id} value={id}>{agentMeta(id).name}{id===DEFAULT_REVIEWER?'（默认）':''}</option>
+                          <option key={id} value={id}>{agentMeta(id).name}{id===DEFAULT_REVIEWER?tr("（默认）"):''}</option>
                         ))}
                       </select>
                     </label>
 
                     <label className="flex items-center justify-between gap-3 cursor-pointer">
                       <div>
-                        <div className="text-[13px] font-medium text-ink">优先信任 Lead 的选人建议</div>
-                        <div className="text-[11.5px] text-ink-muted">启用后覆盖上方任务类型路由表</div>
+                        <div className="text-[13px] font-medium text-ink">{tr("优先信任 Lead 的选人建议")}</div>
+                        <div className="text-[11.5px] text-ink-muted">{tr("启用后覆盖上方任务类型路由表")}</div>
                       </div>
                       <input
                         type="checkbox"
@@ -510,9 +514,9 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
 
                 <section className="surface-card rounded-2xl p-5 space-y-4">
                   <div>
-                    <h3 className="text-[14px] font-semibold text-ink">不可用时降级顺序</h3>
+                    <h3 className="text-[14px] font-semibold text-ink">{tr("不可用时降级顺序")}</h3>
                     <p className="text-[11.5px] text-ink-muted mt-0.5">
-                      某个 agent 未安装或未登录时，按此顺序自动改派。
+                      {tr("某个 agent 未安装或未登录时，按此顺序自动改派。")}
                     </p>
                   </div>
                   <div className="space-y-2">
@@ -531,7 +535,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                             onClick={() => moveFallback(idx, -1)}
                             disabled={idx === 0}
                             className="p-1 rounded text-ink-muted hover:text-ink hover:bg-hover disabled:opacity-30 cursor-pointer"
-                            aria-label="上移"
+                            aria-label={tr("上移")}
                           >
                             <ArrowUp className="w-3.5 h-3.5" />
                           </button>
@@ -539,7 +543,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                             onClick={() => moveFallback(idx, 1)}
                             disabled={idx === draft.fallbackOrder.length - 1}
                             className="p-1 rounded text-ink-muted hover:text-ink hover:bg-hover disabled:opacity-30 cursor-pointer"
-                            aria-label="下移"
+                            aria-label={tr("下移")}
                           >
                             <ArrowDown className="w-3.5 h-3.5" />
                           </button>
@@ -549,7 +553,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                   </div>
 
                   <div className="space-y-1.5 pt-2">
-                    <label className="text-[12.5px] text-ink-secondary block">默认新建项目目录</label>
+                    <label className="text-[12.5px] text-ink-secondary block">{tr("默认新建项目目录")}</label>
                     <input
                       type="text"
                       value={draft.projectsDir}
@@ -566,9 +570,9 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
               {/* Per-agent CLI parameters */}
               <section className="surface-card rounded-2xl overflow-hidden">
                 <div className="px-5 pt-5 pb-3">
-                  <h3 className="text-[14px] font-semibold text-ink">各 Agent 模型与沙盒</h3>
+                  <h3 className="text-[14px] font-semibold text-ink">{tr("各 Agent 模型与沙盒")}</h3>
                   <p className="text-[12px] text-ink-muted mt-0.5">
-                    模型留空时使用官方 CLI 默认模型。桌面任务优先使用左下角的权限设置，额外启动参数仅用于命令行版。
+                    {tr("模型留空时使用官方 CLI 默认模型。桌面任务优先使用左下角的权限设置，额外启动参数仅用于命令行版。")}
                   </p>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line">
@@ -586,14 +590,14 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                         <AgentDot agent={id} size="sm" />{name}
                       </div>
                       <label className="block space-y-1">
-                        <span className="text-[11px] text-ink-muted">模型覆盖（可选）</span>
-                        <input className={input} placeholder="使用默认模型" value={settings.model ?? ''}
+                        <span className="text-[11px] text-ink-muted">{tr("模型覆盖（可选）")}</span>
+                        <input className={input} placeholder={tr("使用默认模型")} value={settings.model ?? ''}
                           onChange={e=>update('model',e.target.value||undefined)}/>
                       </label>
                       {effortOptions(id).length > 0 && <label className="block space-y-1">
-                        <span className="text-[11px] text-ink-muted">思考强度</span>
+                        <span className="text-[11px] text-ink-muted">{tr("思考强度")}</span>
                         <select className={input} value={settings.effort ?? ''} onChange={e=>update('effort',e.target.value||undefined)}>
-                          <option value="">默认</option>
+                          <option value="">{tr("默认")}</option>
                           {effortOptions(id).map(o=><option key={o.id} value={o.id}>{o.id}（{o.label}）</option>)}
                         </select>
                       </label>}
@@ -624,18 +628,18 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
             </span>
           ) : (
             <span className="text-ink-muted">
-              {scope === 'global' ? '全局默认值，作用于所有项目。' : '仅覆盖当前项目的 .agent-hub.json。'}
+              {scope === 'global' ? tr("全局默认值，作用于所有项目。") : tr("仅覆盖当前项目的 .agent-hub.json。")}
             </span>
           )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <Button variant="ghost" size="sm" onClick={handleReset} disabled={saving}>
             <RotateCcw className="w-3.5 h-3.5" />
-            还原
+            {tr("还原")}
           </Button>
           <Button variant="primary" size="sm" onClick={() => void handleSave()} disabled={saving}>
             <Save className="w-3.5 h-3.5" />
-            {saving ? '保存中…' : '保存配置'}
+            {saving ? tr("保存中…") : tr("保存配置")}
           </Button>
         </div>
       </div>

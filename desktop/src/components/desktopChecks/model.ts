@@ -1,17 +1,18 @@
+import { tr } from '../../i18n/index.js';
 import type { CheckPhase } from '../../shared/checks.js';
 import type { DesktopAction, DesktopCase, DesktopCheck, DesktopStep } from '../../shared/desktopChecks.js';
 import { DESKTOP_TEST_WORD } from '../../shared/desktopChecks.js';
 
 export const actions: Record<DesktopAction, string> = {
-  window: '检查窗口', tab: '切换标签', expand: '展开内容', scroll: '向下滚动',
-  search: '搜索「' + DESKTOP_TEST_WORD + '」', assert: '检查文字',
+  get window() { return tr("检查窗口"); }, get tab() { return tr("切换标签"); }, get expand() { return tr("展开内容"); }, get scroll() { return tr("向下滚动"); },
+  search: '搜索「' + DESKTOP_TEST_WORD + '」', get assert() { return tr("检查文字"); },
 };
 export const phases: Record<CheckPhase, string> = {
-  confirming: '等待授权', running: '正在验收', paused: '已暂停', manual: '等待你操作',
-  stopped: '已停止', passed: '检查通过', failed: '验收失败', incomplete: '未完整验证',
+  get confirming() { return tr("等待授权"); }, get running() { return tr("正在验收"); }, get paused() { return tr("已暂停"); }, get manual() { return tr("等待你操作"); },
+  get stopped() { return tr("已停止"); }, get passed() { return tr("检查通过"); }, get failed() { return tr("验收失败"); }, get incomplete() { return tr("未完整验证"); },
 };
 export const states = {
-  pending: '未验证', running: '检查中', passed: '通过', failed: '失败', skipped: '已跳过', attention: '需确认',
+  get pending() { return tr("未验证"); }, get running() { return tr("检查中"); }, get passed() { return tr("通过"); }, get failed() { return tr("失败"); }, get skipped() { return tr("已跳过"); }, get attention() { return tr("需确认"); },
 };
 export const isActive = (r?: DesktopCheck) => !!r && ['confirming', 'running', 'paused', 'manual'].includes(r.phase);
 export const needsTarget = (a: DesktopAction) => a === 'tab' || a === 'expand';
@@ -39,13 +40,13 @@ export function goal(step: DesktopCase) {
   return actions[step.action] + (step.target ? ' · ' + step.target : '');
 }
 export function expectation(step: DesktopCase) {
-  if (step.expected) return '显示「' + step.expected + '」';
+  if (step.expected) return tr("显示「") + step.expected + '」';
   switch (step.action) {
-    case 'window': return '目标窗口已就绪';
-    case 'tab': return '已切换到目标标签';
-    case 'expand': return '目标内容已展开';
-    case 'scroll': return '页面向下滚动';
-    default: return '未指定';
+    case 'window': return tr("目标窗口已就绪");
+    case 'tab': return tr("已切换到目标标签");
+    case 'expand': return tr("目标内容已展开");
+    case 'scroll': return tr("页面向下滚动");
+    default: return tr("未指定");
   }
 }
 export function matches(before: DesktopStep[], now: DesktopStep[], index: number) {
@@ -56,10 +57,10 @@ export function matches(before: DesktopStep[], now: DesktopStep[], index: number
   return candidates[now.slice(0, index).filter(same).length];
 }
 export function version(r: {runId?: string}) {
-  return r.runId ? '候选版本 ' + r.runId : '当前项目';
+  return r.runId ? tr("候选版本 ") + r.runId : tr("当前项目");
 }
 export function draftText(r: DesktopCheck, i: number) {
   const step = r.steps[i];
-  return ['请检查并修复这项桌面验收问题。', version(r) + ' · 第 ' + (i + 1) + ' 步 · ' + goal(step),
-    '预期：' + expectation(step), '实际（' + states[step.state] + '）：' + (step.actual || r.message || '未记录')].join('\n');
+  return [tr("请检查并修复这项桌面验收问题。"), version(r) + tr(" · 第 ") + (i + 1) + tr(" 步 · ") + goal(step),
+    tr("预期：") + expectation(step), tr("实际（") + states[step.state] + '）：' + (step.actual || r.message || tr("未记录"))].join('\n');
 }

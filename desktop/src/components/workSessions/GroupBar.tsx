@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useLayoutEffect, useState } from 'react';
 import { UserPlus, Users } from 'lucide-react';
 import type { ConsultationMember } from '../../shared/consultations';
@@ -34,9 +35,9 @@ export function GroupBar(props:GroupProps) {
     const current = state.groups?.[0]?.ids.find(id=>byId(state,id));
     const reason = unavailable(state,session);
     return <div className="px-4 pt-2 flex items-center gap-2 shrink-0">
-      {current ? <Button size="sm" onClick={()=>go(current)}><Users size={13}/>查看项目协作</Button> :
+      {current ? <Button size="sm" onClick={()=>go(current)}><Users size={13}/>{tr("查看项目协作")}</Button> :
         <Button size="sm" disabled={!channel.ready || !!reason} title={reason} onClick={()=>open('invite')}>
-          <UserPlus size={14}/>邀请协作
+          <UserPlus size={14}/>{tr("邀请协作")}
         </Button>}
       {dialog==='invite' && !current && <Invite {...props} close={close}/>}
     </div>;
@@ -46,14 +47,14 @@ export function GroupBar(props:GroupProps) {
   const pair = {...props,peer,group,close};
   const offer = group.transfer && !group.transfer.accepted && group.transfer.from!==session.id;
   return <div className="shrink-0 flex items-center px-3 py-1.5 gap-2 border-b border-line bg-surface">
-    <span className="text-ink-secondary shrink-0">{badge(group,session.id)} · 当前</span>
+    <span className="text-ink-secondary shrink-0">{badge(group,session.id)}{tr(" · 当前")}</span>
     <button className="flex items-center gap-1.5 min-w-0 flex-1 rounded-md py-1 px-2 hover:bg-hover cursor-pointer"
       onClick={()=>go(peer.id)} title={peer.member.label+' · '+peer.title}>
       <span className="truncate">{badge(group,peer.id)} · {peer.member.label} · {peer.title}</span>
       <Phase round={peer.rounds.at(-1)}/>
     </button>
     <Button size="sm" className="shrink-0" onClick={()=>open('team')}>
-      <Users size={13}/>{offer?'待接手':'协作详情'}
+      <Users size={13}/>{offer?tr("待接手"):tr("协作详情")}
     </Button>
     {dialog==='team' && <GroupPanel {...pair} receipt={receipt} edit={mode=>{received('');open(mode);}}/>}
     {dialog && dialog!=='invite' && dialog!=='team' && <Transfer {...pair} mode={dialog} received={received} close={()=>open('team')}/>}
@@ -64,17 +65,17 @@ function IncompleteGroup({group,state,session,channel}: Pick<PairProps,'group'|'
   const [confirm,ask] = useState(false);
   const {error,run,pending} = useGroupAction();
   return <div className="text-warn text-xs px-4 pt-2">
-    缺少同组会话，请刷新后核对。
-    <Button size="sm" disabled={!channel.ready} onClick={()=>ask(true)}>解散协作</Button>
-    {confirm && <GroupSurface title="解散协作" close={()=>ask(false)} error={error} footer={<>
-      <Button className="ml-auto" onClick={()=>ask(false)}>取消</Button>
+    {tr("缺少同组会话，请刷新后核对。")}
+    <Button size="sm" disabled={!channel.ready} onClick={()=>ask(true)}>{tr("解散协作")}</Button>
+    {confirm && <GroupSurface title={tr("解散协作")} close={()=>ask(false)} error={error} footer={<>
+      <Button className="ml-auto" onClick={()=>ask(false)}>{tr("取消")}</Button>
       <Button variant="danger" disabled={pending || !channel.ready} onClick={()=>void run(async()=>{
         const [a,b] = group.ids;
         await channel.change({type:'disband',projectKey:state.projectKey,id:session.id,groupId:group.id,
           versions:[byId(state,a)?.candidateId ?? null,byId(state,b)?.candidateId ?? null]});
-      },()=>ask(false))}>确认解散</Button>
+      },()=>ask(false))}>{tr("确认解散")}</Button>
     </>}>
-      <p>当前协作组缺少一位成员。解除协作关系后保留现有工作会话。</p>
+      <p>{tr("当前协作组缺少一位成员。解除协作关系后保留现有工作会话。")}</p>
     </GroupSurface>}
   </div>;
 }

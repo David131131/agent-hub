@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import type { ChatMessage, Check, Delivery } from '../../shared/types.js';
 import type { WorkRound } from '../../shared/workSessions.js';
 import { caution, checkCounts, code, continues, excerpt } from './model.js';
@@ -11,26 +12,26 @@ export function checkEvidence(checks: Check[], status?: WorkRound['verification'
   const passed = status === 'passed' && !!count.passed && count.passed === checks.length;
   const problem = checks.find((c) => c.state === 'failed') ?? checks.find((c) => c.state !== 'passed');
   const label = failed
-    ? '检查失败'
+    ? tr("检查失败")
     : status === 'cancelled'
-      ? '检查取消'
+      ? tr("检查取消")
       : !checks.length
-        ? '没有检查记录'
+        ? tr("没有检查记录")
         : passed
-          ? '检查通过'
-          : '未完整验证';
+          ? tr("检查通过")
+          : tr("未完整验证");
   return { count, failed, passed, problem, label };
 }
 
 export function deliveryImpact(d: Delivery, uncertain: boolean) {
-  if (uncertain) return '采纳状态待核对';
-  if (d.outcome === 'reverted') return d.recovery ? '仅撤销了恢复后的改动' : '已恢复本次改动前的文件';
-  if (d.outcome === 'discarded') return '原项目未更新';
-  if (d.outcome === 'pending') return d.published ? '采纳记录矛盾，请核对原项目' : '改动在候选版本，原项目未更新';
-  if (d.published) return d.outcome === 'partial' ? '部分改动已更新到原项目' : '已更新项目';
-  if (d.undoKey || d.recovery) return '原项目中已有改动，请核对文件';
-  if (d.candidate || d.comparison) return '候选版本尚未交付';
-  return d.verification.files.length ? '原项目可能已有改动，请核对工作目录' : '暂时无法确认原项目是否更新';
+  if (uncertain) return tr("采纳状态待核对");
+  if (d.outcome === 'reverted') return d.recovery ? tr("仅撤销了恢复后的改动") : tr("已恢复本次改动前的文件");
+  if (d.outcome === 'discarded') return tr("原项目未更新");
+  if (d.outcome === 'pending') return d.published ? tr("采纳记录矛盾，请核对原项目") : tr("改动在候选版本，原项目未更新");
+  if (d.published) return d.outcome === 'partial' ? tr("部分改动已更新到原项目") : tr("已更新项目");
+  if (d.undoKey || d.recovery) return tr("原项目中已有改动，请核对文件");
+  if (d.candidate || d.comparison) return tr("候选版本尚未交付");
+  return d.verification.files.length ? tr("原项目可能已有改动，请核对工作目录") : tr("暂时无法确认原项目是否更新");
 }
 
 export function pairedReview(runId?: string, summary?: ChatMessage) {

@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Delivery } from '../../shared/types';
@@ -38,7 +39,7 @@ export function WorkDraftAction({
         slot.close();
       }}
     >
-      {next ? '带回工作草稿' : draft.trimEnd().endsWith(slot.text) ? '已在草稿中' : '请先精简草稿'}
+      {next ? tr("带回工作草稿") : draft.trimEnd().endsWith(slot.text) ? tr("已在草稿中") : tr("请先精简草稿")}
     </Button>,
     slot.node,
   );
@@ -69,13 +70,13 @@ export function ContinueHere({
     delivery?.outcome === 'pending' &&
     !!head &&
     head === target.head;
-  const source = !target.runId ? '当前项目' : delivery?.outcome === 'pending' ? '待采纳版本' : '历史交付';
+  const source = !target.runId ? tr("当前项目") : delivery?.outcome === 'pending' ? tr("待采纳版本") : tr("历史交付");
   const text =
-    '请继续修改。参考' +
+    tr("请继续修改。参考") +
     source +
     (head ? ' ' + head.slice(0, 10) : '') +
-    (target.runId ? '（记录 ' + target.runId + '）' : '') +
-    '中的' +
+    (target.runId ? tr("（记录 ") + target.runId + '）' : '') +
+    tr("中的") +
     reference +
     '。';
   useLayoutEffect(() => {
@@ -94,11 +95,11 @@ export function ContinueHere({
             leadDraft(text);
             close();
           } catch (e) {
-            warn(e instanceof Error ? e.message : '暂时无法写入草稿。');
+            warn(e instanceof Error ? e.message : tr("暂时无法写入草稿。"));
           }
         }}
       >
-        带回主线草稿
+        {tr("带回主线草稿")}
       </Button>
       {error && (
         <p className="text-err" role="alert">

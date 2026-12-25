@@ -1,13 +1,14 @@
+import { tr } from '../../i18n/index.js';
 import type { RepairOffer, RepairPhase, RepairPreflight, RepairRecord, ReplayAttempt } from '../../shared/repairs.js';
 
 export const labels: Record<RepairPhase, string> = {
-  confirming: '等待确认', repairing: '正在修复', ready: '待复验', launching: '正在启动',
-  checking: '正在复验', passed: '复验通过', failed: '未通过', stopped: '已停止', incomplete: '待人工确认',
+  get confirming() { return tr("等待确认"); }, get repairing() { return tr("正在修复"); }, get ready() { return tr("待复验"); }, get launching() { return tr("正在启动"); },
+  get checking() { return tr("正在复验"); }, get passed() { return tr("复验通过"); }, get failed() { return tr("未通过"); }, get stopped() { return tr("已停止"); }, get incomplete() { return tr("待人工确认"); },
 };
 export function inProgress(r: RepairRecord) {
   return ['confirming', 'repairing', 'launching', 'checking'].includes(r.phase);
 }
-export const repairFilters = { ...labels, needsManual: '待手动验证', stale: '来源已变化', manual: '等待你操作', paused: '已暂停', partial: '所测步骤通过' };
+export const repairFilters = { ...labels, get needsManual() { return tr("待手动验证"); }, get stale() { return tr("来源已变化"); }, get manual() { return tr("等待你操作"); }, get paused() { return tr("已暂停"); }, get partial() { return tr("所测步骤通过"); } };
 
 export function statusFilter(r: RepairRecord): keyof typeof repairFilters {
   if (!inProgress(r) && r.preflight?.mode === 'stale') return 'stale';
@@ -25,7 +26,7 @@ export function statusFilter(r: RepairRecord): keyof typeof repairFilters {
 }
 
 export function repairState(r: RepairRecord) {
-  if (r.phase === 'checking' && r.after?.phase === 'confirming') return '等待验收授权';
+  if (r.phase === 'checking' && r.after?.phase === 'confirming') return tr("等待验收授权");
   return repairFilters[statusFilter(r)];
 }
 
@@ -41,38 +42,38 @@ export function resultAt(row: RepairRecord, index: number) {
     ? step : undefined;
 }
 
-export const readiness = { automatic: '可自动复验', manual: '需手动复验', stale: '来源已变化' };
+export const readiness = { get automatic() { return tr("可自动复验"); }, get manual() { return tr("需手动复验"); }, get stale() { return tr("来源已变化"); } };
 
 export function preflightInfo(p: RepairPreflight, includeEntry = true) {
   return [includeEntry && p.entry, p.electronVersion && 'Electron ' + p.electronVersion,
-    p.dependencyCount != null && p.dependencyCount + ' 项依赖'].filter(Boolean).join(' · ');
+    p.dependencyCount != null && p.dependencyCount + tr(" 项依赖")].filter(Boolean).join(' · ');
 }
 
 export function budgetText(offer: RepairOffer) {
-  if (offer.remaining != null) return Number.isSafeInteger(offer.remaining) && offer.remaining >= 0 ? offer.remaining + ' 次' : '未能确认';
-  return offer.reason || offer.preflight?.mode === 'stale' ? '未能确认' : '未设上限';
+  if (offer.remaining != null) return Number.isSafeInteger(offer.remaining) && offer.remaining >= 0 ? offer.remaining + tr(" 次") : tr("未能确认");
+  return offer.reason || offer.preflight?.mode === 'stale' ? tr("未能确认") : tr("未设上限");
 }
 
 export function repairBlock(offer: RepairOffer) {
   if (offer.reason) return offer.reason;
-  if (offer.preflight?.mode === 'stale') return '来源无法核实，本次修复已阻止。';
-  if (!offer.preflight || !offer.token || !offer.sourceHead) return '预检信息不完整，请重新预检。';
-  if (offer.remaining != null && (!Number.isSafeInteger(offer.remaining) || offer.remaining < 0)) return '项目预算读取失败，请重新预检。';
-  if (offer.remaining === 0) return '今日调用次数已用完，请查看项目预算。';
-  if (!offer.agents.length) return '没有可用成员，请检查项目团队和成员授权。';
+  if (offer.preflight?.mode === 'stale') return tr("来源无法核实，本次修复已阻止。");
+  if (!offer.preflight || !offer.token || !offer.sourceHead) return tr("预检信息不完整，请重新预检。");
+  if (offer.remaining != null && (!Number.isSafeInteger(offer.remaining) || offer.remaining < 0)) return tr("项目预算读取失败，请重新预检。");
+  if (offer.remaining === 0) return tr("今日调用次数已用完，请查看项目预算。");
+  if (!offer.agents.length) return tr("没有可用成员，请检查项目团队和成员授权。");
   return '';
 }
 
 export const stages: Record<ReplayAttempt['stage'], string> = {
-  preflight: '环境预检', launch: '启动应用', window: '窗口就绪检查', check: '检查步骤', cancelled: '用户取消',
+  get preflight() { return tr("环境预检"); }, get launch() { return tr("启动应用"); }, get window() { return tr("窗口就绪检查"); }, get check() { return tr("检查步骤"); }, get cancelled() { return tr("用户取消"); },
 };
 
 export function attemptResult(a: ReplayAttempt) {
-  if (a.stage === 'cancelled' || a.phase === 'stopped') return '已取消';
-  if (a.stage !== 'check') return '未执行检查';
-  if (a.phase === 'failed') return '检查未通过';
-  if (a.phase !== 'passed' || a.total <= 0 || a.passed !== a.total) return '未完整验证';
-  return a.partial ? '所测步骤通过' : '复验通过';
+  if (a.stage === 'cancelled' || a.phase === 'stopped') return tr("已取消");
+  if (a.stage !== 'check') return tr("未执行检查");
+  if (a.phase === 'failed') return tr("检查未通过");
+  if (a.phase !== 'passed' || a.total <= 0 || a.passed !== a.total) return tr("未完整验证");
+  return a.partial ? tr("所测步骤通过") : tr("复验通过");
 }
 
 export function attemptSummary(a: ReplayAttempt) {
@@ -80,13 +81,13 @@ export function attemptSummary(a: ReplayAttempt) {
 }
 
 export function advice(a: ReplayAttempt) {
-  if (a.phase === 'passed') return a.partial ? '未覆盖的步骤仍需完整复验。' : '';
+  if (a.phase === 'passed') return a.partial ? tr("未覆盖的步骤仍需完整复验。") : '';
   switch (a.stage) {
-    case 'preflight': return '核对入口、锁文件和本机依赖，处理缺项后重新检查。';
-    case 'launch': return '检查应用入口、构建产物和启动权限，再重试复验。';
-    case 'window': return '让试运行窗口保持可见，确认应用没有退出或卡在启动页。';
-    case 'check': return a.phase === 'failed' ? '对照失败步骤的预期和实际结果，确认是否需要调整候选。'
-      : '核对未完成的步骤，必要时手动接管。';
-    case 'cancelled': return '需要时可重新授权，继续验证已有候选。';
+    case 'preflight': return tr("核对入口、锁文件和本机依赖，处理缺项后重新检查。");
+    case 'launch': return tr("检查应用入口、构建产物和启动权限，再重试复验。");
+    case 'window': return tr("让试运行窗口保持可见，确认应用没有退出或卡在启动页。");
+    case 'check': return a.phase === 'failed' ? tr("对照失败步骤的预期和实际结果，确认是否需要调整候选。")
+      : tr("核对未完成的步骤，必要时手动接管。");
+    case 'cancelled': return tr("需要时可重新授权，继续验证已有候选。");
   }
 }

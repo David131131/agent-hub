@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Wrench } from 'lucide-react';
 import type { DeliverablesProps } from '../../shared/artifacts';
@@ -24,17 +25,17 @@ function Submitted({ started, client, conversationId, back, onOpen }: Pick<Props
   const session = useRepairs(client, { dir: started.dir, conversationId });
   const row = session.rows ? session.rows.find(r => r.id === started.id) : started;
   return <section className="flex-1 min-h-0 p-5 space-y-3 overflow-auto">
-    <h3 role="status" className="font-semibold text-sm">{row ? repairState(row) : '原修复记录不可用'}</h3>
+    <h3 role="status" className="font-semibold text-sm">{row ? repairState(row) : tr("原修复记录不可用")}</h3>
     <p className="break-all">{session.problem || session.error || row?.message}</p>
     {row?.candidateId && row.preflight && <p className="text-ink-secondary break-all">
-      候选预检 · {readiness[row.preflight.mode]}　{row.preflight.message}
+      {tr("候选预检 · ")}{readiness[row.preflight.mode]}　{row.preflight.message}
     </p>}
-    <p className="text-ink-secondary">可关闭试运行，稍后在成果中心的「修复记录」查看进度。复验需先结束原试运行并重新授权。</p>
+    <p className="text-ink-secondary">{tr("可关闭试运行，稍后在成果中心的「修复记录」查看进度。复验需先结束原试运行并重新授权。")}</p>
     <div className="flex items-center gap-2">
       {row && inProgress(row) ? client.controlDesktopRepair &&
-        <Button size="sm" disabled={session.busy || !!session.problem} onClick={() => void session.act(row, 'stop')}>停止修复</Button>
-        : <Button size="sm" onClick={back}>返回报告</Button>}
-      <Button size="sm" variant="primary" onClick={() => onOpen(started.id)}>结束试运行并查看记录</Button>
+        <Button size="sm" disabled={session.busy || !!session.problem} onClick={() => void session.act(row, 'stop')}>{tr("停止修复")}</Button>
+        : <Button size="sm" onClick={back}>{tr("返回报告")}</Button>}
+      <Button size="sm" variant="primary" onClick={() => onOpen(started.id)}>{tr("结束试运行并查看记录")}</Button>
     </div>
   </section>;
 }
@@ -57,7 +58,7 @@ function OfferPanel({ client, conversationId, report, selected, onOpen, back, on
   const [attach, setAttach] = useState(false);
   const [started, setStarted] = useState<RepairRecord>();
   const [error, fail] = useState('');
-  const [busy, setBusy] = useState('核对来源、运行环境和成员…');
+  const [busy, setBusy] = useState(tr("核对来源、运行环境和成员…"));
   const live = useRef(false);
   const lock = useRef(false);
   const consumed = useRef(false);
@@ -74,7 +75,7 @@ function OfferPanel({ client, conversationId, report, selected, onOpen, back, on
     live.current = true;
     void client.prepareDesktopRepair!({ dir, conversationId, checkId, selected }).then(result => {
       if (!current) return;
-      if (!result.reason && result.preflight?.mode !== 'stale' && result.sourceRunId !== runId) throw Error('来源版本已变化，请重新验收。');
+      if (!result.reason && result.preflight?.mode !== 'stale' && result.sourceRunId !== runId) throw Error(tr("来源版本已变化，请重新验收。"));
       setOffer(result);
     }).catch(e => { if (current) fail(failureMessage(e)); })
       .finally(() => { if (current) setBusy(''); });
@@ -87,7 +88,7 @@ function OfferPanel({ client, conversationId, report, selected, onOpen, back, on
     const shot = report.steps[index].shot;
     if (blocked || !shot || !client.desktopCheckShot || lock.current) return;
     lock.current = true;
-    setBusy('读取截图…');
+    setBusy(tr("读取截图…"));
     setAttach(false);
     setLoaded(false);
     show(undefined);
@@ -102,7 +103,7 @@ function OfferPanel({ client, conversationId, report, selected, onOpen, back, on
   async function draft() {
     if (lock.current || busy) return;
     lock.current = true;
-    setBusy('正在生成文字草稿…');
+    setBusy(tr("正在生成文字草稿…"));
     fail('');
     try {
       await onFeedback({ text: selected.map(i => draftText(report, i)).join('\n\n') });
@@ -114,7 +115,7 @@ function OfferPanel({ client, conversationId, report, selected, onOpen, back, on
     if (!offer || !member || !allowed || lock.current || consumed.current) return;
     consumed.current = true;
     lock.current = true;
-    setBusy('等待系统确认…');
+    setBusy(tr("等待系统确认…"));
     fail('');
     try {
       const result = await client.startDesktopRepair!({ dir, conversationId, token: offer.token, agent: member.id,
@@ -132,8 +133,8 @@ function OfferPanel({ client, conversationId, report, selected, onOpen, back, on
 
   return <div data-repairs="" className="flex flex-col flex-1 min-h-0 rounded-xl overflow-hidden border border-line text-xs">
     <header className="flex items-center gap-2 bg-canvas border-b border-line px-4 py-3">
-      <Wrench size={15}/><h2 className="font-semibold text-[13px]">修复并复验</h2>
-      <span className="text-ink-muted shrink-0">选中 {selected.length} 项</span>
+      <Wrench size={15}/><h2 className="font-semibold text-[13px]">{tr("修复并复验")}</h2>
+      <span className="text-ink-muted shrink-0">{tr("选中 ")}{selected.length}{tr(" 项")}</span>
       <span className="ml-auto text-ink-secondary truncate" title={offer?.sourceHead}>
         {version(report)}{offer?.sourceHead && ' · ' + offer.sourceHead.slice(0, 10)}
       </span>
@@ -145,36 +146,36 @@ function OfferPanel({ client, conversationId, report, selected, onOpen, back, on
             const s = report.steps[index];
             return <div className="space-y-1 break-all" key={index}>
               <h3 className="font-medium">{index + 1}. {goal(s)}</h3>
-              <p className="text-ink-secondary">预期　{expectation(s)}</p>
-              <p className="text-err">实际　{s.actual || '未记录'}</p>
+              <p className="text-ink-secondary">{tr("预期　")}{expectation(s)}</p>
+              <p className="text-err">{tr("实际　")}{s.actual || tr("未记录")}</p>
               {!blocked && report.capture && s.shot && client.desktopCheckShot && member?.images &&
                 (preview?.index === index ? <>
-                  <img alt={'第 ' + (index + 1) + ' 步的截图'} className="max-h-36 max-w-full rounded-lg"
-                    src={preview.url} onLoad={() => setLoaded(true)} onError={() => { setLoaded(false); fail('截图不可用，请使用文字修复。'); }}/>
+                  <img alt={tr("第 ") + (index + 1) + tr(" 步的截图")} className="max-h-36 max-w-full rounded-lg"
+                    src={preview.url} onLoad={() => setLoaded(true)} onError={() => { setLoaded(false); fail(tr("截图不可用，请使用文字修复。")); }}/>
                   <label className="flex gap-2 items-center">
                     <input type="checkbox" disabled={!!busy || !loaded} checked={attach} onChange={e => setAttach(e.target.checked)}/>
-                    将这张截图发给 {member.label}
+                    {tr("将这张截图发给 ")}{member.label}
                   </label>
-                </> : <Button size="sm" disabled={!!busy} onClick={() => void viewShot(index)}>预览第 {index + 1} 步截图</Button>)}
+                </> : <Button size="sm" disabled={!!busy} onClick={() => void viewShot(index)}>{tr("预览第 ")}{index + 1}{tr(" 步截图")}</Button>)}
             </div>;
           })}
-          <p className="text-ink-muted">{member?.images ? '默认仅发文字和步骤，可另选一张已预览的截图。' :
-            member ? '该成员仅接收文字和步骤。' : '默认不附截图。'}</p>
+          <p className="text-ink-muted">{member?.images ? tr("默认仅发文字和步骤，可另选一张已预览的截图。") :
+            member ? tr("该成员仅接收文字和步骤。") : tr("默认不附截图。")}</p>
           <details className="border-t border-line pt-2 text-ink-secondary">
-            <summary className="cursor-pointer">原验收共 {report.steps.length} 步，查看顺序和预期</summary>
+            <summary className="cursor-pointer">{tr("原验收共 ")}{report.steps.length}{tr(" 步，查看顺序和预期")}</summary>
             <ol>{report.steps.map((s,i) => <li key={i} className="break-all">{i+1}. {goal(s)} · {expectation(s)}</li>)}</ol>
           </details>
           {longPath && <details className="text-ink-secondary">
-            <summary className="cursor-pointer">查看完整入口路径</summary>
+            <summary className="cursor-pointer">{tr("查看完整入口路径")}</summary>
             <p className="select-text break-all">{preflight?.entry}</p>
           </details>}
         </div>
-        <div className="p-4 space-y-2 overflow-auto" aria-label="修复预检">
+        <div className="p-4 space-y-2 overflow-auto" aria-label={tr("修复预检")}>
           {preflight && <div className="space-y-1 break-all">
             <h3 className={'text-[13px] font-semibold ' + (manual ? 'text-warn' :
               preflight.mode === 'automatic' ? 'text-ok' : 'text-err')}>{readiness[preflight.mode]}</h3>
             {info && <p className="text-ink-muted">{info}</p>}
-            <div className="max-h-16 overflow-auto" aria-label="预检说明">
+            <div className="max-h-16 overflow-auto" aria-label={tr("预检说明")}>
               <p>{preflight.message}</p>
               {!!preflight.issues?.length && <ul className="list-disc pl-4 text-warn">
                 {preflight.issues.map((issue,i) => <li key={i}>{issue}</li>)}
@@ -182,19 +183,19 @@ function OfferPanel({ client, conversationId, report, selected, onOpen, back, on
             </div>
           </div>}
           {preflight?.mode === 'stale' && <p className="border-t border-line pt-2 text-ink-secondary">
-            请重新打开目标版本并验收。旧报告可用于整理文字草稿，不能直接提交修复。
+            {tr("请重新打开目标版本并验收。旧报告可用于整理文字草稿，不能直接提交修复。")}
           </p>}
           {offer && preflight?.mode !== 'stale' && <div className="border-t border-line pt-2 space-y-1.5">
-            <label className="flex gap-3 items-center">执行成员
-              <select aria-label="执行成员" title={member?.label} className={selectStyle + ' flex-1'} value={agent} disabled={!!busy || !!blocked}
+            <label className="flex gap-3 items-center">{tr("执行成员")}
+              <select aria-label={tr("执行成员")} title={member?.label} className={selectStyle + ' flex-1'} value={agent} disabled={!!busy || !!blocked}
                 onChange={e => { choose(e.target.value); show(undefined); setAttach(false); setLoaded(false); consent(false); fail(''); }}>
-                <option value="">请选择成员</option>
+                <option value="">{tr("请选择成员")}</option>
                 {offer.agents.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
               </select>
             </label>
-            <p>项目今日调用余量　<strong>{budgetText(offer)}</strong></p>
-            <p className="text-ink-secondary">只修复一轮，成员可能多次调用模型。改动写入新副本，保留来源版本，采纳前按原项目审阅。</p>
-            {!blocked && !manual && <p className="text-ink-secondary">候选生成后重新预检。复验默认检查全部步骤，需另行授权。</p>}
+            <p>{tr("项目今日调用余量　")}<strong>{budgetText(offer)}</strong></p>
+            <p className="text-ink-secondary">{tr("只修复一轮，成员可能多次调用模型。改动写入新副本，保留来源版本，采纳前按原项目审阅。")}</p>
+            {!blocked && !manual && <p className="text-ink-secondary">{tr("候选生成后重新预检。复验默认检查全部步骤，需另行授权。")}</p>}
           </div>}
         </div>
       </section>
@@ -203,18 +204,18 @@ function OfferPanel({ client, conversationId, report, selected, onOpen, back, on
       </p>}
       {manual && !blocked && <label className="flex items-center gap-2 px-4 py-2 bg-warn-soft text-warn">
         <input type="checkbox" checked={manualOnly} disabled={!member || !!busy} onChange={e => consent(e.target.checked)}/>
-        仅修复，我手动验证
-        <span className="ml-auto">{member ? '此选择只对当前成员和本次预检有效' : '请先选择执行成员'}</span>
+        {tr("仅修复，我手动验证")}
+        <span className="ml-auto">{member ? tr("此选择只对当前成员和本次预检有效") : tr("请先选择执行成员")}</span>
       </label>}
       <footer className="flex items-center gap-2 shrink-0 border-t border-line px-4 py-3">
-        <Button size="sm" disabled={lock.current} onClick={back}><ArrowLeft size={14}/>返回报告</Button>
-        <Button size="sm" disabled={!!busy} onClick={recheck}>重新预检</Button>
+        <Button size="sm" disabled={lock.current} onClick={back}><ArrowLeft size={14}/>{tr("返回报告")}</Button>
+        <Button size="sm" disabled={!!busy} onClick={recheck}>{tr("重新预检")}</Button>
         <span role="status" className="text-ink-muted flex-1">{busy || (manual || blocked || !offer
-          ? '文字草稿不附图，不自动发送' : '系统确认后才会调用模型')}</span>
+          ? tr("文字草稿不附图，不自动发送") : tr("系统确认后才会调用模型"))}</span>
         {(manual || blocked || !offer) && <Button size="sm" disabled={!!busy} variant={manualOnly ? 'secondary' : 'primary'}
-          onClick={draft}>生成修改草稿</Button>}
+          onClick={draft}>{tr("生成修改草稿")}</Button>}
         {offer && !blocked && <Button variant={manual && !manualOnly ? 'secondary' : 'primary'} size="sm"
-          disabled={!allowed} onClick={submit}>继续确认</Button>}
+          disabled={!allowed} onClick={submit}>{tr("继续确认")}</Button>}
       </footer>
     </>}
   </div>;

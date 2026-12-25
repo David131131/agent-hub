@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { InlineResults } from '../deliverables/InlineResults';
 import { RecheckResults } from './RecheckResults';
 import { useEffect, useState } from 'react';
@@ -21,7 +22,7 @@ export function ActivityClock({ started, lastToolAt, label }: { started: number;
   return (
     <span className="tabular-nums text-ink-secondary" role="timer">
       {label} {elapsedLabel(started, now)}
-      {!!lastToolAt && <> · 上次工具活动 {elapsedLabel(lastToolAt, now)}前</>}
+      {!!lastToolAt && <>{tr(" · 上次工具活动 ")}{elapsedLabel(lastToolAt, now)}{tr("前")}</>}
     </span>
   );
 }
@@ -39,15 +40,15 @@ export function CheckActivity({ progress }: { progress: NonNullable<WorkRound['c
   return (
     <span className="flex flex-wrap items-center gap-x-2 tabular-nums" data-live-check="">
       <span role="status" className="text-activity">
-        第 {index}/{total} 项 · {name}
+        {tr("第 ")}{index}/{total}{tr(" 项 · ")}{name}
       </span>
       <span className="text-ink-secondary">
         {!started ? (
-          '等待你确认'
+          tr("等待你确认")
         ) : (
           <>
-            已运行 {elapsedLabel(started, now)} ·{' '}
-            {lastOutput ? '上次输出 ' + elapsedLabel(lastOutput, now) + '前' : '等待首次输出'}
+            {tr("已运行 ")}{elapsedLabel(started, now)} ·{' '}
+            {lastOutput ? tr("上次输出 ") + elapsedLabel(lastOutput, now) + tr("前") : tr("等待首次输出")}
           </>
         )}
       </span>
@@ -67,7 +68,7 @@ export function Phase({ round }: { round?: WorkRound }) {
           : round.phase === 'published'
             ? 'text-ok'
             : 'text-ink-secondary';
-  return <span className={'shrink-0 font-medium ' + tone}>{round ? phaseName[round.phase] : '未开始'}</span>;
+  return <span className={'shrink-0 font-medium ' + tone}>{round ? phaseName[round.phase] : tr("未开始")}</span>;
 }
 
 export function RoundView({
@@ -119,20 +120,20 @@ export function RoundView({
         <WorkPrompt key={round.id} text={round.prompt} />
       </div>
       <div className="flex items-center gap-2 flex-wrap">
-        <strong>第 {index} 轮</strong>
+        <strong>{tr("第 ")}{index}{tr(" 轮")}</strong>
         <Phase round={round} />
-        {round.revalidatedFrom && <span className="text-ink-secondary">本机复验</span>}
-        {!current && <span className="text-ink-muted">仅对应当时的版本</span>}
+        {round.revalidatedFrom && <span className="text-ink-secondary">{tr("本机复验")}</span>}
+        {!current && <span className="text-ink-muted">{tr("仅对应当时的版本")}</span>}
         {current && pending && (
           <span className="text-ink-secondary">
-            {candidate && round.head && round.canReview ? '改动只在副本中，原项目未更新' : '当前候选暂时无法核对'}
+            {candidate && round.head && round.canReview ? tr("改动只在副本中，原项目未更新") : tr("当前候选暂时无法核对")}
           </span>
         )}
         {current && inProgress && (
           <ActivityClock
             key={round.id}
             started={round.started}
-            label="本轮已过"
+            label={tr("本轮已过")}
             lastToolAt={round.phase === 'running' ? round.lastToolAt : undefined}
           />
         )}
@@ -141,17 +142,17 @@ export function RoundView({
         )}
       </div>
       {round.message &&
-        !(pending && ['已保留候选，请审阅或继续修改。','候选版本已保存，等待你审阅。'].includes(round.message)) &&
+        !(pending && [tr("已保留候选，请审阅或继续修改。"),tr("候选版本已保存，等待你审阅。")].includes(round.message)) &&
         !(inProgress && activity.at(-1) === round.message) && (
           <p role={current ? 'status' : undefined} className={phase === 'failed' ? 'text-err' : 'text-ink-secondary'}>
             {round.message}
           </p>
         )}
-      {phase === 'interrupted' && <p className="text-warn">已找回工作记录，本轮不会自动重试。</p>}
+      {phase === 'interrupted' && <p className="text-warn">{tr("已找回工作记录，本轮不会自动重试。")}</p>}
       {!!round.guidance?.length && (
         <details className="rounded-xl bg-hover px-3 py-2">
           <summary className="cursor-pointer">
-            本轮补充 · {round.guidance.length} 条
+            {tr("本轮补充 · ")}{round.guidance.length}{tr(" 条")}
             {receipt && <span className="ml-2 text-warn">{receipts[receipt.status]}</span>}
           </summary>
           <ol className="mt-2 space-y-2">
@@ -174,13 +175,13 @@ export function RoundView({
         {phase === 'checking' && (
           <div className="space-y-1">
             <p>
-              成员已结束，应用检查中。
+              {tr("成员已结束，应用检查中。")}
               {round.checkProgress?.candidateFiles !== undefined && (
-                <>候选涉及 {round.checkProgress.candidateFiles} 个文件。</>
+                <>{tr("候选涉及 ")}{round.checkProgress.candidateFiles}{tr(" 个文件。")}</>
               )}
             </p>
             {round.checkProgress && <CheckActivity progress={round.checkProgress} />}
-            <p className="text-ink-muted">本地检查不调用模型，可以切到其他会话。</p>
+            <p className="text-ink-muted">{tr("本地检查不调用模型，可以切到其他会话。")}</p>
           </div>
         )}
         {!evidence.passed && checkSummary}
@@ -189,7 +190,7 @@ export function RoundView({
             key={round.id}
             text={round.answer}
             prompt={round.prompt}
-            author={(member || '成员') + ' 留言'}
+            author={(member || tr("成员")) + tr(" 留言")}
             restrictClaims={!published || !evidence.passed}
             verifiedCandidate={current && pending && candidate && round.canReview && !!round.head && evidence.passed}
             truncated={round.answerTruncated}
@@ -202,7 +203,7 @@ export function RoundView({
         <div className="flex gap-2 flex-wrap items-center empty:hidden">
           {inspect && evidence.failed && !!checks.length && (
             <Button size="sm" variant="primary" onClick={() => inspect('checks')}>
-              查看失败原因
+              {tr("查看失败原因")}
             </Button>
           )}
           {round.canReview && (
@@ -212,7 +213,7 @@ export function RoundView({
               onClick={() => (inspect ? inspect('changes') : review(round.id))}
             >
               <FileDiff size={14} />
-              {published ? '查看已采纳改动' : inspect ? '审阅改动' : '查看差异与审阅'}
+              {published ? tr("查看已采纳改动") : inspect ? tr("审阅改动") : tr("查看差异与审阅")}
             </Button>
           )}
           {inspect && showPreview && preview && (
@@ -221,13 +222,13 @@ export function RoundView({
               variant={published && !evidence.failed ? 'primary' : 'secondary'}
               onClick={() => inspect('preview')}
             >
-              {published ? '查看成果' : '预览效果'}
+              {published ? tr("查看成果") : tr("预览效果")}
             </Button>
           )}
           {consult}
           {inspect && !evidence.failed && !!checks.length && (
             <Button size="sm" variant="ghost" onClick={() => inspect('checks')}>
-              检查详情
+              {tr("检查详情")}
             </Button>
           )}
         </div>
@@ -239,23 +240,23 @@ export function RoundView({
         >
           <summary className="flex items-center gap-1 cursor-pointer hover:text-ink">
             <ChevronRight size={13} className="group-open:rotate-90 shrink-0" />
-            <span>查看详情 · 版本与检查记录 · {files.length} 个变更文件</span>
+            <span>{tr("查看详情 · 版本与检查记录 · ")}{files.length}{tr(" 个变更文件")}</span>
           </summary>
           <div className="mt-2 pt-2 border-t border-line space-y-2 select-text">
-            {!current && <p>以下检查记录仅对应第 {index} 轮。</p>}
+            {!current && <p>{tr("以下检查记录仅对应第 ")}{index}{tr(" 轮。")}</p>}
             {!current && <RecheckResults round={round} />}
-            <div>运行号　{round.id}</div>
-            {round.revalidatedFrom && <div>原记录　{round.revalidatedFrom}</div>}
-            {round.taskId !== 'work' && <div>任务　{round.taskId}</div>}
+            <div>{tr("运行号　")}{round.id}</div>
+            {round.revalidatedFrom && <div>{tr("原记录　")}{round.revalidatedFrom}</div>}
+            {round.taskId !== 'work' && <div>{tr("任务　")}{round.taskId}</div>}
             {round.continuity && <div>{continuityName[round.continuity]}</div>}
             <div>
-              开始　{new Date(round.started).toLocaleString()}
-              {round.ended ? ' · 结束　' + new Date(round.ended).toLocaleString() : ''}
+              {tr("开始　")}{new Date(round.started).toLocaleString()}
+              {round.ended ? tr(" · 结束　") + new Date(round.ended).toLocaleString() : ''}
             </div>
             {!inProgress && <p>{usage(round)}</p>}
-            {round.approvedAt && <div>确认执行　{new Date(round.approvedAt).toLocaleString()}</div>}
-            <div>起点　{round.from || '未记录'}</div>
-            <div>本轮版本　{round.head || (inProgress ? '尚未生成' : '未记录')}</div>
+            {round.approvedAt && <div>{tr("确认执行　")}{new Date(round.approvedAt).toLocaleString()}</div>}
+            <div>{tr("起点　")}{round.from || tr("未记录")}</div>
+            <div>{tr("本轮版本　")}{round.head || (inProgress ? tr("尚未生成") : tr("未记录"))}</div>
             {!!files.length && (
               <ul className="font-mono space-y-1">
                 {files.map((file, i) => (
@@ -284,7 +285,7 @@ export function RoundView({
                 </div>
               ))
             ) : (
-              <p>暂无检查明细</p>
+              <p>{tr("暂无检查明细")}</p>
             )}
             {!!activity.length && (
               <ol className="list-decimal pl-5">
@@ -309,7 +310,7 @@ export function RoundView({
     <details className="border-b border-line pb-2" onToggle={(e) => setExpanded(e.currentTarget.open)}>
       <summary className="cursor-pointer flex items-center gap-1.5 py-1 text-ink-secondary hover:text-ink">
         <ChevronRight size={13} className={expanded ? 'shrink-0 rotate-90' : 'shrink-0'} />
-        <span className="shrink-0">第 {index} 轮</span>
+        <span className="shrink-0">{tr("第 ")}{index}{tr(" 轮")}</span>
         <span className="truncate flex-1">{round.prompt}</span>
         <Phase round={round} />
       </summary>

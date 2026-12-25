@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { fileManager, trash } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -106,8 +107,8 @@ export function ProjectActionsMenu({
         ref={btnRef}
         type="button"
         onClick={toggle}
-        aria-label={`项目「${project.name}」更多操作`}
-        title="更多操作"
+        aria-label={tr("项目「{0}」更多操作", project.name)}
+        title={tr("更多操作")}
         className={`app-no-drag w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-opacity cursor-pointer text-ink-muted hover:text-ink hover:bg-active ${
           open || alwaysVisible ? 'opacity-100' : 'opacity-55 group-hover/proj:opacity-100 focus:opacity-100'
         }`}
@@ -129,7 +130,7 @@ export function ProjectActionsMenu({
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-hover text-left cursor-pointer"
               >
                 {pinned ? <PinOff size={14}/> : <Pin size={14}/>}
-                <span>{pinned ? '取消置顶项目' : '置顶项目'}</span>
+                <span>{pinned ? tr("取消置顶项目") : tr("置顶项目")}</span>
               </button>}
               <button
                 type="button"
@@ -137,7 +138,7 @@ export function ProjectActionsMenu({
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-hover text-left cursor-pointer"
               >
                 <Pencil className="w-3.5 h-3.5 shrink-0" />
-                <span>重命名 / 编辑上下文</span>
+                <span>{tr("重命名 / 编辑上下文")}</span>
               </button>
 
               <button
@@ -146,7 +147,7 @@ export function ProjectActionsMenu({
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-hover text-left cursor-pointer"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                <span>项目配置</span>
+                <span>{tr("项目配置")}</span>
               </button>
 
               {isElectron ? (
@@ -156,7 +157,7 @@ export function ProjectActionsMenu({
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-hover text-left cursor-pointer"
                 >
                   <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                  <span>在{fileManager}中打开</span>
+                  <span>{tr("在{0}中打开", tr(fileManager))}</span>
                 </button>
               ) : null}
 
@@ -166,7 +167,7 @@ export function ProjectActionsMenu({
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-hover text-left cursor-pointer"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-ok shrink-0" /> : <Copy className="w-3.5 h-3.5 shrink-0" />}
-                <span>{copied ? '已复制路径' : '复制本地路径'}</span>
+                <span>{copied ? tr("已复制路径") : tr("复制本地路径")}</span>
               </button>
 
               <div className="my-1 border-t border-line" />
@@ -177,7 +178,7 @@ export function ProjectActionsMenu({
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-hover text-left cursor-pointer"
               >
                 <XCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>从列表移除</span>
+                <span>{tr("从列表移除")}</span>
               </button>
 
               <button
@@ -186,7 +187,7 @@ export function ProjectActionsMenu({
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-err hover:bg-err-soft text-left cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                <span>删除（移至{trash}）</span>
+                <span>{tr("删除（移至{0}）", tr(trash))}</span>
               </button>
             </div>,
             document.body,

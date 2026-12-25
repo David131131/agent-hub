@@ -1,3 +1,4 @@
+import { tr } from '../src/i18n/index.js';
 import { basename } from 'node:path';
 import type { QuietTask } from '../src/shared/desktop.js';
 import type { NotificationTarget } from '../src/shared/notifications.js';
@@ -64,30 +65,30 @@ export function menuProjects(states: WorkspaceState[], quiet: QuietTask[], appro
         quiet.filter((q) => q.path === s.path && q.conversationId === s.conversationId).map((q) => q.taskId),
       );
       const status = approvals.has(s.path)
-        ? '等待系统确认'
+        ? tr("等待系统确认")
         : s.activity === 'idle'
-          ? s.notice
+          ? s.notice && tr(s.notice)
           : s.activity === 'meeting'
-            ? '讨论中'
+            ? tr("讨论中")
             : s.activity === 'thinking'
-              ? '思考中'
+              ? tr("思考中")
               : s.activity === 'reviewing'
-                ? '整理报告'
+                ? tr("整理报告")
                 : active
-                  ? active + ' 项工作中'
+                  ? active + tr(" 项工作中")
                   : !help.length
-                    ? '执行中'
+                    ? tr("执行中")
                     : undefined;
       const labels = [
         label(basename(s.path)),
         s.liveTasks.length && s.activity === 'running' ? done + '/' + s.liveTasks.length : '',
         !help.length || active || approvals.has(s.path) ? status : undefined,
         waiting
-          ? waiting + ' 项' + (help.every((r) => r.phase === 'interrupted') ? '待恢复' : '待处理')
+          ? waiting + tr(" 项") + (help.every((r) => r.phase === 'interrupted') ? tr("待恢复") : tr("待处理"))
           : help.length
-            ? requestLabel(help[0])
+            ? tr(requestLabel(help[0]))
             : '',
-        projectQuiet.size ? '暂无新输出' : '',
+        projectQuiet.size ? tr("暂无新输出") : '',
       ];
       const target = destination(s);
       return {
@@ -97,7 +98,7 @@ export function menuProjects(states: WorkspaceState[], quiet: QuietTask[], appro
         items: [
           ...help.map((r) => ({
             label:
-              requestLabel(r) +
+              tr(requestLabel(r)) +
               ' · ' +
               label(r.participants.map((p) => p.title || p.agent).join('、') || r.query.question),
             target: { path: s.path, conversationId: s.conversationId, tab: 'chat' as const, requestId: r.id },
@@ -105,14 +106,14 @@ export function menuProjects(states: WorkspaceState[], quiet: QuietTask[], appro
           ...tasks.map((t) => ({
             label:
               (t.status === 'queued'
-                ? '排队中'
+                ? tr("排队中")
                 : t.status === 'merging'
-                  ? '合并中'
+                  ? tr("合并中")
                   : t.retries?.at(-1)?.started === false
-                    ? '等待重试'
+                    ? tr("等待重试")
                     : projectQuiet.has(t.task.id)
-                      ? '暂无新输出'
-                      : '工作中') +
+                      ? tr("暂无新输出")
+                      : tr("工作中")) +
               ' · ' +
               label(t.task.title),
             target: destination(s, t.task.id),

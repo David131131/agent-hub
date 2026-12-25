@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { CheckSummary, ResultReply } from './briefs/Report';
 import { checkEvidence, deliveryImpact, pairedReview, type Inspect } from './briefs/result';
 import { agentShortName } from '../shared/routing';
@@ -17,16 +18,16 @@ export const CheckFeedback = createContext<Pick<DeliverablesProps, 'dir' | 'clie
 );
 
 const outcome = {
-  completed: '执行完成',
-  partial: '部分完成',
-  failed: '执行失败',
-  cancelled: '已取消',
-  interrupted: '运行中断',
-  pending: '待审阅',
-  discarded: '已丢弃',
-  reverted: '已撤销',
+  get completed() { return tr("执行完成"); },
+  get partial() { return tr("部分完成"); },
+  get failed() { return tr("执行失败"); },
+  get cancelled() { return tr("已取消"); },
+  get interrupted() { return tr("运行中断"); },
+  get pending() { return tr("待审阅"); },
+  get discarded() { return tr("已丢弃"); },
+  get reverted() { return tr("已撤销"); },
 };
-const states = { passed: '通过', failed: '失败', existing: '已有问题', skipped: '未验证' };
+const states = { get passed() { return tr("通过"); }, get failed() { return tr("失败"); }, get existing() { return tr("已有问题"); }, get skipped() { return tr("未验证"); } };
 
 function Checks({ checks }: { checks: Check[] }) {
   return checks.map((c, i) => (
@@ -116,13 +117,13 @@ export function DeliveryReport({
         }}
       >
         <FileDiff size={14} />
-        {pending ? '审阅改动' : '查看改动'}
+        {pending ? tr("审阅改动") : tr("查看改动")}
       </Button>
     ) : null;
   const checksAction =
     inspect && v.checks.length ? (
       <Button size="sm" variant={evidence.failed && !recovery ? 'primary' : 'ghost'} onClick={() => inspect('checks')}>
-        {evidence.failed ? '查看失败原因' : '检查详情'}
+        {evidence.failed ? tr("查看失败原因") : tr("检查详情")}
       </Button>
     ) : null;
   return (
@@ -131,11 +132,11 @@ export function DeliveryReport({
         <Icon aria-hidden className={`w-4 h-4 ${tone}`} />
         <b className="text-[13px] text-ink">
           {recovery
-            ? '需要核对'
+            ? tr("需要核对")
             : evidence.failed && (d.outcome === 'completed' || pending)
-              ? '验收失败'
+              ? tr("验收失败")
               : pending && incomplete
-                ? '部分完成'
+                ? tr("部分完成")
                 : outcome[d.outcome]}
         </b>
         <span className="text-ink-secondary">{deliveryImpact(d, !!recovery)}</span>
@@ -144,26 +145,26 @@ export function DeliveryReport({
         <div role="status" className="text-warn break-words">
           {recovery.reason}
           <button className="ml-2 underline" disabled={busy} onClick={recheck}>
-            重新核对
+            {tr("重新核对")}
           </button>
         </div>
       )}
       {!!d.reviewTaskIds?.length && (
         <p role="alert" className="text-warn">
-          待复核任务 {d.reviewTaskIds.join('、')}。合并后未能确认这些改动，请核对保留的任务分支。
+          {tr("待复核任务 ")}{d.reviewTaskIds.join('、')}{tr("。合并后未能确认这些改动，请核对保留的任务分支。")}
         </p>
       )}
       {d.recovery && (
         <details className="text-ink-secondary break-all">
           <summary className="cursor-pointer">
-            中断前记录了 {d.recovery.beforeFiles.length} 个文件，{d.recovery.incomplete && '旧记录不完整，请手动复核。'}
-            {partialUndo ? '仅可撤销恢复后的 ' + d.recovery.undoFiles.length + ' 个文件。' : '请核对中断前后的改动。'}
+            {tr("中断前记录了 ")}{d.recovery.beforeFiles.length}{tr(" 个文件，")}{d.recovery.incomplete && tr("旧记录不完整，请手动复核。")}
+            {partialUndo ? tr("仅可撤销恢复后的 ") + d.recovery.undoFiles.length + tr(" 个文件。") : tr("请核对中断前后的改动。")}
           </summary>
-          <p>中断前 · {d.recovery.beforeFiles.join('、') || '无记录'}</p>
-          <p>恢复后 · {d.recovery.undoFiles.join('、') || '无记录'}</p>
+          <p>{tr("中断前 · ")}{d.recovery.beforeFiles.join('、') || tr("无记录")}</p>
+          <p>{tr("恢复后 · ")}{d.recovery.undoFiles.join('、') || tr("无记录")}</p>
         </details>
       )}
-      {canUndo && !undoKey && <p className="text-warn">没有完整恢复点，无法安全撤销。</p>}
+      {canUndo && !undoKey && <p className="text-warn">{tr("没有完整恢复点，无法安全撤销。")}</p>}
       {d.error && (
         <div role="alert" className="text-err break-words select-text">
           {d.error}
@@ -174,14 +175,14 @@ export function DeliveryReport({
           {d.cleanupWarning}
         </div>
       )}
-      {v.repairs.some((r) => !!r.error) && <p className="text-warn">有自动修复未成功，请核对修复记录。</p>}
-      {d.comparison?.incomplete && <p className="text-warn">部分任务未完成，请核对可交付的改动。</p>}
+      {v.repairs.some((r) => !!r.error) && <p className="text-warn">{tr("有自动修复未成功，请核对修复记录。")}</p>}
+      {d.comparison?.incomplete && <p className="text-warn">{tr("部分任务未完成，请核对可交付的改动。")}</p>}
       {!evidence.passed && checkSummary}
       {author && (
         <ResultReply
           key={author.id}
           text={author.content}
-          author={author.reviewer ? agentShortName(author.reviewer) + ' 总结' : '成员总结'}
+          author={author.reviewer ? agentShortName(author.reviewer) + tr(" 总结") : tr("成员总结")}
           restrictClaims={!ok}
           verifiedCandidate={pending && !priority && !incomplete && evidence.passed}
         />
@@ -192,7 +193,7 @@ export function DeliveryReport({
         {pending && reviewAction}
         {inspect && preview ? (
           <Button size="sm" variant={applied && !priority ? 'primary' : 'secondary'} onClick={() => inspect('preview')}>
-            {pending && hasPreview ? '预览效果' : '查看成果'}
+            {pending && hasPreview ? tr("预览效果") : tr("查看成果")}
           </Button>
         ) : (
           !inspect && !hasPreview && <ViewResults runId={runId} delivery={d} />
@@ -207,14 +208,14 @@ export function DeliveryReport({
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void reverse()}>
               {pending && !restore ? <Trash2 size={14} /> : <RotateCcw size={14} />}
               {busy
-                ? '等待确认…'
+                ? tr("等待确认…")
                 : restore
-                  ? '恢复原文件'
+                  ? tr("恢复原文件")
                   : pending
-                    ? '丢弃本次改动'
+                    ? tr("丢弃本次改动")
                     : partialUndo
-                      ? '撤销恢复后的改动'
-                      : '撤销本次改动'}
+                      ? tr("撤销恢复后的改动")
+                      : tr("撤销本次改动")}
             </Button>
           )}
       </div>
@@ -246,13 +247,13 @@ export function DeliveryReport({
 
       <details className="text-ink-secondary">
         <summary className="cursor-pointer hover:text-ink">
-          查看详情 · {v.files.length ? v.files.length + ' 个文件' : '未记录文件改动'} · 检查记录 {v.checks.length} 项
+          {tr("查看详情 · ")}{v.files.length ? v.files.length + tr(" 个文件") : tr("未记录文件改动")}{tr(" · 检查记录 ")}{v.checks.length}{tr(" 项")}
         </summary>
         <div className="mt-2 space-y-2 border-t border-line pt-2 select-text">
-          {runId && <p>运行号　{runId}</p>}
+          {runId && <p>{tr("运行号　")}{runId}</p>}
           {d.comparison && (
             <p>
-              起点 {d.comparison.base} · 版本 {d.comparison.head}
+              {tr("起点 ")}{d.comparison.base}{tr(" · 版本 ")}{d.comparison.head}
             </p>
           )}
           <div className="flex gap-3 text-ink-muted items-center flex-wrap tabular-nums">
@@ -261,7 +262,7 @@ export function DeliveryReport({
                 <span className="text-ok">+{v.added}</span> <span className="text-err">−{v.removed}</span>
               </span>
             )}
-            {v.repairs.length > 0 && <span>自动修复 {v.repairs.length} 轮</span>}
+            {v.repairs.length > 0 && <span>{tr("自动修复 ")}{v.repairs.length}{tr(" 轮")}</span>}
           </div>
 
           {d.candidateDir && (
@@ -274,30 +275,30 @@ export function DeliveryReport({
               }}
             >
               <FolderOpen className="w-3.5 h-3.5" />
-              打开候选目录 · {d.candidate}
+              {tr("打开候选目录 · ")}{d.candidate}
             </button>
           )}
 
           {!!v.checks.length && <Checks checks={v.checks} />}
           {!!v.repairs.length && (
             <details open={v.repairs.some((r) => !!r.error)} className="space-y-1 text-ink-secondary">
-              <summary className="cursor-pointer">自动修复记录</summary>
+              <summary className="cursor-pointer">{tr("自动修复记录")}</summary>
               {v.repairs.map((r, i) => (
                 <div className="break-all" key={i}>
-                  第 {i + 1} 轮 · {agentShortName(r.agent)} · {r.errors.join('、')} {r.error}
+                  {tr("第 ")}{i + 1}{tr(" 轮 · ")}{agentShortName(r.agent)} · {r.errors.join('、')} {r.error}
                 </div>
               ))}
             </details>
           )}
           {!!v.baseline.length && (
             <details>
-              <summary className="text-ink-muted cursor-pointer">修改前的检查结果</summary>
+              <summary className="text-ink-muted cursor-pointer">{tr("修改前的检查结果")}</summary>
               <Checks checks={v.baseline} />
             </details>
           )}
           {!!v.files.length && (
             <details>
-              <summary className="text-ink-muted cursor-pointer">文件清单</summary>
+              <summary className="text-ink-muted cursor-pointer">{tr("文件清单")}</summary>
               <pre className="font-mono text-[11px] text-ink-secondary whitespace-pre-wrap break-all select-text">
                 {v.files.join('\n')}
               </pre>

@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { OpenDeliverables } from './deliverables/OpenDeliverables';
 import { fileManager } from '../shared/platform';
 import { createPortal } from 'react-dom';
@@ -65,7 +66,7 @@ function Media({ data }: { data: ProjectPreview }) {
   return (
     <div className="grid place-items-center p-2">
       {data.type.startsWith('image/') ? (
-        <img className="max-h-[45vh] object-contain" src={url} alt="交付图片" />
+        <img className="max-h-[45vh] object-contain" src={url} alt={tr("交付图片")} />
       ) : data.type.startsWith('audio/') ? (
         <audio controls src={url} />
       ) : (
@@ -82,13 +83,13 @@ export function ResultContent({ data, expanded = false }: { data: ProjectPreview
     return (
       <div className={expanded ? 'bg-hover flex flex-col h-full' : 'bg-hover'}>
         <div className="flex items-center gap-2 px-3 py-1.5 text-[11px] text-ink-muted">
-          <span className="flex-1">静态预览 · 脚本及外部资源已停用</span>
+          <span className="flex-1">{tr("静态预览 · 脚本及外部资源已停用")}</span>
           {[false, true].map((v) => (
             <button
               key={String(v)}
               onClick={() => setMobile(v)}
               aria-pressed={mobile === v}
-              aria-label={v ? '手机宽度' : '桌面宽度'}
+              aria-label={v ? tr("手机宽度") : tr("桌面宽度")}
               className={'cursor-pointer p-1 rounded ' + (mobile === v ? 'bg-surface text-ink' : '')}
             >
               {v ? <Smartphone size={14} /> : <Monitor size={14} />}
@@ -96,7 +97,7 @@ export function ResultContent({ data, expanded = false }: { data: ProjectPreview
           ))}
         </div>
         <iframe
-          title="网页静态预览"
+          title={tr("网页静态预览")}
           tabIndex={-1}
           sandbox=""
           referrerPolicy="no-referrer"
@@ -136,9 +137,9 @@ export function ResultContent({ data, expanded = false }: { data: ProjectPreview
       ) : (
         <pre className="text-[11.5px] select-text leading-relaxed font-mono whitespace-pre-wrap">{data.body}</pre>
       )}
-      {table && <p className="text-ink-muted mt-2">简表按分隔符显示前 100 行、32 列</p>}
+      {table && <p className="text-ink-muted mt-2">{tr("简表按分隔符显示前 100 行、32 列")}</p>}
       {(data.truncated || (data.type === 'text/markdown' && data.body.length > 24000)) && (
-        <p className="text-warn mt-2">内容较长，仅展示开头部分。</p>
+        <p className="text-warn mt-2">{tr("内容较长，仅展示开头部分。")}</p>
       )}
     </div>
   );
@@ -184,7 +185,7 @@ export function ResultsGallery({
       .catch((e) => {
         if (live)
           setError(
-            String(e.message).includes('ENOENT') ? '文件已删除或移动。' : '无法预览这个文件，请在项目文件夹中查看。',
+            String(e.message).includes('ENOENT') ? tr("文件已删除或移动。") : tr("无法预览这个文件，请在项目文件夹中查看。"),
           );
       });
     return () => {
@@ -200,9 +201,9 @@ export function ResultsGallery({
         onClick={() => setOpen(!open)}
       >
         <PanelsTopLeft size={16} className="text-gemini" />
-        <b className="text-[13px]">成果预览</b>
+        <b className="text-[13px]">{tr("成果预览")}</b>
         <span className="text-ink-muted">
-          {list.length} 个文件 · {pending ? '候选版本' : '当前项目文件，可能与交付时不同'}
+          {list.length}{tr(" 个文件 · ")}{pending ? tr("候选版本") : tr("当前项目文件，可能与交付时不同")}
         </span>
         <span className="flex-1" />
         {!open &&
@@ -242,7 +243,7 @@ export function ResultsGallery({
                   className="cursor-pointer hover:text-gemini"
                   onClick={() => openPage(selected, pending ? runId : undefined)}
                 >
-                  打开网页
+                  {tr("打开网页")}
                 </button>
               )}
               {!pending && window.agentHub.editResult && previewType(selected)?.startsWith('text/') && (
@@ -251,14 +252,14 @@ export function ResultsGallery({
                   onClick={() =>
                     void window.agentHub
                       ?.editResult?.(runId, selected)
-                      .catch(() => setActionError(`无法打开文本文件，请在${fileManager}中选择编辑器。`))
+                      .catch(() => setActionError(tr("无法打开文本文件，请在{0}中选择编辑器。", tr(fileManager))))
                   }
                 >
-                  用编辑器打开
+                  {tr("用编辑器打开")}
                 </button>
               )}
               <button
-                aria-label="刷新预览"
+                aria-label={tr("刷新预览")}
                 className="cursor-pointer hover:text-gemini"
                 onClick={() => select(selected)}
               >
@@ -269,12 +270,12 @@ export function ResultsGallery({
                 onClick={() =>
                   void window.agentHub
                     ?.revealFile(runId, selected)
-                    .catch(() => setActionError('无法定位，文件可能已移动。'))
+                    .catch(() => setActionError(tr("无法定位，文件可能已移动。")))
                 }
               >
-                <FolderOpen size={14} />在{fileManager}中显示
+                <FolderOpen size={14} />{tr("在{0}中显示", tr(fileManager))}
               </button>
-              <button aria-label="收起预览" className="cursor-pointer hover:text-gemini" onClick={() => setOpen(false)}>
+              <button aria-label={tr("收起预览")} className="cursor-pointer hover:text-gemini" onClick={() => setOpen(false)}>
                 <X size={14} />
               </button>
             </div>
@@ -288,7 +289,7 @@ export function ResultsGallery({
             ) : data ? (
               <ResultContent key={selected} data={data} />
             ) : (
-              <p className="m-4 text-ink-muted">{previewType(selected) ? '读取文件中…' : '正在定位文件…'}</p>
+              <p className="m-4 text-ink-muted">{previewType(selected) ? tr("读取文件中…") : tr("正在定位文件…")}</p>
             )}
           </div>
         </div>
@@ -323,29 +324,29 @@ export function ViewResults({ runId, delivery }: { runId?: string; delivery?: De
         }}
       >
         <PanelsTopLeft size={14} />
-        查看成果
+        {tr("查看成果")}
       </Button>
       {show &&
         createPortal(
           <dialog
             ref={ref}
-            aria-label="查看成果"
+            aria-label={tr("查看成果")}
             onKeyDown={(e) => e.stopPropagation()}
             onCancel={() => setShow(false)}
             className="app-no-drag fixed m-auto w-[90vw] max-w-[1150px] max-h-[88vh] rounded-2xl border border-line shadow-2xl text-ink bg-surface p-5 backdrop:bg-black/30 backdrop:backdrop-blur-[3px]"
           >
             <div className="flex items-center gap-3 mb-4">
-              <h2 className="text-base font-semibold mr-auto">{pending ? '待采纳的成果' : '项目成果'}</h2>
+              <h2 className="text-base font-semibold mr-auto">{pending ? tr("待采纳的成果") : tr("项目成果")}</h2>
               {!pending && window.agentHub.resultFolder && (
                 <Button
                   size="sm"
                   onClick={() => void window.agentHub?.resultFolder?.(runId).catch((e) => setError(e.message))}
                 >
                   <FolderOpen size={14} />
-                  打开项目文件夹
+                  {tr("打开项目文件夹")}
                 </Button>
               )}
-              <Button variant="ghost" size="sm" aria-label="关闭成果" onClick={() => setShow(false)}>
+              <Button variant="ghost" size="sm" aria-label={tr("关闭成果")} onClick={() => setShow(false)}>
                 <X size={16} />
               </Button>
             </div>
@@ -357,7 +358,7 @@ export function ViewResults({ runId, delivery }: { runId?: string; delivery?: De
             {files.length ? (
               <ResultsGallery runId={runId} files={files} pending={pending} expanded />
             ) : (
-              <p className="text-ink-secondary text-sm">这次没有记录到改动的文件，请查看工作总结或项目文件夹。</p>
+              <p className="text-ink-secondary text-sm">{tr("这次没有记录到改动的文件，请查看工作总结或项目文件夹。")}</p>
             )}
           </dialog>,
           document.body,

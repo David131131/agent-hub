@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useRef, useState } from 'react';
 import type { DesktopCase, DesktopCheck, DesktopCheckClient } from '../../shared/desktopChecks';
 import type { CheckCommand } from '../../shared/checks';
@@ -28,7 +29,7 @@ export function useDesktopCheck(client: DesktopCheckClient, { dir, runId }: Prev
   }, [client, runtimeId]);
 
   function accept(r: DesktopCheck, id?: string) {
-    if (r.runtimeId !== runtimeId || r.dir !== dir || r.runId !== runId || (id && r.id !== id)) throw new Error('验收目标已变化，请重新确认窗口。');
+    if (r.runtimeId !== runtimeId || r.dir !== dir || r.runId !== runId || (id && r.id !== id)) throw new Error(tr("验收目标已变化，请重新确认窗口。"));
     active.current = isActive(r) ? r.id : '';
     setReport(r);
   }
@@ -69,7 +70,7 @@ export function useDesktopCheck(client: DesktopCheckClient, { dir, runId }: Prev
   }
   function start(steps: DesktopCase[], capture: boolean) {
     if (active.current) return;
-    void act('等待授权', async () => {
+    void act(tr("等待授权"), async () => {
       const r = await client.startDesktopCheck!({ dir, runId, runtimeId, steps, capture });
       if (!live.current) {
         if (isActive(r)) await client.controlDesktopCheck!(r.id, 'stop');
@@ -80,7 +81,7 @@ export function useDesktopCheck(client: DesktopCheckClient, { dir, runId }: Prev
   }
   function control(command: CheckCommand) {
     if (!id || active.current !== id) return;
-    void act('处理中', async () => {
+    void act(tr("处理中"), async () => {
       const r = await client.controlDesktopCheck!(id, command);
       if (live.current) accept(r, id);
     });

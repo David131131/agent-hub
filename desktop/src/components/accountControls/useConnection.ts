@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useRef, useState } from 'react';
 import type { HubClient } from '../../shared/client';
 import {
@@ -26,10 +27,10 @@ export interface ConnectionProps {
 type Prompt = 'details' | 'disable' | 'test' | 'login' | 'install' | 'dshKey';
 type Action = ConnectionAction | 'test';
 const failures: Record<Action, string> = {
-  inspect: '检测失败，请稍后重新检测。', test: '测试未通过，请检查账号和网络后重试。',
-  enable: '启用失败，请重新检测。', disable: '关闭失败，请重新检测。',
-  install: '安装未完成，请检查网络后重试。', login: '授权未完成，请重新连接。',
-  dshKey: '密钥未保存，请检查后重试。', cancel: '未能确认取消，请重新检测。',
+  get inspect() { return tr("检测失败，请稍后重新检测。"); }, get test() { return tr("测试未通过，请检查账号和网络后重试。"); },
+  get enable() { return tr("启用失败，请重新检测。"); }, get disable() { return tr("关闭失败，请重新检测。"); },
+  get install() { return tr("安装未完成，请检查网络后重试。"); }, get login() { return tr("授权未完成，请重新连接。"); },
+  get dshKey() { return tr("密钥未保存，请检查后重试。"); }, get cancel() { return tr("未能确认取消，请重新检测。"); },
 };
 
 export function useConnection(props: ConnectionProps) {
@@ -132,7 +133,7 @@ export function useConnection(props: ConnectionProps) {
         if (reply.ok) {
           invalidate(id);
           legacy.current = true;
-          say('请完成操作后重新检测。');
+          say(tr("请完成操作后重新检测。"));
         } else say(failure);
         return;
       }
@@ -143,7 +144,7 @@ export function useConnection(props: ConnectionProps) {
         if (!live()) return;
         if (!reply.ok) {
           if (next !== 'dshKey') failure = safeMessage(reply.message, failure);
-          else if (reply.message === '已取消。') failure = '已取消保存。';
+          else if (reply.message === '已取消。') failure = tr("已取消保存。");
           throw new Error();
         }
         if (reply.status && providerId(reply.status.id) !== provider) throw new Error();
@@ -157,7 +158,7 @@ export function useConnection(props: ConnectionProps) {
         const result = await send(action, key);
         if (!live()) return;
         if (action === 'inspect' && intent === 'check') {
-          say(result ? '本机检测结果 · ' + connectionState(provider, [{ ...result, disabled: false }]).label : '检测完成');
+          say(result ? tr("本机检测结果 · ") + connectionState(provider, [{ ...result, disabled: false }]).label : tr("检测完成"));
         } else {
           if (action !== 'inspect') invalidate(id);
           const status = result ?? (action !== 'inspect' ? await send('inspect') : undefined);
@@ -168,11 +169,11 @@ export function useConnection(props: ConnectionProps) {
           if (next !== 'enable') {
             if (next === action || action === 'login' || action === 'dshKey') {
               failure = action === 'login' && provider === 'kimi'
-                ? '请确认已在 Kimi Code 登录并选择默认模型，然后重新检测。' : failures[action];
+                ? tr("请确认已在 Kimi Code 登录并选择默认模型，然后重新检测。") : failures[action];
               throw new Error();
             }
             if (action === 'install') {
-              failure = '安装已完成，请重新检测后连接账号。';
+              failure = tr("安装已完成，请重新检测后连接账号。");
               await refresh();
               if (!live() || revision.current !== account) return;
             }
@@ -188,11 +189,11 @@ export function useConnection(props: ConnectionProps) {
           invalidate(id);
         }
       }
-      failure = '操作已完成，状态更新失败，请重新检测。';
+      failure = tr("操作已完成，状态更新失败，请重新检测。");
       await refresh(action === 'disable' || action === 'cancel' || intent === 'check' ? undefined : id);
     } catch (error) {
       if (action === 'test' && error instanceof Error && error.message.includes('仅本地模式'))
-        failure = '当前项目仅允许使用本地模型，请检查项目的用量设置。';
+        failure = tr("当前项目仅允许使用本地模型，请检查项目的用量设置。");
       if (live() && account === revision.current) say(failure);
     } finally {
       if (live()) {

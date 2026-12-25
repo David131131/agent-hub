@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { ConnectionRow } from './accountControls/ConnectionRow';
 import { paused } from './accountControls/model';
 import type { AgentSnapshot, HubConfig } from '../shared/types';
@@ -6,7 +7,8 @@ import { ShieldCheck } from 'lucide-react';
 import type { HubClient } from '../shared/client';
 import type { ConnectionSettings } from '../shared/connections';
 import type { LocalProviderId, LocalServiceViewState, LocalModelRef } from '../shared/localModels';
-import { agentMeta, CLOUD_ENDPOINTS, CLOUD_IDS, type ApiProvider, type AgentId, type CloudId } from '../shared/types';
+import { agentDisplay as agentMeta } from '../shared/routing';
+import { CLOUD_ENDPOINTS, CLOUD_IDS, type ApiProvider, type AgentId, type CloudId } from '../shared/types';
 import { AgentSprite } from './pixel/AgentSprite';
 import { shouldShowMascot, useMascotMode } from './pixel/registry';
 import { AgentDot } from './ui/Icons';
@@ -25,7 +27,7 @@ type Props = {
   onInvalidate: (id: AgentId) => void;
 };
 const services = ['ollama', 'lmstudio'] as const;
-const message = (err: unknown) => (err instanceof Error ? err.message : '无法读取连接设置。');
+const message = (err: unknown) => (err instanceof Error ? err.message : tr("无法读取连接设置。"));
 
 export function ConnectionsPanel({ kind, ...props }: Props & { kind: 'local' | 'api' | 'cloud' }) {
   const [settings, set] = useState<ConnectionSettings>();
@@ -50,7 +52,7 @@ export function ConnectionsPanel({ kind, ...props }: Props & { kind: 'local' | '
   if (!settings)
     return (
       <p role="status" className="text-sm text-ink-muted">
-        {error || '读取本机设置…'}
+        {error || tr("读取本机设置…")}
       </p>
     );
   if (kind === 'local') return <Local {...props} settings={settings} />;
@@ -58,7 +60,7 @@ export function ConnectionsPanel({ kind, ...props }: Props & { kind: 'local' | '
   return (
     <div className="space-y-4">
       {kind === 'cloud' && (
-        <fieldset aria-label="云端服务商" disabled={busy} className="grid grid-cols-5 gap-2">
+        <fieldset aria-label={tr("云端服务商")} disabled={busy} className="grid grid-cols-5 gap-2">
           {CLOUD_IDS.map((item) => {
             const saved = settings.providers[item];
             return (
@@ -84,7 +86,7 @@ export function ConnectionsPanel({ kind, ...props }: Props & { kind: 'local' | '
                   {agentMeta(item).shortName}
                 </span>
                 <span className="block mt-1 text-[11px] truncate text-ink-muted" title={saved?.model}>
-                  {paused(item, props.statuses ?? []) ? '已关闭' : saved ? '已保存 · ' + saved.model : agentMeta(item).provider}
+                  {paused(item, props.statuses ?? []) ? tr("已关闭") : saved ? tr("已保存 · ") + saved.model : agentMeta(item).provider}
                 </span>
               </button>
             );
@@ -94,7 +96,7 @@ export function ConnectionsPanel({ kind, ...props }: Props & { kind: 'local' | '
       <Api key={id} {...props} id={id} settings={settings} update={set} busy={busy} wait={wait} />
       {kind === 'cloud' && (id === 'qwen' || id === 'glm') && (
         <p className="text-xs leading-5 text-ink-muted px-1">
-          已在电脑上加载 {agentMeta(id).shortName} 模型？到「本地模型」连接 Ollama 或 LM Studio，无需填写云端密钥。
+          {tr("已在电脑上加载 ")}{agentMeta(id).shortName}{tr(" 模型？到「本地模型」连接 Ollama 或 LM Studio，无需填写云端密钥。")}
         </p>
       )}
     </div>
@@ -185,7 +187,7 @@ function Local({ client, settings, statuses = [], config, onVerified, onInvalida
       {states.map(state => <ConnectionRow key={state.service.provider} id={state.service.provider} client={client}
         config={config} statuses={statuses} configured={!!state.selectedModelId} locked={!!state.busy}
         refresh={onRefresh} invalidate={onInvalidate} verify={onVerified}/> )}
-      <p className="pt-2 text-xs text-ink-muted">关闭连接会保留端口和默认模型，不退出本机应用。启用后可检查服务和选择模型。</p>
+      <p className="pt-2 text-xs text-ink-muted">{tr("关闭连接会保留端口和默认模型，不退出本机应用。启用后可检查服务和选择模型。")}</p>
     </div>}
     <LocalModelsPanel
       services={states.filter(s => !disabled.includes(s.service.provider))}
@@ -195,7 +197,7 @@ function Local({ client, settings, statuses = [], config, onVerified, onInvalida
       onTestModel={run('test')}
       onCancelTest={(id) => {
         cancel(id);
-        patch(id, { busy: undefined, testingModelId: undefined, feedback: { ok: false, message: '测试已取消。' } });
+        patch(id, { busy: undefined, testingModelId: undefined, feedback: { ok: false, message: tr("测试已取消。") } });
       }}
       onPortChange={(id, port) => {
         cancel(id);
@@ -269,9 +271,9 @@ function Api({
         if (!mounted.current || request !== epoch.current || state.disabled) return;
         if (saved && verifiedTarget(state, id, saved.model)) {
           onVerified(id);
-          say('测试成功。可在项目团队中启用 ' + name + '。');
+          say(tr("测试成功。可在项目团队中启用 ") + name + '。');
         } else {
-          say(state.auth === 'ok' ? '测试结果与已保存的模型不符，请重新检测。' : '测试失败，请检查密钥、模型和网络。');
+          say(state.auth === 'ok' ? tr("测试结果与已保存的模型不符，请重新检测。") : tr("测试失败，请检查密钥、模型和网络。"));
         }
       } else {
         const next = await client.saveApi(
@@ -285,7 +287,7 @@ function Api({
         update(next);
         address(entry?.url ?? endpoints?.[0].url ?? '');
         choose(entry?.model ?? '');
-        say(entry ? '已保存到本机。测试成功后，请在项目团队中启用。' : '已移除连接和密钥。');
+        say(entry ? tr("已保存到本机。测试成功后，请在项目团队中启用。") : tr("已移除连接和密钥。"));
         await onRefresh();
       }
     } catch (err) {
@@ -302,7 +304,7 @@ function Api({
         <ConnectionRow id={id} client={client} statuses={statuses} config={config} onBusy={setChanging}
           configured={!!saved} locked={busy} refresh={onRefresh} verify={onVerified} invalidate={onInvalidate}/>
         <p className="mt-1 text-xs text-ink-muted">
-          用于对话、规划、评审和总结。请选择支持 Chat Completions 的模型，测试和调用可能单独计费。
+          {tr("用于对话、规划、评审和总结。请选择支持 Chat Completions 的模型，测试和调用可能单独计费。")}
         </p>
       </header>
       <form
@@ -319,7 +321,7 @@ function Api({
           {endpoints ? (
             <div className="col-span-2">
               <label>
-                服务区域
+                {tr("服务区域")}
                 <select
                   className={input}
                   value={url}
@@ -341,7 +343,7 @@ function Api({
             </div>
           ) : (
             <label className="col-span-2">
-              服务地址
+              {tr("服务地址")}
               <input
                 className={input}
                 type="url"
@@ -354,33 +356,33 @@ function Api({
             </label>
           )}
           <label>
-            {id === 'doubao' ? '模型 ID 或接入点 ID' : '模型 ID'}
+            {id === 'doubao' ? tr("模型 ID 或接入点 ID") : tr("模型 ID")}
             <input
               className={input}
               required
               maxLength={200}
-              placeholder={id === 'doubao' ? '填入方舟控制台中的 ID' : '服务商提供的模型名称'}
+              placeholder={id === 'doubao' ? tr("填入方舟控制台中的 ID") : tr("服务商提供的模型名称")}
               value={model}
               onChange={(e) => choose(e.target.value)}
             />
           </label>
           <label>
-            API 密钥
+            {tr("API 密钥")}
             <input
               className={input}
               type="password"
               autoComplete="off"
               maxLength={4096}
               required
-              placeholder={saved ? '已保存，修改时需重新输入' : '输入密钥'}
+              placeholder={saved ? tr("已保存，修改时需重新输入") : tr("输入密钥")}
               value={key}
               onChange={(e) => secret(e.target.value)}
             />
           </label>
           <div className="col-span-2 flex items-start gap-2 text-xs text-ink-muted leading-5">
             <ShieldCheck size={16} className="mt-0.5 shrink-0" />
-            关闭连接会保留本机加密保存的密钥。启用后，项目上下文会发送至所选服务。
-            {!custom && '请使用该区域的标准 API 密钥。'}
+            {tr("关闭连接会保留本机加密保存的密钥。启用后，项目上下文会发送至所选服务。")}
+            {!custom && tr("请使用该区域的标准 API 密钥。")}
           </div>
           <div className="col-span-2 flex items-center gap-2 flex-wrap">
             <Button
@@ -388,22 +390,22 @@ function Api({
               variant={current ? 'secondary' : 'primary'}
               disabled={!key.trim() || !url.trim() || !model.trim()}
             >
-              保存连接
+              {tr("保存连接")}
             </Button>
             {client.testAgent && saved && (
               <Button
                 type="button"
                 variant={current ? 'primary' : 'secondary'}
                 disabled={!current || localOnly || disabled}
-                title={disabled ? '请先启用连接' : localOnly ? '仅本地模式不测试云端接口' : undefined}
+                title={disabled ? tr("请先启用连接") : localOnly ? tr("仅本地模式不测试云端接口") : undefined}
                 onClick={() => void handle('test')}
               >
-                测试已保存的连接
+                {tr("测试已保存的连接")}
               </Button>
             )}
             {saved && (
               <Button type="button" variant="ghost" className="ml-auto" onClick={() => void handle('remove')}>
-                移除连接
+                {tr("移除连接")}
               </Button>
             )}
           </div>
@@ -411,7 +413,7 @@ function Api({
       </form>
       {(busy || feedback) && (
         <p role="status" className="text-sm text-ink-secondary">
-          {busy ? '处理中…' : feedback}
+          {busy ? tr("处理中…") : feedback}
         </p>
       )}
     </section>

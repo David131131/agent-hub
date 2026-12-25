@@ -1,8 +1,10 @@
+import { tr } from '../src/i18n/index.js';
 import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, powerMonitor, Tray } from 'electron';
 import type { WorkspaceState, WorkspaceUpdate } from '../src/shared/types.js';
 import type { DesktopCommand, DesktopStatus, QuietTask } from '../src/shared/desktop.js';
 import type { NotificationTarget } from '../src/shared/notifications.js';
 import { DesktopStore } from './desktopStore.js';
+import { setLanguage } from '../src/i18n/index.js';
 import { trackWindow } from './windowPlacement.js';
 import { destination, menuProjects, SilenceTracker } from './background.js';
 import { setClaudeQuotaConsent } from './claudeUsage.js';
@@ -57,6 +59,7 @@ export class DesktopShell {
     private focus: () => void,
     private navigate: (target: DesktopTarget) => void,
   ) {
+    setLanguage(this.store.language);
     setClaudeQuotaConsent(this.store.claude);
     if (canLaunch()) {
       try {
@@ -101,9 +104,9 @@ export class DesktopShell {
       void dialog
         .showMessageBox({
           type: 'warning',
-          message: 'Agent Hub 界面意外退出',
-          detail: '后台任务仍由主进程管理。重新打开界面可以检查进度，不会重新提交任务。',
-          buttons: ['重新打开界面', '稍后查看'],
+          message: tr("Agent Hub 界面意外退出"),
+          detail: tr("后台任务仍由主进程管理。重新打开界面可以检查进度，不会重新提交任务。"),
+          buttons: [tr("重新打开界面"), tr("稍后查看")],
           defaultId: 0,
           cancelId: 1,
         })
@@ -146,6 +149,7 @@ export class DesktopShell {
   private status(): DesktopStatus {
     return {
       launchSupported: canLaunch(),
+      language: this.store.language,
       launch: this.launch,
       claude: this.store.claude,
       diagnostics: this.store.diagnostics,
@@ -166,26 +170,32 @@ export class DesktopShell {
   }
   async command(action: DesktopCommand) {
     if (action === 'status') return this.status();
+    if (action === 'languageEn' || action === 'languageZh') {
+      this.store.setLanguage(action === 'languageZh' ? 'zh-CN' : 'en');
+      setLanguage(this.store.language);
+      this.lastMenu = '';
+      this.refresh();
+    }
     if (action === 'acknowledge') this.store.problem = undefined;
     if (action === 'launchOn' || action === 'launchOff') {
-      if (!canLaunch()) throw Error('仅安装版可设置登录启动。');
+      if (!canLaunch()) throw Error(tr("仅安装版可设置登录启动。"));
       const openAtLogin = action === 'launchOn';
       app.setLoginItemSettings({ openAtLogin });
       this.launch = app.getLoginItemSettings().openAtLogin;
-      if (this.launch !== openAtLogin) throw Error('未能更改登录启动，请检查系统登录项设置。');
+      if (this.launch !== openAtLogin) throw Error(tr("未能更改登录启动，请检查系统登录项设置。"));
     }
     if (action === 'enableClaude' && !this.store.claude) {
       const win = this.window();
-      if (this.authorizing || !win || !win.isVisible()) throw Error('请在主窗口确认额度查询。');
+      if (this.authorizing || !win || !win.isVisible()) throw Error(tr("请在主窗口确认额度查询。"));
       const request = Symbol();
       this.authorizing = request;
       try {
         const answer = await dialog.showMessageBox(win, {
           type: 'question',
-          message: '允许查询 Claude 订阅额度？',
+          message: tr("允许查询 Claude 订阅额度？"),
           detail:
-            '开启后，Agent Hub 会读取本机 Claude Code 凭证文件或 macOS 钥匙串中的登录令牌，仅向 api.anthropic.com 查询额度。窗口可见时会定期刷新。令牌不会写入应用设置，可随时在账号或全局配置中关闭。',
-          buttons: ['取消', '允许查询'],
+            tr("开启后，Agent Hub 会读取本机 Claude Code 凭证文件或 macOS 钥匙串中的登录令牌，仅向 api.anthropic.com 查询额度。窗口可见时会定期刷新。令牌不会写入应用设置，可随时在账号或全局配置中关闭。"),
+          buttons: [tr("取消"), tr("允许查询")],
           defaultId: 0,
           cancelId: 0,
         });
@@ -233,8 +243,8 @@ export class DesktopShell {
       try {
         if (!Notification.isSupported()) continue;
         const n = new Notification({
-          title: '任务已 5 分钟没有新输出',
-          body: '任务仍在运行，部分工具会在结束后返回结果。点击查看进度。',
+          title: tr("任务已 5 分钟没有新输出"),
+          body: tr("任务仍在运行，部分工具会在结束后返回结果。点击查看进度。"),
         });
         this.quietAlerts.set(q.path, n);
         n.on('click', () => {
@@ -266,23 +276,23 @@ export class DesktopShell {
     const signature = JSON.stringify([active, projects]);
     if (signature === this.lastMenu) return;
     const waiting = projects.reduce((n, p) => n + p.waiting, 0);
-    const summary = active + ' 个项目运行中 · ' + waiting + ' 项待处理';
+    const summary = active + tr(" 个项目运行中 · ") + waiting + tr(" 项待处理");
     const item = (label: string, target: DesktopTarget) => ({ label, click: () => this.navigate(target) });
     tray.setToolTip('Agent Hub · ' + summary);
     tray.setTitle(waiting ? '! ' + waiting : active ? String(active) : '');
     tray.setContextMenu(
       Menu.buildFromTemplate([
-        { label: '打开 Agent Hub', click: this.focus },
-        item('新建任务…', { action: 'new-task' }),
+        { label: tr("打开 Agent Hub"), click: this.focus },
+        item(tr("新建任务…"), { action: 'new-task' }),
         { type: 'separator' },
         { label: summary, enabled: false },
         ...projects.map((p) =>
           p.items.length
-            ? { label: p.label, submenu: [item('打开项目', p.target), ...p.items.map((t) => item(t.label, t.target))] }
+            ? { label: p.label, submenu: [item(tr("打开项目"), p.target), ...p.items.map((t) => item(t.label, t.target))] }
             : item(p.label, p.target),
         ),
         { type: 'separator' },
-        { label: '退出 Agent Hub', click: () => app.quit() },
+        { label: tr("退出 Agent Hub"), click: () => app.quit() },
       ]),
     );
     this.lastMenu = signature;

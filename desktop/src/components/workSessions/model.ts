@@ -1,19 +1,20 @@
+import { tr } from '../../i18n/index.js';
 import type { WorkCommand, WorkMember, WorkPhase, WorkRound, WorkSession, WorkState } from '../../shared/workSessions.js';
 
 export const phaseName: Record<WorkPhase, string> = {
-  confirming: '等待确认', running: '执行中', waiting: '等待中', checking: '检查中', stopping: '正在停止',
-  pending: '待审阅', published: '已采纳', discarded: '已放弃', reverted: '已撤销',
-  failed: '执行失败', stopped: '已停止', interrupted: '已中断',
+  get confirming() { return tr("等待确认"); }, get running() { return tr("执行中"); }, get waiting() { return tr("等待中"); }, get checking() { return tr("检查中"); }, get stopping() { return tr("正在停止"); },
+  get pending() { return tr("待审阅"); }, get published() { return tr("已采纳"); }, get discarded() { return tr("已放弃"); }, get reverted() { return tr("已撤销"); },
+  get failed() { return tr("执行失败"); }, get stopped() { return tr("已停止"); }, get interrupted() { return tr("已中断"); },
 };
-export const continuityName = { new: '新会话', verified: '原生续接已确认', unverified: '续接未确认', history: '按历史继续' };
-export const checkName = { passed: '通过', failed: '失败', existing: '已有问题', skipped: '跳过' };
-export const verificationName = { passed: '检查通过', failed: '检查失败', unverified: '未完整验证', cancelled: '检查取消' };
+export const continuityName = { get new() { return tr("新会话"); }, get verified() { return tr("原生续接已确认"); }, get unverified() { return tr("续接未确认"); }, get history() { return tr("按历史继续"); } };
+export const checkName = { get passed() { return tr("通过"); }, get failed() { return tr("失败"); }, get existing() { return tr("已有问题"); }, get skipped() { return tr("跳过"); } };
+export const verificationName = { get passed() { return tr("检查通过"); }, get failed() { return tr("检查失败"); }, get unverified() { return tr("未完整验证"); }, get cancelled() { return tr("检查取消"); } };
 export const maxPrompt = 16_000;
 export type Mutation = Exclude<WorkCommand, {type:'list'}>;
 
 export function modelLabel(member: WorkMember) {
-  return (member.engine === 'native' ? '原生 CLI' : 'Hub 工具') +
-    (member.resume === 'native' ? ' · 支持原生续接' : ' · 按历史继续');
+  return (member.engine === 'native' ? tr("原生 CLI") : tr("Hub 工具")) +
+    (member.resume === 'native' ? tr(" · 支持原生续接") : tr(" · 按历史继续"));
 }
 
 export function active(round?: WorkRound) {
@@ -22,7 +23,7 @@ export function active(round?: WorkRound) {
 
 export function elapsedLabel(started: number, now: number) {
   const seconds = Math.max(0, Math.floor((now - started) / 1000));
-  return seconds < 60 ? seconds + ' 秒' : Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒';
+  return seconds < 60 ? seconds + tr(" 秒") : Math.floor(seconds / 60) + tr(" 分 ") + (seconds % 60) + tr(" 秒");
 }
 
 export function currentCandidate(session: WorkSession) {
@@ -32,18 +33,18 @@ export function currentCandidate(session: WorkSession) {
 export function blockReason(state: WorkState, session: WorkSession) {
   if (session.blocked) return session.blocked;
   const current = state.members.find(m => m.id === session.member.id);
-  if (!current) return state.warning ? '暂时无法确认执行成员，请刷新。' : '原成员已不可用，可以查看历史记录。';
-  if (current.fingerprint !== session.member.fingerprint) return '成员配置已变更。请另建工作会话，旧会话不会改派。';
+  if (!current) return state.warning ? tr("暂时无法确认执行成员，请刷新。") : tr("原成员已不可用，可以查看历史记录。");
+  if (current.fingerprint !== session.member.fingerprint) return tr("成员配置已变更。请另建工作会话，旧会话不会改派。");
   if (current.blocked) return current.blocked;
   if (state.busy) return state.busy;
-  if (state.remaining !== undefined && state.remaining <= 0) return '今日项目调用次数已用完。';
-  if (active(session.rounds.at(-1))) return '本轮尚未结束，可以先保存下一轮草稿。';
+  if (state.remaining !== undefined && state.remaining <= 0) return tr("今日项目调用次数已用完。");
+  if (active(session.rounds.at(-1))) return tr("本轮尚未结束，可以先保存下一轮草稿。");
 }
 
 export function runCommand(state: WorkState, session: WorkSession, text: string): Extract<WorkCommand,{type:'run'}> {
   const reason = blockReason(state, session);
   if (reason) throw Error(reason);
-  if (!text.trim() || text.length > maxPrompt) throw Error('请输入 1 至 16000 字的工作目标。');
+  if (!text.trim() || text.length > maxPrompt) throw Error(tr("请输入 1 至 16000 字的工作目标。"));
   const lastId = session.rounds.at(-1)?.id;
   const groupId = state.groups?.find(g => g.ids.includes(session.id))?.id;
   return {type:'run', projectKey:state.projectKey, id:session.id, text, fingerprint:session.member.fingerprint,
@@ -68,15 +69,15 @@ export function matching(session: WorkSession, query: string) {
 }
 
 export function usage(round: WorkRound) {
-  if (round.revalidatedFrom && round.calls === 0) return '仅在本机检查 · 未调用模型';
+  if (round.revalidatedFrom && round.calls === 0) return tr("仅在本机检查 · 未调用模型");
   if (active(round)) {
-    if (round.calls === undefined && round.tokens === undefined) return '本轮用量将在结束后汇总';
-    return [round.calls === undefined ? undefined : round.calls + ' 次调用',
-      round.tokens === undefined ? '等待 Token 回报' : round.tokens.toLocaleString() + ' Token'].filter(Boolean).join(' · ');
+    if (round.calls === undefined && round.tokens === undefined) return tr("本轮用量将在结束后汇总");
+    return [round.calls === undefined ? undefined : round.calls + tr(" 次调用"),
+      round.tokens === undefined ? tr("等待 Token 回报") : round.tokens.toLocaleString() + ' Token'].filter(Boolean).join(' · ');
   }
-  return (round.calls === undefined ? '调用次数未记录' : round.calls + ' 次调用') + ' · ' +
-    (round.tokens === undefined ? 'Token 未上报' : round.tokens.toLocaleString() + ' Token') +
-    (round.tokens && round.includedCacheRead ? '（含缓存读取 ' + round.includedCacheRead.toLocaleString() + '）' : '');
+  return (round.calls === undefined ? tr("调用次数未记录") : round.calls + tr(" 次调用")) + ' · ' +
+    (round.tokens === undefined ? tr("Token 未上报") : round.tokens.toLocaleString() + ' Token') +
+    (round.tokens && round.includedCacheRead ? tr("（含缓存读取 ") + round.includedCacheRead.toLocaleString() + '）' : '');
 }
 
 export function forkRequest(state: WorkState, session: WorkSession): Extract<WorkCommand,{type:'fork'}>|undefined {

@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import type { WorkspaceUpdate } from './types.js';
 
 export interface NotificationTarget {
@@ -34,7 +35,7 @@ export function taskNotice({ state, reason, completedActivity }: WorkspaceUpdate
       tab: 'chat',
     };
     return {
-      title: state.requests.at(-1)?.query.kind === 'github' ? '需要你协助登录 GitHub' : '任务正在等待你的协助',
+      title: state.requests.at(-1)?.query.kind === 'github' ? tr("需要你协助登录 GitHub") : tr("任务正在等待你的协助"),
       target,
     };
   }
@@ -43,22 +44,22 @@ export function taskNotice({ state, reason, completedActivity }: WorkspaceUpdate
   let title: string;
   switch (state.notice) {
     case '待确认':
-      title = '执行计划需要你确认';
+      title = tr("执行计划需要你确认");
       break;
     case '待审阅':
-      title = '任务完成，请确认是否采纳改动';
+      title = tr("任务完成，请确认是否采纳改动");
       break;
     case '失败':
-      title = run ? '任务执行失败' : '请求失败';
+      title = run ? tr("任务执行失败") : tr("请求失败");
       break;
     case '已完成':
-      title = '任务已完成';
+      title = tr("任务已完成");
       break;
     case '部分完成':
-      title = '任务部分完成，请查看报告';
+      title = tr("任务部分完成，请查看报告");
       break;
     case '需检查':
-      title = run ? '任务结束，请检查结果' : '计划需要你检查';
+      title = run ? tr("任务结束，请检查结果") : tr("计划需要你检查");
       break;
     default:
       return;

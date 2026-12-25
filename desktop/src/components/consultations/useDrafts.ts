@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useReducer, useRef } from 'react';
 import type { ConsultationTopic } from '../../shared/consultations';
 import type { Change } from './useConsultations';
@@ -27,7 +28,7 @@ export function useDrafts(projectKey: string, change: Change) {
         await change({ type: 'draft', projectKey, id, text: edit.text });
         if (edits.get(id) === edit) edits.delete(id);
       } catch (e) {
-        edit.error = (e as Error).message || '请重试';
+        edit.error = (e as Error).message || tr("请重试");
       }
     };
     const previous = pending.get(id);

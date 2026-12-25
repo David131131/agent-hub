@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
@@ -21,7 +22,7 @@ export function Panel({ title, children, close, wide }: {
       <div className={'flex flex-col gap-4 p-5 ' + (wide ? 'h-full' : '')}>
         <header className="flex items-center gap-3">
           <h2 className="flex-1 font-semibold text-[15px] truncate">{title}</h2>
-          <Button aria-label={'关闭' + title} size="sm" variant="ghost" onClick={close}><X size={16}/></Button>
+          <Button aria-label={tr("关闭") + title} size="sm" variant="ghost" onClick={close}><X size={16}/></Button>
         </header>
         {children}
       </div>

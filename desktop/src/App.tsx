@@ -1,3 +1,4 @@
+import { tr } from './i18n/index.js';
 import { ActivityContext } from './components/workSessions/WorkScene';
 import { useProjectPins } from './components/useProjectPins';
 import { OpeningProject, useProjectStatus } from './components/ProjectStartup';
@@ -20,7 +21,9 @@ import { TaskActions } from './components/TaskActions';
 import { AssistancePanel } from './components/AssistancePanel';
 import { useAssistance } from './components/assistance/useAssistance';
 import { byTask, preferred, requestSummary, shortSummary, taskGroups, requestStatus, toneClass } from './components/assistance/displayState';
-import { applyProgress } from './shared/desktop';
+import { applyProgress, type DesktopStatus } from './shared/desktop';
+import { useSyncExternalStore } from 'react';
+import { language, subscribeLanguage } from './i18n';
 import { DesktopBanner, DesktopProvider, NewTaskDialog } from './components/DesktopPreferences';
 import { DEFAULT_REVIEWER, isProvider, isLocalAgent, memberStatuses, modelSettings, providerId, agentMeta, canWork } from './shared/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -103,7 +106,8 @@ function ChatWithMembers({client, ...props}: Omit<import('./shared/consultations
   return client ? <ConsultationWorkspace {...props} client={client} /> : <>{props.children}</>;
 }
 
-export function App() {
+export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
+  useSyncExternalStore(subscribeLanguage, language);
   const client = useMemo(() => getHubClient(), []);
   const isElectron = isElectronRuntime();
   const consultationClient = useMemo<ConsultationClient|undefined>(() =>
@@ -217,16 +221,16 @@ export function App() {
   const attachPreview = async (file: File) => {
     const current = attachmentTarget.current;
     if (!preview || current.preview !== preview || draftKey !== current.key || currentPath.current !== path)
-      throw new Error('预览或当前对话已改变，请重新截图。');
+      throw new Error(tr("预览或当前对话已改变，请重新截图。"));
     if(preview.work){
       if(!path || !preview.pendingId || !workClient || file.type!=='image/png' || file.size>8*1024*1024)
-        throw Error('请选择不超过 8 MiB 的候选版本 PNG 截图。');
-      if(evidence)throw Error('请先移除或提交已暂存的工作截图。');
+        throw Error(tr("请选择不超过 8 MiB 的候选版本 PNG 截图。"));
+      if(evidence)throw Error(tr("请先移除或提交已暂存的工作截图。"));
       const targets=screenshotTargets(await workClient.workSessions(path,{type:'list'}),preview.pendingId,preview.owner);
       if (preview.owner && (inspector.active.current?.kind!=='work' || inspector.active.current.id!==preview.owner.id ||
           inspector.active.current.head!==preview.owner.head || inspector.active.current.candidateId!==preview.pendingId))
-        throw Error('工作会话或版本已变化，请重新预览。');
-      if(attachmentTarget.current.preview!==preview || currentPath.current!==path)throw Error('预览已切换。');
+        throw Error(tr("工作会话或版本已变化，请重新预览。"));
+      if(attachmentTarget.current.preview!==preview || currentPath.current!==path)throw Error(tr("预览已切换。"));
       inspector.close();
       chooseScreenshot({file,targets,key:draftKey});
       return;
@@ -247,7 +251,7 @@ export function App() {
   const helpTone = firstRequest && toneClass[requestStatus(firstRequest).tone];
   const openRequest = (id?:string) => {
     const card = id ? assistance.cards.find(c=>c.id===id) : firstRequest;
-    if (!card) return setError('这项请求已经处理或失效。');
+    if (!card) return setError(tr("这项请求已经处理或失效。"));
     setActiveTab('chat');
     if (path) showChat(path);
     assistance.select(active, card);
@@ -422,7 +426,7 @@ export function App() {
     if (disabled) {
       setStatuses(prev => prev.map(s => providerId(s.id) === id
         ? { ...s, installed:false, auth:'missing', disabled:true, pingPassed:false, pingTarget:undefined,
-            detail:'已在「模型与连接」中关闭。' } : s));
+            detail:tr("已在「模型与连接」中关闭。") } : s));
     } else if (!agentMeta(id).connection && !setupRequired) {
       setQuotaProviders(ids => ids && [...new Set([...ids,id])]);
     }
@@ -495,7 +499,7 @@ export function App() {
             }
           } catch {
             if (request !== openSequence.current) return;
-            setError('已导入项目，备用负责人未能保存。请在项目团队中确认。');
+            setError(tr("已导入项目，备用负责人未能保存。请在项目团队中确认。"));
           }
         }
         if (currentPath.current !== path) setQuotas([]);
@@ -660,16 +664,16 @@ export function App() {
   },[draftKey,client,cid,path,draftText,reportError]);
   const reviewDraft = async (member:AgentId,text:string,fingerprint?:string,expectedKey?:string,reviewSource?:import('./shared/consultations').ReviewSource) => {
     if(!path || !client.consultations || !fingerprint || !text.trim() || text.length>16000)
-      throw Error('评审成员不可用或内容超出 16000 字。');
+      throw Error(tr("评审成员不可用或内容超出 16000 字。"));
     const check=()=>{
       if(currentPath.current!==path || latest.current.sessions[path]?.conversationId!==cid)
-        throw Error('项目或主对话已更换，请回到原项目查看。');
+        throw Error(tr("项目或主对话已更换，请回到原项目查看。"));
     };
     check();
     const roster=await client.consultations(path,{type:'list'});
-    if(expectedKey && expectedKey!==roster.projectKey) throw Error('项目已改变，请重新选择复核材料。');
+    if(expectedKey && expectedKey!==roster.projectKey) throw Error(tr("项目已改变，请重新选择复核材料。"));
     if(!roster.members.some(m=>m.id===member && m.fingerprint===fingerprint && !m.blocked))
-      throw Error('评审成员或模型已改变，请重新选择。');
+      throw Error(tr("评审成员或模型已改变，请重新选择。"));
     check();
     const projectKey=roster.projectKey;
     const created=await client.consultations(path,{type:'create',member,projectKey,fingerprint,...(reviewSource && { reviewSource })});
@@ -679,16 +683,16 @@ export function App() {
         topic.reviewSource.candidateId!==reviewSource.candidateId || topic.reviewSource.head!==reviewSource.head ||
         topic.reviewSource.fingerprint!==reviewSource.fingerprint || topic.reviewSource.projectKey!==projectKey ||
         topic.reviewSource.member!==reviewSource.member)) || topic.member.id!==member || topic.member.fingerprint!==fingerprint || topic.draft || topic.messages.length)
-      throw Error('无法确认新话题，未写入评审资料。');
+      throw Error(tr("无法确认新话题，未写入评审资料。"));
     await client.consultations(path,{type:'draft',id:topic.id,projectKey,text});
     check();
     showChat(path,topic.id);
   };
   const bringBack = (quote:string) => {
     if (!path || currentPath.current!==path || latest.current.sessions[path]?.conversationId!==cid)
-      throw Error('当前项目或主对话已改变，请重新选择。');
+      throw Error(tr("当前项目或主对话已改变，请重新选择。"));
     if ((latest.current.mediaDrafts[draftKey] ?? blankMedia).mode!=='chat')
-      throw Error('请先切回文字对话，再带回给 Lead。');
+      throw Error(tr("请先切回文字对话，再带回给 Lead。"));
     const text = [latest.current.drafts[draftKey],quote].filter(Boolean).join('\n\n');
     transfers.current.add(draftKey);
     setDrafts(prev=>({...prev,[draftKey]:text}));
@@ -729,7 +733,7 @@ export function App() {
           }
           if (ws.conversationId !== dest.conversationId) {
             if (ws.activity !== 'idle') {
-              setError('当前对话正在执行，结束后可从对话历史打开通知对应的对话。');
+              setError(tr("当前对话正在执行，结束后可从对话历史打开通知对应的对话。"));
               continue;
             }
             const key = ws.path + '\0' + ws.conversationId;
@@ -750,7 +754,7 @@ export function App() {
           if (dest.taskId) {
             const taskId = dest.taskId;
             if ((dest.runId && dest.runId !== ws.runId) || !ws.liveTasks.some(t => t.task.id === taskId)) {
-              setError('这项任务已结束或切换，请从项目历史查看。');
+              setError(tr("这项任务已结束或切换，请从项目历史查看。"));
             } else {
               const waiting = byTask(ws.requests, ws.runId).get(taskId);
               if (waiting) { setActiveTab('chat'); selectRequest(ws,waiting); }
@@ -760,7 +764,7 @@ export function App() {
           }
           const request = dest.requestId ? ws.requests?.find(c=>c.id===dest.requestId) : preferred(ws.requests ?? []);
           if (request) selectRequest(ws,request);
-          else if (dest.requestId) setError('通知中的协助请求已处理或失效。');
+          else if (dest.requestId) setError(tr("通知中的协助请求已处理或失效。"));
         } while (alive && again);
       } catch (err) {
         if (alive) reportError(err);
@@ -848,10 +852,10 @@ export function App() {
       setStatuses(members);
       const owner = members.find(s => s.id === lead);
       setLeadReady(members.some(s => enabledAgents.includes(s.id) && s.installed && s.auth !== 'missing'));
-      setLeadError(!owner?.installed ? '负责人未安装。' : owner.auth === 'missing' ? '负责人未登录。' : undefined);
+      setLeadError(!owner?.installed ? tr("负责人未安装。") : owner.auth === 'missing' ? tr("负责人未登录。") : undefined);
     }).catch(err => {
       if (request === detection.current && currentPath.current === path)
-        reportError(new Error('团队已保存，连接状态刷新失败。' + (err instanceof Error ? err.message : String(err))));
+        reportError(new Error(tr("团队已保存，连接状态刷新失败。") + (err instanceof Error ? err.message : String(err))));
     }).finally(() => {
       setTeamProbe(current => current === request ? undefined : current);
     });
@@ -900,7 +904,7 @@ export function App() {
       refreshCatalogs(dir);
       const lead = next.find(s => s.id === configSnap?.effective.lead);
       setLeadReady(next.some(s=>configSnap?.effective.enabledAgents.includes(s.id) && s.installed && s.auth!=='missing'));
-      setLeadError(!lead?.installed?'请先安装所选负责人，或切换项目团队。':lead.auth==='missing'?'负责人尚未登录，请前往账号页登录或切换项目团队。':undefined);
+      setLeadError(!lead?.installed?tr("请先安装所选负责人，或切换项目团队。"):lead.auth==='missing'?tr("负责人尚未登录，请前往账号页登录或切换项目团队。"):undefined);
     },
     [client, configSnap, setupRequired, finishSetup, refreshCatalogs],
   );
@@ -1012,7 +1016,7 @@ export function App() {
   const cardControl = assistance.card?.runId === runId && assistance.card?.phase === 'waiting' &&
     assistance.card.query.kind === 'manual' ? liveTasks.find(t => t.task.id === cardTaskId)?.control : undefined;
   const taskDecision = cardTaskId && (cardControl?.phase === 'paused' || cardControl?.phase === 'blocked')
-    ? { label: cardControl.phase === 'paused' ? '继续此项' : '重试此项', extras: renderTaskControls(cardTaskId, true) }
+    ? { label: cardControl.phase === 'paused' ? tr("继续此项") : tr("重试此项"), extras: renderTaskControls(cardTaskId, true) }
     : undefined;
   const projectRuns = useMemo(
     () => runs.filter((r) => r.cwd === path && !r.previousProject && !r.unreadable && r.outcome),
@@ -1027,7 +1031,7 @@ export function App() {
     const row = runs.find((r) => r.runId === id);
     if (activeTab === 'projects' && row?.cwd !== path) {
       if (!row || row.previousProject || row.unreadable || !projects.some((p) => p.path === row.cwd)) {
-        reportError(Error('请先打开这次交付所属的项目。'));
+        reportError(Error(tr("请先打开这次交付所属的项目。")));
         return;
       }
       void openProjectDir(row.cwd, 'deliverables').then((workspace) => {
@@ -1061,18 +1065,18 @@ export function App() {
             (item.runId && item.runId !== (inlineRun ?? selectedResult)) ||
             (item.source === 'generated' && item.conversationId !== active.conversationId)))
       )
-        throw Error('项目、版本或对话已切换，请重新选择成果。');
+        throw Error(tr("项目、版本或对话已切换，请重新选择成果。"));
     };
     check();
     const files = attachment ? [attachment] : [];
     if (draft.attachItem && item) {
-      if (!client.artifactAttachment) throw Error('当前环境无法附带文件。');
+      if (!client.artifactAttachment) throw Error(tr("当前环境无法附带文件。"));
       const bytes = await client.artifactAttachment(item);
       files.push(new File([new Uint8Array(bytes)], item.name.split('/').at(-1)!));
     }
     check();
     const media = latest.current.mediaDrafts[draftKey] ?? blankMedia;
-    if (media.mode !== 'chat') throw Error('当前草稿处于媒体创作模式，请先保存内容或切回对话。');
+    if (media.mode !== 'chat') throw Error(tr("当前草稿处于媒体创作模式，请先保存内容或切回对话。"));
     const combined = [...media.files, ...files];
     if (files.length) validateSelection(combined, media.mode);
     const addition = feedbackText(draft, availableAgents, !!draft.attachItem && !!item);
@@ -1087,8 +1091,8 @@ export function App() {
     setActiveTab('chat');
   };
   const checkFeedback = async (draft: ArtifactFeedbackDraft) => {
-    if (preview?.work && !window.confirm('这份验收反馈将附到主线草稿，不会发送给工作成员。继续吗？'))
-      throw new Error('已取消，反馈未写入。');
+    if (preview?.work && !window.confirm(tr("这份验收反馈将附到主线草稿，不会发送给工作成员。继续吗？")))
+      throw new Error(tr("已取消，反馈未写入。"));
     await feedback(draft, true);
   };
   const groups = taskGroups(liveTasks, byTask(active.requests, runId));
@@ -1097,14 +1101,14 @@ export function App() {
   if (isElectron && !indexReady && !error) return (
     <main className="app-drag h-screen flex flex-col items-center justify-center bg-canvas text-ink gap-3" role="status">
       <HubLogo className="w-12 h-12" />
-      <h1 className="text-lg font-semibold">正在准备 Agent Hub</h1>
-      <p className="text-[13px] text-ink-secondary">正在读取项目列表…</p>
+      <h1 className="text-lg font-semibold">{tr("正在准备 Agent Hub")}</h1>
+      <p className="text-[13px] text-ink-secondary">{tr("正在读取项目列表…")}</p>
       <div className="h-1 w-32 rounded-full bg-hover overflow-hidden"><div className="h-full rounded-full bg-accent animate-pulse" /></div>
     </main>
   );
 
   return (
-    <DesktopProvider client={client} quotaChanged={quotaChanged}>
+    <DesktopProvider client={client} quotaChanged={quotaChanged} initial={desktopStatus}>
     <MascotModeContext.Provider value={mascotMode}>
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
       <WorkbenchProvider dir={path} config={configSnap?.effective} leadReady={leadReady && !setupRequired} onInspect={inspectFromHeader} onTargetChange={inspector.follow} inspectOpen={!!inspection}>
@@ -1153,7 +1157,7 @@ export function App() {
           if (path) await client.setPermissionMode(path, mode).catch(reportError);
         }}
         updateBlocker={updateBlocker(!!Object.keys(workProgress).length || Object.values(sessions).some(s => s.activity !== 'idle'),drafts,mediaDrafts,configDirty)
-          || (assistance.dirty ? '还有未提交的协助回答，请先处理。' : '')}
+          || (assistance.dirty ? tr("还有未提交的协助回答，请先处理。") : '')}
         activeTab={activeTab}
         onSelectTab={(tab)=>{if(tab==='config')setConfigScope('global');setActiveTab(tab);}}
         projects={projects}
@@ -1218,7 +1222,7 @@ export function App() {
         {status.notice}
         {meta?.nodeRuntime?.source === 'unavailable' && activeTab !== 'accounts' &&
           <button className="px-5 py-2 text-xs text-warn bg-warn-soft text-left cursor-pointer" onClick={()=>setActiveTab('accounts')}>
-            Node.js 和 npm 未就绪，点此前往「账号」重试。已安装的独立 CLI 仍可使用。
+            {tr("Node.js 和 npm 未就绪，点此前往「账号」重试。已安装的独立 CLI 仍可使用。")}
           </button>}
         {single && path && activeTab==='board' &&
           <div className="app-no-drag flex shrink-0 bg-surface border-b border-line divide-x divide-line">
@@ -1229,7 +1233,7 @@ export function App() {
                 <span className="shrink-0 h-2 w-2 rounded-full bg-activity animate-pulse"/>
                 <strong className="shrink-0">{agentMeta(job.member).shortName}</strong>
                 <span className="truncate">{job.title} · {job.message}</span>
-                <span className="ml-auto shrink-0">{single.others?.length?'打开':'打开工作会话'} →</span>
+                <span className="ml-auto shrink-0">{single.others?.length?tr("打开"):tr("打开工作会话")} →</span>
               </button>)}
           </div>}
         {activeTab!=='chat' && firstRequest &&
@@ -1237,7 +1241,7 @@ export function App() {
             onClick={()=>openRequest()}>
             <span className="font-medium truncate max-w-[45%]">{requestSummary(assistance.cards)}</span>
             <span className="min-w-0 truncate opacity-80">{firstRequest.query.question}</span>
-            <span className="ml-auto shrink-0">{firstRequest.phase==='interrupted'?'查看恢复':'查看请求'} →</span>
+            <span className="ml-auto shrink-0">{firstRequest.phase==='interrupted'?tr("查看恢复"):tr("查看请求")} →</span>
           </button>}
         <DesktopBanner active={active} inspect={target => {
           if (target.taskId) {
@@ -1250,7 +1254,7 @@ export function App() {
             <span className="break-all">{error || active.saveError}</span>
             {error && (
               <button className="shrink-0 cursor-pointer" onClick={() => setError('')}>
-                关闭
+                {tr("关闭")}
               </button>
             )}
           </div>
@@ -1276,12 +1280,12 @@ export function App() {
             }}/> }
           {activeTab === 'chat' && configSnap && !path && !opening && (
             <div className="h-full flex flex-col justify-center items-center gap-4 text-sm text-ink-secondary">
-              <span>选择项目开始对话</span>
+              <span>{tr("选择项目开始对话")}</span>
               <button
                 className="px-4 py-2 bg-accent text-accent-ink rounded-xl cursor-pointer"
                 onClick={() => setNewProjectOpen(true)}
               >
-                新建或导入项目
+                {tr("新建或导入项目")}
               </button>
             </div>
           )}
@@ -1299,7 +1303,7 @@ export function App() {
                 onAssistance:requestId=>{
                   if(!requestId)return openRequest();
                   const card=assistance.cards.find(c=>c.repairId===requestId);
-                  if(!card)return setError('该成员的协助请求已结束或尚未就绪。');
+                  if(!card)return setError(tr("该成员的协助请求已结束或尚未就绪。"));
                   openRequest(card.id);
                 }}:undefined}
               focus={chatFocus?.path===path&&!chatFocus.work?chatFocus:undefined}>
@@ -1375,7 +1379,7 @@ export function App() {
               }
               onAssign={(messageId, taskId, agent) => act({ type: 'assign', messageId, taskId, agent })}
               onExecutePlan={(id) => handleExecutePlan(id)}
-              onRevisePlan={(id, fb) => handleSend(`请根据我的意见修改计划：${fb}`, id)}
+              onRevisePlan={(id, fb) => handleSend(tr("请根据我的意见修改计划：{0}", fb), id)}
               onCancelPlan={(id) => act({ type: 'cancel-plan', messageId: id })}
               onOpenBoard={() => setActiveTab('board')}
               onOpenAccounts={() => client.testAgent ? setGuide(true) : setActiveTab('accounts')}
@@ -1391,7 +1395,7 @@ export function App() {
 
           {activeTab === 'board' ? (
             <div className="h-full flex flex-col min-h-0">
-            <div className="flex flex-wrap gap-2 empty:hidden shrink-0 p-3 max-h-[25vh] overflow-auto" aria-label="其他项目动态">
+            <div className="flex flex-wrap gap-2 empty:hidden shrink-0 p-3 max-h-[25vh] overflow-auto" aria-label={tr("其他项目动态")}>
               {projects.map(project=>{
                 const ws=sessions[project.path];
                 const work=workProgress[project.path];
@@ -1401,7 +1405,7 @@ export function App() {
                     if(work && opened && !ws?.requests?.length && currentPath.current===project.path)showChat(project.path,work.id,true);
                   })}>
                   <span className="font-medium truncate">{project.name}</span>
-                  <span className={ws?.requests?.length?'text-warn':'text-activity truncate'}>{ws?.requests?.length ? ws.requests.length+' 项待处理':work?.title||ws?.phase||'正在工作'}</span>
+                  <span className={ws?.requests?.length?'text-warn':'text-activity truncate'}>{ws?.requests?.length ? ws.requests.length+tr(" 项待处理"):work?.title||ws?.phase||tr("正在工作")}</span>
                 </button>;
               })}
             </div>
@@ -1447,8 +1451,8 @@ export function App() {
               }}
               onReview={id=>showReport({key:draftKey,id})}/>
           ) : <div className="grid place-content-center h-full gap-3 text-sm text-ink-muted text-center">
-            {client.listArtifacts?'选择项目，查看交付成果。':'请在桌面版查看本地交付成果。'}
-            <button className="text-ink hover:underline cursor-pointer" onClick={()=>setActiveTab('projects')}>打开项目</button>
+            {client.listArtifacts?tr("选择项目，查看交付成果。"):tr("请在桌面版查看本地交付成果。")}
+            <button className="text-ink hover:underline cursor-pointer" onClick={()=>setActiveTab('projects')}>{tr("打开项目")}</button>
           </div>)}
 
           {activeTab === 'projects' ? (
@@ -1539,13 +1543,13 @@ export function App() {
           <Inspector progressDock={inspector.progressDock}
             leadProgress={inspection.target.kind==='lead' && (
               <div className="p-4 space-y-3">
-                <strong>{isThinking?'负责人正在思考':isRunning?'正在执行任务':single?'成员正在工作':'本次工作已结束'}</strong>
+                <strong>{isThinking?tr("负责人正在思考"):isRunning?tr("正在执行任务"):single?tr("成员正在工作"):tr("本次工作已结束")}</strong>
                 {active.phase && <p>{active.phase}</p>}
-                {active.liveTasks.filter(t=>t.status==="running").map(t=><p key={t.task.id}>{t.task.title} · 执行中</p>)}
+                {active.liveTasks.filter(t=>t.status==="running").map(t=><p key={t.task.id}>{t.task.title}{tr(" · 执行中")}</p>)}
                 {single && [single,...(single.others??[])].map(job=>
                   <button type="button" className="block text-left underline cursor-pointer" key={job.id}
                     onClick={()=>{inspector.close();showChat(path,job.id,true);}}>{job.title} · {job.message}</button>)}
-                <button className="block underline cursor-pointer" onClick={()=>{inspector.close();setActiveTab('board');}}>打开总览</button>
+                <button className="block underline cursor-pointer" onClick={()=>{inspector.close();setActiveTab('board');}}>{tr("打开总览")}</button>
               </div>
             )}
             projectStatus={status.changes} refreshStatus={status.refresh} key={inspection.number} client={client} target={inspection.target} close={inspector.close} dock={inspector.dock} draftDock={inspector.draftDock} leadDraft={text=>{bringBack(text);setActiveTab('chat');}}
@@ -1597,7 +1601,7 @@ export function App() {
           setNewTaskOpen(false);
           const ws=await openProjectDir(dir,'chat');
           if (!ws || currentPath.current!==ws.path) return;
-          if (ws.activity!=='idle'||ws.requests?.length) return setError('请先处理当前项目中的任务。');
+          if (ws.activity!=='idle'||ws.requests?.length) return setError(tr("请先处理当前项目中的任务。"));
           if (ws.messages.length || ws.conversationTitle || ws.runId)
             await client.workspaceAction(ws.path,{type:'reset',from:ws.conversationId}).catch(reportError);
         }}/>}

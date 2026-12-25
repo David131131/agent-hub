@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useRef, useState } from 'react';
 import type { BrowserCheck, CheckClient, CheckCommand, CheckRequest } from '../../shared/checks';
 import { failureMessage } from '../deliverables/model';
@@ -45,12 +46,12 @@ export function useCheck(client: CheckClient) {
       try {
         const result = await client.browserCheckStatus!(id);
         if (!valid()) return;
-        if (result.id !== id) throw new Error('验收记录已切换。');
+        if (result.id !== id) throw new Error(tr("验收记录已切换。"));
         display(result);
         if (!active(result)) return;
         if (result.phase !== 'running') delay = 850;
       } catch (e) {
-        if (valid()) setPollError('状态同步失败，正在重试。' + failureMessage(e));
+        if (valid()) setPollError(tr("状态同步失败，正在重试。") + failureMessage(e));
         delay = 1800;
       }
       if (valid()) timer = window.setTimeout(poll, delay);
@@ -76,7 +77,7 @@ export function useCheck(client: CheckClient) {
         if (starting && active(next)) void client.controlBrowserCheck?.(next.id, 'stop').catch(() => {});
         return;
       }
-      if (!starting && next.id !== check!.id) throw new Error('验收记录已切换，请重新打开预览。');
+      if (!starting && next.id !== check!.id) throw new Error(tr("验收记录已切换，请重新打开预览。"));
       display(next);
       return true;
     } catch (e) {

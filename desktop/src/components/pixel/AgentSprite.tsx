@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useState } from 'react';
 import { providerId, type AgentId } from '../../shared/types.js';
 import { AgentDot } from '../ui/Icons';
@@ -98,8 +99,8 @@ export function AgentSprite({
     <span
       className={`relative inline-flex shrink-0 items-end justify-center select-none ${className}`}
       style={{ width: size, height: size }}
-      title={title ?? (profile ? `${profile.persona} · ${profile.roleLine}` : '豆包')}
-      aria-label={`${profile?.persona ?? '豆包'}${state === 'error' ? ' · 异常' : ''}`}
+      title={title ?? (profile ? `${profile.persona} · ${profile.roleLine}` : tr("豆包"))}
+      aria-label={`${profile?.persona ?? tr("豆包")}${state === 'error' ? tr(" · 异常") : ''}`}
     >
       {bubble ? (
         <span
@@ -141,11 +142,11 @@ export function AgentSprite({
       ) : (
         <span
           role="img"
-          aria-label="豆包"
+          aria-label={tr("豆包")}
           className="inline-flex self-center items-center justify-center rounded-full border border-line bg-surface font-semibold text-ink leading-none"
           style={{ width: '80%', height: '80%', fontSize: Math.round(size * 0.44) }}
         >
-          豆
+          {tr("豆")}
         </span>
       )}
     </span>

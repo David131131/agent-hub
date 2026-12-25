@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useState } from 'react';
 import { Boxes, Cable, HardDrive, Loader2, Power, RefreshCw, Server } from 'lucide-react';
 import type { LocalModelsPanelProps, LocalServiceViewState, LocalServiceStatus } from '../../shared/localModels';
@@ -5,12 +6,12 @@ import { Button } from '../ui/Button';
 import { LocalModelRow } from './LocalModelRow';
 
 const statuses: Record<LocalServiceStatus['status'], string> = {
-  online: '已连接',
-  offline: '未启动或无法连接',
-  timeout: '连接超时',
-  unauthorized: '需要认证',
-  incompatible: '接口不兼容',
-  error: '连接失败',
+  get online() { return tr("已连接"); },
+  get offline() { return tr("未启动或无法连接"); },
+  get timeout() { return tr("连接超时"); },
+  get unauthorized() { return tr("需要认证"); },
+  get incompatible() { return tr("接口不兼容"); },
+  get error() { return tr("连接失败"); },
 };
 
 export function LocalServiceCard({
@@ -38,7 +39,7 @@ export function LocalServiceCard({
   const selectedId = state.selectedModelId ?? (matches ? selected?.modelId : undefined);
   const missing = !!selectedId && online && !busy && !models.some((m) => m.id === selectedId);
   const label =
-    busy === 'detect' ? '检测中' : busy === 'refresh' ? '刷新中' : status ? statuses[status.status] : '尚未检测';
+    busy === 'detect' ? tr("检测中") : busy === 'refresh' ? tr("刷新中") : status ? statuses[status.status] : tr("尚未检测");
   const Icon = ollama ? Boxes : Server;
   const apply = () => {
     if (!busy && valid && changed) controls.onPortChange(provider, Number(draft));
@@ -82,7 +83,7 @@ export function LocalServiceCard({
             {service.host === '::1' ? '[::1]' : '127.0.0.1'}
             <span className="mr-1">:</span>
             <input
-              aria-label={name + ' 端口'}
+              aria-label={name + tr(" 端口")}
               inputMode="numeric"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -102,21 +103,21 @@ export function LocalServiceCard({
           {changed ? (
             <>
               <Button type="button" size="sm" variant="primary" disabled={!valid || !!busy} onClick={apply}>
-                应用端口
+                {tr("应用端口")}
               </Button>
               <Button type="button" size="sm" variant="ghost" onClick={() => setDraft(String(port))}>
-                取消
+                {tr("取消")}
               </Button>
             </>
           ) : (
             <>
               <Button type="button" size="sm" disabled={!!busy} onClick={() => controls.onDetect(provider)}>
                 <Cable size={14} />
-                测试连接
+                {tr("测试连接")}
               </Button>
               <Button type="button" size="sm" disabled={!!busy} onClick={() => controls.onRefresh(provider)}>
                 <RefreshCw size={13} className={busy === 'refresh' ? 'animate-spin' : ''} />
-                刷新列表
+                {tr("刷新列表")}
               </Button>
             </>
           )}
@@ -124,7 +125,7 @@ export function LocalServiceCard({
       </div>
       {!valid && (
         <p role="alert" className="px-4 pb-3 text-xs text-err">
-          请输入 1 到 65535 之间的整数端口。
+          {tr("请输入 1 到 65535 之间的整数端口。")}
         </p>
       )}
       {feedback && (
@@ -134,18 +135,18 @@ export function LocalServiceCard({
       )}
       {missing && (
         <p role="status" className="px-4 pb-3 text-xs text-warn">
-          之前选择的模型已不在列表中，请重新选择。
+          {tr("之前选择的模型已不在列表中，请重新选择。")}
         </p>
       )}
       {online && models.length > 0 ? (
         <div className="border-t border-line">
           <div className="flex items-center justify-between px-4 pt-3 text-xs text-ink-muted">
             <span>
-              {models.length} 个模型 · {models.filter((m) => m.dispatchAllowed).length} 个可选
+              {models.length}{tr(" 个模型 · ")}{models.filter((m) => m.dispatchAllowed).length}{tr(" 个可选")}
             </span>
             {selectedId && !missing && (
               <span className="max-w-[50%] truncate" title={selectedId}>
-                默认模型 · {selectedId}
+                {tr("默认模型 · ")}{selectedId}
               </span>
             )}
           </div>
@@ -171,18 +172,18 @@ export function LocalServiceCard({
           )}
           <p>
             {waiting
-              ? '正在读取服务信息…'
+              ? tr("正在读取服务信息…")
               : !status
-                ? '点击「测试连接」检查本机服务。'
+                ? tr("点击「测试连接」检查本机服务。")
                 : online
                   ? ollama
-                    ? '未发现已安装的模型。请在 Ollama 中自行添加模型后刷新列表。'
-                    : '服务未返回可用模型。请在 LM Studio 中添加或加载模型后刷新列表。'
+                    ? tr("未发现已安装的模型。请在 Ollama 中自行添加模型后刷新列表。")
+                    : tr("服务未返回可用模型。请在 LM Studio 中添加或加载模型后刷新列表。")
                   : status.status === 'offline'
                     ? ollama
-                      ? '打开 Ollama 应用，确认服务已启动，再测试连接。'
-                      : '打开 LM Studio，在 Developer 页面启动本地服务器，再测试连接。'
-                    : status.message || '请检查服务和端口后重试。'}
+                      ? tr("打开 Ollama 应用，确认服务已启动，再测试连接。")
+                      : tr("打开 LM Studio，在 Developer 页面启动本地服务器，再测试连接。")
+                    : status.message || tr("请检查服务和端口后重试。")}
           </p>
         </div>
       )}

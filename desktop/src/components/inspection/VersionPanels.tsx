@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { checkEvidence } from '../briefs/result';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Maximize2 } from 'lucide-react';
@@ -50,11 +51,11 @@ export function Changes({
     client.changeList!(id).then(
       (next) => {
         if (!live) return;
-        if (next.head !== range.head || next.base !== range.base) fail('版本已变化，请刷新后重新核对。');
+        if (next.head !== range.head || next.base !== range.base) fail(tr("版本已变化，请刷新后重新核对。"));
         else set(next);
       },
       () => {
-        if (live) fail('无法读取这份差异，请核对原项目和版本。');
+        if (live) fail(tr("无法读取这份差异，请核对原项目和版本。"));
       },
     );
     return () => {
@@ -73,14 +74,14 @@ export function Changes({
         {list ? (
           <>
             <div className="flex items-center gap-2">
-              <span className="flex-1">{list.files.length} 个改动文件</span>
+              <span className="flex-1">{list.files.length}{tr(" 个改动文件")}</span>
               {client.decideReview && (
                 <Button
                   size="sm"
                   variant={d.outcome === 'pending' ? 'primary' : 'secondary'}
                   onClick={() => show(true)}
                 >
-                  {d.outcome === 'pending' ? '审阅改动' : '完整差异'}
+                  {d.outcome === 'pending' ? tr("审阅改动") : tr("完整差异")}
                 </Button>
               )}
             </div>
@@ -97,7 +98,7 @@ export function Changes({
                   onClick={() => pick(f.name)}
                 >
                   <span className="text-ink-muted">
-                    {{ A: '新增', M: '修改', D: '删除', T: '类型' }[f.status]}
+                    {{ A: tr("新增"), M: tr("修改"), D: tr("删除"), T: tr("类型") }[f.status]}
                   </span>
                   <span className="flex-1 truncate text-left" title={f.name}>
                     {f.name}
@@ -110,7 +111,7 @@ export function Changes({
                 </button>
               ))}
             </div>
-            {!selected && !!list.files.length && <p className="text-ink-muted">选择文件查看差异。</p>}
+            {!selected && !!list.files.length && <p className="text-ink-muted">{tr("选择文件查看差异。")}</p>}
           </>
         ) : !available || issue ? (
           <div className="overflow-auto max-h-[38vh] space-y-1">
@@ -119,16 +120,16 @@ export function Changes({
                 {name}
               </p>
             ))}
-            <p className="text-ink-muted">这次没有可查看的逐行差异。</p>
+            <p className="text-ink-muted">{tr("这次没有可查看的逐行差异。")}</p>
           </div>
         ) : (
-          <p role="status">正在读取改动…</p>
+          <p role="status">{tr("正在读取改动…")}</p>
         )}
         {file && !file.restricted && (
-          <ContinueHere {...rest} delivery={d} reference={'文件 ' + JSON.stringify(file.name)} />
+          <ContinueHere {...rest} delivery={d} reference={tr("文件 ") + JSON.stringify(file.name)} />
         )}
         <button className="text-ink-secondary hover:text-ink cursor-pointer" onClick={() => review(id)}>
-          交付记录{d.published || d.undoKey ? '与撤销' : ''} →
+          {tr("交付记录")}{d.published || d.undoKey ? tr("与撤销") : ''} →
         </button>
       </div>
       {file && client.filePatch && <FilePatchView key={file.name} id={id} file={file} client={client} />}
@@ -153,11 +154,11 @@ export function Checks({ target, d, dock, review, ...rest }: InspectionProps & {
     return () => dock(null);
   }, [target, d, dock]);
   const v = d.verification;
-  const labels = { passed: '通过', skipped: '已跳过', failed: '失败', existing: '已有问题' };
+  const labels = { passed: tr("通过"), skipped: tr("已跳过"), failed: tr("失败"), existing: tr("已有问题") };
   return (
     <div className="p-4 space-y-3 overflow-auto">
       <h3 className="text-[13px] font-medium">{checkEvidence(v.checks, v.status).label}</h3>
-      {!v.checks.length && <p className="text-ink-secondary">这个版本没有记录检查结果。</p>}
+      {!v.checks.length && <p className="text-ink-secondary">{tr("这个版本没有记录检查结果。")}</p>}
       {v.checks.map((c, i) => (
         <details key={i} className="py-1.5 border-b border-line" open={c.state === 'failed'}>
           <summary className="cursor-pointer break-words">
@@ -172,7 +173,7 @@ export function Checks({ target, d, dock, review, ...rest }: InspectionProps & {
             {c.name}
           </summary>
           <pre className="p-2 whitespace-pre-wrap break-all mt-2 bg-canvas rounded-lg max-h-48 overflow-auto select-text">
-            {c.detail || '无详细输出'}
+            {c.detail || tr("无详细输出")}
           </pre>
         </details>
       ))}
@@ -181,12 +182,12 @@ export function Checks({ target, d, dock, review, ...rest }: InspectionProps & {
           {...rest}
           target={target}
           delivery={d}
-          reference={'失败的检查 ' + JSON.stringify(v.checks.find((c) => c.state === 'failed')!.name)}
+          reference={tr("失败的检查 ") + JSON.stringify(v.checks.find((c) => c.state === 'failed')!.name)}
         />
       )}
       <div ref={ref} className="empty:hidden space-y-2" data-inspection-actions="" />
       <Button size="sm" onClick={() => review(target.runId!)}>
-        查看完整记录{v.repairs.length ? '与修复过程' : ''}
+        {tr("查看完整记录")}{v.repairs.length ? tr("与修复过程") : ''}
       </Button>
     </div>
   );
@@ -210,13 +211,13 @@ export function Preview({ target, client, d, preview, history, ...rest }: Inspec
       (data) => {
         if (!live) return;
         const files = filesForVersion(target, d, data);
-        if (!files) warn('当前版本已变化，请重新打开检查栏。');
+        if (!files) warn(tr("当前版本已变化，请重新打开检查栏。"));
         else if (data.warnings.length) warn(data.warnings[0]);
         set(files ?? []);
       },
       () => {
         if (live) {
-          warn('暂时无法读取对应版本。');
+          warn(tr("暂时无法读取对应版本。"));
           set([]);
         }
       },
@@ -233,7 +234,7 @@ export function Preview({ target, client, d, preview, history, ...rest }: Inspec
         <select
           className={selectStyle}
           value={item.id}
-          aria-label="预览文件"
+          aria-label={tr("预览文件")}
           onChange={(e) => pick(e.target.value)}
         >
           {items?.map((a) => (
@@ -249,22 +250,22 @@ export function Preview({ target, client, d, preview, history, ...rest }: Inspec
         </div>
       ) : (
         <p className="text-ink-secondary">
-          {!items ? '正在查找可预览的文件…' : !id ? '暂无可预览的文件。' : '该版本没有可用的预览文件。'}
+          {!items ? tr("正在查找可预览的文件…") : !id ? tr("暂无可预览的文件。") : tr("该版本没有可用的预览文件。")}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
         {item && (
-          <ContinueHere {...rest} target={target} delivery={d} reference={'文件 ' + JSON.stringify(item.name)} />
+          <ContinueHere {...rest} target={target} delivery={d} reference={tr("文件 ") + JSON.stringify(item.name)} />
         )}
         {client.projectPreviews && (!id || (candidate && item)) && (
           <Button size="sm" onClick={() => preview(id, item)}>
             <Maximize2 size={13} />
-            打开{!id ? '项目' : '候选'}预览
+            {tr("打开")}{!id ? tr("项目") : tr("候选")}{tr("预览")}
           </Button>
         )}
         {client.listArtifacts && (
           <Button size="sm" onClick={() => history(id, item)}>
-            {item ? '查看成果与导出' : '查看全部成果'}
+            {item ? tr("查看成果与导出") : tr("查看全部成果")}
           </Button>
         )}
       </div>

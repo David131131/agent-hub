@@ -1,9 +1,10 @@
+import { tr } from '../i18n/index.js';
 export const storageLabels = {
-  logs: '任务日志',
-  snapshots: '快照与工作目录',
-  media: '附件与生成文件',
-  chats: '对话与历史',
-  records: '记忆、用量与运行记录',
+  get logs() { return tr("任务日志"); },
+  get snapshots() { return tr("快照与工作目录"); },
+  get media() { return tr("附件与生成文件"); },
+  get chats() { return tr("对话与历史"); },
+  get records() { return tr("记忆、用量与运行记录"); },
 };
 export type StorageGroup = keyof typeof storageLabels;
 export type Retention = 7 | 30 | 90;

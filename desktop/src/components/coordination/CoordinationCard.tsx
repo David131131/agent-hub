@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw } from 'lucide-react';
 import type {
@@ -70,14 +71,14 @@ function Card(props: CoordinationProps) {
       if (!valid()) return;
       if ('grant' in result) {
         if (!matchesRecord(result,latest.current,id.current,project.current))
-          throw Error('该记录不属于当前计划或项目，请重新打开对话。');
+          throw Error(tr("该记录不属于当前计划或项目，请重新打开对话。"));
         id.current = result.grant.id;
         project.current = result.grant.projectKey;
         setRecord(result);
         setSetup(undefined);
       } else {
         if (command.type !== 'prepare' || id.current || (project.current && result.projectKey !== project.current))
-          throw Error('项目或计划已变化，请重新打开对话。');
+          throw Error(tr("项目或计划已变化，请重新打开对话。"));
         project.current = result.projectKey;
         setSetup(result);
       }
@@ -87,7 +88,7 @@ function Card(props: CoordinationProps) {
     } catch (e) {
       if (valid()) {
         invalidate(true);
-        fail(e instanceof Error ? e.message : '未能核对协调记录，请手动刷新。');
+        fail(e instanceof Error ? e.message : tr("未能核对协调记录，请手动刷新。"));
       }
     } finally {
       if (valid()) {
@@ -121,17 +122,17 @@ function Card(props: CoordinationProps) {
   }, [dir,client,watch]);
 
   const busy = !!pending;
-  return <section data-coordination="" aria-label="Lead 协调"
+  return <section data-coordination="" aria-label={tr("Lead 协调")}
     className="app-no-drag surface-card rounded-2xl overflow-hidden mt-3 text-xs text-ink leading-relaxed [overflow-wrap:anywhere]">
     {error && <div className="px-4 py-3 bg-warn-soft text-warn flex items-start gap-2">
       <div role="alert" className="flex-1 min-w-0">{error}
-        <p>{id.current ? '显示上次读取的记录。刷新只核对进度，不会重复派发。' : '请重新核对计划和已有会话。不会自动重试。'}</p>
+        <p>{id.current ? tr("显示上次读取的记录。刷新只核对进度，不会重复派发。") : tr("请重新核对计划和已有会话。不会自动重试。")}</p>
       </div>
-      <Button size="sm" disabled={busy} onClick={()=>void refresh()}><RefreshCw size={13}/>重新核对</Button>
-      {!id.current && !setup && <Button size="sm" disabled={busy} onClick={onBack}>返回原计划</Button>}
+      <Button size="sm" disabled={busy} onClick={()=>void refresh()}><RefreshCw size={13}/>{tr("重新核对")}</Button>
+      {!id.current && !setup && <Button size="sm" disabled={busy} onClick={onBack}>{tr("返回原计划")}</Button>}
     </div>}
     {!record && !setup && !error && <p className="flex items-center gap-2 text-ink-secondary p-4" role="status">
-      <Loader2 size={14} className="animate-spin"/>{id.current ? '读取协调记录…' : '核对成员、会话与项目基线…'}
+      <Loader2 size={14} className="animate-spin"/>{id.current ? tr("读取协调记录…") : tr("核对成员、会话与项目基线…")}
     </p>}
     {setup && <CoordinationPlan {...props} setup={setup} pending={pending} stale={stale}
       refresh={()=>void refresh()} submit={(type,choice)=>void perform({type,choice,revision:setup.revision})}/>}

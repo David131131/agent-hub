@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import type { ChatMessage, HelpCard, HelpResponse, LiveTaskRecord } from '../../shared/types.js';
 
 // Renderer-only view of the optional fields. A v0.6.0 workspace supplies none of them.
@@ -35,25 +36,25 @@ export const historyEntry = (message: ChatMessage) =>
   (message as ChatMessage & { assistance?: HistoryEntry }).assistance;
 export const identity = (card: Card) => card.stableId || card.id;
 export const labels = {
-  choice: '选择方案',
-  input: '补充资料',
-  github: 'GitHub 登录',
-  login: '账号登录',
-  manual: '手动操作',
-  permission: '申请权限',
+  get choice() { return tr("选择方案"); },
+  get input() { return tr("补充资料"); },
+  get github() { return tr("GitHub 登录"); },
+  get login() { return tr("账号登录"); },
+  get manual() { return tr("手动操作"); },
+  get permission() { return tr("申请权限"); },
 };
 export function requestStatus(card: Card) {
-  if (card.phase === 'interrupted') return { label: '待恢复', tone: 'warn' } as const;
-  if (card.phase === 'resuming') return { label: '恢复执行中', tone: 'activity' } as const;
+  if (card.phase === 'interrupted') return { label: tr("待恢复"), tone: 'warn' } as const;
+  if (card.phase === 'resuming') return { label: tr("恢复执行中"), tone: 'activity' } as const;
   if (card.phase === 'checking' || card.verification?.status === 'checking')
-    return { label: card.query.kind === 'permission' ? '等待系统确认' : '正在验证', tone: 'activity' } as const;
-  if (card.verification?.status === 'failed') return { label: '验证失败', tone: 'err' } as const;
+    return { label: card.query.kind === 'permission' ? tr("等待系统确认") : tr("正在验证"), tone: 'activity' } as const;
+  if (card.verification?.status === 'failed') return { label: tr("验证失败"), tone: 'err' } as const;
   if (card.verified || card.verification?.status === 'verified')
     return card.repo
-      ? ({ label: '待手动核对', tone: 'warn' } as const)
-      : ({ label: '账号已验证', tone: 'ok' } as const);
-  if (card.autoVerify) return { label: '自动检测中', tone: 'activity' } as const;
-  return { label: '等待你处理', tone: 'warn' } as const;
+      ? ({ label: tr("待手动核对"), tone: 'warn' } as const)
+      : ({ label: tr("账号已验证"), tone: 'ok' } as const);
+  if (card.autoVerify) return { label: tr("自动检测中"), tone: 'activity' } as const;
+  return { label: tr("等待你处理"), tone: 'warn' } as const;
 }
 export const toneClass = {
   warn: 'text-warn bg-warn-soft',
@@ -83,7 +84,7 @@ export function requestSummary(cards: Card[]) {
     const label = requestStatus(card).label;
     groups.set(label, (groups.get(label) ?? 0) + 1);
   }
-  return [...groups].map(([label, n]) => n + ' 项' + label).join(' · ');
+  return [...groups].map(([label, n]) => n + tr(" 项") + label).join(' · ');
 }
 export function shortSummary(cards: Card[]) {
   const first = preferred(cards);
@@ -92,10 +93,10 @@ export function shortSummary(cards: Card[]) {
   const count = cards.filter((c) => priority(c) === priority(first)).length;
   if (count !== cards.length) {
     const actionable = cards.filter((c) => priority(c) <= 0).length;
-    return actionable ? '待协助 ' + actionable : status.label + ' ' + count;
+    return actionable ? tr("待协助 ") + actionable : status.label + ' ' + count;
   }
-  if (count > 1 && priority(first) === 0) return '待协助 ' + count;
-  return (status.label === '等待你处理' ? '待协助' : status.label) + (count > 1 ? ' ' + count : '');
+  if (count > 1 && priority(first) === 0) return tr("待协助 ") + count;
+  return (status.label === tr("等待你处理") ? tr("待协助") : status.label) + (count > 1 ? ' ' + count : '');
 }
 export function byTask(cards: Card[] = [], runId?: string | null) {
   const map = new Map<string, Card>();
@@ -127,7 +128,7 @@ export function taskGroups(tasks: LiveTaskRecord[], requests: Map<string, Card>)
 export function dependency(task: LiveTaskRecord, tasks: LiveTaskRecord[]) {
   if (task.status !== 'queued') return;
   const deps = task.task.dependsOn.filter((id) => !tasks.some((t) => t.task.id === id && t.status === 'done'));
-  return deps.length ? '等待前置任务 ' + deps.join('、') : undefined;
+  return deps.length ? tr("等待前置任务 ") + deps.join('、') : undefined;
 }
 
 export function recoveryScope(card: Card, cards: Card[], full: boolean, runMode: boolean) {
@@ -139,7 +140,7 @@ export function recoveryScope(card: Card, cards: Card[], full: boolean, runMode:
   return {
     canResume: (!card.direct || full) && (recovery?.canResume ?? !!(card.planning || card.direct || runMode)),
     reason:
-      recovery?.reason || (card.direct && !full ? '请先在侧栏确认当前项目的完全访问权限，再恢复直接执行。' : undefined),
+      recovery?.reason || (card.direct && !full ? tr("请先在侧栏确认当前项目的完全访问权限，再恢复直接执行。") : undefined),
     resumeCount: count,
     taskCount: recovery?.taskIds.length || (batch ? run : [card]).flatMap((c) => c.participants).length,
     // Legacy dismiss clears ALL interrupted cards in this conversation.

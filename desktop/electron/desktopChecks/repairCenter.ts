@@ -1,3 +1,4 @@
+import { tr } from '../../src/i18n/index.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { dialog, type BrowserWindow } from 'electron';
@@ -216,21 +217,21 @@ export class RepairCenter {
       await validate();
       const allowed = await dialog.showMessageBox(owner, {
         type: 'warning',
-        message: '确认由该成员修复一次？',
+        message: tr("确认由该成员修复一次？"),
         detail: [
           dir,
-          source.runId ? '旧候选 ' + source.runId : '当前项目',
+          source.runId ? tr("旧候选 ") + source.runId : tr("当前项目"),
           source.head.slice(0, 12),
           recipient.label,
           repairGoal(record),
-          image ? '会附送第 ' + (request.attachIndex! + 1) + ' 步的窗口截图。' : '不附送截图。',
-          '在新的隔离工作树中修改，保留原版本。会消耗项目调用额度。成员可读取项目文件，外部服务可能收到文件内容。',
-          recipient.mode === 'full' ? '当前为完全访问，原生 Agent 可以操作项目之外的文件。' : '沿用项目工具权限。',
+          image ? tr("会附送第 ") + (request.attachIndex! + 1) + tr(" 步的窗口截图。") : tr("不附送截图。"),
+          tr("在新的隔离工作树中修改，保留原版本。会消耗项目调用额度。成员可读取项目文件，外部服务可能收到文件内容。"),
+          recipient.mode === 'full' ? tr("当前为完全访问，原生 Agent 可以操作项目之外的文件。") : tr("沿用项目工具权限。"),
           request.manualOnly
-            ? '仅修复，需手动验证。' + preflight.message + ' 不会自动运行或采纳。'
-            : '当前条件支持复验。候选生成后将重新检查环境，启动和验收均需再次确认，不会自动采纳。',
+            ? tr("仅修复，需手动验证。") + preflight.message + tr(" 不会自动运行或采纳。")
+            : tr("当前条件支持复验。候选生成后将重新检查环境，启动和验收均需再次确认，不会自动采纳。"),
         ].join('\n\n'),
-        buttons: ['取消', '确认修复'],
+        buttons: [tr("取消"), tr("确认修复")],
         defaultId: 0,
         cancelId: 0,
         signal,
@@ -261,13 +262,13 @@ export class RepairCenter {
             record.message = '等待确认是否继续调用原成员。';
             const answer = await dialog.showMessageBox(owner, {
               type: 'question',
-              message: '再次调用原成员继续这次修复？',
+              message: tr("再次调用原成员继续这次修复？"),
               detail: [
                 dir, recipient.label,
-                '将在同一份隔离工作目录中继续，占用项目调用额度。不会再次发送原截图。',
-                '如果原会话无法恢复，成员将根据修复说明和你的答复继续。取消会停止修复，保留已有改动。',
+                tr("将在同一份隔离工作目录中继续，占用项目调用额度。不会再次发送原截图。"),
+                tr("如果原会话无法恢复，成员将根据修复说明和你的答复继续。取消会停止修复，保留已有改动。"),
               ].join('\n\n'),
-              buttons: ['取消', '确认继续修复'], defaultId: 0, cancelId: 0, signal,
+              buttons: [tr("取消"), tr("确认继续修复")], defaultId: 0, cancelId: 0, signal,
             });
             if (answer.response !== 1) throw new AssistanceDeclined();
           }),

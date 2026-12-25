@@ -1,3 +1,5 @@
+import { conversationTitle } from '../../shared/conversations';
+import { language, tr } from '../../i18n/index.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { togglePin } from '../../shared/pins';
 import { useWorkbench } from '../workbench';
@@ -23,9 +25,9 @@ type Props = {
   current: string; ready: boolean; intent: { current: number }; open: (entry: Entry) => void;
 };
 const kinds = {
-  lead: { label: '主对话', icon: MessageCircle },
-  consult: { label: '独立问问', icon: Users },
-  work: { label: '工作会话', icon: BriefcaseBusiness },
+  lead: { get label() { return tr("主对话"); }, icon: MessageCircle },
+  consult: { get label() { return tr("独立咨询"); }, icon: Users },
+  work: { get label() { return tr("工作会话"); }, icon: BriefcaseBusiness },
 };
 
 function load(key: string) {
@@ -56,6 +58,7 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
   const [query, search] = useState('');
   // Streaming text and unrelated task events don't change the session list.
   const last = workspace.messages.at(-1);
+  const locale = language();
   const entries = useMemo(() => {
     const items=directory(workspace,state,work);
     if (shell) {
@@ -73,11 +76,11 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
         for (const e of items) counts.set(group(e),(counts.get(group(e))??0)+1);
         for (const e of items) if ((counts.get(group(e))??0)>1) e.title=e.id.slice(0,6)+' · '+e.title;
       }
-      items[0].title=workspace.conversationTitle || (lead?.current?.id===workspace.conversationId ? lead.current.title : '当前主线');
+      items[0].title=conversationTitle(workspace);
       for (const row of old) if(row.id!==workspace.conversationId) items.push(historyEntry(row));
     }
     return items;
-  }, [old,lead,!!shell,shell?.config?.lead,workspace.requests,workspace.runId,workspace.notice,
+  }, [locale,old,!!shell,shell?.config?.lead,workspace.requests,workspace.runId,workspace.notice,
     workspace.conversationId, workspace.conversationTitle, workspace.phase, workspace.activity, last?.id, last?.role, state, work,
   ]);
   const selected = entries.find(e => e.key === current);
@@ -167,36 +170,36 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
   function row(entry: Entry, compact: boolean) {
     const { icon: Icon } = kinds[entry.page];
     const past = entry.page==='lead' && entry.id!==workspace.conversationId;
-    const label = shell ? past ? '历史' : shell.config && entry.page==='consult' ? '单独讨论' : labels[entry.page] : kinds[entry.page].label;
+    const label = shell ? past ? tr("历史") : shell.config && entry.page==='consult' ? tr("单独讨论") : labels[entry.page] : kinds[entry.page].label;
     const active = current === entry.key;
     const favorite = prefs.pinned.includes(entry.key);
     const hasNew = unread(entry,prefs,current);
     const title = [label, entry.member, entry.title, entry.status].filter(Boolean).join(' · ');
     return <div key={entry.key} className={'group flex min-w-0 items-center rounded-lg ' + (active ? 'bg-active text-ink' : 'text-ink-secondary hover:bg-hover')}>
       <button type="button" className="flex flex-1 min-w-0 gap-1.5 items-center cursor-pointer px-1.5 py-1.5 rounded-lg text-left"
-        aria-label={'切换到' + label + ' · ' + entry.title + (hasNew ? '，未读' : '')}
+        aria-label={tr("切换到") + label + ' · ' + entry.title + (hasNew ? tr("，未读") : '')}
         aria-current={active ? 'true' : undefined} title={title} onClick={()=>choose(entry)}>
         {shell?.config && compact ? <SessionLabel kind={entry.page} {...entry}/> : <>
         {shell ? <span className={'text-[10px] shrink-0 '+(entry.live?'text-activity':'text-ink-muted')}>{label}</span> :
           <Icon size={13} className={'shrink-0 ' + (entry.live ? 'text-activity' : '')}/>}
         <span className="min-w-0 flex-1">
           <span className="truncate block font-medium">{entry.title}</span>
-          {shell && (entry.live || /等待|待接手|待协助|待恢复|待确认|失败|中断|受阻|草稿/.test(entry.status)) &&
-            <span className={'truncate block text-[10px] '+(entry.live && !entry.status.includes('等待')?'text-activity':'text-warn')}>{entry.status}</span>}
+          {shell && (entry.live || entry.showStatus) &&
+            <span className={'truncate block text-[10px] '+(entry.live && !entry.waiting?'text-activity':'text-warn')}>{entry.status}</span>}
           {!compact && <span className="truncate block text-xs text-ink-muted">{[label, entry.member, entry.status].filter(Boolean).join(' · ')}</span>}
         </span>
         </>}
-        {hasNew && <span className="size-1.5 rounded-full bg-activity shrink-0" aria-label="未读"/>}
+        {hasNew && <span className="size-1.5 rounded-full bg-activity shrink-0" aria-label={tr("未读")}/>}
       </button>
-      <button type="button" aria-label={(favorite ? '取消置顶 ' : '置顶 ') + entry.title} aria-pressed={favorite}
-        title={favorite ? '取消置顶聊天' : '置顶聊天'}
+      <button type="button" aria-label={(favorite ? tr("取消置顶 ") : tr("置顶 ")) + entry.title} aria-pressed={favorite}
+        title={favorite ? tr("取消置顶聊天") : tr("置顶聊天")}
         className={'rounded-md cursor-pointer p-1 mr-0.5 hover:bg-hover ' +
           (favorite ? 'text-ink-secondary' : compact ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100' : 'text-ink-muted')}
         onClick={() => pin(entry)}><Pin size={13} fill={favorite?'currentColor':'none'}/></button>
     </div>;
   }
 
-  const urgent = shell ? sorted.filter(e=>e.live || /等你|待协助|待接手|待恢复|待确认/.test(e.status)) : [];
+  const urgent = shell ? sorted.filter(e=>e.live || e.urgent) : [];
   const pinned = new Set(prefs.pinned);
   const priority = sorted.filter(e => pinned.has(e.key));
   const required = new Set([...priority, entries[0], ...(selected ? [selected] : [])]);
@@ -224,17 +227,17 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
       initial={initial} actions={pickerActions} close={()=>create(false)}
       lead={fresh=>{if(fresh)start('lead');else {create(false);choose(entries[0]);}}}
       go={(page,id)=>{create(false);open({...entries[0],key:page+':'+id,id,page});}}/>
-      : creating && <Panel title="新建会话" close={()=>create(false)}>
+      : creating && <Panel title={tr("新建会话")} close={()=>create(false)}>
       <div className="space-y-1.5">
         {(['lead','work','consult'] as const).map(page=>{
           const disabled=page==='lead' ? !lead?.current?.canCreate || lead.current.busy : page==='work' && !hasWork;
           return <button key={page} disabled={disabled} type="button" onClick={()=>start(page)}
             className="block w-full text-left rounded-xl p-3 cursor-pointer hover:bg-hover disabled:opacity-50 disabled:cursor-default">
-            <strong>{{lead:'主线',work:'工作',consult:'问问'}[page]}</strong>
+            <strong>{{lead:tr("主线"),work:tr("工作"),consult:tr("咨询")}[page]}</strong>
             <p className="text-xs mt-1 text-ink-secondary">{page==='lead' ? disabled ?
-              '请先完成当前主线任务，或直接使用空白主线。' : '与负责人讨论目标、规划和协调任务。' :
-              page==='work' ? hasWork ? '选一位成员持续修改副本，审阅后再采纳。' : '当前无法使用工作会话。' :
-              '只读咨询一位成员，独立于原任务。'}</p>
+              tr("请先完成当前主线任务，或直接使用空白主线。") : tr("与负责人讨论目标、规划和协调任务。") :
+              page==='work' ? hasWork ? tr("选一位成员持续修改副本，审阅后再采纳。") : tr("当前无法使用工作会话。") :
+              tr("只读咨询一位成员，独立于原任务。")}</p>
           </button>;
         })}
       </div>
@@ -245,37 +248,37 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
   </>;
   const results = dialog ? sorted.filter(e => [kinds[e.page].label,e.member,e.title,e.status].join(' ').toLowerCase().includes(query.trim().toLowerCase())) : [];
   return <>
-    <Button size="sm" variant="ghost" data-session-switcher="" aria-label="切换会话" title="切换会话  ⌘ / Ctrl + K" onClick={()=>list()} className="shrink-0">
-      <ListFilter size={14}/>切换{unreadCount > 0 && <span className="text-activity">{unreadCount}</span>}
+    <Button size="sm" variant="ghost" data-session-switcher="" aria-label={tr("切换会话")} title={tr("切换会话  ⌘ / Ctrl + K")} onClick={()=>list()} className="shrink-0">
+      <ListFilter size={14}/>{tr("切换")}{unreadCount > 0 && <span className="text-activity">{unreadCount}</span>}
     </Button>
-    <Button size="sm" className="shrink-0 !px-1.5" variant="ghost" aria-label="上次会话"
-      title={'上次会话  ⌘ / Ctrl + Shift + K' + (previous ? ' · ' + previous.title : '')}
+    <Button size="sm" className="shrink-0 !px-1.5" variant="ghost" aria-label={tr("上次会话")}
+      title={tr("上次会话  ⌘ / Ctrl + Shift + K") + (previous ? ' · ' + previous.title : '')}
       disabled={!previous} onClick={()=>previous && choose(previous)}><History size={14}/></Button>
     {dock && createPortal(<div data-session-dock="" className="app-no-drag w-full min-w-0 text-xs py-1"
       onClick={e=>e.stopPropagation()}>
       <div className="flex items-center gap-1">
         <button type="button" className="flex flex-1 items-center gap-1 cursor-pointer rounded-md py-1 px-1 text-ink-muted hover:text-ink"
-          aria-expanded={!prefs.collapsed} aria-label="项目会话" onClick={()=>save({...prefs,collapsed:!prefs.collapsed})}>
-          {prefs.collapsed ? <ChevronRight size={13}/> : <ChevronDown size={13}/>}会话
-          {!!unreadCount && <span className="text-activity">{unreadCount} 未读</span>}
+          aria-expanded={!prefs.collapsed} aria-label={tr("项目会话")} onClick={()=>save({...prefs,collapsed:!prefs.collapsed})}>
+          {prefs.collapsed ? <ChevronRight size={13}/> : <ChevronDown size={13}/>}{tr("会话")}
+          {!!unreadCount && <span className="text-activity">{unreadCount}{tr(" 未读")}</span>}
         </button>
         <button type="button" className="px-1 py-1 rounded-md hover:bg-hover cursor-pointer text-ink-secondary"
-          onClick={()=>list()} aria-label="全部项目会话">全部 {entries.length}</button>
+          onClick={()=>list()} aria-label={tr("全部项目会话")}>{tr("全部 ")}{entries.length}</button>
       </div>
       {!prefs.collapsed && quick.map(e => row(e,true))}
     </div>,dock)}
-    {dialog && <Panel title="切换项目会话" close={()=>show(false)}>
+    {dialog && <Panel title={tr("切换项目会话")} close={()=>show(false)}>
       <label className="rounded-xl border border-line px-3 py-2 flex gap-2 items-center focus-within:border-line-strong">
         <Search size={14} className="text-ink-muted"/>
-        <input type="search" autoFocus aria-label="搜索项目会话" placeholder="搜索成员、会话标题或状态"
+        <input type="search" autoFocus aria-label={tr("搜索项目会话")} placeholder={tr("搜索成员、会话标题或状态")}
           className="min-w-0 flex-1 outline-none" value={query} onChange={e=>search(e.target.value)}
           onKeyDown={e=>{ if (e.key==='Enter' && !e.nativeEvent.isComposing && results[0]) choose(results[0]); }}/>
       </label>
       <div className="max-h-[52vh] min-h-0 overflow-auto space-y-1">
         {results.map(e=>row(e,false))}
-        {!results.length && <p className="text-ink-muted py-3">没有匹配的会话</p>}
+        {!results.length && <p className="text-ink-muted py-3">{tr("没有匹配的会话")}</p>}
       </div>
-      <p className="text-xs text-ink-muted">置顶聊天优先显示 · ⌘ / Ctrl + Shift + K 回到上次会话</p>
+      <p className="text-xs text-ink-muted">{tr("置顶聊天优先显示 · ⌘ / Ctrl + Shift + K 回到上次会话")}</p>
     </Panel>}
   </>;
 }

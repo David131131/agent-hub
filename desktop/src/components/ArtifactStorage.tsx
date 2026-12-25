@@ -1,3 +1,4 @@
+import { tr, language } from '../i18n/index.js';
 import { useEffect, useState } from 'react';
 import type { HubClient, SnapshotSummary } from '../shared/client';
 import { fileSize } from '../shared/storage';
@@ -51,26 +52,25 @@ export function ArtifactStorage({ dir, client, disabled, setSaving }: Props) {
   return (
     <details className="mt-4 text-xs" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer font-medium py-1">
-        交付成果快照{rows ? ' · ' + rows.length + ' 次交付' : ''}
+        {tr("交付成果快照")}{rows ? ' · ' + rows.length + tr(" 次交付") : ''}
       </summary>
       <p className="leading-5 text-ink-muted my-2">
-        单独保留最近 20
-        次未固定的交付。固定后不会自动移除。重复内容只计入最近一次引用的快照。移除快照会影响历史预览，不影响项目和撤销备份。
+        {tr("单独保留最近 20 次未固定的交付。固定后不会自动移除。重复内容只计入最近一次引用的快照。移除快照会影响历史预览，不影响项目和撤销备份。")}
       </p>
       {error && (
         <p role="alert" className="text-err wrap-anywhere">
           {error}
         </p>
       )}
-      {!rows && !error && <p role="status">正在读取快照…</p>}
-      {rows?.length === 0 && <p className="text-ink-muted">还没有保存交付快照。</p>}
+      {!rows && !error && <p role="status">{tr("正在读取快照…")}</p>}
+      {rows?.length === 0 && <p className="text-ink-muted">{tr("暂无交付快照。")}</p>}
       <div className="max-h-[28vh] overflow-y-auto divide-y divide-line">
         {rows?.map((row) => (
           <div key={row.runId} className="flex flex-wrap items-center gap-2 py-2" title={row.runId}>
             <div className="mr-auto">
-              <div>{new Date(row.created).toLocaleString('zh-CN')}</div>
+              <div>{new Date(row.created).toLocaleString(language())}</div>
               <div className="text-ink-muted">
-                {row.count} 份文件 · {fileSize(row.size)}
+                {row.count}{tr(" 份文件 · ")}{fileSize(row.size)}
               </div>
             </div>
             <Button
@@ -79,7 +79,7 @@ export function ArtifactStorage({ dir, client, disabled, setSaving }: Props) {
               disabled={disabled}
               onClick={() => void manage(row, row.pinned ? 'unpin' : 'pin')}
             >
-              {row.pinned ? '取消固定' : '固定'}
+              {row.pinned ? tr("取消固定") : tr("固定")}
             </Button>
             <Button
               size="sm"
@@ -87,7 +87,7 @@ export function ArtifactStorage({ dir, client, disabled, setSaving }: Props) {
               disabled={disabled || row.pinned}
               onClick={() => void manage(row, 'clear')}
             >
-              移除
+              {tr("移除")}
             </Button>
           </div>
         ))}

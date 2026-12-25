@@ -43,7 +43,7 @@ describe('project session search', () => {
     expect(cached).not.toHaveProperty('matchId');
   });
   it('searches available local texts, members, task ids and prompts without mixing roles', () => {
-    for (const text of ['调整行距', '咨询成员', '问问']) expect(search(text).map(e=>e.key)).toEqual(['consult:one']);
+    for (const text of ['调整行距', '咨询成员', '咨询']) expect(search(text).map(e=>e.key)).toEqual(['consult:one']);
     for (const text of ['sideBAR', '前端成员', 'task', '改进显示', '工作']) expect(search(text).map(e=>e.key)).toEqual(['work:one']);
     expect(search('无关')).toEqual([]);
   });

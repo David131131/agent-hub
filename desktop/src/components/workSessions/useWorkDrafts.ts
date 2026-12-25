@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useReducer, useRef } from 'react';
 import { appendSelection, draftChanged, reviewDestination, type ReviewAppend } from '../../shared/reviewTransfer';
 import type { ReviewSource } from '../../shared/consultations';
@@ -25,7 +26,7 @@ export async function returnToDraft(
   const state = channel.current.current;
   const editor = editors.get(channel.change);
   if (!state || !channel.ready || !editor || editor.key !== source.projectKey)
-    throw Error('原工作草稿尚未就绪，请刷新后再试。');
+    throw Error(tr("原工作草稿尚未就绪，请刷新后再试。"));
   const session = reviewDestination(state, source);
   const expectedDraft = editor.text(session);
   await editor.save(
@@ -88,7 +89,7 @@ export function useWorkDrafts(projectKey: string, change: Channel['change']) {
     // Serialize manual edits that arrive between the main-process write and its reply.
     const write = change(action).then((result) => {
       const updated = result.sessions.find((s) => s.id === id);
-      if (updated?.draft !== next) throw Error('未能确认写入结果，请查看原工作草稿。');
+      if (updated?.draft !== next) throw Error(tr("未能确认写入结果，请查看原工作草稿。"));
       const later = edits.get(id);
       if (later && !later.value.trimEnd().endsWith(action.text.trim())) {
         later.value = [later.value, action.text].filter(Boolean).join('\n\n');

@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, FileCode2, GitBranch, Terminal, X } from 'lucide-react';
 import { TaskActivity } from './TaskActivity';
@@ -82,7 +83,7 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
             type="button"
             onClick={onClose}
             className="app-no-drag w-8 h-8 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink hover:bg-hover cursor-pointer shrink-0"
-            aria-label="关闭抽屉"
+            aria-label={tr("关闭抽屉")}
           >
             <X className="w-4 h-4" />
           </button>
@@ -97,7 +98,7 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
             }`}
           >
             <Terminal className="w-3.5 h-3.5" />
-            实时输出
+            {tr("实时输出")}
           </button>
           <button
             onClick={() => setTab('detail')}
@@ -106,7 +107,7 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
             }`}
           >
             <FileCode2 className="w-3.5 h-3.5" />
-            任务详情 & 改动 ({record.filesChanged.length})
+            {tr("任务详情 & 改动 (")}{record.filesChanged.length})
           </button>
           <button
             onClick={() => setTab('steps')}
@@ -115,7 +116,7 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
               (tab === 'steps' ? 'border-accent' : 'border-transparent text-ink-muted')
             }
           >
-            活动与交接
+            {tr("活动与交接")}
           </button>
         </div>
 
@@ -123,11 +124,11 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
         {record.error || record.keptBranch ? (
           <div className="px-5 py-3 bg-err-soft border-b border-line space-y-1.5 text-[12px]">
             {record.error ? <div className="text-err font-medium">{record.error}</div> : null}
-            {record.keptWorktree && <div className="break-all select-text">保留目录 · {record.keptWorktree}</div>}
+            {record.keptWorktree && <div className="break-all select-text">{tr("保留目录 · ")}{record.keptWorktree}</div>}
             {record.keptBranch ? (
               <div className="flex items-center gap-2 text-ink-secondary font-mono text-[11px]">
                 <GitBranch className="w-3.5 h-3.5 shrink-0 text-warn" />
-                <span className="truncate">保留分支：{record.keptBranch}</span>
+                <span className="truncate">{tr("保留分支：")}{record.keptBranch}</span>
               </div>
             ) : null}
           </div>
@@ -136,10 +137,10 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
         {/* Content */}
         {tab === 'steps' ? (
           <div className="flex-1 p-5 overflow-auto text-xs space-y-3 select-text">
-            <div className="font-semibold">前置任务 · {record.task.dependsOn.join('、') || '无'}</div>
+            <div className="font-semibold">{tr("前置任务 · ")}{record.task.dependsOn.join('、') || tr("无")}</div>
             {record.promptChars !== undefined && (
               <div className="text-ink-muted">
-                任务提示共 {record.promptChars.toLocaleString()} 字符，含重试和接力，不含工具返回与模型内部上下文。
+                {tr("任务提示共 ")}{record.promptChars.toLocaleString()}{tr(" 字符，含重试和接力，不含工具返回与模型内部上下文。")}
               </div>
             )}
             {record.steps?.length ? (
@@ -163,11 +164,11 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
                 ))}
               </ol>
             ) : (
-              <p className="text-ink-muted">尚无分步记录</p>
+              <p className="text-ink-muted">{tr("尚无分步记录")}</p>
             )}
             {record.text && (
               <div className="rounded-xl border border-line p-3 whitespace-pre-wrap leading-relaxed">
-                <b>交接汇报</b>
+                <b>{tr("交接汇报")}</b>
                 {'\n'}
                 {record.text}
               </div>
@@ -183,11 +184,11 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
                   onChange={(e) => setAutoScroll(e.target.checked)}
                   className="accent-current"
                 />
-                自动滚动到底部
+                {tr("自动滚动到底部")}
               </label>
               <Button variant="ghost" size="sm" onClick={copyOutput}>
                 {copied ? <Check className="w-3.5 h-3.5 text-ok" /> : <Copy className="w-3.5 h-3.5" />}
-                {copied ? '已复制' : '复制日志'}
+                {copied ? tr("已复制") : tr("复制日志")}
               </Button>
             </div>
             <pre
@@ -196,15 +197,15 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
             >
               {record.output || waiting ||
                 (record.status === 'queued'
-                  ? '等待调度…'
+                  ? tr("等待调度…")
                   : record.status === 'running'
-                    ? '任务已启动，等待 Agent 输出。部分工具会在结束时集中返回结果。'
-                    : record.text || '（暂无原始输出日志）')}
+                    ? tr("任务已启动，等待 Agent 输出。部分工具会在结束时集中返回结果。")
+                    : record.text || tr("（暂无原始输出日志）"))}
             </pre>
             {record.text ? (
               <div className="max-h-[35%] shrink-0 overflow-auto rounded-xl border border-line bg-canvas p-3 text-[12px]">
                 <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
-                  Agent 最终汇报
+                  {tr("Agent 最终汇报")}
                 </div>
                 <p className="m-0 text-ink-secondary whitespace-pre-wrap leading-relaxed">{record.text}</p>
               </div>
@@ -215,8 +216,8 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
             <div className="flex flex-wrap gap-2">
               <TaskTypeBadge type={record.task.type} />
               <span className="text-[11px] text-ink-muted bg-hover px-2 py-0.5 rounded">
-                分配原因：
-                {record.reason === 'routing' ? '类型路由表' : record.reason === 'lead' ? 'Lead 建议' : record.reason}
+                {tr("分配原因：")}
+                {record.reason === 'routing' ? tr("类型路由表") : record.reason === 'lead' ? tr("Lead 建议") : record.reason}
               </span>
               <span className="text-[11px] text-ink-muted bg-hover px-2 py-0.5 rounded font-mono">
                 Wave {record.waveIndex + 1}
@@ -224,15 +225,15 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
             </div>
 
             <div>
-              <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">执行说明</div>
+              <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">{tr("执行说明")}</div>
               <p className="m-0 text-ink-secondary leading-relaxed whitespace-pre-wrap">{record.task.instructions}</p>
             </div>
 
-            {record.check && <div className="text-[12px] text-ink-secondary">任务初检 · {record.check.detail}</div>}
+            {record.check && <div className="text-[12px] text-ink-secondary">{tr("任务初检 · ")}{record.check.detail}</div>}
             {record.task.acceptance ? (
               <div>
                 <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
-                  完成标准
+                  {tr("完成标准")}
                 </div>
                 <p className="m-0 text-ink-secondary leading-relaxed">{record.task.acceptance}</p>
               </div>
@@ -241,7 +242,7 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
             {record.task.dependsOn.length > 0 ? (
               <div>
                 <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
-                  依赖任务
+                  {tr("依赖任务")}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {record.task.dependsOn.map((d) => (
@@ -255,7 +256,7 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
 
             <div>
               <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
-                改动文件 ({record.filesChanged.length})
+                {tr("改动文件 (")}{record.filesChanged.length})
               </div>
               {record.filesChanged.length ? (
                 <ul className="m-0 p-0 list-none space-y-1">
@@ -268,7 +269,7 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
                           onClick={() => setDiffFile(f)}
                         >
                           <span className="truncate">{f}</span>
-                          <span className="shrink-0 text-[11px]">查看改动</span>
+                          <span className="shrink-0 text-[11px]">{tr("查看改动")}</span>
                         </button>
                       ) : (
                         f
@@ -277,26 +278,26 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
                   ))}
                 </ul>
               ) : (
-                <p className="m-0 text-ink-muted text-[12px]">尚无记录到的文件变动。</p>
+                <p className="m-0 text-ink-muted text-[12px]">{tr("尚无记录到的文件变动。")}</p>
               )}
             </div>
 
             {record.retries?.length ? (
               <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-ink-muted">自动重试记录</div>
+                <div className="text-[11px] font-medium text-ink-muted">{tr("自动重试记录")}</div>
                 {record.retries.map((r) => (
                   <div key={r.number} className="p-2.5 rounded-lg bg-hover text-[12px] text-ink-secondary break-words">
                     <div>
-                      {r.agent} · {r.reason} · 第 {r.number}/{r.limit} 次
+                      {r.agent} · {r.reason}{tr(" · 第 ")}{r.number}/{r.limit}{tr(" 次")}
                     </div>
                     <div>
                       {r.started
-                        ? `等待 ${r.delayMs / 1000} 秒后已重试`
+                        ? tr("等待 {0} 秒后已重试", r.delayMs / 1000)
                         : record.status === 'running'
-                          ? '等待重试'
-                          : '未启动重试'}
+                          ? tr("等待重试")
+                          : tr("未启动重试")}
                     </div>
-                    {r.partialFiles.length > 0 && <div>保留改动 · {r.partialFiles.join('、')}</div>}
+                    {r.partialFiles.length > 0 && <div>{tr("保留改动 · ")}{r.partialFiles.join('、')}</div>}
                   </div>
                 ))}
               </div>
@@ -304,7 +305,7 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
             {record.handoffHistory?.length ? (
               <div>
                 <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
-                  额度接力记录
+                  {tr("额度接力记录")}
                 </div>
                 <div className="space-y-1.5">
                   {record.handoffHistory.map((h, i) => (
@@ -319,7 +320,7 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
                       <div className="text-[11.5px] opacity-90">{h.reason}</div>
                       {h.partialFiles.length > 0 ? (
                         <div className="text-[11px] font-mono opacity-85">
-                          保留已改动文件：{h.partialFiles.join(', ')}
+                          {tr("保留已改动文件：")}{h.partialFiles.join(', ')}
                         </div>
                       ) : null}
                     </div>
@@ -331,7 +332,7 @@ export function LogDrawer({ record, waiting, onClose, runId, delivery }: LogDraw
             {record.mergeDetail ? (
               <div>
                 <div className="text-[11px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1.5">
-                  合并状态
+                  {tr("合并状态")}
                 </div>
                 <p className={`m-0 text-[12.5px] ${record.mergeOk ? 'text-ok' : 'text-warn'}`}>{record.mergeDetail}</p>
               </div>

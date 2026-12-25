@@ -152,7 +152,7 @@ app.whenReady().then(async()=>{
     await click('暂停');
     await step("flags.delayPoll=false;releasePoll();delete window.releasePoll");
     await check("has('已暂停')");
-    await click('我来操作');
+    await click('手动接管');
     await check("has('手动接管')");
     await shot('manual-'+theme);
     await step("flags.controlError=true;click('继续')");

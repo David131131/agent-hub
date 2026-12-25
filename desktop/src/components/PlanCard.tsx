@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { applyUsageSettings, forecastPlan } from '../../../src/core/usage';
 import { proposalAssignments } from '../../../src/core/router';
 import { PlanSummary } from './PlanSummary';
@@ -114,10 +115,10 @@ export function PlanCard({
         <div className="min-w-0">
           <div className="flex items-center gap-2 mb-1">
             <span className="text-[11px] font-mono font-medium uppercase tracking-[0.05em] text-ink-muted">
-              执行计划
+              {tr("执行计划")}
             </span>
             <span className="text-[11px] text-ink-muted tabular-nums">
-              {plan.tasks.length} 个任务 · {waves.length} 批{signals?.snapshotAvailable && slots > 1 ? ' · 可选快照并行' : ''}
+              {plan.tasks.length}{tr(" 个任务 · ")}{waves.length}{tr(" 批")}{signals?.snapshotAvailable && slots > 1 ? tr(" · 可选快照并行") : ''}
             </span>
           </div>
           <h4 className="text-[14px] font-semibold text-ink leading-snug">{plan.summary || plan.goal}</h4>
@@ -128,7 +129,7 @@ export function PlanCard({
             style={{ color: 'var(--text-muted)', backgroundColor: 'var(--bg-hover)' }}
           >
             <Check className="w-3 h-3" />
-            已结束
+            {tr("已结束")}
           </span>
         ) : decision === 'running' ? (
           <span
@@ -139,15 +140,15 @@ export function PlanCard({
               className="w-1.5 h-1.5 rounded-full animate-pulse-dot"
               style={{ backgroundColor: 'var(--status-active)' }}
             />
-            执行中
+            {tr("执行中")}
           </span>
         ) : decision === 'cancelled' ? (
           <span className="inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-medium bg-hover text-ink-muted shrink-0">
-            已取消
+            {tr("已取消")}
           </span>
         ) : decision === 'revised' ? (
           <span className="inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-medium bg-hover text-ink-muted shrink-0">
-            已调整
+            {tr("已调整")}
           </span>
         ) : null}
       </div>
@@ -155,16 +156,16 @@ export function PlanCard({
       {decision === 'pending' && conflicts.length > 0 && (
         <div className="mx-4 mt-2 text-xs leading-5 text-warn" role="status">
           {conflicts.map(t => <p key={t.id}>
-            {t.title} · Lead 建议 {agentMeta(t.agent!).shortName}，自动分配为
-            {automatic.get(t.id)?.noneAvailable ? '暂不可用' : agentMeta(automatic.get(t.id)!.agent).shortName}。
+            {t.title}{tr(" · Lead 建议 ")}{agentMeta(t.agent!).shortName}{tr("，自动分配为")}
+            {automatic.get(t.id)?.noneAvailable ? tr("暂不可用") : agentMeta(automatic.get(t.id)!.agent).shortName}。
           </p>)}
-          {onCoordinate && '协调时按计划确认人选。'}批量执行前请在任务详情中指定负责人。
-          <button type="button" className="ml-1 underline" onClick={() => setShowTasks(true)}>查看分工</button>
+          {onCoordinate && tr("协调时按计划确认人选。")}{tr("批量执行前请在任务详情中指定负责人。")}
+          <button type="button" className="ml-1 underline" onClick={() => setShowTasks(true)}>{tr("查看分工")}</button>
         </div>
       )}
       {estimate && (
         <>
-          <section aria-label="执行前摘要">
+          <section aria-label={tr("执行前摘要")}>
             <PlanSummary
               plan={plan}
               preview={preview}
@@ -174,8 +175,8 @@ export function PlanCard({
               fullAccess={fullAccess}
             />
             {hubTask && <p className="px-4 pb-2 text-xs text-ink-secondary">
-              {inPlace ? 'Hub Agent 需要隔离副本，请启用 Git 或快照，或改派原生成员。' :
-                'Hub Agent 使用隔离副本，可能多轮调用模型。每轮单独计入用量，运行检查会再次询问。'}
+              {inPlace ? tr("Hub Agent 需要隔离副本，请启用 Git 或快照，或改派原生成员。") :
+                tr("Hub Agent 使用隔离副本，可能多轮调用模型。每轮单独计入用量，运行检查会再次询问。")}
             </p>}
             {usage && <PlanForecast config={runtime} taskCount={minimumCalls} estimate={estimate} />}
           </section>
@@ -186,8 +187,8 @@ export function PlanCard({
             className="w-full flex items-center gap-1.5 px-4 py-2.5 text-xs text-ink-secondary hover:text-ink hover:bg-hover cursor-pointer"
           >
             {showTasks ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            任务明细与分工
-            {hasUnavailable && <span className="text-warn">有任务待分配</span>}
+            {tr("任务明细与分工")}
+            {hasUnavailable && <span className="text-warn">{tr("有任务待分配")}</span>}
           </button>
         </>
       )}
@@ -197,15 +198,15 @@ export function PlanCard({
           <div key={wIdx}>
             <div className="flex items-center gap-2 mb-2">
               <span className="font-mono text-[11px] font-semibold tracking-[0.03em] text-ink-muted">
-                第 {wIdx + 1} 批
+                {tr("第 ")}{wIdx + 1}{tr(" 批")}
               </span>
               {wave.length > 1 && slots > 1 ? (
                 <span className="inline-flex items-center gap-1 text-[10px] text-ink-muted">
                   <GitMerge className="w-3 h-3" />
-                  最多并行 {Math.min(slots, wave.length)} 项
+                  {tr("最多并行 ")}{Math.min(slots, wave.length)}{tr(" 项")}
                 </span>
               ) : (
-                <span className="text-[10px] text-ink-muted">{wave.length === 1 ? '单独执行' : '依次执行'}</span>
+                <span className="text-[10px] text-ink-muted">{wave.length === 1 ? tr("单独执行") : tr("依次执行")}</span>
               )}
             </div>
             <div className="space-y-1.5">
@@ -235,7 +236,7 @@ export function PlanCard({
                       <span className="font-mono text-[11px] font-semibold text-ink-muted w-12 shrink-0 truncate">
                         {task.id}
                       </span>
-                      {unavailable ? <span className="text-xs text-warn">待分配</span>
+                      {unavailable ? <span className="text-xs text-warn">{tr("待分配")}</span>
                         : pending || assigned ? <AgentBadge agent={assign.agent} /> : null}
                       <span className="text-[13px] text-ink font-medium truncate flex-1 min-w-0">{task.title}</span>
                       <div className="hidden sm:flex items-center gap-2 shrink-0">
@@ -251,17 +252,17 @@ export function PlanCard({
                         {pending && (
                           <select
                             className="ml-6 max-w-[calc(100%-1.5rem)] h-7 rounded-lg bg-surface border border-line px-2 text-[11.5px] text-ink cursor-pointer disabled:opacity-60"
-                            aria-label={`${task.title}的负责人`}
+                            aria-label={tr("{0}的负责人", task.title)}
                             disabled={busy}
                             value={manual ?? ''}
                             onChange={(e) => onAssign(task.id, (e.target.value || undefined) as AgentId | undefined)}
                           >
-                            <option value="">{proposal && task.agent ? '按 Lead 建议' : '自动分配'}</option>
+                            <option value="">{proposal && task.agent ? tr("按 Lead 建议") : tr("自动分配")}</option>
                             {roster(runtime.enabledAgents).filter(id=>canWork(runtime,id)).map((id) => {
-                              const why = !runtime.enabledAgents.includes(id) ? '未启用' : !available.has(id)
-                                ? '不可用'
+                              const why = !runtime.enabledAgents.includes(id) ? tr("未启用") : !available.has(id)
+                                ? tr("不可用")
                                 : config.smartRouting.enabled && (signals?.remaining?.[providerId(id)] ?? signals?.remaining?.[id]) === 0
-                                  ? '额度已用完'
+                                  ? tr("额度已用完")
                                   : '';
                               return (
                                 <option key={id} value={id} disabled={!!why}>
@@ -277,7 +278,7 @@ export function PlanCard({
                           style={unavailable ? { color: 'var(--status-warn)' } : undefined}
                         >
                           {unavailable && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
-                          {!assigned && !manual && proposal && task.agent && !unavailable ? '按 Lead 建议' : assign.reason}
+                          {!assigned && !manual && proposal && task.agent && !unavailable ? tr("按 Lead 建议") : assign.reason}
                         </span>
                       </div>
                     )}
@@ -286,14 +287,14 @@ export function PlanCard({
                       <div className="px-3 pb-3.5 pt-1.5 space-y-2.5 text-[12px]">
                         <div>
                           <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
-                            执行说明
+                            {tr("执行说明")}
                           </div>
                           <p className="text-ink-secondary leading-relaxed whitespace-pre-wrap">{task.instructions}</p>
                         </div>
                         {task.acceptance ? (
                           <div>
                             <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
-                              完成标准
+                              {tr("完成标准")}
                             </div>
                             <p className="text-ink-secondary leading-relaxed">{task.acceptance}</p>
                           </div>
@@ -314,18 +315,18 @@ export function PlanCard({
           {onAdaptive && !inPlace && waves.length > 1 && (
             <label className="flex items-start gap-2.5 cursor-pointer">
               <input type="checkbox" className="mt-0.5 w-4 h-4 accent-current shrink-0" checked={adaptive}
-                disabled={busy} onChange={e => onAdaptive(e.target.checked)} aria-label="本次动态调整计划" />
+                disabled={busy} onChange={e => onAdaptive(e.target.checked)} aria-label={tr("本次动态调整计划")} />
               <span>
-                <span className="block text-[12.5px] font-medium text-ink">本次动态调整计划</span>
+                <span className="block text-[12.5px] font-medium text-ink">{tr("本次动态调整计划")}</span>
                 <span className="block text-[11.5px] text-ink-muted mt-0.5 leading-relaxed">
-                  隔离执行时，Lead 可在批次间补充任务说明和前置依赖。最多额外调用 {config.adaptivePlanning.maxReviews} 次。
+                  {tr("隔离执行时，Lead 可在批次间补充任务说明和前置依赖。最多额外调用 ")}{config.adaptivePlanning.maxReviews}{tr(" 次。")}
                 </span>
               </span>
             </label>
           )}
           {config.smartRouting.enabled && (
             <p className="text-[11.5px] text-ink-muted">
-              自动分配会在任务启动时复核。手动指定仅对本次计划生效，执行中若触发限流仍会交接。
+              {tr("自动分配会在任务启动时复核。手动指定仅对本次计划生效，执行中若触发限流仍会交接。")}
             </p>
           )}
           {revising ? (
@@ -343,20 +344,20 @@ export function PlanCard({
                   }
                   if (e.key === 'Escape') setRevising(false);
                 }}
-                placeholder="说说你想怎么调整，比如「去掉测试任务」或「文案改用英文」..."
+                placeholder={tr("输入调整要求，例如“移除测试任务”或“将文案改为英文”…")}
                 className="flex-1 min-w-0 min-h-14 max-h-40 resize-y py-2 px-3 rounded-lg bg-surface border border-line text-[13px] text-ink placeholder:text-ink-muted focus:outline-none focus:border-line-strong"
               />
               <Button variant="primary" size="sm" onClick={submitRevision} disabled={busy || !feedback.trim()}>
-                发送修改
+                {tr("发送修改")}
               </Button>
               <Button variant="ghost" size="sm" onClick={() => setRevising(false)}>
-                取消
+                {tr("取消")}
               </Button>
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
               {onCoordinate && <Button size="sm" variant="primary" disabled={busy||usage?.saving} onClick={onCoordinate}>
-                交给 Lead 协调
+                {tr("交给 Lead 协调")}
               </Button>}
               <Button
                 variant={onCoordinate?'secondary':'primary'}
@@ -365,15 +366,15 @@ export function PlanCard({
                 disabled={busy || conflicts.length > 0 || hasUnavailable || (inPlace && hubTask) || budgetBlocked || usage?.saving}
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                {onCoordinate?'批量执行':'执行计划'}
+                {onCoordinate?tr("批量执行"):tr("执行计划")}
               </Button>
               <Button variant="secondary" size="sm" disabled={busy} onClick={() => setRevising(true)}>
                 <MessageSquarePlus className="w-3.5 h-3.5" />
-                提出修改
+                {tr("提出修改")}
               </Button>
               <Button variant="ghost" size="sm" disabled={busy} onClick={onCancel} className="ml-auto">
                 <X className="w-3.5 h-3.5" />
-                取消
+                {tr("取消")}
               </Button>
             </div>
           )}
@@ -381,10 +382,10 @@ export function PlanCard({
       ) : decision === 'running' || decision === 'executed' ? (
         <div className="px-4 py-2.5 bg-canvas border-t border-line flex items-center justify-between">
           <span className="text-[12px] text-ink-muted">
-            {decision === 'running' ? '执行中，进度和验收结果见看板…' : '运行已结束，交付情况见验收报告'}
+            {decision === 'running' ? tr("执行中，进度和验收结果见看板…") : tr("运行已结束，交付情况见验收报告")}
           </span>
           <Button variant="ghost" size="sm" onClick={onOpenBoard}>
-            查看看板
+            {tr("查看看板")}
             <ArrowRight className="w-3.5 h-3.5" />
           </Button>
         </div>

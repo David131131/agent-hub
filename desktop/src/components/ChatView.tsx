@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { pairedReviews } from './inspection/chatResults';
 import { DirectAction } from './DirectAction';
 import { PageContext, useWorkbench } from './workbench';
@@ -93,8 +94,8 @@ function MemoryBookmark({ msg, save }: { msg: ChatMessage; save?: (text: string)
       msg.assistance || msg.delivery || msg.isError || msg.artifact) return null;
   return (
     <button
-      aria-label="保存到项目记忆"
-      title="保存到项目记忆"
+      aria-label={tr("保存到项目记忆")}
+      title={tr("保存到项目记忆")}
       type="button"
       onClick={() => save(msg.content)}
       className={'size-6 flex items-center justify-center rounded-md text-ink-muted hover:bg-hover hover:text-ink cursor-pointer opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100 ' +
@@ -164,12 +165,12 @@ export function ChatView({
   const leadDisabled = disabledProviders.has(providerId(config.lead));
   if (leadDisabled) {
     leadReady = false;
-    leadError = '负责人账号已关闭。请在「项目团队」选择已连接的负责人，或在「模型与连接」中重新启用账号。';
+    leadError = tr("负责人账号已关闭。请在「项目团队」选择已连接的负责人，或在「模型与连接」中重新启用账号。");
   }
   const localOnly = config.workMode === 'local-only';
   if (localOnly && !config.enabledAgents.some(id=>ready.has(id))) {
     leadReady = false;
-    leadError = '当前为仅本地模式。请在账号页连接本地模型、在团队启用，或到用量中心切换模式。';
+    leadError = tr("当前为仅本地模式。请在账号页连接本地模型、在团队启用，或到用量中心切换模式。");
   }
   const workers = config.enabledAgents.filter(id => canWork(config, id));
   const canExecute = workers.some(id => ready.has(id) &&
@@ -282,13 +283,13 @@ export function ChatView({
       validateSelection(files, mode);
       if (files.some(file=>file.type.startsWith('image/')) &&
         (mode==='chat' ? !agentMeta(config.lead).supportsImages : selectableAgent(mode) && !agentMeta(agent).supportsImages))
-        throw new Error('当前成员不支持图片，请切换到支持图片的成员，或移除图片。');
-      if (!trimmed && mode !== 'chat') throw new Error('请描述想创作的内容。');
+        throw new Error(tr("当前成员不支持图片，请切换到支持图片的成员，或移除图片。"));
+      if (!trimmed && mode !== 'chat') throw new Error(tr("请描述想创作的内容。"));
       const uploads = await Promise.all(
         files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })),
       );
       setToken('');
-      await onSend(trimmed || '请分析这些附件并总结要点。', {
+      await onSend(trimmed || tr("请分析这些附件并总结要点。"), {
         mode,
         agent,
         files: uploads,
@@ -339,14 +340,14 @@ export function ChatView({
                   setPage(Math.max(0,offset-pageSize));
                 }}
               >
-                显示更早的消息（还有 {offset} 条）
+                {tr("显示更早的消息（还有 ")}{offset}{tr(" 条）")}
               </Button>
             </div>
           )}
           {!leadReady && mode === 'chat' && checkingTeam && !setupRequired && !leadDisabled ? (
             <p role="status" className="flex items-center gap-2 py-2 text-[13px] text-ink-secondary">
               <Loader2 size={14} className="motion-safe:animate-spin" />
-              团队已保存，正在核对 {agentMeta(config.lead).shortName} 的连接…
+              {tr("团队已保存，正在核对 ")}{agentMeta(config.lead).shortName}{tr(" 的连接…")}
             </p>
           ) : !leadReady && mode === 'chat' ? (
             <div
@@ -355,17 +356,17 @@ export function ChatView({
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="flex-1 min-w-48">
-                <div className="font-medium mb-0.5">{setupRequired?'完成连接后即可开始对话':<>Lead（{agentMeta(config.lead).name}）暂未就绪</>}</div>
-                <p className="m-0 opacity-90">{setupRequired?'选择一个 Agent，完成安装、登录与测试。':leadError ?? '请在项目团队切换负责人，或先安装并登录。'}</p>
+                <div className="font-medium mb-0.5">{setupRequired?tr("完成连接后即可开始对话"):<>Lead（{agentMeta(config.lead).name}{tr("）暂未就绪")}</>}</div>
+                <p className="m-0 opacity-90">{setupRequired?tr("选择一个 Agent，完成安装、登录与测试。"):leadError ?? tr("请在项目团队切换负责人，或先安装并登录。")}</p>
               </div>
               <div className="flex flex-wrap gap-2">
                 {!setupRequired && !localOnly && onOpenTeam && (
                   <Button type="button" variant="primary" size="sm" onClick={onOpenTeam}>
-                    更换负责人
+                    {tr("更换负责人")}
                   </Button>
                 )}
                 <Button variant="secondary" size="sm" onClick={onOpenAccounts}>
-                  打开连接向导
+                  {tr("打开连接向导")}
                 </Button>
               </div>
             </div>
@@ -390,11 +391,11 @@ export function ChatView({
                       <span key={id} className="flex items-center gap-1">
                         <AgentDot agent={id} size="xs" />
                         {agentMeta(id).shortName}
-                        {id === config.lead ? ' 负责' : ''}
-                        {config.review && id === config.reviewer ? ' 总结' : ''}
+                        {id === config.lead ? tr(" 负责") : ''}
+                        {config.review && id === config.reviewer ? tr(" 总结") : ''}
                       </span>
                     ))}
-                    {config.enabledAgents.length > 4 && <span>共 {config.enabledAgents.length} 位成员</span>}
+                    {config.enabledAgents.length > 4 && <span>{tr("共 ")}{config.enabledAgents.length}{tr(" 位成员")}</span>}
                   </>
                 );
                 const pillClass = `inline-flex flex-wrap max-w-full justify-center items-center gap-2 px-3 py-1 rounded-2xl bg-hover border border-line text-[11px] font-medium text-ink-secondary ${
@@ -408,7 +409,7 @@ export function ChatView({
                     onMouseLeave={() => onHighlightTeam?.(false)}
                     onFocus={() => onHighlightTeam?.(true)}
                     onBlur={() => onHighlightTeam?.(false)}
-                    title="点击调整项目团队、Lead 与交付总结"
+                    title={tr("点击调整项目团队、Lead 与交付总结")}
                     className={`${pillClass} hover:bg-active hover:border-line-strong hover:text-ink transition-colors cursor-pointer`}
                   >
                     {pillContent}
@@ -425,9 +426,9 @@ export function ChatView({
                   <div className="inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1 max-w-[640px] px-3 py-1.5 rounded-xl bg-surface border border-line text-[11.5px] text-ink-secondary">
                     <UsersRound className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                     <span>
-                      {desk ? `负责人 · ${agentMeta(config.lead).shortName}` : config.review
-                        ? `开工前可点右上角「团队」调整成员、Lead（${agentMeta(config.lead).shortName}）和总结（${agentMeta(config.reviewer).shortName}）`
-                        : `开工前可点右上角「团队」调整成员、Lead（${agentMeta(config.lead).shortName}）或开启交付总结`}
+                      {desk ? tr("负责人 · {0}", agentMeta(config.lead).shortName) : config.review
+                        ? tr("执行前可在右上角的「团队」调整成员、Lead（{0}）和总结（{1}）", agentMeta(config.lead).shortName, agentMeta(config.reviewer).shortName)
+                        : tr("执行前可在右上角的「团队」调整成员、Lead（{0}）或开启交付总结", agentMeta(config.lead).shortName)}
                     </span>
                     <button
                       type="button"
@@ -441,12 +442,12 @@ export function ChatView({
                       onBlur={() => onHighlightTeam?.(false)}
                       className="font-medium text-ink underline-offset-2 hover:underline cursor-pointer whitespace-nowrap"
                     >
-                      去设置
+                      {tr("去设置")}
                     </button>
                     <button
                       type="button"
-                      aria-label="关闭团队提醒"
-                      title="本项目中不再提醒"
+                      aria-label={tr("关闭团队提醒")}
+                      title={tr("本项目中不再提醒")}
                       onClick={() => {
                         onHighlightTeam?.(false);
                         onDismissTeamHint?.();
@@ -458,22 +459,22 @@ export function ChatView({
                   </div>
                 </div>
               ) : null}
-              <h2 className="text-[24px] font-semibold tracking-[-0.025em] text-ink mb-2">直接说你想做什么</h2>
+              <h2 className="text-[24px] font-semibold tracking-[-0.025em] text-ink mb-2">{tr("描述任务或提出问题")}</h2>
               <p className="text-[14px] text-ink-muted max-w-[460px] mx-auto leading-relaxed mb-5">
                 {leadDisabled && !setupRequired && !localOnly
-                  ? '选好负责人并保存团队后，再发送消息。'
+                  ? tr("选好负责人并保存团队后，再发送消息。")
                   : canExecute
-                    ? <>{agentMeta(config.lead).shortName} 会先和你讨论，确认计划后再动手。</>
+                    ? <>{agentMeta(config.lead).shortName}{tr(" 将先制定计划，待你确认后执行。")}</>
                     : workers.length
-                      ? '暂时没有可用的执行成员，可以先讨论方案或检查团队连接与额度。'
-                      : '当前团队只读，可以分析资料、拟大纲和总结。'}
+                      ? tr("暂时没有可用的执行成员，可以先讨论方案或检查团队连接与额度。")
+                      : tr("当前团队只读，可以分析资料、拟大纲和总结。")}
               </p>
 
               {mode === 'chat' && !assistance && (
-                <div role="group" aria-label="消息示例" className="max-w-[700px] mx-auto">
-                  <p className="mb-2 text-[11.5px] text-ink-muted">点击示例填入草稿，编辑后再发送</p>
+                <div role="group" aria-label={tr("消息示例")} className="max-w-[700px] mx-auto">
+                  <p className="mb-2 text-[11.5px] text-ink-muted">{tr("选择示例可填入草稿，编辑后发送")}</p>
                   <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 text-left">
-                    {(canExecute ? WRITE_EXAMPLES : READ_EXAMPLES).map((prompt) => (
+                    {(canExecute ? WRITE_EXAMPLES : READ_EXAMPLES).map(p => tr(p)).map((prompt) => (
                       <button
                         key={prompt}
                         type="button"
@@ -498,9 +499,9 @@ export function ChatView({
                   <div key={msg.id} className="flex justify-end animate-fade-up">
                     <MemoryBookmark msg={msg} save={onRemember} />
                     <div className="max-w-[78%] rounded-2xl rounded-br-md bg-accent text-accent-ink px-4 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap">
-                      {msg.direct && <div className="text-[11px] opacity-75 mb-1">直接执行 · 原目录</div>}
+                      {msg.direct && <div className="text-[11px] opacity-75 mb-1">{tr("直接执行 · 原目录")}</div>}
                       {msg.mediaMode && msg.mediaMode !== 'chat' && (
-                        <div className="text-[11px] opacity-75 mb-1">{MODES[msg.mediaMode]?.label}</div>
+                        <div className="text-[11px] opacity-75 mb-1">{tr(MODES[msg.mediaMode]?.label ?? '')}</div>
                       )}
                       {msg.content}
                       {msg.files?.map((f) => (
@@ -555,7 +556,7 @@ export function ChatView({
                         <ClipboardList className="w-4 h-4 text-ink-secondary" />
                       )}
                       <span className="text-[12px] font-semibold text-ink">
-                        {agentMeta(who).shortName} 工作总结
+                        {agentMeta(who).shortName}{tr(" 工作总结")}
                       </span>
                       {msg.runId ? (
                         <span className="font-mono text-[10px] text-ink-muted bg-hover px-1.5 py-0.5 rounded">
@@ -566,7 +567,7 @@ export function ChatView({
                         onClick={onOpenBoard}
                         className="ml-auto text-[11px] text-ink-muted hover:text-ink cursor-pointer"
                       >
-                        打开看板 →
+                        {tr("打开看板 →")}
                       </button>
                     </div>
                     <WorkReply text={msg.content} alwaysShow={msg.id === located || msg.isError || !!msg.assistance} />
@@ -587,20 +588,20 @@ export function ChatView({
                       {agentMeta(leadAgent).shortName}
                     </span>
                     <span className="text-[11px] text-ink-muted">
-                      {msg.handoff ? `接手 Lead（原 ${agentMeta(msg.handoff.fromAgent).shortName}）` : 'Lead'}
+                      {msg.handoff ? tr("接手 Lead（原 {0}）", agentMeta(msg.handoff.fromAgent).shortName) : 'Lead'}
                     </span>
                     {msg.costUsd !== undefined && !desk ? (
-                      <span className="ml-auto text-[10px] text-ink-muted tabular-nums" title="由 CLI 提供，实际费用以服务商账单为准">
-                        费用估算 {formatUsd(msg.costUsd)}
+                      <span className="ml-auto text-[10px] text-ink-muted tabular-nums" title={tr("由 CLI 提供，实际费用以服务商账单为准")}>
+                        {tr("费用估算 ")}{formatUsd(msg.costUsd)}
                       </span>
                     ) : null}
                   </div>
                   <div className="pl-4">
                     <RichText text={msg.content} />
                     {desk && msg.costUsd !== undefined && <details className="mt-2 text-[11px] text-ink-muted">
-                      <summary className="cursor-pointer">用量详情</summary>费用估算 {formatUsd(msg.costUsd)} · 实际费用以服务商账单为准
+                      <summary className="cursor-pointer">{tr("用量详情")}</summary>{tr("费用估算 ")}{formatUsd(msg.costUsd)}{tr(" · 实际费用以服务商账单为准")}
                     </details>}
-                    {onPreview && /预览|截图|界面效果/.test(msg.content)&&<Button size="sm" className="mt-2" onClick={()=>onPreview()}>在 Agent Hub 预览</Button>}
+                    {onPreview && /预览|截图|界面效果/.test(msg.content)&&<Button size="sm" className="mt-2" onClick={()=>onPreview()}>{tr("在 Agent Hub 预览")}</Button>}
 
                     {msg.planErrors?.length ? (
                       <div
@@ -608,7 +609,7 @@ export function ChatView({
                         style={{ color: 'var(--status-err)', backgroundColor: 'var(--status-err-soft)' }}
                       >
                         <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                        <span>计划校验未通过：{msg.planErrors.join('；')}</span>
+                        <span>{tr("计划校验未通过：")}{msg.planErrors.join('；')}</span>
                       </div>
                     ) : null}
 
@@ -658,8 +659,8 @@ export function ChatView({
             <Button size="sm" variant="ghost" onClick={()=>{
               paging.current='down';
               setPage(remaining<=pageSize ? undefined : end);
-            }}>显示后续消息（还有 {remaining} 条）</Button>
-            <Button size="sm" onClick={()=>{paging.current='up';setPage(undefined);}}>回到最新</Button>
+            }}>{tr("显示后续消息（还有 ")}{remaining}{tr(" 条）")}</Button>
+            <Button size="sm" onClick={()=>{paging.current='up';setPage(undefined);}}>{tr("回到最新")}</Button>
           </div>}
           {!remaining && !assistance && isThinking && !messages.some((m) => m.meetingLive) ? (
             <div className="flex items-center gap-2.5 text-[13px] text-ink-muted animate-fade-up">
@@ -669,11 +670,11 @@ export function ChatView({
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               )}
               <span>
-                {messages.at(-1)?.direct ? '负责人正在直接操作本机…' : submitted && submitted !== 'chat'
-                  ? `正在创作 · ${MODES[submitted].label}…`
+                {messages.at(-1)?.direct ? tr("负责人正在直接操作本机…") : submitted && submitted !== 'chat'
+                  ? tr("正在创作 · {0}…", tr(MODES[submitted].label))
                   : submitted
-                    ? '正在分析附件…'
-                    : 'Lead 正在思考并查看项目…'}
+                    ? tr("正在分析附件…")
+                    : tr("Lead 正在思考并查看项目…")}
               </span>
             </div>
           ) : null}
@@ -708,8 +709,8 @@ export function ChatView({
                 }
               }}
               rows={1}
-              aria-label="消息"
-              title="Enter 发送，Shift + Enter 换行"
+              aria-label={tr("消息")}
+              title={tr("Enter 发送，Shift + Enter 换行")}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
@@ -720,10 +721,10 @@ export function ChatView({
               }}
               placeholder={
                 isRunning
-                  ? '任务执行中，可先写草稿，结束后发送…'
+                  ? tr("任务执行中，可先写草稿，结束后发送…")
                   : mode === 'chat'
-                    ? '发消息，或说说想做什么…'
-                    : `描述你想创作的内容 · ${MODES[mode].label}`
+                    ? tr("输入消息或任务要求…")
+                    : tr("描述创作要求 · {0}", tr(MODES[mode].label))
               }
               className="min-w-0 flex-1 [field-sizing:content] min-h-8 max-h-[22vh] resize-none overflow-y-auto bg-transparent px-1.5 py-1.5 text-[14px] leading-5 text-ink placeholder:text-ink-muted focus:outline-none"
             />
@@ -732,14 +733,14 @@ export function ChatView({
                 <button
                   onClick={submit}
                   disabled={(!input.trim() && !files.length) || disabled}
-                  aria-label={mode === 'chat' ? '发送' : '生成'}
+                  aria-label={mode === 'chat' ? tr("发送") : tr("生成")}
                   className="w-8 h-8 shrink-0 rounded-full bg-accent text-accent-ink flex items-center justify-center hover:opacity-90 disabled:opacity-35 transition-opacity cursor-pointer disabled:cursor-not-allowed"
                 >
                   <ArrowUp className="w-4 h-4" />
                 </button>
           </div>
-          {progressTarget&&<p className="text-xs text-ink-muted mt-2">定位本对话最近一次协调记录 · 不调用模型</p>}
-          {localPreview&&<p className="text-xs text-ink-muted mt-2">本地预览 · 不发送给模型</p>}
+          {progressTarget&&<p className="text-xs text-ink-muted mt-2">{tr("定位本对话最近一次协调记录 · 不调用模型")}</p>}
+          {localPreview&&<p className="text-xs text-ink-muted mt-2">{tr("本地预览 · 不发送给模型")}</p>}
           {!desk && <ModelPickerBar
             config={config}
             catalogs={catalogs}

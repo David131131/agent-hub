@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { createPortal } from 'react-dom';
 import { useContext } from 'react';
 import { modelLabel } from './workbench/MemberModel';
@@ -14,7 +15,7 @@ import { AgentDot } from './ui/Icons';
 const EFFORT_SHORT: Record<string, string> = EFFORT_LABELS;
 
 function shortModelLabel(agent: AgentId, model?: string): string {
-  if (!model) return '默认';
+  if (!model) return tr("默认");
   if (providerId(agent)==='dsh') {
     const option=DSH_MODELS.find(item=>item.id===model);
     if (option) return option.label.replace('DeepSeek ', '');
@@ -136,7 +137,7 @@ export function ModelPickerBar({
                     ? 'bg-surface border-line-strong text-ink shadow-xs'
                     : 'bg-hover border-transparent text-ink-secondary hover:text-ink hover:bg-active'
                 }`}
-                title={`选择 ${agentMeta(id).name} 的模型与思考强度`}
+                title={tr("选择 {0} 的模型与思考强度", agentMeta(id).name)}
               >
                 <AgentDot agent={id} size="xs" />
                 <span className="max-w-[88px] truncate font-medium text-ink">{agentMeta(id).shortName}</span>
@@ -166,7 +167,7 @@ export function ModelPickerBar({
 
                   {/* Model picker */}
                   <div className="space-y-1">
-                    <div className="text-[10.5px] font-medium text-ink-muted">模型</div>
+                    <div className="text-[10.5px] font-medium text-ink-muted">{tr("模型")}</div>
                     <div className="max-h-[208px] overflow-y-auto space-y-0.5 pr-0.5">
                       <button
                         disabled={busy}
@@ -180,7 +181,7 @@ export function ModelPickerBar({
                             : 'text-ink-secondary hover:bg-hover hover:text-ink'
                         }`}
                       >
-                        <span>默认（跟随{agentMeta(id).connection ? '连接设置' : 'CLI 最新'}）</span>
+                        <span>{tr("默认（跟随")}{agentMeta(id).connection ? tr("连接设置") : tr("CLI 最新")}）</span>
                         {!agentCfg.model ? <Check className="w-3.5 h-3.5 text-ink shrink-0" /> : null}
                       </button>
 
@@ -223,7 +224,7 @@ export function ModelPickerBar({
                         type="text"
                         value={customModel}
                         onChange={(e) => setCustomModel(e.target.value)}
-                        placeholder="或输入自定义模型 ID"
+                        placeholder={tr("或输入自定义模型 ID")}
                         className="flex-1 h-7 px-2 rounded-md bg-canvas border border-line font-mono text-[11px] text-ink placeholder:text-ink-muted focus:outline-none focus:border-line-strong"
                       />
                       <button
@@ -231,14 +232,14 @@ export function ModelPickerBar({
                         disabled={busy}
                         className="h-7 px-2 rounded-md bg-hover hover:bg-active text-[11px] font-medium text-ink cursor-pointer"
                       >
-                        应用
+                        {tr("应用")}
                       </button>
                     </form>}
                   </div>
 
                   {agentMeta(id).efforts.length > 0 && (
                   <div className="space-y-1.5 pt-2 border-t border-line">
-                    <div className="text-[10.5px] font-medium text-ink-muted">思考强度（推理等级）</div>
+                    <div className="text-[10.5px] font-medium text-ink-muted">{tr("思考强度（推理等级）")}</div>
                     <div className="flex flex-wrap gap-1">
                       <button
                         disabled={busy}
@@ -247,7 +248,7 @@ export function ModelPickerBar({
                           !effortVal ? 'bg-accent text-accent-ink' : 'bg-hover text-ink-secondary hover:text-ink'
                         }`}
                       >
-                        默认
+                        {tr("默认")}
                       </button>
                       {(catalog?.efforts ?? []).map((ef) => {
                         const active = effortVal === ef.id;
@@ -291,9 +292,9 @@ export function ModelPickerBar({
         })}
         {others.length > 0 && (
           <label className="relative inline-flex items-center h-7 px-2 text-xs bg-hover rounded-lg text-ink-secondary focus-within:ring-1 ring-line-strong">
-            另 {others.length} 位
+            {tr("另 ")}{others.length}{tr(" 位")}
             <select
-              aria-label="其他成员的模型"
+              aria-label={tr("其他成员的模型")}
               className="absolute inset-0 w-full cursor-pointer opacity-0"
               disabled={disabled || busy}
               value=""
@@ -304,11 +305,11 @@ export function ModelPickerBar({
               }}
             >
               <option value="" disabled>
-                选择成员
+                {tr("选择成员")}
               </option>
               {others.map((id) => (
                 <option value={id} key={id}>
-                  {agentMeta(id).name} · {modelSettings(config.agents, id).model || '默认'}
+                  {agentMeta(id).name} · {modelSettings(config.agents, id).model || tr("默认")}
                 </option>
               ))}
             </select>
@@ -322,10 +323,10 @@ export function ModelPickerBar({
         onClick={preset ? ()=>{ show(false);usage.show(); } : onToggleMeeting}
         title={
           preset
-            ? '由项目工作模式控制，点击打开用量中心'
+            ? tr("由项目工作模式控制，点击打开用量中心")
             : meetingEnabled
-              ? '已开启全员评审：需求明确后，Lead 会先召集已启用成员并行讨论分工与实现，再汇总生成计划卡片。'
-              : '已关闭全员评审：Lead 独自出计划（更快、更省额度）。'
+              ? tr("已开启全员评审：需求明确后，Lead 会先召集已启用成员并行讨论分工与实现，再汇总生成计划卡片。")
+              : tr("已关闭全员评审：Lead 独自出计划（更快、更省额度）。")
         }
         className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
           meetingEnabled
@@ -334,24 +335,24 @@ export function ModelPickerBar({
         }`}
       >
         <Users className="w-3.5 h-3.5" />
-        全员评审
+        {tr("全员评审")}
       </button>
-      {shell && <p className="text-xs text-ink-secondary">全员评审会邀请已启用成员参与讨论，可能增加调用。成员和模型设置只针对当前项目。</p>}
+      {shell && <p className="text-xs text-ink-secondary">{tr("全员评审会邀请已启用成员参与讨论，可能增加调用。成员和模型设置只针对当前项目。")}</p>}
     </div>
   );
   if (!shell) return content;
   const leadModel=modelLabel(config,lead);
   if (!shell.picker || (page && page!=='lead')) return null;
   return createPortal(<>
-    <button type="button" onClick={()=>show(true)} aria-label="主线成员设置" aria-expanded={settings}
-      title={['设置负责人和项目成员模型',agentMeta(lead).name,leadModel].filter(Boolean).join(' · ')}
+    <button type="button" onClick={()=>show(true)} aria-label={tr("主线成员设置")} aria-expanded={settings}
+      title={[tr("设置负责人和项目成员模型"),agentMeta(lead).name,leadModel].filter(Boolean).join(' · ')}
       className="rounded-full bg-hover px-2.5 py-1.5 inline-flex gap-1.5 items-center text-xs cursor-pointer">
       <AgentDot agent={lead}/><span className="max-w-[12vw] truncate font-medium">{agentMeta(lead).shortName}</span>
-      <span className="text-ink-secondary">{meetingEnabled?'全员评审':'讨论与规划'}</span>
+      <span className="text-ink-secondary">{meetingEnabled?tr("全员评审"):tr("讨论与规划")}</span>
       <ChevronUp size={12} className={settings?'':'rotate-180'}/>
     </button>
-    {settings && <Panel title="主线成员设置" close={()=>{show(false);setOpenAgent(null);}}>
-      <p className="text-ink-secondary text-xs">负责人为 {agentMeta(lead).name}。执行计划前仍需确认。</p>
+    {settings && <Panel title={tr("主线成员设置")} close={()=>{show(false);setOpenAgent(null);}}>
+      <p className="text-ink-secondary text-xs">{tr("负责人为 ")}{agentMeta(lead).name}{tr("。执行计划前仍需确认。")}</p>
       {content}
     </Panel>}
   </>,shell.picker);

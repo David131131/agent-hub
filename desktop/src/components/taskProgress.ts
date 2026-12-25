@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 import { activityLabel, type ToolAction } from '../../../src/core/toolProgress.js';
 import type { IsolationMode, LiveTaskRecord } from '../shared/types.js';
 import { dependency, requestStatus, type Card } from './assistance/displayState.js';
@@ -23,7 +24,7 @@ export function controlWait(record: LiveTaskRecord) {
   if (!['queued', 'running', 'merging'].includes(record.status)) return;
   const control = taskControl(record);
   if (!control || control.phase === 'running' || control.phase === 'disabled') return;
-  return { pausing: '暂停中', paused: '已暂停', blocked: '受阻', stopping: '停止中' }[control.phase];
+  return { pausing: tr("暂停中"), paused: tr("已暂停"), blocked: tr("受阻"), stopping: tr("停止中") }[control.phase];
 }
 
 export function pendingRetry(record: LiveTaskRecord) {
@@ -60,15 +61,15 @@ export function waitingFor(
   const phase = controlWait(record);
   if (phase) return [phase, taskControl(record)?.reason].filter(Boolean).join(' · ');
   const retry = pendingRetry(record);
-  if (retry) return retry.reason + ' · 等待第 ' + retry.number + ' 次重试';
+  if (retry) return retry.reason + tr(" · 等待第 ") + retry.number + tr(" 次重试");
   if (!running || record.status !== 'queued') return;
   const deps = dependency(record, tasks);
   if (deps) return deps;
   const worker = tasks.find(t => t.status === 'running' && !requests.has(t.task.id) && !isWaiting(t));
-  if (mode === 'in-place' && worker) return '原目录串行，等待 ' + worker.task.id + ' 结束';
-  if (tasks.some(t => t.status === 'merging' && t.waveIndex < record.waveIndex)) return '等待上一批合并';
-  if (worker && worker.waveIndex < record.waveIndex) return '等待前一批结束';
-  return '等待调度';
+  if (mode === 'in-place' && worker) return tr("原目录串行，等待 ") + worker.task.id + tr(" 结束");
+  if (tasks.some(t => t.status === 'merging' && t.waveIndex < record.waveIndex)) return tr("等待上一批合并");
+  if (worker && worker.waveIndex < record.waveIndex) return tr("等待前一批结束");
+  return tr("等待调度");
 }
 
 export function activityDetails(record: LiveTaskRecord) {
@@ -85,14 +86,14 @@ export function activityDetails(record: LiveTaskRecord) {
 export function diagnostic(record: LiveTaskRecord) {
   const issue = taskControl(record)?.issue;
   if (issue) return issue.title;
-  if (record.status === 'held') return '交付暂缓，请核对候选改动和保留分支。';
-  if (record.status === 'merge-failed' || record.mergeOk === false) return '合并未通过，请核对冲突和任务日志。';
-  if (record.check?.state === 'failed') return '任务检查未通过，请查看检查记录。';
+  if (record.status === 'held') return tr("交付暂缓，请核对候选改动和保留分支。");
+  if (record.status === 'merge-failed' || record.mergeOk === false) return tr("合并未通过，请核对冲突和任务日志。");
+  if (record.check?.state === 'failed') return tr("任务检查未通过，请查看检查记录。");
   if (record.status === 'failed') {
     const error = record.error ?? '';
-    if (/超时|timed? ?out/i.test(error)) return '执行超时，请查看最后一次工具活动。';
-    if (/限流|额度|rate limit|quota/i.test(error)) return '服务额度或限流异常，请检查账号。';
-    if (/未登录|认证失败|unauthorized/i.test(error)) return '登录或认证失败，请检查账号连接。';
-    return '任务执行失败，请打开日志查看原因。';
+    if (/超时|timed? ?out/i.test(error)) return tr("执行超时，请查看最后一次工具活动。");
+    if (/限流|额度|rate limit|quota/i.test(error)) return tr("服务额度或限流异常，请检查账号。");
+    if (/未登录|认证失败|unauthorized/i.test(error)) return tr("登录或认证失败，请检查账号连接。");
+    return tr("任务执行失败，请打开日志查看原因。");
   }
 }

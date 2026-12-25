@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import type { AgentId } from '../../shared/types.js';
 import type { ConsultationMember, ConsultationState } from '../../shared/consultations.js';
 import type { WorkMember, WorkState } from '../../shared/workSessions.js';
@@ -24,12 +25,12 @@ export function previousTasks(route: Route, topics: ConsultationState, work?: Wo
     return work.sessions.filter(s => boundTo(s.member,route)).map(s => {
       const last=s.rounds.at(-1);
       return {id:s.id,title:s.title,updated:s.updated,
-        status:last ? phaseName[last.phase] : s.draft ? '有草稿' : '未开始'};
+        status:last ? phaseName[last.phase] : s.draft ? tr("有草稿") : tr("未开始")};
     });
   }
   if (topics.projectKey !== route.projectKey) return [];
   return topics.topics.filter(t => boundTo(t.member,route)).map(t => ({
-    id:t.id,title:t.title,updated:t.updated,status:phaseLabel[t.phase] || (t.draft ? '有草稿' : '只读'),
+    id:t.id,title:t.title,updated:t.updated,status:phaseLabel[t.phase] || (t.draft ? tr("有草稿") : tr("只读")),
   }));
 }
 

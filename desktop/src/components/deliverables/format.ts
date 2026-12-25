@@ -1,13 +1,14 @@
+import { tr, language } from '../../i18n/index.js';
 export function sizeLabel(bytes?: number) {
-  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '大小未记录';
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return tr("大小未记录");
   if (bytes < 1024) return bytes + ' B';
   const unit = bytes < 1024 ** 2 ? 1 : bytes < 1024 ** 3 ? 2 : 3;
   return Number((bytes / 1024 ** unit).toFixed(1)) + ' ' + ['B', 'KB', 'MB', 'GB'][unit];
 }
 
 export function dateLabel(time?: number) {
-  if (time == null || !Number.isFinite(new Date(time).getTime())) return '时间未记录';
-  return new Date(time).toLocaleString('zh-CN', {
+  if (time == null || !Number.isFinite(new Date(time).getTime())) return tr("时间未记录");
+  return new Date(time).toLocaleString(language(), {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
   });
 }

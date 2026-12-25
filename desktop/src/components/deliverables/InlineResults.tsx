@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { createContext, memo, useContext, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Maximize2, PencilLine } from 'lucide-react';
 import type { Delivery } from '../../shared/types';
@@ -119,7 +120,7 @@ function Mounted({
               setRetry(retry + 1);
             }}
           >
-            暂时无法读取预览 · 重试
+            {tr("暂时无法读取预览 · 重试")}
           </button>
         )}
       </div>
@@ -153,7 +154,7 @@ function Mounted({
             <Button
               size="sm"
               variant="ghost"
-              aria-label="上一项预览"
+              aria-label={tr("上一项预览")}
               onClick={() => select((index + files.length - 1) % files.length)}
             >
               <ChevronLeft size={14} />
@@ -162,14 +163,14 @@ function Mounted({
             <Button
               size="sm"
               variant="ghost"
-              aria-label="下一项预览"
+              aria-label={tr("下一项预览")}
               onClick={() => select((index + 1) % files.length)}
             >
               <ChevronRight size={14} />
             </Button>
           </div>
         )}
-        <Button size="sm" variant="ghost" aria-label="放大预览" onClick={() => show('large')}>
+        <Button size="sm" variant="ghost" aria-label={tr("放大预览")} onClick={() => show('large')}>
           <Maximize2 size={14} />
         </Button>
       </div>
@@ -179,7 +180,7 @@ function Mounted({
           !panel &&
           (heavy && explicit !== item.id ? (
             <Button className="m-auto" onClick={() => allow(item.id)}>
-              加载{types[item.type]}预览
+              {tr("加载")}{types[item.type]}{tr("预览")}
             </Button>
           ) : (
             preview
@@ -197,11 +198,11 @@ function Mounted({
             }}
           >
             <PencilLine size={13} />
-            继续修改
+            {tr("继续修改")}
           </Button>
         )}
         <Button size="sm" variant="ghost" onClick={() => env.open(runId, toRef(item))}>
-          在成果中打开
+          {tr("在成果中打开")}
           <ArrowUpRight size={14} />
         </Button>
       </footer>

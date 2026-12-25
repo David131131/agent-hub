@@ -1,3 +1,4 @@
+import { tr } from '../src/i18n/index.js';
 import { dialog, shell, type BrowserWindow } from 'electron';
 import { constants } from 'node:fs';
 import { lstat, mkdtemp, open, realpath, rename, rm, link } from 'node:fs/promises';
@@ -185,13 +186,13 @@ export class ArtifactActions {
     if (format === 'zip') {
       const answer = await dialog.showMessageBox(win, {
         type: 'question',
-        message: '导出 ' + items.length + ' 项成果？',
+        message: tr("导出 ") + items.length + tr(" 项成果？"),
         detail: [
-          '原始文件约 ' + fileSize(size) + '。请检查文件内容是否包含个人信息。',
+          tr("原始文件约 ") + fileSize(size) + tr("。请检查文件内容是否包含个人信息。"),
           ...items.slice(0, 15).map((a) => a.name),
-          items.length > 15 ? '…其余文件见成果中心清单。' : '',
+          items.length > 15 ? tr("…其余文件见成果中心清单。") : '',
         ].join('\n'),
-        buttons: ['取消', '选择保存位置'],
+        buttons: [tr("取消"), tr("选择保存位置")],
         cancelId: 0,
         defaultId: 0,
       });
@@ -212,9 +213,9 @@ export class ArtifactActions {
         (
           await dialog.showMessageBox(win, {
             type: 'warning',
-            message: '替换已有文件？',
+            message: tr("替换已有文件？"),
             detail: dest,
-            buttons: ['取消', '替换'],
+            buttons: [tr("取消"), tr("替换")],
             cancelId: 0,
             defaultId: 0,
           })

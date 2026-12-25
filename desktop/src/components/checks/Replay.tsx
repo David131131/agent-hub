@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { useEffect, useState } from 'react';
 import type { BrowserCheck, BrowserReplay, BrowserReplayChange, CheckClient } from '../../shared/checks';
 import { failureMessage } from '../deliverables/model';
@@ -45,7 +46,7 @@ export function useReplay(client: CheckClient, dir: string) {
 }
 
 function source(saved: BrowserReplay) {
-  return (saved.runId ? '候选 ' + saved.runId : '当时的项目') + ' · ' + new Date(saved.startedAt).toLocaleTimeString();
+  return (saved.runId ? tr("候选 ") + saved.runId : tr("当时的项目")) + ' · ' + new Date(saved.startedAt).toLocaleTimeString();
 }
 
 export function ReplayOptions({
@@ -64,15 +65,15 @@ export function ReplayOptions({
       <div className="flex flex-wrap items-center gap-1">
         {baseline ? (
           <>
-            <b className="mr-auto">已载入原目标</b>
+            <b className="mr-auto">{tr("已载入原目标")}</b>
             <Button type="button" size="sm" variant="ghost" onClick={() => load()}>
-              退出复验
+              {tr("退出复验")}
             </Button>
           </>
         ) : (
           <>
             <Button type="button" size="sm" disabled={busy} onClick={() => load(saved)}>
-              载入复验设置
+              {tr("载入复验设置")}
             </Button>
             <Button
               type="button"
@@ -81,7 +82,7 @@ export function ReplayOptions({
               disabled={busy}
               onClick={() => void change({ clear: saved.id })}
             >
-              清除
+              {tr("清除")}
             </Button>
           </>
         )}
@@ -89,8 +90,8 @@ export function ReplayOptions({
       <p className="text-[11px]">{source(saved)}</p>
       {baseline && (
         <p role="status" className="leading-4">
-          请核对当前预览页面。{baseline.testedInteraction && '原检查含交互，请重新勾选并确认。'}
-          截图范围和模型授权已重置。
+          {tr("请核对当前预览页面。")}{baseline.testedInteraction && tr("原检查含交互，请重新勾选并确认。")}
+          {tr("截图范围和模型授权已重置。")}
         </p>
       )}
     </div>
@@ -117,13 +118,13 @@ export function ReplayResult({
     <div className="mb-3 p-2 space-y-2 bg-hover rounded-lg [overflow-wrap:anywhere]">
       {baseline && (
         <>
-          <p className="font-medium">复验对比 · {diff.length} 项变化或待处理</p>
+          <p className="font-medium">{tr("复验对比 · ")}{diff.length}{tr(" 项变化或待处理")}</p>
           <p className="text-ink-muted text-[11px]">
-            {source(baseline)} → {report.runId ? '候选 ' + report.runId : '当前项目'}
+            {source(baseline)} → {report.runId ? tr("候选 ") + report.runId : tr("当前项目")}
           </p>
-          {!!missing && <p className="text-warn">原检查有 {missing} 项未匹配，不计作通过。</p>}
+          {!!missing && <p className="text-warn">{tr("原检查有 ")}{missing}{tr(" 项未匹配，不计作通过。")}</p>}
           {!!diff.length && (
-            <ol aria-label="复验差异" className="max-h-36 overflow-auto divide-y divide-line">
+            <ol aria-label={tr("复验差异")} className="max-h-36 overflow-auto divide-y divide-line">
               {diff.map(({ previous, current }, i) => {
                 const s = (previous || current)!;
                 return (
@@ -132,7 +133,7 @@ export function ReplayResult({
                       {s.title} · {stepLabel(s)}
                     </p>
                     <span className="text-ink-secondary">
-                      {previous ? labels[previous.state] : '新增'} → {current ? labels[current.state] : '本次缺项'}
+                      {previous ? labels[previous.state] : tr("新增")} → {current ? labels[current.state] : tr("本次缺项")}
                     </span>
                   </li>
                 );
@@ -144,14 +145,14 @@ export function ReplayResult({
       {eligible && (
         <>
           {recorded ? (
-            <span role="status">已保存，可在本项目新版预览中载入。</span>
+            <span role="status">{tr("已保存，可在本项目新版预览中载入。")}</span>
           ) : (
             <Button type="button" size="sm" disabled={busy} onClick={() => void change({ save: report.id })}>
-              {saved ? '替换复验设置' : '保存复验设置'}
+              {saved ? tr("替换复验设置") : tr("保存复验设置")}
             </Button>
           )}
           <p className="text-ink-muted text-[11px] leading-4">
-            本项目本次会话仅保留一份设置和步骤状态，不含截图与授权。
+            {tr("本项目本次会话仅保留一份设置和步骤状态，不含截图与授权。")}
           </p>
         </>
       )}

@@ -1,3 +1,4 @@
+import { tr } from '../../src/i18n/index.js';
 import { randomUUID } from 'node:crypto';
 import { dialog, nativeImage, type BrowserWindow } from 'electron';
 import type { BrowserReplay, BrowserReplayChange, CheckCommand, CheckRequest } from '../../src/shared/checks.js';
@@ -210,14 +211,14 @@ export class BrowserCenter {
           if (!request.interact) return true;
           const answer = await dialog.showMessageBox(assertCurrent(), {
             type: 'question',
-            message: '允许在当前预览里测试交互？',
+            message: tr("允许在当前预览里测试交互？"),
             detail: [
               dir,
-              runId || '当前项目',
-              '只使用测试值操作可识别的非敏感控件。页面状态可能发生变化。本地服务自身仍可产生副作用，请只在可信的测试环境中继续。',
+              runId || tr("当前项目"),
+              tr("只使用测试值操作可识别的非敏感控件。页面状态可能发生变化。本地服务自身仍可产生副作用，请只在可信的测试环境中继续。"),
             ].join('\n'),
             signal,
-            buttons: ['取消', '开始检查'],
+            buttons: [tr("取消"), tr("开始检查")],
             defaultId: 0,
             cancelId: 0,
           });
@@ -228,17 +229,17 @@ export class BrowserCenter {
           this.sessions.inspectScreenshot(dir, png, prompt, signal, async (recipient) => {
             const result = await dialog.showMessageBox(assertCurrent(), {
               type: 'question',
-              message: '将首张截图发送给 ' + recipient + '？',
+              message: tr("将首张截图发送给 ") + recipient + '？',
               detail: [
                 dir,
-                request.fullPage ? '整页截图可能包含当前视口之外的内容。' : '仅发送可见区域。',
-                '发送这一张截图及验收要求，可能使用云端服务并计入项目调用额度。请先核对图片和页面隐私。拒绝后只保留本地检查。',
+                request.fullPage ? tr("整页截图可能包含当前视口之外的内容。") : tr("仅发送可见区域。"),
+                tr("发送这一张截图及验收要求，可能使用云端服务并计入项目调用额度。请先核对图片和页面隐私。拒绝后只保留本地检查。"),
                 request.goal,
               ]
                 .filter(Boolean)
                 .join('\n'),
               icon: nativeImage.createFromBuffer(Buffer.from(png)).resize({ width: 256 }),
-              buttons: ['暂不发送', '允许这一次'],
+              buttons: [tr("暂不发送"), tr("允许这一次")],
               defaultId: 0,
               cancelId: 0,
               signal,

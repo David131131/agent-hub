@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
+import { languageOf, type Language } from '../src/i18n/index.js';
 import { atomicJson as write } from '../../src/core/configFiles.js';
 import type { DesktopIssue, Diagnostic, DiagnosticPhase } from '../src/shared/desktop.js';
 
@@ -87,6 +88,7 @@ function diagnostic(issue: DesktopIssue, active: number, context: Partial<Diagno
 }
 
 export class DesktopStore {
+  language: Language;
   placement?: WindowPlacement;
   problem?: Diagnostic;
   diagnostics: Diagnostic[] = [];
@@ -105,6 +107,7 @@ export class DesktopStore {
     this.prefs = join(folder, 'desktop-settings.json');
     this.journal = join(folder, 'desktop-health.json');
     const data = read(this.prefs);
+    this.language = languageOf(data.language);
     this.claude = data.claudeQuotaConsent === true;
     if (valid(data.bounds)) {
       const { x, y, width, height } = data.bounds;
@@ -125,9 +128,18 @@ export class DesktopStore {
     this.running(0);
   }
 
+  private savePreferences(language: Language, claudeQuotaConsent: boolean) {
+    write(this.prefs, { ...this.placement, language, claudeQuotaConsent });
+  }
+
+  setLanguage(language: Language) {
+    this.savePreferences(language, this.claude);
+    this.language = language;
+  }
+
   setConsent(enabled: boolean) {
     try {
-      write(this.prefs, { ...this.placement, claudeQuotaConsent: enabled });
+      this.savePreferences(this.language, enabled);
       this.claude = enabled;
     } catch {
       // A previously granted preference must not silently be restored on next launch.
@@ -143,7 +155,7 @@ export class DesktopStore {
     if (!valid(value.bounds)) return;
     this.placement = value;
     try {
-      write(this.prefs, { ...value, claudeQuotaConsent: this.claude });
+      this.savePreferences(this.language, this.claude);
     } catch {
       /* do not interrupt the worker */
     }

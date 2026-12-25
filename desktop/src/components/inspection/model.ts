@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import type { Delivery, HistoricalRunDetail } from '../../shared/types.js';
 import type { ArtifactCollection } from '../../shared/artifacts.js';
 import { previewRank } from '../../shared/previews.js';
@@ -36,14 +37,14 @@ export function confirmedDelivery(target: Inspection, detail: HistoricalRunDetai
 }
 
 export function versionName(d: Delivery) {
-  if (d.outcome === 'pending') return '待采纳版本';
-  if (d.outcome === 'reverted') return '已撤销的版本';
-  if (d.outcome === 'discarded') return '已丢弃的版本';
-  if (d.outcome === 'interrupted') return '已中断的工作';
-  if (d.outcome === 'cancelled') return '已取消的工作';
-  if (d.outcome === 'failed') return '未完成版本';
-  if (d.outcome === 'partial' || d.comparison?.incomplete) return '部分完成';
-  return d.published ? '交付时的版本' : '未应用的版本';
+  if (d.outcome === 'pending') return tr("待采纳版本");
+  if (d.outcome === 'reverted') return tr("已撤销的版本");
+  if (d.outcome === 'discarded') return tr("已丢弃的版本");
+  if (d.outcome === 'interrupted') return tr("已中断的工作");
+  if (d.outcome === 'cancelled') return tr("已取消的工作");
+  if (d.outcome === 'failed') return tr("未完成版本");
+  if (d.outcome === 'partial' || d.comparison?.incomplete) return tr("部分完成");
+  return d.published ? tr("交付时的版本") : tr("未应用的版本");
 }
 
 // Never use a newer working file as a stand-in for a missing historical preview.

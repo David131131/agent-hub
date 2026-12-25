@@ -1,8 +1,9 @@
+import { tr } from '../../i18n/index.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WorkClient, WorkState } from '../../shared/workSessions';
 import type { Mutation } from './model';
 
-export const failure = (e: unknown) => e instanceof Error ? e.message : '操作未完成，请重新读取会话。';
+export const failure = (e: unknown) => e instanceof Error ? e.message : tr("操作未完成，请重新读取会话。");
 
 // A directory can be reused by a different project. Only a fresh list is allowed to change projectKey.
 export function useWorkState(dir: string, client: WorkClient | undefined) {
@@ -82,16 +83,16 @@ export function useWorkState(dir: string, client: WorkClient | undefined) {
   }, [client, dir, refresh]);
 
   const change = useCallback(async (command: Mutation) => {
-    if (!client || current.current?.projectKey !== command.projectKey) throw Error('项目已切换。');
+    if (!client || current.current?.projectKey !== command.projectKey) throw Error(tr("项目已切换。"));
     // A pending draft save can outlive the connection that enabled the button.
     if (!['draft','stop'].includes(command.type) && !connected.current) {
-      throw Error('连接已断开，请重新连接后核对目标。');
+      throw Error(tr("连接已断开，请重新连接后核对目标。"));
     }
     const ticket = ++request.current;
     const result = await client.workSessions(dir, command);
     if (result.projectKey !== command.projectKey || current.current?.projectKey !== result.projectKey) {
       if (alive.current) void refresh();
-      throw Error('原项目已变化，请重新选择工作会话。');
+      throw Error(tr("原项目已变化，请重新选择工作会话。"));
     }
     apply(result, ticket);
     return result;

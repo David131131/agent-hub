@@ -1,3 +1,4 @@
+import { tr } from '../src/i18n/index.js';
 import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
 import { reviewRecord } from '../../src/core/review.js';
 import { distribution, trackedPaths, type Distribution } from './desktopChecks/distribution.js';
@@ -84,24 +85,24 @@ export class TrialSessions {
         const signal = trial?.controller.signal;
         if (!level || !signal || signal.aborted) return false;
         const details = [
-          target.runId ? '待审阅版本的临时副本 · ' + target.runId : '当前项目 · ' + target.dir,
+          target.runId ? tr("待审阅版本的临时副本 · ") + target.runId : tr("当前项目 · ") + target.dir,
           plan.cwd,
           [plan.executable, ...plan.args].map((a) => JSON.stringify(a)).join(' '),
-          '当前权限 · ' + ({ ask: '每次询问', auto: '帮我批准', full: '完全访问' }[level] ?? level),
+          tr("当前权限 · ") + ({ ask: tr("请求批准"), auto: tr("自动批准"), full: tr("完全访问") }[level] ?? level),
           detection.kind === 'electron'
-            ? '这会打开独立桌面应用。临时用户目录不能阻止应用访问真实数据库或其他应用。'
+            ? tr("这会打开独立桌面应用。临时用户目录不能阻止应用访问真实数据库或其他应用。")
             : '',
-          target.desktop ? '这次启动会启用桌面验收通道，仅连接本次应用。执行步骤和截取窗口前还需单独确认。' : '',
-          '以当前用户身份运行本地代码。即使使用临时目录，程序仍可能读写文件、联网或调用外部服务。请仅启动你信任的项目。',
+          target.desktop ? tr("这次启动会启用桌面验收通道，仅连接本次应用。执行步骤和截取窗口前还需单独确认。") : '',
+          tr("以当前用户身份运行本地代码。即使使用临时目录，程序仍可能读写文件、联网或调用外部服务。请仅启动你信任的项目。"),
         ]
           .filter(Boolean)
           .join('\n\n');
         const answer = await this.prompt(parent, {
           type: 'warning',
-          message: '试运行 ' + detection.title + '？',
+          message: tr("试运行 {0}？", detection.title),
           detail: details,
           signal,
-          buttons: ['取消', '信任并启动'],
+          buttons: [tr("取消"), tr("信任并启动")],
           cancelId: 0,
           defaultId: 0,
         });
@@ -139,23 +140,23 @@ export class TrialSessions {
     const owner = this.visible();
     const choice = await this.prompt(owner, {
       type: 'question',
-      message: '创建待审阅版本的临时试运行副本？',
+      message: tr("创建待审阅版本的临时试运行副本？"),
       detail: [
         t.source.dir,
         t.source.runId,
         replay
           ? [
-              '仅复制该候选提交中的项目文件和原项目已安装的 Electron ' +
+              tr("仅复制该候选提交中的项目文件和原项目已安装的 Electron ") +
                 replay.installation.version +
-                ' 标准运行文件，以及已核对的 ' +
+                tr(" 标准运行文件，以及已核对的 ") +
                 (replay.installation.dependencies?.count ?? 0) +
-                ' 个纯 JavaScript 运行依赖。',
-              '来源目录 ' + replay.installation.project + '/node_modules',
-              '不会安装依赖或执行安装脚本。复制不改动原项目和候选，总计最多 1 GB，结束后移除副本。运行时程序仍可读写本机文件或联网，请仅使用可信项目和脱敏数据。',
+                tr(" 个纯 JavaScript 运行依赖。"),
+              tr("来源目录 ") + replay.installation.project + '/node_modules',
+              tr("不会安装依赖或执行安装脚本。复制不改动原项目和候选，总计最多 1 GB，结束后移除副本。运行时程序仍可读写本机文件或联网，请仅使用可信项目和脱敏数据。"),
             ].join('\n')
-          : '会复制必要的项目文件和本地依赖，最多 1 GB。排除 Git 目录、普通链接、常用凭证和数据库文件，部分项目可能无法运行。停止后移除副本。',
+          : tr("会复制必要的项目文件和本地依赖，最多 1 GB。排除 Git 目录、普通链接、常用凭证和数据库文件，部分项目可能无法运行。停止后移除副本。"),
       ].join('\n'),
-      buttons: ['取消', '创建临时副本'],
+      buttons: [tr("取消"), tr("创建临时副本")],
       defaultId: 0,
       cancelId: 0,
       signal,

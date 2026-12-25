@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.js';
 import { repairBrief } from '../../shared/repairBrief';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, GitMerge, CircleHelp, FileDiff, RefreshCw, Square, Users } from 'lucide-react';
@@ -54,10 +55,10 @@ export function CoordinationProgress(props: ProgressProps) {
     const live = !outdated(output) && !stale;
     const hasPreview = previewable(output);
     return <>
-      <Button size="sm" variant="ghost" onClick={()=>show({type:'evidence',taskId:id})}><FileDiff size={13}/>查看证据</Button>
+      <Button size="sm" variant="ghost" onClick={()=>show({type:'evidence',taskId:id})}><FileDiff size={13}/>{tr("查看证据")}</Button>
       {output.canReview && live && <Button size="sm" disabled={locked} onClick={()=>onReview(output.id)}>
-        {output.phase==='published'?'查看采纳记录':'审阅候选'}</Button>}
-      {hasPreview && <Button size="sm" disabled={locked} onClick={()=>onPreview(output.id)}>预览版本</Button>}
+        {output.phase==='published'?tr("查看采纳记录"):tr("审阅候选")}</Button>}
+      {hasPreview && <Button size="sm" disabled={locked} onClick={()=>onPreview(output.id)}>{tr("预览版本")}</Button>}
     </>;
   }
 
@@ -78,37 +79,37 @@ export function CoordinationProgress(props: ProgressProps) {
   return <>
     <header className="px-4 py-3 space-y-1 border-b border-line">
       <div className="flex items-center gap-2">
-        <Users size={14}/><strong className="text-[13px]">Lead 协调</strong>
+        <Users size={14}/><strong className="text-[13px]">{tr("Lead 协调")}</strong>
         <span role="status" className={phase==='failed'||phase==='interrupted'?'text-warn':'text-ink-secondary'}>{recordLabel[phase]}</span>
         <Button size="sm" variant="ghost" className="ml-auto" disabled={!!pending} onClick={refresh}>
-          <RefreshCw className={pending==='status'?'animate-spin':''} size={13}/>查看进度</Button>
+          <RefreshCw className={pending==='status'?'animate-spin':''} size={13}/>{tr("查看进度")}</Button>
       </div>
       <h4 className="font-semibold text-sm">{grant.goal}</h4>
       <p className="text-ink-secondary">{record.message}</p>
-      <p className="text-ink-secondary tabular-nums">已调用 {calls} / {grant.callLimit} 次 ·
-        {phase==='draft'?' 仅生成草稿，未派发':' 授权截止 ' + new Date(grant.expiresAt).toLocaleString()}</p>
+      <p className="text-ink-secondary tabular-nums">{tr("已调用 ")}{calls} / {grant.callLimit}{tr(" 次 ·")}
+        {phase==='draft'?tr(" 仅生成草稿，未派发"):tr(" 授权截止 ") + new Date(grant.expiresAt).toLocaleString()}</p>
       {phase!=='draft' && <p className="text-ink-secondary tabular-nums">
         {record.reportedTokens===undefined
-          ? tasks.some(t=>t.round?.tokens !== undefined) ? '仅有成员用量记录，未汇总总量' : active ? '等待用量报告' : 'Token 总量未报告'
-          : '已报告 '+record.reportedTokens.toLocaleString()+' Token'}
-        {!!record.unreportedCalls && ' · 另有 '+record.unreportedCalls+' 次未报告'}
+          ? tasks.some(t=>t.round?.tokens !== undefined) ? tr("仅有成员用量记录，未汇总总量") : active ? tr("等待用量报告") : tr("Token 总量未报告")
+          : tr("已报告 ")+record.reportedTokens.toLocaleString()+' Token'}
+        {!!record.unreportedCalls && tr(" · 另有 ")+record.unreportedCalls+tr(" 次未报告")}
         {' · '}{alertLabel(grant.tokenAlert)}
       </p>}
       {!!grant.tokenAlert && (record.reportedTokens??0)>=grant.tokenAlert &&
-        <p role="status" className="text-warn">已达到提醒值。{active && '下一次可控派发前需确认，已发出的请求仍可能产生用量。'}</p>}
-      {phase==='interrupted' && <p className="text-warn">请到原会话核对已送达的任务和工作版本。不会自动重做。</p>}
-      {phase==='failed' && <p className="text-warn">请先核对失败项与检查记录。需要修改时，在对应会话确认后再执行。</p>}
+        <p role="status" className="text-warn">{tr("已达到提醒值。")}{active && tr("下一次可控派发前需确认，已发出的请求仍可能产生用量。")}</p>}
+      {phase==='interrupted' && <p className="text-warn">{tr("请到原会话核对已送达的任务和工作版本。不会自动重做。")}</p>}
+      {phase==='failed' && <p className="text-warn">{tr("请先核对失败项与检查记录。需要修改时，在对应会话确认后再执行。")}</p>}
       <details className="text-ink-secondary">
-        <summary className="cursor-pointer">查看委托范围</summary>
+        <summary className="cursor-pointer">{tr("查看委托范围")}</summary>
         <div className="space-y-1.5 mt-2 select-text">
-          <p>{grant.ref} · 基线 {grant.base || '未记录'}</p>
-          <p>委托号　{grant.id}{phase!=='draft' && ' · 授权时长 ' + grant.minutes + ' 分钟'}</p>
-          <p>{grant.tasks.length===1?'单人执行':grant.afterFirst?'依次执行':'允许并行'}{grant.combine && ' · 组合检查'}</p>
+          <p>{grant.ref}{tr(" · 基线 ")}{grant.base || tr("未记录")}</p>
+          <p>{tr("委托号　")}{grant.id}{phase!=='draft' && tr(" · 授权时长 ") + grant.minutes + tr(" 分钟")}</p>
+          <p>{grant.tasks.length===1?tr("单人执行"):grant.afterFirst?tr("依次执行"):tr("允许并行")}{grant.combine && tr(" · 组合检查")}</p>
           {grant.tasks.map(row=><details key={row.taskId}>
             <summary className="cursor-pointer">{row.label} · {row.title}</summary>
-            <p>{row.member} · {row.reason} {row.liveInput && phase!=='draft' && ' · 申请实时补充'}</p>
-            <p>工作会话　{tasks.find(t=>t.taskId===row.taskId)?.sessionId || '未记录'}</p>
-            {row.candidateId && <p>原候选　{row.candidateId} · {row.candidateHead || '未记录版本'}</p>}
+            <p>{row.member} · {row.reason} {row.liveInput && phase!=='draft' && tr(" · 申请实时补充")}</p>
+            <p>{tr("工作会话　")}{tasks.find(t=>t.taskId===row.taskId)?.sessionId || tr("未记录")}</p>
+            {row.candidateId && <p>{tr("原候选　")}{row.candidateId} · {row.candidateHead || tr("未记录版本")}</p>}
             <p className="whitespace-pre-wrap">{row.prompt}</p>
           </details>)}
         </div>
@@ -124,30 +125,30 @@ export function CoordinationProgress(props: ProgressProps) {
           <div className="flex items-center gap-2 flex-wrap">
             <AgentDot agent={item.member}/>
             {session ? <button type="button" className="font-semibold hover:underline cursor-pointer"
-              aria-label={'打开工作会话 ' + item.label + ' ' + item.title} onClick={()=>onOpenWork(session)}>{item.label}</button>
+              aria-label={tr("打开工作会话 ") + item.label + ' ' + item.title} onClick={()=>onOpenWork(session)}>{item.label}</button>
               : <strong>{item.label}</strong>}
             <span className="flex-1 min-w-0 text-[13px]">{item.title}</span>
             <span className={task && ['failed','blocked','waiting','interrupted'].includes(task.phase)?'text-warn':'text-ink-secondary'}>
-              {!task ? '尚无任务记录' : phase==='draft' && task.phase==='queued' ? '草稿未发送' : taskLabel[task.phase]}
+              {!task ? tr("尚无任务记录") : phase==='draft' && task.phase==='queued' ? tr("草稿未发送") : taskLabel[task.phase]}
             </span>
           </div>
           {task?.message && <p className="text-ink-secondary">{task.message}</p>}
           {round && <>
-            {!!round.activity.length && <p className="text-ink-secondary truncate" title={round.activity.at(-1)}>最近活动 · {round.activity.at(-1)}</p>}
+            {!!round.activity.length && <p className="text-ink-secondary truncate" title={round.activity.at(-1)}>{tr("最近活动 · ")}{round.activity.at(-1)}</p>}
             <p className="flex gap-x-2 flex-wrap items-center text-ink-muted">
               {round.head && <code title={round.head}>{round.head.slice(0,10)}</code>}
-              <span>{round.files.length} 个变更文件</span><span>{verification(round)}</span><span>{usage(round)}</span>
+              <span>{round.files.length}{tr(" 个变更文件")}</span><span>{verification(round)}</span><span>{usage(round)}</span>
             </p>
           </>}
           <div className="flex flex-wrap items-center gap-1.5">
-            {session && <Button size="sm" onClick={()=>onOpenWork(session)}>原会话<ArrowUpRight size={13}/></Button>}
-            {task?.phase==='waiting' && round && <Button size="sm" onClick={()=>onAssistance(round.id)}><CircleHelp size={13}/>前往协助</Button>}
+            {session && <Button size="sm" onClick={()=>onOpenWork(session)}>{tr("原会话")}<ArrowUpRight size={13}/></Button>}
+            {task?.phase==='waiting' && round && <Button size="sm" onClick={()=>onAssistance(round.id)}><CircleHelp size={13}/>{tr("前往协助")}</Button>}
             {round && buttons(round,item.taskId)}
             {task && active && stoppable(task) && <Button size="sm" variant="ghost" className="ml-auto"
-              disabled={locked} aria-label={'停止 ' + item.title} onClick={()=>show({type:'stop',taskId:item.taskId})}>停止此项</Button>}
+              disabled={locked} aria-label={tr("停止 ") + item.title} onClick={()=>show({type:'stop',taskId:item.taskId})}>{tr("停止此项")}</Button>}
             {task && canRepair(record,task) && <Button size="sm" disabled={stale || locked || repaired.includes(item.taskId)}
               onClick={()=>show({type:'repair',taskId:item.taskId})}>
-              {repaired.includes(item.taskId)?'已生成修复草稿':'起草修复'}</Button>}
+              {repaired.includes(item.taskId)?tr("已生成修复草稿"):tr("起草修复")}</Button>}
           </div>
           {round?.canReview && previewable(round) && <InlineResults runId={round.id}/>}
         </div>;
@@ -155,8 +156,8 @@ export function CoordinationProgress(props: ProgressProps) {
     </div>
     {grant.combine && phase!=='draft' && <div className="border-t border-line px-4 py-3 space-y-1.5">
       <div className="flex items-center gap-2">
-        <GitMerge size={14}/><strong>组合版本</strong>
-        <span>{combination ? combinationLabel[combination.phase] : '未取得组合结果'}</span>
+        <GitMerge size={14}/><strong>{tr("组合版本")}</strong>
+        <span>{combination ? combinationLabel[combination.phase] : tr("未取得组合结果")}</span>
         {combination?.head && <code className="text-ink-muted" title={combination.head}>{combination.head.slice(0,10)}</code>}
       </div>
       {combination ? <>
@@ -164,43 +165,43 @@ export function CoordinationProgress(props: ProgressProps) {
           {verification(combination)} · {combination.message}</p>
         <div className="flex flex-wrap gap-2">{buttons(combination)}</div>
         {combination.canReview && previewable(combination) && <InlineResults runId={combination.id}/>}
-      </> : <p className="text-ink-muted">个人检查不代表最终版本已通过验收。</p>}
+      </> : <p className="text-ink-muted">{tr("个人检查不代表最终版本已通过验收。")}</p>}
     </div>}
     <footer className="px-4 py-2.5 bg-canvas border-t border-line flex flex-wrap items-center gap-2">
-      {!!props.reviewers.length && <Button size="sm" disabled={stale||locked} onClick={()=>show({type:'consult'})}>起草独立评审</Button>}
+      {!!props.reviewers.length && <Button size="sm" disabled={stale||locked} onClick={()=>show({type:'consult'})}>{tr("起草独立评审")}</Button>}
       {active && <Button size="sm" variant="danger" className="ml-auto" disabled={locked}
-        onClick={()=>show({type:'stop'})}><Square size={11}/>停止全部</Button>}
-      {!active && record.ended && <span className="text-ink-muted ml-auto">结束于 {new Date(record.ended).toLocaleString()}</span>}
+        onClick={()=>show({type:'stop'})}><Square size={11}/>{tr("停止全部")}</Button>}
+      {!active && record.ended && <span className="text-ink-muted ml-auto">{tr("结束于 ")}{new Date(record.ended).toLocaleString()}</span>}
     </footer>
 
-    {screen?.type==='evidence' && result && <Evidence result={result} close={close} title={selected?.title || '组合版本'}
+    {screen?.type==='evidence' && result && <Evidence result={result} close={close} title={selected?.title || tr("组合版本")}
       prompt={selected?.prompt} acceptance={plan.tasks.find(t=>t.id===taskId)?.acceptance}/>}
     {screen?.type==='consult' && <Consult {...props} close={close} disabled={stale}/>}
     {(screen?.type==='stop' || screen?.type==='repair') && <GroupSurface close={close}
-      title={screen.type==='repair'?'追加修复草稿？':taskId?'停止这项任务？':'停止全部协调任务？'}
-      footer={<><Button variant="ghost" onClick={close}>取消</Button>
+      title={screen.type==='repair'?tr("追加修复草稿？"):taskId?tr("停止这项任务？"):tr("停止全部协调任务？")}
+      footer={<><Button variant="ghost" onClick={close}>{tr("取消")}</Button>
         <Button className="ml-auto" variant={screen.type==='repair'?'primary':'danger'} disabled={locked} onClick={()=>void confirm()}>
-          {screen.type==='repair'?'追加并打开会话':'确认停止'}
+          {screen.type==='repair'?tr("追加并打开会话"):tr("确认停止")}
         </Button></>}>
       <strong>{selected ? selected.label + ' · ' + selected.title : grant.goal}</strong>
       {screen.type==='repair' ? <>
         {target?.round && <div className="rounded-xl bg-surface border border-line p-3 space-y-2">
-          <p>本轮记录 · {target.round.id} {target.round.head && ' · '+target.round.head.slice(0,10)}</p>
+          <p>{tr("本轮记录 · ")}{target.round.id} {target.round.head && ' · '+target.round.head.slice(0,10)}</p>
           <p className="text-warn">{target.round.message || target.message}</p>
           <EvidenceBrief files={target.round.files} checks={target.round.checks}/>
           {target.round.checks.filter(c=>c.state==='failed').map((c,i)=><details key={i}>
-            <summary className="cursor-pointer">失败原文 · {c.name}</summary>
-            <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all select-text text-xs">{c.detail || '未记录详细输出'}</pre>
+            <summary className="cursor-pointer">{tr("失败原文 · ")}{c.name}</summary>
+            <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all select-text text-xs">{c.detail || tr("未记录详细输出")}</pre>
           </details>)}
         </div>}
         {target?.round && selected && <details>
-          <summary className="cursor-pointer">查看将要追加的草稿</summary>
+          <summary className="cursor-pointer">{tr("查看将要追加的草稿")}</summary>
           <pre className="text-xs whitespace-pre-wrap break-all select-text max-h-40 overflow-auto">{repairBrief(target.round,selected.title)}</pre>
         </details>}
-        <p>仅将修复要求追加到这项任务的原会话。不会自动发出。每项只能生成一次，可在原会话编辑后确认执行，另计调用。</p>
-        <p className="text-xs text-ink-secondary">先复验失败项，再核对完整交付检查。</p>
+        <p>{tr("仅将修复要求追加到这项任务的原会话。不会自动发出。每项只能生成一次，可在原会话编辑后确认执行，另计调用。")}</p>
+        <p className="text-xs text-ink-secondary">{tr("先复验失败项，再核对完整交付检查。")}</p>
       </> :
-        <p>{taskId?'停止此项后，依赖它的任务可能无法继续。':'将停止后续派发并请求停止在途工作。'}已执行的操作不会自动撤销，请根据实际回执核对。</p>}
+        <p>{taskId?tr("停止此项后，依赖它的任务可能无法继续。"):tr("将停止后续派发并请求停止在途工作。")}{tr("已执行的操作不会自动撤销，请根据实际回执核对。")}</p>}
     </GroupSurface>}
   </>;
 }

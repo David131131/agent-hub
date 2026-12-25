@@ -1,3 +1,4 @@
+import { tr } from '../src/i18n/index.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -132,18 +133,18 @@ export class PageView {
         root,
         permission,
         confirm: async ({ root: path, command, mode, framework }) => {
-          const level = mode === 'ask' ? '每次询问' : mode === 'auto' ? '自动' : '完全访问';
+          const level = mode === 'ask' ? '请求批准' : mode === 'auto' ? '自动' : '完全访问';
           const choice = await dialog.showMessageBox(parent, {
             type: 'warning',
-            message: '启动 ' + framework + ' 开发预览？',
+            message: tr("启动 ") + framework + tr(" 开发预览？"),
             detail: [
               path,
               command,
-              '当前权限 · ' + level,
-              '将以当前用户身份执行本地 Vite、项目配置和插件。它们可以读写文件、访问网络，请只启动可信项目。',
-              '预览页仅连接本次本机服务。不安装依赖，不运行 npm 脚本。关闭预览会停止服务。',
+              tr("当前权限 · ") + level,
+              tr("将以当前用户身份执行本地 Vite、项目配置和插件。它们可以读写文件、访问网络，请只启动可信项目。"),
+              tr("预览页仅连接本次本机服务。不安装依赖，不运行 npm 脚本。关闭预览会停止服务。"),
             ].join('\n\n'),
-            buttons: ['取消', '信任并启动'],
+            buttons: [tr("取消"), tr("信任并启动")],
             defaultId: 0,
             cancelId: 0,
           });
@@ -388,7 +389,7 @@ export class PageView {
     if (!current) throw new Error('请先打开页面。');
     const bytes = await this.capture(token);
     const result = await dialog.showSaveDialog(current.parent, {
-      title: '保存预览截图',
+      title: tr("保存预览截图"),
       defaultPath: 'Agent-Hub-' + Date.now() + '.png',
       filters: [{ name: 'PNG', extensions: ['png'] }],
     });

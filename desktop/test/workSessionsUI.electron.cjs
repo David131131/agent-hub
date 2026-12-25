@@ -134,7 +134,7 @@ app.whenReady().then(async()=>{
   await wait('has("检查主题色")');
   await click('只看活跃项目');
   await type('当前选中的项目结束任务后不要从列表消失');
-  await click('独立问问');
+  await click('独立咨询');
   await wait('btn("新话题")');
   await click('Lead 主对话');
   await check('el("#lead").value==="保留原草稿"');

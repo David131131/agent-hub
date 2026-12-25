@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js';
 export type UpdateAction = 'status' | 'check' | 'download' | 'cancel' | 'install' | 'releases';
 export interface UpdateState {
   current: string;
@@ -19,9 +20,9 @@ export function updateBlocker(
   media: Record<string, { files: unknown[] }>,
   configDirty: boolean,
 ) {
-  if (busy) return '还有任务在运行，请等所有项目空闲后再重启。';
-  if (configDirty) return '配置尚未保存，请先保存或还原。';
+  if (busy) return tr("还有任务在运行，请等所有项目空闲后再重启。");
+  if (configDirty) return tr("配置尚未保存，请先保存或还原。");
   if (Object.values(drafts).some((s) => s.trim()) || Object.values(media).some((d) => d.files.length))
-    return '对话中还有未发送的草稿或附件，请先发送或清空。';
+    return tr("对话中还有未发送的草稿或附件，请先发送或清空。");
   return '';
 }

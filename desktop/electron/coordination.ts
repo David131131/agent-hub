@@ -1,3 +1,4 @@
+import { tr } from '../src/i18n/index.js';
 import { repairBrief } from '../src/shared/repairBrief.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { providerId } from '../../src/core/registry.js';
@@ -109,21 +110,21 @@ export function approvalText(dir: string, setup: CoordinationSetup, grant: Coord
   return [
     dir + ' · ' + grant.ref + ' · ' + grant.base.slice(0, 12),
     grant.tasks.length === 1
-      ? '单人工作'
-      : (grant.afterFirst ? '第二位成员将读取第一位的候选文件，按顺序修改。' : '两项独立工作，按可用名额启动。') +
-        (grant.combine ? '完成后尝试组合并检查。' : '分别保留候选。'),
-    '最多 ' + grant.callLimit + ' 次模型调用 · ' + grant.minutes + ' 分钟 · ' + setup.permission,
-    ...(grant.tokenAlert ? ['本次委托累计报告 ' + grant.tokenAlert.toLocaleString() + ' Token 后，后续每次派发前询问。已在执行的调用仍会消耗用量。'] : []),
-    '沿用项目验收设置。仅在可信项目中继续，运行代码可能访问本机文件和网络。所选成员可读取项目，工作内容可能发送至其服务。不会自动采纳。',
-    '复用会话会带入已有上下文。若切换过外部账号，请取消并新建会话。',
+      ? tr("单人工作")
+      : (grant.afterFirst ? tr("第二位成员将读取第一位的候选文件，按顺序修改。") : tr("两项独立工作，按可用名额启动。")) +
+        (grant.combine ? tr("完成后尝试组合并检查。") : tr("分别保留候选。")),
+    tr("最多 ") + grant.callLimit + tr(" 次模型调用 · ") + grant.minutes + tr(" 分钟 · ") + tr(setup.permission),
+    ...(grant.tokenAlert ? [tr("本次委托累计报告 ") + grant.tokenAlert.toLocaleString() + tr(" Token 后，后续每次派发前询问。已在执行的调用仍会消耗用量。")] : []),
+    tr("沿用项目验收设置。仅在可信项目中继续，运行代码可能访问本机文件和网络。所选成员可读取项目，工作内容可能发送至其服务。不会自动采纳。"),
+    tr("复用会话会带入已有上下文。若切换过外部账号，请取消并新建会话。"),
     ...grant.tasks.map((t, i) =>
       [
         String(i + 1) +
           '. ' +
           t.label +
-          (t.sessionId ? ' · 续接 ' + setup.sessions.find((s) => s.id === t.sessionId)?.title : ' · 新会话'),
-        t.candidateHead ? '候选 ' + t.candidateHead.slice(0, 12) : '',
-        t.liveInput ? '启用实时补充，发送仍需确认。' : '',
+          (t.sessionId ? tr(" · 续接 ") + setup.sessions.find((s) => s.id === t.sessionId)?.title : tr(" · 新会话")),
+        t.candidateHead ? tr("候选 ") + t.candidateHead.slice(0, 12) : '',
+        t.liveInput ? tr("启用实时补充，发送仍需确认。") : '',
         t.prompt,
       ]
         .filter(Boolean)
@@ -218,7 +219,7 @@ export class LeadCoordinator {
       reasons,
       forcedSequence,
       permission:
-        policy === 'full' ? '完全访问，可能修改工作目录外的文件' : policy === 'ask' ? '每次询问' : '自动批准范围内',
+        policy === 'full' ? '完全访问，可能修改工作目录外的文件' : policy === 'ask' ? '请求批准' : '自动批准（限常规操作）',
       suggested: {
         tasks,
         afterFirst: !!forcedSequence,
@@ -317,11 +318,11 @@ export class LeadCoordinator {
         confirmBudget: async (used, missing, member, signal) => {
           check();
           const yes = await this.confirm([
-            '用量提醒 · ' + dir,
-            '本次委托已报告 ' + used.toLocaleString() + ' Token，达到 ' + grant.tokenAlert?.toLocaleString() + ' 的提醒值。',
-            ...(missing ? [missing + ' 次调用未单独报告用量。'] : []),
-            '下一次将调用 ' + member + '。本次确认只允许继续一次，正在执行的工作仍会产生消耗。',
-            '可取消这次派发，回到工作会话缩小范围。',
+            tr("用量提醒 · ") + dir,
+            tr("本次委托已报告 ") + used.toLocaleString() + tr(" Token，达到 ") + grant.tokenAlert?.toLocaleString() + tr(" 的提醒值。"),
+            ...(missing ? [missing + tr(" 次调用未单独报告用量。")] : []),
+            tr("下一次将调用 ") + member + tr("。本次确认只允许继续一次，正在执行的工作仍会产生消耗。"),
+            tr("可取消这次派发，回到工作会话缩小范围。"),
           ].join('\n\n'), signal);
           signal.throwIfAborted();
           check();
