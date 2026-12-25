@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useContext } from 'react';
+import { modelLabel } from './workbench/MemberModel';
 import { useWorkbench, PageContext } from './workbench';
 import { Panel } from './deliverables/Panel';
 import { useUsage } from './UsageControls';
@@ -339,12 +340,15 @@ export function ModelPickerBar({
     </div>
   );
   if (!shell) return content;
+  const leadModel=modelLabel(config,lead);
   if (!shell.picker || (page && page!=='lead')) return null;
   return createPortal(<>
     <button type="button" onClick={()=>show(true)} aria-label="主线成员设置" aria-expanded={settings}
-      className="rounded-full bg-hover px-2.5 py-1.5 inline-flex gap-1.5 items-center text-xs cursor-pointer">
+      title={['设置负责人和项目成员模型',agentMeta(lead).name,leadModel].filter(Boolean).join(' · ')}
+      className="rounded-lg border border-line bg-surface hover:bg-hover px-2.5 py-1.5 inline-flex gap-1.5 items-center text-xs cursor-pointer">
       <AgentDot agent={lead}/><span className="max-w-[12vw] truncate font-medium">{agentMeta(lead).shortName}</span>
-      <span className="text-ink-secondary">{meetingEnabled?'全员评审':'讨论与规划'}</span>
+      <span className="text-ink-secondary truncate max-w-[19vw]">{leadModel || '成员设置'}</span>
+      {meetingEnabled && <span className="text-activity">全员评审</span>}
       <ChevronUp size={12} className={settings?'':'rotate-180'}/>
     </button>
     {settings && <Panel title="主线成员设置" close={()=>{show(false);setOpenAgent(null);}}>

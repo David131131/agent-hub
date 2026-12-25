@@ -445,7 +445,7 @@ export function Sidebar({
 
       {/* Primary navigation */}
       <nav className="px-2.5 shrink-0 space-y-0.5" aria-label="主导航">
-        {(shell ? NAV_ITEMS.slice(0,2) : NAV_ITEMS).map((item) => {
+        {(shell ? NAV_ITEMS.slice(0,3) : NAV_ITEMS).map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
@@ -457,7 +457,7 @@ export function Sidebar({
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" strokeWidth={active ? 2 : 1.75} />
-              <span>{shell?(item.id==='chat'?'工作台':'总览'):item.label}</span>
+              <span>{shell?(item.id==='chat'?'工作台':item.id==='board'?'总览':'成果'):item.label}</span>
               {item.id === 'board' && runningCount > 0 ? (
                 <span
                   className="ml-auto inline-flex items-center gap-1 text-[10px] font-mono font-medium px-1.5 py-0.5 rounded-full tabular-nums"

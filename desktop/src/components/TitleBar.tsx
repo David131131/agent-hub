@@ -51,19 +51,23 @@ export function TitleBar({
 }: TitleBarProps) {
   const shell=useWorkbench();
   const unified=shell && project && activeTab==='chat';
-  const detail = !project?.isGit
+  const gitState = (project as (ProjectEntry & {gitState?:'unchecked'|'checking'|'unavailable'}) | null)?.gitState;
+  const detail = gitState==='unchecked' ? '尚未检查 Git 状态'
+    : gitState==='checking' ? '正在检查 Git 状态'
+    : gitState==='unavailable' ? '暂时无法读取 Git 状态'
+    : !project?.isGit
     ? '非 Git 目录，任务将依次执行'
     : project.isClean
       ? '工作区干净，可并行执行'
       : '有未提交改动，执行前会请求确认';
-  const ProjectIcon = !project?.isGit ? ListOrdered : project.isClean ? GitBranch : GitPullRequest;
+  const ProjectIcon = gitState ? FolderOpen : !project?.isGit ? ListOrdered : project.isClean ? GitBranch : GitPullRequest;
   return (
     <header className="app-drag h-11 shrink-0 bg-canvas px-4 flex items-center gap-2 select-none">
       {shell && unified ? <>
         <div ref={shell.setHead} data-session-title="" className="app-no-drag min-w-0 flex flex-1 gap-1.5 items-center text-xs"/>
         <div ref={shell.setPicker} className="app-no-drag shrink-0 empty:hidden"/>
         <button aria-label={detail} title={detail} onClick={onOpenProjects}
-          className={'app-no-drag cursor-pointer shrink-0 '+ (project.isGit && project.isClean ? 'text-ink-muted' : 'text-warn')}>
+          className={'app-no-drag cursor-pointer shrink-0 '+ (!gitState && project.isGit && project.isClean ? 'text-ink-muted' : 'text-warn')}>
           <ProjectIcon size={14}/>
         </button>
         {helpLabel && <button type="button" onClick={onRequest}
@@ -90,7 +94,7 @@ export function TitleBar({
               aria-label={detail}
               role="img"
               title={detail}
-              className={'app-no-drag shrink-0 ' + (project.isGit && project.isClean ? 'text-ink-muted' : 'text-warn')}
+              className={'app-no-drag shrink-0 ' + (!gitState && project.isGit && project.isClean ? 'text-ink-muted' : 'text-warn')}
             >
               <ProjectIcon size={14} />
             </span>
@@ -117,8 +121,8 @@ export function TitleBar({
 
       <div className="app-no-drag ml-auto shrink-0 flex items-center gap-0.5">
         {shell && unified && shell.onInspect && shell.target && <Button size="sm" variant="ghost"
-          aria-expanded={!!shell.inspectOpen} onClick={()=>shell.onInspect?.(shell.target!)}>
-          <PanelRight size={14}/>检查</Button>}
+          aria-label="检查" aria-expanded={!!shell.inspectOpen} onClick={()=>shell.onInspect?.(shell.target!)}>
+          <PanelRight size={14}/>{shell.target.live || (shell.target.kind==='lead' && projectActivity!=='idle') ? '看进度' : '看结果'}</Button>}
         {onPreview && (!unified || !shell?.onInspect || !shell.target) && (
           <Button
             variant="ghost"

@@ -6,7 +6,7 @@ import type { ConsultationMember, ConsultationProps, ConsultationState, Consulta
 import type { WorkSessionProps } from '../../shared/workSessions';
 import { SessionSwitcher } from './SessionSwitcher';
 import { active, findWork } from '../workSessions/model';
-import { useWorkState } from '../workSessions/useWorkState';
+import { useWorkState, type Channel } from '../workSessions/useWorkState';
 import { WorkSessionWorkspace } from '../workSessions/WorkSessionWorkspace';
 import { verifiedTarget } from '../../shared/setup';
 import { Button } from '../ui/Button';
@@ -96,7 +96,7 @@ function Project(props: WorkspaceProps) {
   const combinationKey = channel.state && group && combination && !outdated(channel.state,group)
     ? JSON.stringify([combination.id,combination.head,combination.phase]) : undefined;
   useWorkbenchTarget(!shell || (!state && !working) ? undefined :
-    working && resolved ? {...workTarget(dir,resolved,latest),combinationKey} :
+    working && resolved ? {...workTarget(dir,resolved,latest),live:active(latest),combinationKey} :
       {dir,kind:page,id:working?'':open ? visibleTopic?.id ?? '' : workspace.conversationId});
   const tab = (active: boolean) => 'shrink-0 rounded-lg px-3 h-7 inline-flex items-center gap-1.5 font-medium cursor-pointer ' +
     (active ? 'bg-active text-ink' : 'text-ink-secondary hover:bg-hover');
@@ -149,16 +149,19 @@ function Project(props: WorkspaceProps) {
       {(error || state?.warning) && <Button className="ml-2" size="sm" onClick={refresh}>刷新</Button>}
     </div>}
     {state && <Topics key={state.projectKey} {...props} session={session} state={state} open={open}
+      workChannel={work ? channel : undefined} onOpenWork={work ? id=>{pickWork(id);showWork();} : undefined}
       selected={selectedId} go={go} intent={intent} lead={() => navigate(false)}/>}
   </div></PageContext.Provider>;
 }
 
 type DeskProps = ConsultationProps & {
+  workChannel?: Channel;
+  onOpenWork?: (id: string) => void;
   session: ReturnType<typeof useConsultations>; state: ConsultationState; open: boolean;
   selected: string; go: (id: string) => void; intent: {current: number}; lead: () => void;
 };
 
-function Topics({ state, session, intent, go, lead, open, selected, workspace, statuses, onBoard, onBringBack, sessionDock }: DeskProps) {
+function Topics({ state, session, workChannel, onOpenWork, intent, go, lead, open, selected, workspace, statuses, onBoard, onBringBack, sessionDock }: DeskProps) {
   const shell=useWorkbench();
   const { projectKey, topics } = state;
   const drafts = useDrafts(projectKey, session.change);
@@ -264,7 +267,7 @@ function Topics({ state, session, intent, go, lead, open, selected, workspace, s
         <Button variant="ghost" size="sm" onClick={() => { search(''); go(''); }}><MessageSquarePlus size={13}/>新话题</Button>
       </div>}
       {error && <p role="alert" className="px-4 py-2 text-err break-all max-h-20 overflow-auto shrink-0">{error}</p>}
-      {topic ? <TopicView key={topic.id} {...{ state, topic, session, drafts, workspace, create, creating, act, pending, stopping }}
+      {topic ? <TopicView key={topic.id} {...{ workChannel, onOpenWork, visible:open, state, topic, session, drafts, workspace, create, creating, act, pending, stopping }}
         onDeleted={() => go('')} onBringBack={bringBack} jump={go}/>
       : <div className="flex-1 min-h-0 overflow-auto">
         <div className="mx-auto max-w-2xl p-5">

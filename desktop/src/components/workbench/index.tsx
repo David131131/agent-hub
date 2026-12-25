@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import type { HubConfig } from '../../shared/types';
 import type { ConversationControls } from '../ConversationBar';
 import type { WorkRound, WorkSession } from '../../shared/workSessions';
 
@@ -10,6 +11,7 @@ export type WorkbenchTarget = {
   runId?:string;
   candidateId?:string;
   head?:string;
+  live?:boolean;
   group?:boolean;
   combinationKey?:string;
   tab?:'changes'|'checks'|'preview';
@@ -17,6 +19,8 @@ export type WorkbenchTarget = {
 
 type Props = {
   children:ReactNode;
+  config?:HubConfig;
+  leadReady?:boolean;
   dir?:string;
   onInspect?:(target:WorkbenchTarget)=>void;
   inspectOpen?:boolean;
@@ -43,7 +47,7 @@ const Workbench=createContext<Context|null>(null);
 export const useWorkbench=()=>useContext(Workbench);
 export const PageContext=createContext<WorkbenchTarget['kind']|null>(null);
 
-export function WorkbenchProvider({children,dir,onInspect,inspectOpen,onTargetChange}:Props) {
+export function WorkbenchProvider({children,dir,config,leadReady,onInspect,inspectOpen,onTargetChange}:Props) {
   const [target,select]=useState<WorkbenchTarget|null>(null);
   const [head,setHead]=useState<HTMLDivElement|null>(null);
   const [picker,setPicker]=useState<HTMLDivElement|null>(null);
@@ -58,7 +62,7 @@ export function WorkbenchProvider({children,dir,onInspect,inspectOpen,onTargetCh
   useLayoutEffect(()=>{latest.current=onTargetChange;});
   useLayoutEffect(()=>{latest.current?.(current);},[current]);
   useLayoutEffect(()=>{send(null);save(undefined);},[dir]);
-  return <Workbench.Provider value={{dir,target:current,select,head,setHead,picker,setPicker,lead,onInspect,
+  return <Workbench.Provider value={{dir,config,leadReady,target:current,select,head,setHead,picker,setPicker,lead,onInspect,
     inspectOpen,command,request,consume,quick:list && list.dir===dir ? list.items : [],cache}}>{children}</Workbench.Provider>;
 }
 
