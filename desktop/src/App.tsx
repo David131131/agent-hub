@@ -1314,7 +1314,8 @@ export function App() {
               projectActivities={projectActivities}
               sessions={sessions}
               runs={runs}
-              onRefresh={() => void refreshProjectsAndRuns()}
+              opening={opening}
+              onRefresh={async () => { await refreshProjectsAndRuns(); }}
               onOpenProject={async (dir) => { await openProjectDir(dir, undefined, projects.find(p => p.path === dir)); }}
               onPickFolder={async () => {
                 const dir = await client.pickFolder();

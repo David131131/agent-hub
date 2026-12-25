@@ -2,9 +2,11 @@ import { shortSummary } from './assistance/displayState';
 import type { WorkspaceState } from '../shared/types';
 import { PlanReviews } from './PlanReviews';
 import { DeliveryReport } from './DeliveryReport';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   FolderOpen,
   History,
@@ -30,13 +32,16 @@ const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
   reviewing: '总结中',
 };
 
+const HISTORY_PAGE_SIZE = 40;
+
 interface ProjectsViewProps {
   projects: ProjectEntry[];
   currentProject: ProjectEntry | null;
   projectActivities: Record<string, ProjectActivity>;
   sessions: Record<string,WorkspaceState>;
   runs: HistoryRow[];
-  onRefresh: () => void;
+  opening?: string;
+  onRefresh: () => Promise<void>;
   onRetry: (runId: string) => void;
   onRecover: (detail: HistoricalRunDetail) => void;
   onOpenProject: (dir: string) => Promise<void>;
@@ -57,6 +62,7 @@ export function ProjectsView({
   projectActivities,
   sessions,
   runs,
+  opening,
   onRefresh,
   onRecover,
   onRetry,
@@ -76,6 +82,12 @@ export function ProjectsView({
   const filteredProjects = filterProjects(projects, projectQuery);
 
   const [runFilter, setRunFilter] = useState<'all' | 'current'>('all');
+  const [page, setPage] = useState(0);
+  const historySection = useRef<HTMLElement>(null);
+  const [refresh, setRefresh] = useState<'idle' | 'loading' | 'success' | 'failed'>('idle');
+  const refreshing = useRef(false);
+  const detailRequest = useRef(0);
+  const [detailError, setDetailError] = useState('');
   const [detail, setDetail] = useState<HistoricalRunDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [activeLogKey, setActiveLogKey] = useState<string>('');
@@ -94,10 +106,42 @@ export function ProjectsView({
     return () => { current = false; };
   }, [detail,activeLogKey,readRunLog]);
 
-  const filteredRuns =
-    runFilter === 'current' && currentProject
-      ? runs.filter((r) => !r.previousProject && r.cwd === currentProject.path)
-      : runs;
+  const currentPath = currentProject?.path;
+  const filteredRuns = useMemo(() =>
+    runFilter === 'current' && currentPath
+      ? runs.filter((r) => !r.previousProject && r.cwd === currentPath)
+      : runs, [runs, runFilter, currentPath]);
+  const lastPage = Math.max(0, Math.ceil(filteredRuns.length / HISTORY_PAGE_SIZE) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const start = currentPage * HISTORY_PAGE_SIZE;
+  const visibleRuns = filteredRuns.slice(start, start + HISTORY_PAGE_SIZE);
+  useEffect(() => { setPage(p => Math.min(p, lastPage)); }, [lastPage]);
+  useEffect(() => { setPage(0); }, [currentPath]);
+
+  const changePage = (next: number) => {
+    setPage(next);
+    historySection.current?.scrollIntoView({ block: 'start' });
+  };
+
+  useEffect(() => {
+    if (refresh !== 'success') return;
+    const timer = setTimeout(() => setRefresh('idle'), 2200);
+    return () => clearTimeout(timer);
+  }, [refresh]);
+
+  const refreshList = async () => {
+    if (refreshing.current) return;
+    refreshing.current = true;
+    setRefresh('loading');
+    try {
+      await onRefresh();
+      setRefresh('success');
+    } catch {
+      setRefresh('failed');
+    } finally {
+      refreshing.current = false;
+    }
+  };
 
   useEffect(() => {
     if (detail) {
@@ -106,13 +150,27 @@ export function ProjectsView({
     }
   }, [detail]);
 
+  const closeDetail = () => {
+    ++detailRequest.current;
+    setDetailLoading(false);
+    setDetail(null);
+    setDetailError('');
+  };
   const openRun = async (runId: string) => {
+    const request = ++detailRequest.current;
+    setDetailError('');
     setDetailLoading(true);
     try {
       const d = await onLoadRunDetail(runId);
+      if (request !== detailRequest.current) return;
+      if (!d) setDetailError('找不到这条运行记录，请刷新列表。');
       setDetail(d);
+    } catch {
+      if (request !== detailRequest.current) return;
+      setDetail(null);
+      setDetailError('无法读取这条运行记录，请稍后重试。');
     } finally {
-      setDetailLoading(false);
+      if (request === detailRequest.current) setDetailLoading(false);
     }
   };
 
@@ -129,9 +187,10 @@ export function ProjectsView({
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={onRefresh} title="刷新列表">
-                <RefreshCw className="w-3.5 h-3.5" />
-                刷新
+              <Button variant="ghost" size="sm" onClick={refreshList} title="刷新列表"
+                disabled={refresh === 'loading'} aria-busy={refresh === 'loading'}>
+                <RefreshCw className={`w-3.5 h-3.5 ${refresh === 'loading' ? 'animate-spin' : ''}`} />
+                <span role="status">{refresh === 'loading' ? '刷新中' : refresh === 'success' ? '已刷新' : '刷新'}</span>
               </Button>
               <Button variant="secondary" size="sm" onClick={onPickFolder}>
                 <FolderOpen className="w-3.5 h-3.5" />
@@ -144,6 +203,11 @@ export function ProjectsView({
             </div>
           </div>
 
+          {refresh === 'failed' && <p role="alert" className="text-sm text-warn">刷新失败，保留上次的列表。请重试。</p>}
+          {opening && <p role="status" className="flex items-center gap-2 text-[13px] text-ink-secondary">
+            <Loader2 size={14} className="animate-spin" />
+            正在打开 {opening.split(/[\\/]/).filter(Boolean).at(-1)}…
+          </p>}
           <div className="flex items-center gap-2 w-full max-w-sm h-9 pl-3 pr-1 rounded-lg bg-surface border border-line focus-within:border-line-strong">
             <Search aria-hidden="true" className="w-4 h-4 shrink-0 text-ink-muted" />
             <input
@@ -202,6 +266,7 @@ export function ProjectsView({
                   <button
                     type="button"
                     onClick={() => void onOpenProject(proj.path)}
+                    disabled={opening === proj.path}
                     title={details}
                     aria-current={active || undefined}
                     aria-label={`${active ? '重新载入' : '打开'}「${proj.name}」 · ${status} · ${folder}`}
@@ -238,16 +303,25 @@ export function ProjectsView({
         </section>
 
         {/* Historical runs */}
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <section ref={historySection} className="space-y-4">
+          <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-canvas py-2">
             <div className="flex items-center gap-2">
               <History className="w-4 h-4 text-ink-muted" />
               <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-ink">历史运行记录</h2>
-              <span className="font-mono text-[11px] text-ink-muted tabular-nums">{filteredRuns.length}</span>
+              <span role="status" className="font-mono text-[11px] text-ink-muted tabular-nums">
+                {lastPage > 0 && `${start+1}–${start+visibleRuns.length} / `}{filteredRuns.length}
+              </span>
+              {lastPage > 0 && <>
+                <Button variant="ghost" size="sm" aria-label="上一页运行记录" disabled={!currentPage}
+                  onClick={() => changePage(currentPage - 1)}><ChevronLeft size={16} /></Button>
+                <Button variant="ghost" size="sm" aria-label="下一页运行记录" disabled={currentPage === lastPage}
+                  onClick={() => changePage(currentPage + 1)}><ChevronRight size={16} /></Button>
+              </>}
             </div>
             <div className="inline-flex items-center rounded-lg bg-hover p-0.5 border border-line">
               <button
-                onClick={() => setRunFilter('all')}
+                aria-pressed={runFilter === 'all'}
+                onClick={() => { setRunFilter('all'); changePage(0); }}
                 className={`px-2.5 py-1 rounded-md text-[12px] font-medium cursor-pointer transition-colors ${
                   runFilter === 'all' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
                 }`}
@@ -255,7 +329,8 @@ export function ProjectsView({
                 全部项目
               </button>
               <button
-                onClick={() => setRunFilter('current')}
+                aria-pressed={runFilter === 'current'}
+                onClick={() => { setRunFilter('current'); changePage(0); }}
                 disabled={!currentProject}
                 className={`px-2.5 py-1 rounded-md text-[12px] font-medium cursor-pointer transition-colors disabled:opacity-40 ${
                   runFilter === 'current' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
@@ -266,13 +341,14 @@ export function ProjectsView({
             </div>
           </div>
 
-          <div className="surface-card rounded-2xl overflow-hidden divide-y divide-line">
+          {detailError && <p role="alert" className="text-sm text-warn">{detailError}</p>}
+          <div aria-label="运行记录列表" role="group" className="surface-card rounded-2xl overflow-hidden divide-y divide-line">
             {filteredRuns.length === 0 ? (
               <div className="px-5 py-10 text-center text-[13px] text-ink-muted">
                 暂无运行记录。每次执行计划后的计划、日志和审查总结都会保存在 <code className="font-mono">~/.agent-hub/runs/</code>。
               </div>
             ) : (
-              filteredRuns.map((run) => run.unreadable || run.previousProject ? (
+              visibleRuns.map((run) => run.unreadable || run.previousProject ? (
                 <button
                   key={run.runId}
                   title={run.logDir}
@@ -360,12 +436,13 @@ export function ProjectsView({
       {/* Historical run detail slide-over */}
       {detail || detailLoading ? (
         <div className="app-no-drag fixed inset-0 z-50 flex justify-end">
-          <div className="app-no-drag flex-1 bg-black/15 backdrop-blur-[1px]" onClick={() => setDetail(null)} />
+          <div className="app-no-drag flex-1 bg-black/15 backdrop-blur-[1px]" onClick={closeDetail} />
           <aside className="app-no-drag w-[620px] max-w-[92vw] h-full bg-surface border-l border-line flex flex-col animate-slide-in elevated-panel">
             {detailLoading && !detail ? (
               <div className="h-full flex items-center justify-center text-ink-muted gap-2 text-[13px]">
                 <Loader2 className="w-4 h-4 animate-spin" />
                 读取运行记录中…
+                <Button size="sm" onClick={closeDetail}>取消读取</Button>
               </div>
             ) : detail ? (
               <>
@@ -383,7 +460,7 @@ export function ProjectsView({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setDetail(null)}
+                    onClick={closeDetail}
                     aria-label="关闭运行详情"
                     className="app-no-drag w-8 h-8 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink hover:bg-hover cursor-pointer shrink-0"
                   >
@@ -398,7 +475,7 @@ export function ProjectsView({
                       delivery={detail.result.delivery}
                       runId={detail.meta.runId}
                       onChanged={() => {
-                        onRefresh();
+                        void refreshList();
                         void openRun(detail.meta.runId);
                       }}
                     />
@@ -413,7 +490,7 @@ export function ProjectsView({
                       {currentProject?.path === detail.meta.cwd ? (
                         <Button variant="primary" size="sm"
                           disabled={(projectActivities[detail.meta.cwd] ?? 'idle') !== 'idle'}
-                          onClick={() => { setDetail(null); onRetry(detail.meta.runId); }}>
+                          onClick={() => { closeDetail(); onRetry(detail.meta.runId); }}>
                           重跑未完成任务（{detail.retryTasks.length}）
                         </Button>
                       ) : <p>请先打开对应项目，再从历史记录重跑。</p>}
