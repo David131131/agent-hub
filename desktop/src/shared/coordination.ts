@@ -38,7 +38,28 @@ export interface CoordinationGrant extends CoordinationChoice {
   tasks: TaskGrant[];
   expiresAt: number;
 }
+export type LeadSignalKind = 'duplicate' | 'overlap' | 'noCriteria' | 'waiting' | 'quiet' | 'blocked' |
+  'conflict' | 'failed' | 'stale' | 'unverified' | 'budget' | 'unknownUsage' | 'interrupted' |
+  'noChange' | 'stopped' | 'review' | 'running' | 'draft' | 'deliveryUnknown' | 'separate';
+export interface LeadSignal {
+  kind: LeadSignalKind;
+  taskId?: string;
+  files?: string[];
+}
+export interface LeadAdvice {
+  strategy: 'single' | 'parallel' | 'sequence';
+  signals: LeadSignal[]; // first = highest priority. Local observations only.
+  criteria: { taskId: string; acceptance?: string; state: 'planned' | 'waiting' | 'failed' |
+    'outdated' | 'unchecked' | 'checksPassed' | 'manual'; head?: string; passed: number; total: number }[];
+  // An offer never implies permission to dispatch. Only the host creates the text.
+  offers?: {taskId:string; revision:string; members:WorkMember[]; text:string}[];
+}
+export interface Reassignment {
+  id:string; taskId:string; projectKey:string; member:AgentId; fingerprint:string; text:string;
+}
 export interface CoordinatedTask {
+  evidence?: 'current' | 'stale' | 'unknown'; // version matched to this task
+  reassigned?: { sessionId:string; member:AgentId }; // independent draft only
   taskId: string;
   sessionId?: string;
   phase: 'queued' | 'blocked' | WorkRound['phase'];
@@ -46,6 +67,7 @@ export interface CoordinatedTask {
   round?: WorkRound;
 }
 export interface CoordinationRecord {
+  advice?: LeadAdvice;
   reportedTokens?: number;
   unreportedCalls?: number;
   grant: CoordinationGrant;
@@ -58,6 +80,7 @@ export interface CoordinationRecord {
   ended?: number;
 }
 export interface CoordinationSetup {
+  advice?: LeadAdvice;
   projectKey: string;
   revision: string; // opaque preflight, required to confirm
   base: string;
@@ -84,6 +107,7 @@ export type CoordinationAction =
   | { type: 'prepare' }
   | { type: 'start' | 'draft'; revision: string; choice: CoordinationChoice }
   | { type: 'status' | 'stop'; id: string; taskId?: string }
+  | { type: 'reassign'; id: string; taskId: string; revision:string; member:AgentId; fingerprint:string }
   | { type: 'repair'; id: string; taskId: string };
 export interface CoordinationClient {
   coordinate(
