@@ -17,8 +17,17 @@ export function trackCodex(options: AgentRunOptions, history: CodexMeter): Agent
 // A bare resumeId or usage tag must never turn an ordinary call into a resume.
 // The host attaches the private meter only for the authorized consultation.
 export function isCodexConsultation(options: AgentRunOptions): boolean {
-  return options.mode === 'readonly' && options.usageTag?.kind === 'consultation' &&
-    !!(options as Metered)[meter] && !options.isolatedMedia;
+  const state = (options as Metered)[meter];
+  return (
+    process.platform === 'darwin' &&
+    options.mode === 'readonly' &&
+    options.usageTag?.kind === 'consultation' &&
+    !options.isolatedMedia &&
+    !!state &&
+    supportedExecVersion(state.version) &&
+    state.thread === options.resumeId &&
+    (options.resumeId === undefined || uuid(options.resumeId))
+  );
 }
 
 export function supportedExecVersion(version?: string) {
@@ -72,17 +81,14 @@ export function execUsage(opts: AgentRunOptions, session: string | undefined, us
   const consultation = isCodexConsultation(opts);
   // The ledger sums any numeric tokens, even with an unknown scope. Never put
   // a cumulative or unverified consultation total into a per-call record.
-  const unknown: UsageReport = !usage.tokenUsage ? {} : consultation
-    ? { tokenUsage: { scope: 'unknown' } }
-    : { tokens: usage.tokens, tokenUsage: { ...usage.tokenUsage, scope: 'unknown' } };
+  const unknown: UsageReport = !usage.tokenUsage
+    ? {}
+    : consultation
+      ? { tokenUsage: { scope: 'unknown' } }
+      : { tokens: usage.tokens, tokenUsage: { ...usage.tokenUsage, scope: 'unknown' } };
   const trustworthy = current && validCodexTotals(current);
   const first = consultation && !trustworthy ? unknown : usage;
-  if (
-    !state ||
-    !supportedExecVersion(state.version) ||
-    !uuid(session) ||
-    (resume && resume !== session)
-  )
+  if (!state || !supportedExecVersion(state.version) || !uuid(session) || (resume && resume !== session))
     return resume ? unknown : first;
   const prior = state.thread === session ? state.total : undefined;
   state.thread = session;
@@ -109,7 +115,14 @@ export function codexTurnUsage() {
       const { total, last } = raw as { total?: unknown; last?: unknown };
       const current = totals(usageReportFor(total, 'codex', 'delta'));
       const request = totals(usageReportFor(last, 'codex', 'request'));
-      if (!current || !request || !validCodexTotals(current) || !validCodexTotals(request) || current.tokens < request.tokens) return;
+      if (
+        !current ||
+        !request ||
+        !validCodexTotals(current) ||
+        !validCodexTotals(request) ||
+        current.tokens < request.tokens
+      )
+        return;
       if (latest && current.tokens <= latest.tokens) return;
       if (!latest) {
         baseline = difference(current, request);

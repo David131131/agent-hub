@@ -3,6 +3,7 @@ import type { ConsultationTurn, RunConsultation } from '../consultation.js';
 import { FORMATS } from '../mediaTypes.js';
 import { agentMeta, isAgentId, providerId, type AgentId } from '../registry.js';
 import type { AgentRunOptions, AgentRunResult } from '../types.js';
+import { diagnoseTaskFailure } from '../retry.js';
 import { uuid } from '../workSessions/native/codex.js';
 import { supportedExecVersion, trackCodex, validCodexTotals } from '../workSessions/native/codexUsage.js';
 
@@ -47,9 +48,13 @@ function context(history: ConsultationTurn['history']) {
   let remaining = 12000;
   for (const { role, text } of history.slice(-12).reverse()) {
     if ((role !== 'user' && role !== 'assistant') || typeof text !== 'string' || !text.trim()) continue;
-    const repeated = role==='assistant' && text.length>=256 && replies.has(text);
-    if(role==='assistant' && text.length>=256) replies.add(text);
-    const excerpt = repeated ? '（此回复与后文同一条回复重复，内容仅保留一次）' : text.length > 4000 ? text.slice(0, 4000) + '…（已截断）' : text;
+    const repeated = role === 'assistant' && text.length >= 256 && replies.has(text);
+    if (role === 'assistant' && text.length >= 256) replies.add(text);
+    const excerpt = repeated
+      ? '（此回复与后文同一条回复重复，内容仅保留一次）'
+      : text.length > 4000
+        ? text.slice(0, 4000) + '…（已截断）'
+        : text;
     const line = JSON.stringify({ role, text: excerpt });
     if (line.length + 1 > remaining) break;
     lines.unshift(line);
@@ -60,6 +65,32 @@ function context(history: ConsultationTurn['history']) {
 
 function failure(error: string): AgentRunResult {
   return { ok: false, dispatched: false, error, text: '', durationMs: 0, stdout: '', stderr: '', exitCode: null };
+}
+
+// A missing rollout can echo the private UUID, project path, or CLI logs.
+// Preserve diagnostics for the desktop's failure handling without those details.
+function codexFailure(raw: AgentRunResult) {
+  const issue = diagnoseTaskFailure(raw);
+  switch (issue?.kind) {
+    case 'login':
+      return { errorKind: 'auth' as const, error: issue.title };
+    case 'quota':
+      return { errorKind: 'rate-limit' as const, error: issue.title };
+    case 'permission':
+      return { errorKind: 'denied' as const, error: issue.title };
+    case 'offline':
+      return { errorKind: 'service' as const, error: issue.title };
+    case 'network':
+      return { error: '网络连接失败。' };
+  }
+  if (
+    /原生会话|no rollout found|no conversation found|unknown session|thread not found|session (?:not found|has expired)/i.test(
+      raw.error ?? '',
+    )
+  )
+    return { error: '未能核对 Codex 原生会话，已停止本次咨询。' };
+  if (raw.error?.includes('超时')) return { error: '咨询超时，已停止。' };
+  return { error: issue && issue.kind !== 'failure' ? issue.title : 'Codex 没有返回有效答复。' };
 }
 
 // The adapter is already metered. No readiness probe, automatic handoff,
@@ -90,11 +121,15 @@ export const runConsultation: RunConsultation = async ({
     return failure('咨询目录、话题或超时设置无效，请重新打开项目。');
   if (!text.trim() && !images?.length) return failure('请输入咨询问题。');
   const member = agentMeta(agent);
-  if (codexMeter !== undefined && (
-    !codexMeter || providerId(agent) !== 'codex' || !supportsConsultationResume(agent, codexMeter.version) ||
-    codexMeter.thread !== resumeId ||
-    (codexMeter.total !== undefined && (!resumeId || !validCodexTotals(codexMeter.total)))
-  )) return failure('无法核对 Codex 版本或原生会话，未派发咨询。');
+  if (
+    codexMeter !== undefined &&
+    (!codexMeter ||
+      providerId(agent) !== 'codex' ||
+      !supportsConsultationResume(agent, codexMeter.version) ||
+      codexMeter.thread !== resumeId ||
+      (codexMeter.total !== undefined && (!resumeId || !validCodexTotals(codexMeter.total))))
+  )
+    return failure('无法核对 Codex 版本或原生会话，未派发咨询。');
   const native = member.session === 'native' || !!codexMeter;
   if (resumeId !== undefined && (!native || !validId(agent, resumeId)))
     return failure('无法核对原生咨询会话，请新建话题。');
@@ -108,12 +143,16 @@ export const runConsultation: RunConsultation = async ({
     mode: 'readonly',
     timeoutMs,
     signal,
-    systemPrompt: providerId(agent) === 'gemini'
-      ? instructions + '\n本次咨询不能接收交互确认。只用允许的内置只读工具，不要运行终端命令。材料不足时请明确哪些内容未能核实，告诉用户需要补充哪些片段。'
-      : instructions,
-    usageTag: { kind: 'consultation', taskId: topicId,
-      continuation:resumeId?'native':previous?'history':'fresh',
-      contextChars:{summary:previous.length},
+    systemPrompt:
+      providerId(agent) === 'gemini'
+        ? instructions +
+          '\n本次咨询不能接收交互确认。只用允许的内置只读工具，不要运行终端命令。材料不足时请明确哪些内容未能核实，告诉用户需要补充哪些片段。'
+        : instructions,
+    usageTag: {
+      kind: 'consultation',
+      taskId: topicId,
+      continuation: resumeId ? 'native' : previous ? 'history' : 'fresh',
+      contextChars: { summary: previous.length },
     },
     ...(resumeId ? { resumeId } : {}),
     ...(images?.length ? { images: [...images] } : {}),
@@ -125,19 +164,25 @@ export const runConsultation: RunConsultation = async ({
 
   // CLI traces can contain prompts, paths and tool output. The meter has
   // already observed the real dispatch outcome, including cancelled turns.
+  const unverified =
+    codexMeter && resumeId && (!raw.ok || raw.sessionId !== resumeId || raw.tokenUsage?.scope !== 'delta');
   const metadata = {
     stdout: '',
     stderr: '',
     durationMs: raw.durationMs,
     exitCode: raw.exitCode,
     ...(raw.dispatched !== undefined ? { dispatched: raw.dispatched } : {}),
-    ...(raw.tokens !== undefined ? { tokens: raw.tokens } : {}),
-    ...(codexMeter && raw.tokenUsage ? { tokenUsage: raw.tokenUsage } : {}),
+    ...(!unverified && raw.tokens !== undefined ? { tokens: raw.tokens } : {}),
+    ...(codexMeter && raw.tokenUsage
+      ? { tokenUsage: unverified ? { scope: 'unknown' as const } : raw.tokenUsage }
+      : {}),
     ...(raw.costUsd !== undefined ? { costUsd: raw.costUsd } : {}),
     ...(raw.errorKind ? { errorKind: raw.errorKind } : {}),
   };
-  if (!raw.ok || !raw.text?.trim())
-    return { ...metadata, ok: false, text: '', error: raw.error || '成员没有返回有效答复。' };
+  if (!raw.ok || !raw.text?.trim() || (codexMeter && raw.dispatched === false)) {
+    const error = codexMeter ? codexFailure(raw) : { error: raw.error || '成员没有返回有效答复。' };
+    return { ...metadata, ...error, ok: false, text: '' };
+  }
   const sessionId = native && validId(agent, raw.sessionId) ? raw.sessionId : undefined;
   if (resumeId && sessionId !== resumeId)
     return { ...metadata, ok: false, text: '', error: '未能核对续接的原生会话，已停止本次咨询。' };
