@@ -63,6 +63,10 @@ describe('work sessions UI', () => {
     expect(modelLabel(session.member)).toContain('原生 CLI');
     expect(modelLabel({...session.member,engine:'hub',resume:'history'})).toBe('Hub 工具 · 按历史继续');
     expect(usage(round)).toBe('调用次数未记录 · Token 未上报');
+    expect(usage({...round,phase:'running'})).toContain('结束后汇总');
+    expect(usage({...round,phase:'waiting',calls:1})).toBe('1 次调用 · 等待 Token 回报');
+    expect(usage({...round,phase:'checking',tokens:0})).toBe('0 Token');
+    expect(usage({...round,phase:'failed'})).toBe('调用次数未记录 · Token 未上报');
     expect(usage({...round,calls:1,tokens:0})).toBe('1 次调用 · 0 Token');
   });
 });

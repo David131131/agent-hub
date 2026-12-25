@@ -35,8 +35,18 @@ export function visualChecks(page: Observation): BrowserStep[] {
     add(title, confirmed ? 'failed' : 'attention', n + reason);
   }
   check('图片加载', page.brokenImages, ' 张图片加载失败。', true);
-  check('内容裁切', page.clipped, ' 处内容可能被裁切，请核对是否有意截断。');
-  check('控件遮挡', page.covered, ' 个控件可能被遮挡，请检查是否能正常操作。');
+  function location(kind: 'clipped' | 'covered') {
+    const hint = page.layoutHints?.[kind];
+    if (page.sensitive !== false || !hint || !count(width) || !count(height) || width > 16384 || height > 16384 ||
+        !count(hint.x) || !count(hint.y) || hint.x >= width || hint.y >= height) return '';
+    const element = label({button: '按钮', field: '输入控件', link: '链接', text: '文字', control: '控件'}, hint.element);
+    if (!element) return '';
+    const area = [['左上', '顶部', '右上'], ['左侧', '中央', '右侧'], ['左下', '底部', '右下']]
+      [Math.floor(3 * hint.y / height)][Math.floor(3 * hint.x / width)];
+    return ` 示例位于${width}×${height} 视口${area}，${element}中心约在 (${hint.x}, ${hint.y})。`;
+  }
+  check('内容裁切', page.clipped, ' 处内容可能被裁切，请核对是否有意截断。' + location('clipped'));
+  check('控件遮挡', page.covered, ' 个控件可能被遮挡，请检查是否能正常操作。' + location('covered'));
   check('文字对比度', page.lowContrast, ' 处文字可能难以辨认，请核对实际背景。');
   return steps;
 }

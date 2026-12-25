@@ -22,6 +22,18 @@ function page(partial: Partial<Observation> = {}): Observation {
 }
 
 describe('visual checks', () => {
+  it('locates the first visible issue using geometry and fixed labels only', () => {
+    const hint = { element: 'button' as const, x: 310, y: 80 };
+    const sample = page({ covered: 1, clipped: 2, layoutHints: { covered: hint, clipped: {element:'text', x:10, y:630} } });
+    const report = (p: Observation) => visualChecks(p).map(step => step.detail).join(' ');
+    expect(report(sample)).toContain('390×730 视口右上，按钮中心约在 (310, 80)');
+    expect(report(sample)).toContain('左下，文字中心约在 (10, 630)');
+    expect(report({...sample, sensitive:true})).not.toContain('示例位于');
+    for (const bad of [{...hint, x:-1}, {...hint, y:730}, {...hint, x:Infinity}, {...hint, element:'secret123'}]) {
+      expect(report({...sample, layoutHints:{covered:bad} as Observation['layoutHints']})).not.toMatch(/示例位于|secret123/);
+    }
+  });
+
   it('does not treat vertical scrolling or a rounding pixel as overflow', () => {
     const steps = visualChecks(page({ scrollWidth: 391 }));
     expect(steps).toHaveLength(6);

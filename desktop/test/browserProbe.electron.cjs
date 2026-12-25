@@ -145,6 +145,15 @@ async function test() {
   assert.ok(page.text.includes('今天走了多远'));
   assert.equal(page.sensitive, false);
   assert.ok(page.clipped > 0 && page.lowContrast > 0 && page.brokenImages > 0);
+  // The original overflow is below the viewport. Only visible geometry is useful.
+  assert.equal(page.layoutHints.clipped, undefined);
+  await wc.executeJavaScript(`document.querySelector('header').style.cssText =
+    'width:24px;overflow:hidden;white-space:nowrap'`);
+  const hint = (await probe.observe()).layoutHints.clipped;
+  assert.equal(hint.element, 'text');
+  assert.deepEqual(Object.keys(hint).sort(), ['element', 'x', 'y']);
+  await wc.executeJavaScript("document.querySelector('header').style.cssText = ''");
+  page = await probe.observe();
   assert.equal(control('提交').type, 'submit');
   assert.equal(control('计数 0').type, 'button');
   assert.equal(control('搜索').role, 'searchbox');

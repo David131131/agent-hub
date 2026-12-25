@@ -63,6 +63,11 @@ export function matching(session: WorkSession, query: string) {
 }
 
 export function usage(round: WorkRound) {
+  if (active(round)) {
+    if (round.calls === undefined && round.tokens === undefined) return '本轮用量将在结束后汇总';
+    return [round.calls === undefined ? undefined : round.calls + ' 次调用',
+      round.tokens === undefined ? '等待 Token 回报' : round.tokens.toLocaleString() + ' Token'].filter(Boolean).join(' · ');
+  }
   return (round.calls === undefined ? '调用次数未记录' : round.calls + ' 次调用') + ' · ' +
     (round.tokens === undefined ? 'Token 未上报' : round.tokens.toLocaleString() + ' Token');
 }

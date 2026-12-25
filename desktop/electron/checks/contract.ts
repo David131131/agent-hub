@@ -13,6 +13,11 @@ export interface Control {
   value?: string;
   href?: string;
 }
+export interface LayoutHint {
+  element: 'button' | 'field' | 'link' | 'text' | 'control';
+  x: number;
+  y: number;
+}
 export interface Observation {
   text: string;
   title: string;
@@ -25,6 +30,8 @@ export interface Observation {
   brokenImages: number;
   clipped: number;
   covered: number;
+  /** First visible example only. Never carry DOM labels, input values or selectors. */
+  layoutHints?: Partial<Record<'covered' | 'clipped', LayoutHint>>;
   lowContrast: number;
   /** Visible non-text content like a canvas, image or video. */
   media: number;

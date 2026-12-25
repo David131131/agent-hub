@@ -32,7 +32,7 @@ export function RoundView({ round, index, current, candidate, review, member }: 
       {round.continuity && <span className="text-ink-muted">{continuityName[round.continuity]}</span>}
       <span className="ml-auto text-ink-muted">{new Date(round.started).toLocaleString([], {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</span>
     </div>
-    {round.message && <p role={current ? 'status' : undefined} className={phase === 'failed' ? 'text-err' : 'text-ink-secondary'}>
+    {round.message && !(inProgress && activity.at(-1) === round.message) && <p role={current ? 'status' : undefined} className={phase === 'failed' ? 'text-err' : 'text-ink-secondary'}>
       {round.message}
     </p>}
     {phase === 'interrupted' && <p className="text-warn">已找回工作记录，本轮不会自动重试。</p>}
@@ -46,7 +46,7 @@ export function RoundView({ round, index, current, candidate, review, member }: 
         </li>)}
       </ol>
     </details>}
-    {inProgress && !!activity.length && <div className="border-l-2 border-line pl-3 space-y-1">
+    {inProgress && !!activity.length && <div role={current ? 'status' : undefined} className="border-l-2 border-line pl-3 space-y-1">
       {activity.slice(-3).map((label, i, list) => <div key={i}
         className={i === list.length - 1 ? 'text-ink' : 'text-ink-muted'}>{label}</div>)}
     </div>}

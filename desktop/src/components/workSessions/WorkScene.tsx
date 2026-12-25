@@ -33,7 +33,8 @@ function CheckList({round}:{round: WorkRound}) {
   const { verification, checks } = round;
   return <div>
     <h4 className={heading}><ListChecks size={14}/>检查
-      <span className="font-normal text-ink-secondary ml-auto">{verification ? verificationName[verification] : '结论未记录'}</span>
+      <span className="font-normal text-ink-secondary ml-auto">{verification ? verificationName[verification]
+        : round.phase === 'checking' ? '正在检查' : active(round) ? '等待检查结果' : '结论未记录'}</span>
     </h4>
     {checks.length ? checks.map((check,i) => <details key={i} className="py-1" open={check.state === 'failed'}>
       <summary className="cursor-pointer">
@@ -41,7 +42,7 @@ function CheckList({round}:{round: WorkRound}) {
         {' · '}{check.name}{check.durationMs != null && ' · ' + check.durationMs + ' ms'}
       </summary>
       <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all mt-2 p-2 rounded-lg bg-hover select-text">{check.detail || '未记录详情'}</pre>
-    </details>) : <p>暂无检查记录</p>}
+    </details>) : !active(round) && <p>暂无检查记录</p>}
   </div>;
 }
 

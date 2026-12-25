@@ -236,6 +236,17 @@ function inspectPage(request: Request) {
   if (request.op === 'sensitive') return sensitive;
   if (request.op !== 'observe') return;
   const controls: Control[] = [];
+  const layoutHints: NonNullable<Observation['layoutHints']> = {};
+  function locate(kind: 'covered' | 'clipped', node: HTMLElement, rect: DOMRect) {
+    if (sensitive || layoutHints[kind]) return;
+    const x = Math.floor(rect.left + rect.width / 2);
+    const y = Math.floor(rect.top + rect.height / 2);
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return;
+    const element = node.closest('button,[role=button],[role=tab],summary') ? 'button'
+      : node.closest('input,textarea,select,[role=textbox]') ? 'field'
+      : node.closest('a[href]') ? 'link' : kind === 'clipped' ? 'text' : 'control';
+    layoutHints[kind] = { element, x, y };
+  }
   state.controls.clear();
   let covered = 0,
     clipped = 0,
@@ -251,7 +262,10 @@ function inspectPage(request: Request) {
     state.controls.set(id, { node, key: identity(control) });
     controls.push({ ...control, id });
     const r = node.getBoundingClientRect();
-    if (r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && !center(node)) covered++;
+    if (r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && !center(node)) {
+      covered++;
+      if (!control.sensitive) locate('covered', node, r);
+    }
   }
   function luminance(color: string) {
     const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
@@ -291,8 +305,10 @@ function inspectPage(request: Request) {
     if (
       (/hidden|clip/.test(css.overflowX) && el.scrollWidth > el.clientWidth + 2) ||
       (/hidden|clip/.test(css.overflowY) && el.scrollHeight > el.clientHeight + 2)
-    )
+    ) {
       clipped++;
+      if (!sensitive && !layoutHints.clipped) locate('clipped', el, el.getBoundingClientRect());
+    }
     if (!el.matches(':disabled') && contrast(el, css)) lowContrast++;
   }
   const page = document.scrollingElement ?? document.documentElement;
@@ -309,6 +325,7 @@ function inspectPage(request: Request) {
     brokenImages,
     clipped,
     covered,
+    layoutHints,
     lowContrast,
     media,
   } satisfies Observation;
