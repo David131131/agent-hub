@@ -20,6 +20,7 @@ const choice = z
     tasks: z.array(task).min(1).max(2),
     afterFirst: z.boolean(),
     combine: z.boolean(),
+    tokenAlert: z.number().int().min(0).max(1_000_000_000).optional(),
     callLimit: z.number().int().min(1).max(12),
     minutes: z.number().int().min(5).max(180),
   })

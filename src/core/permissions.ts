@@ -7,7 +7,7 @@ export { PERMISSION_MODES, type PermissionMode } from './permissionModes.js';
 export type ApprovalRequest =
   | { kind: 'worker'; agent: AgentId; title: string; detail: string; cwd: string }
   | { kind: 'tool'; agent: AgentId; title: string; detail: string; cwd: string }
-  | { kind: 'check'; title: string; detail: string; cwd: string };
+  | { kind: 'check'; title: string; detail: string; cwd: string; askSeparately?: () => void };
 export type Approve = (request: ApprovalRequest, signal?: AbortSignal) => Promise<boolean>;
 
 // A runtime capability, never read from the repository, plan, model or saved chat.

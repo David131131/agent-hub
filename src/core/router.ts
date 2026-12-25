@@ -173,6 +173,22 @@ export function sameModel(wave: PlannedTask[], task: PlannedTask) {
   return !!task.agent && wave.some((peer) => peer.id !== task.id && peer.agent === task.agent);
 }
 
+/**
+ * A named proposal in the desktop coordinator must be shown verbatim,
+ * even when automatic routing would normally choose someone else.
+ * Not a grant: the coordinator verifies the exact selected account again.
+ */
+export function proposalAssignments(
+  tasks: readonly PlannedTask[], overrides?: Record<string, AgentId>,
+): Record<string, AgentId> {
+  const selected: Record<string, AgentId> = Object.create(null);
+  for (const task of tasks) {
+    const agent = overrideFor(overrides, task.id) ?? task.agent;
+    if (agent) selected[task.id] = agent;
+  }
+  return selected;
+}
+
 /** Estimate simultaneous slots, resetting the simulated load between dependency waves. */
 export function previewAssignments(
   waves: PlannedTask[][],

@@ -28,9 +28,22 @@ export const settingsSchema = z
     mode: z.enum(WORK_MODES),
     dailyLimit: z.number().int().min(0).max(10000),
     lightAgent: member.optional(),
+    tokenAlert: z.number().int().min(0).max(1_000_000_000).optional(),
   })
   .strict();
+const metric = z.number().int().nonnegative().safe().optional();
+const tokenDetails = z.object({
+  scope: z.enum(['turn', 'request', 'delta', 'unknown']),
+  input: metric, output: metric, cacheRead: metric, cacheWrite: metric, reasoning: metric,
+  cacheInInput: z.boolean().optional(), reasoningInOutput: z.boolean().optional(),
+});
 const recordSchema = z.object({
+  grantId: z.string().uuid().optional(),
+  continuation: z.enum(['native', 'history', 'fresh', 'steer']).optional(),
+  tokenUsage: tokenDetails.optional().catch(undefined),
+  contextChars: z.object({
+    prompt: metric, system: metric, summary: metric, references: metric, instructions: metric, attachments: metric,
+  }).optional().catch(undefined),
   agent: member,
   kind: z.enum(USAGE_KINDS),
   start: z.number().int().nonnegative(),
@@ -129,6 +142,8 @@ function finishReservation(file: string, entry: UsageRecord, result: AgentRunRes
   entry.result = aborted ? 'cancelled' : result?.ok ? 'ok' : 'failed';
   const tokens = result?.tokens;
   if (tokens !== undefined && Number.isSafeInteger(tokens) && tokens >= 0) entry.tokens = tokens;
+  const details = tokenDetails.safeParse(result?.tokenUsage);
+  if (details.success) entry.tokenUsage = details.data;
   // A failed telemetry write must never cause a completed command to run again.
   try {
     atomicJson(file, entry);
@@ -141,6 +156,9 @@ function finishReservation(file: string, entry: UsageRecord, result: AgentRunRes
 // Steering can originate in a separate IPC callback, so we follow its exact
 // meter tag instead of relying on the async context of the original request.
 export interface TurnLimit {
+  grantId?: string;
+  beforeTurn?(): Promise<void>;
+  onUsage?(tokens?: number): void;
   validate(): Promise<void>;
   reserve(): () => void; // refund only if dispatch definitely did not happen
 }
@@ -182,6 +200,8 @@ export async function meterTurn<T extends AgentRunResult>(
     }
     if (guard) {
       if (guard.dir !== dir || guard.agent !== key) throw Error('委托项目或成员已经改变。');
+      await guard.limit.beforeTurn?.();
+      signal?.throwIfAborted();
       await guard.limit.validate();
       signal?.throwIfAborted();
       if (limits.get(tag.runId!) !== guard) throw Error('委托轮次已结束。');
@@ -195,13 +215,14 @@ export async function meterTurn<T extends AgentRunResult>(
     let started = false;
     let response: T | undefined;
     try {
-      response = await dispatch(dir, key, tag, signal, () => {
+      response = await dispatch(dir, key, { ...tag, grantId: guard.limit.grantId }, signal, () => {
         started = true;
         return send();
       });
       return response;
     } finally {
       if (!started || response?.dispatched === false) refund();
+      else guard.limit.onUsage?.(response?.tokens);
     }
   } finally {
     slot?.release();
@@ -244,7 +265,12 @@ export function meteredAdapters(dir: string, adapters: AdapterMap): AdapterMap {
         if (opts.mode === 'worker' && !supportsRole(key, 'worker'))
           throw new Error('当前成员仅支持只读对话、规划和评审。');
         const tag = opts.usageTag ?? { kind: opts.isolatedMedia ? 'media' : opts.mode === 'worker' ? 'direct' : 'lead' };
-        return meterTurn(dir, key, tag, opts.signal, () => base.run(prompt, opts), opts.recheckAfterQueue);
+        const contextChars = {
+          ...tag.contextChars, prompt: prompt.length, system: opts.systemPrompt?.length, attachments: opts.images?.length,
+        };
+        return meterTurn(dir, key, {
+          ...tag, contextChars, continuation: tag.continuation ?? (opts.resumeId ? 'native' : undefined),
+        }, opts.signal, () => base.run(prompt, opts), opts.recheckAfterQueue);
       },
     };
     original.set(adapter, base);

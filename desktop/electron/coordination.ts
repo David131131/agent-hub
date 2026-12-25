@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { providerId } from '../../src/core/registry.js';
 import { loadConfig } from '../../src/core/config.js';
 import { inspectRepairSource } from '../../src/core/desktopRepair.js';
 import { normalizePlan } from '../../src/core/plan.js';
 import { schedule } from '../../src/core/scheduling.js';
-import { overrideFor, previewAssignments } from '../../src/core/router.js';
+import { overrideFor, previewAssignments, proposalAssignments } from '../../src/core/router.js';
 import { applyUsageSettings } from '../../src/core/usage.js';
 import { usageSettings, checkBudget } from '../../src/core/usageStore.js';
 import type {
@@ -25,7 +26,7 @@ interface Work {
   startCoordination(
     dir: string,
     grant: CoordinationGrant,
-    hooks: { validate: () => Promise<void>; claim: () => void },
+    hooks: import('./workSessions/coordination.js').CoordinationHooks,
     draft?: boolean,
   ): Promise<CoordinationRecord>;
   coordinationStatus(dir: string, id: string): Promise<CoordinationRecord>;
@@ -111,6 +112,7 @@ export function approvalText(dir: string, setup: CoordinationSetup, grant: Coord
       : (grant.afterFirst ? '第二位成员将读取第一位的候选文件，按顺序修改。' : '两项独立工作，按可用名额启动。') +
         (grant.combine ? '完成后尝试组合并检查。' : '分别保留候选。'),
     '最多 ' + grant.callLimit + ' 次模型调用 · ' + grant.minutes + ' 分钟 · ' + setup.permission,
+    ...(grant.tokenAlert ? ['本次委托累计报告 ' + grant.tokenAlert.toLocaleString() + ' Token 后，后续每次派发前询问。已在执行的调用仍会消耗用量。'] : []),
     '沿用项目验收设置。仅在可信项目中继续，运行代码可能访问本机文件和网络。所选成员可读取项目，工作内容可能发送至其服务。不会自动采纳。',
     '复用会话会带入已有上下文。若切换过外部账号，请取消并新建会话。',
     ...grant.tasks.map((t, i) =>
@@ -134,7 +136,7 @@ export class LeadCoordinator {
   constructor(
     private sessions: Sessions,
     private work: Work,
-    private confirm: (detail: string) => Promise<boolean>,
+    private confirm: (detail: string, signal?: AbortSignal) => Promise<boolean>,
   ) {}
   private context(dir: string, cid: string, messageId: string) {
     const { workspace, identity } = this.sessions.coordinationContext(dir, cid);
@@ -156,15 +158,19 @@ export class LeadCoordinator {
     const state = this.work.command(dir, { type: 'list' });
     if (state.projectKey !== identity) throw changed();
     const config = settings(dir);
+    const tokenAlert = usageSettings(dir).tokenAlert;
     const policy = workspace.state.permissionMode;
-    const members = state.members;
+    const members = state.members.map(m => config.smartRouting.enabled &&
+      (routing.remaining?.[providerId(m.id)] ?? routing.remaining?.[m.id]) === 0
+      ? { ...m, blocked: m.blocked ?? '额度已用完，请重新选择。' } : m);
     const eligible = new Set(members.filter((m) => !m.blocked).map((m) => m.id));
-    const suggestions = previewAssignments(schedule(plan).waves, config, eligible, routing, message.overrides);
+    const named = proposalAssignments(plan.tasks, message.overrides);
+    const suggestions = previewAssignments(schedule(plan).waves, config, eligible, routing, named);
     const reasons: Record<string, string> = Object.create(null);
     const tasks = plan.tasks.map((t) => {
       const result = suggestions.get(t.id)!;
       const manual = overrideFor(message.overrides, t.id);
-      const member = manual ?? t.agent ?? result.agent;
+      const member = named[t.id] ?? result.agent;
       reasons[t.id] = !eligible.has(member)
         ? '原选择不可用，请明确选择其他成员。'
         : manual
@@ -198,6 +204,7 @@ export class LeadCoordinator {
       sessions,
       state.groups,
       state.remaining,
+      tokenAlert,
       state.revision,
     ]);
     const setup: CoordinationSetup = {
@@ -216,6 +223,7 @@ export class LeadCoordinator {
         afterFirst: !!forcedSequence,
         combine: tasks.length === 2,
         minutes: 30,
+        ...(tokenAlert ? { tokenAlert } : {}),
         callLimit: Math.max(tasks.length, Math.min(state.remaining ?? 12, tasks.length * 2)),
       },
       blocked:
@@ -305,6 +313,19 @@ export class LeadCoordinator {
       dir,
       grant,
       {
+        confirmBudget: async (used, missing, member, signal) => {
+          check();
+          const yes = await this.confirm([
+            '用量提醒 · ' + dir,
+            '本次委托已报告 ' + used.toLocaleString() + ' Token，达到 ' + grant.tokenAlert?.toLocaleString() + ' 的提醒值。',
+            ...(missing ? [missing + ' 次调用未单独报告用量。'] : []),
+            '下一次将调用 ' + member + '。本次确认只允许继续一次，正在执行的工作仍会产生消耗。',
+            '可取消这次派发，回到工作会话缩小范围。',
+          ].join('\n\n'), signal);
+          signal.throwIfAborted();
+          check();
+          return yes;
+        },
         claim: () => {
           if (claimed) throw changed();
           check().bindCoordination(mid, grant.id);

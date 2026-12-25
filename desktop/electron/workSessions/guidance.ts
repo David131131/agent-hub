@@ -77,7 +77,7 @@ export function guidanceBridge(ctx: Context) {
       const response = await meterTurn(
         dir,
         session.member.id,
-        { kind: 'task', runId: round.id, taskId: round.taskId, taskType: 'general' },
+        { kind: 'task', continuation: 'steer', contextChars: { prompt: text.length }, runId: round.id, taskId: round.taskId, taskType: 'general' },
         scope.signal,
         async () => {
           try {

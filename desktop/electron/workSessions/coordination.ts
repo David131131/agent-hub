@@ -10,7 +10,9 @@ import { coordinationGrant, readLedger, snapshot, writeLedger, type Ledger } fro
 import { active, type WorkBook, type StoredWork } from './store.js';
 import { groupOwner, inheritedSource } from './groups.js';
 
-export type CoordinationHooks = { validate: () => Promise<void>; claim: () => void };
+export type CoordinationHooks = {
+  confirmBudget?: (used: number, missing: number, label: string, signal: AbortSignal) => Promise<boolean>;
+  validate: () => Promise<void>; claim: () => void };
 // Passed only by the coordinator, never parsed from WorkCommand or stored.
 export interface Binding extends TurnLimit {
   controller: AbortController;
@@ -192,7 +194,7 @@ class Job {
       const last = s?.rounds.at(-1);
       if (
         !row ||
-        !s ||
+        !s || (s.forkedFrom && !s.candidateId) ||
         s.member.id !== task.member ||
         s.member.fingerprint !== task.fingerprint ||
         last?.id !== task.lastId ||
@@ -318,7 +320,31 @@ class Job {
       this.check();
       if (ledger.ended) throw changed();
     };
+    // An acknowledgement only covers this particular next dispatch. Never
+    // authorise later calls, or count a cancelled confirmation as a model turn.
+    let acknowledged = false;
+    const over = () => !!grant.tokenAlert && (ledger.reportedTokens ?? 0) >= grant.tokenAlert;
     return {
+      grantId: grant.id,
+      beforeTurn: async () => {
+        guard();
+        acknowledged = false;
+        if (ledger.calls >= grant.callLimit) throw new BudgetExceeded(grant.callLimit, 0, 'grant');
+        if (!over()) return;
+        const proceed = await this.hooks.confirmBudget?.(
+          ledger.reportedTokens!, ledger.unreportedCalls ?? 0, grant.tasks[index!].label, signal,
+        );
+        guard();
+        if (!proceed) throw Error('已取消后续调用。可缩小工作范围后再发起。');
+        acknowledged = true;
+      },
+      onUsage: (tokens) => {
+        if (tokens === undefined || !Number.isSafeInteger(tokens) || tokens < 0)
+          ledger.unreportedCalls = (ledger.unreportedCalls ?? 0) + 1;
+        else ledger.reportedTokens = Math.min(Number.MAX_SAFE_INTEGER, (ledger.reportedTokens ?? 0) + tokens);
+        try { this.save(); }
+        catch { this.book.warning = '用量汇总未能保存，请核对用量中心。'; }
+      },
       controller,
       checkSource: this.checkSource,
       validate: async () => {
@@ -338,6 +364,9 @@ class Job {
         }
       },
       reserve: () => {
+        // A parallel worker may have finished during asynchronous revalidation.
+        if (over() && !acknowledged) throw Error('委托已达到用量提醒值，请核对后重新确认。');
+        acknowledged = false;
         guard();
         if (ledger.calls >= grant.callLimit) throw new BudgetExceeded(grant.callLimit, 0, 'grant');
         ledger.calls++;

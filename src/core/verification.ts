@@ -288,13 +288,32 @@ export async function verify(opts: {
     const temp = await mkdtemp(join(tmpdir(), 'agent-hub-verify-'));
     try {
       await checkCopy(dir, original, temp);
-      for (const cmd of commands) {
+      // Only group one stage in one disposable directory. Keep the individual
+      // path for custom commands and long lists. No cross-version command cache.
+      const queued = commands.map(c => ({ ...c, argv: [...c.argv] }));
+      let batch: boolean | undefined;
+      const approvedScripts = JSON.stringify(manifest(temp));
+      if (opts.batchChecks && opts.permissions?.mode === 'ask' && queued.length > 1 &&
+          queued.every(c => !c.smokeEntry && c.argv.length === 3 && /^(npm|pnpm|yarn)$/.test(c.argv[0]) &&
+            c.argv[1] === 'run' && /^(typecheck|test|build)$/.test(c.argv[2]))) {
+        const detail = queued.map(c => JSON.stringify(c.argv)).join('\n');
+        if (detail.length <= 580) {
+          let individual = false;
+          const allowed = await opts.permissions.approve({
+            kind: 'check', title: '验收 · ' + queued.length + ' 项检查', cwd: temp, detail,
+            askSeparately: () => { individual = true; },
+          }, signal);
+          if (!individual) batch = allowed;
+        }
+      }
+      for (const cmd of queued) {
         if (signal?.aborted) break;
         const title = (baseline ? '验收 · ' : '基线 · ') + cmd.name;
         progress(title);
         if (opts.permissions?.mode === 'ask') {
           const detail = cmd.smokeEntry || JSON.stringify(cmd.argv);
-          const allowed = await opts.permissions.approve({ kind: 'check', title, detail, cwd: temp }, signal);
+          if (batch && JSON.stringify(manifest(temp)) !== approvedScripts) batch = undefined;
+          const allowed = batch ?? await opts.permissions.approve({ kind: 'check', title, detail, cwd: temp }, signal);
           if (signal?.aborted) break;
           if (!allowed) {
             checks.push({ name: cmd.name, state: 'skipped', detail: '你已拒绝运行这项检查' });

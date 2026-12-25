@@ -564,3 +564,23 @@ it('requires the same pinned candidate for a draft and preserves it on append', 
   expect(list().sessions[0].candidateId).toBe(round!.id);
   expect(codex.calls).toHaveLength(1);
 });
+
+it.each([true,false])('asks before dispatching the next member after reaching a shared token alert (%s)', async allow => {
+  grant.tasks.push(task('B'));
+  grant.afterFirst = true;
+  grant.callLimit = 2;
+  grant.tokenAlert = 7;
+  const confirmBudget = vi.fn(async () => allow);
+  await center.startCoordination(dir, grant, { ...hooks, confirmBudget });
+  const result = await finish();
+  expect(confirmBudget).toHaveBeenCalledTimes(1);
+  expect(confirmBudget).toHaveBeenCalledWith(7, 0, 'Codex', expect.any(AbortSignal));
+  expect(result.calls).toBe(allow ? 2 : 1);
+  expect(codex.calls).toHaveLength(result.calls);
+  expect(result.reportedTokens).toBe(allow ? 14 : 7);
+  expect(result.phase).toBe(allow ? 'completed' : 'stopped');
+  const report = await usageReport(dir, 'today');
+  expect(report.records.map(r=>r.grantId)).toEqual(Array(result.calls).fill(grant.id));
+  await open();
+  expect((await status()).reportedTokens).toBe(result.reportedTokens);
+});

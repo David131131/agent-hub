@@ -32,6 +32,28 @@ type Live = {
 };
 const stale = () => Error('工作会话、项目或候选已改变，请刷新后重试。');
 
+/** Derive a handoff locally. Never trust renderer-supplied paths, summaries or native IDs. */
+function sourceNotes(round: WorkRound) {
+  const files = round.files.slice(0, 10).map(name => redact(name).replace(/\s+/g, ' ').slice(0, 110));
+  const checks = round.checks.slice(0, 8).map(c => redact(c.name).slice(0, 65) + ' ' + c.state);
+  return [
+    '来源版本 ' + round.head?.slice(0, 12),
+    files.length && '已改动 ' + JSON.stringify(files),
+    checks.length && '上轮检查 ' + JSON.stringify(checks),
+  ].filter(Boolean).join('\n');
+}
+
+function pinnedSource(book: WorkBook, pin: NonNullable<WorkSession['forkedFrom']>, fingerprint: string) {
+  const source = book.entries.get(pin.sessionId);
+  const round = source?.session.rounds.at(-1);
+  if (!source || !round || source.session.forkedFrom || source.session.member.engine !== 'native' ||
+      groupOwner(book)?.group?.ids.includes(pin.sessionId) ||
+      source.session.member.fingerprint !== fingerprint || source.session.candidateId !== pin.candidateId ||
+      round.id !== pin.candidateId || round.head !== pin.head || !round.ended || round.phase !== 'pending' ||
+      reconcile(book, source, true).blocked) throw stale();
+  return { owner: pin.sessionId, runId: pin.candidateId, head: pin.head, summary: sourceNotes(round) };
+}
+
 // Cache only the presentation of completed reviews during progress/draft bursts.
 // Starting work always re-reads the authoritative delivery.
 const displayed = new WeakMap<WorkRound, { at: number; value: WorkRound; blocked?: string }>();
@@ -223,6 +245,25 @@ export class WorkCenter {
       };
     };
     if (action.type === 'list') return state();
+    if (action.type === 'fork') {
+      this.projects.assertFree(dir);
+      if (this.isCoordinating(dir) || state().busy) throw stale();
+      const pin = { sessionId: action.id, candidateId: action.candidateId, head: action.head };
+      const source = pinnedSource(book, pin, action.fingerprint);
+      const original = book.entries.get(action.id)!.session;
+      const found = members.find(t => t.member.id === original.member.id &&
+        t.member.fingerprint === action.fingerprint && !t.member.blocked && t.member.resume === 'native');
+      if (!found) throw stale();
+      const session: WorkSession = {
+        id: randomUUID(), member: found.member, forkedFrom: pin, updated: Date.now(), rounds: [],
+        title: ('接续 · ' + original.title).slice(0, 80),
+        draft: '继续修改这份候选。请优先检查相关文件，保留已有成果。\n' + source.summary,
+      };
+      book.save({ projectKey: key, session });
+      const result = state();
+      result.sessions = [session, ...result.sessions.filter(other => other.id !== session.id)];
+      return result;
+    }
     if (action.type === 'create') {
       const found = members.find((t) => t.member.id === action.member && t.member.fingerprint === action.fingerprint);
       if (!found || found.member.blocked) throw stale();
@@ -240,6 +281,10 @@ export class WorkCenter {
       return result;
     }
     if ('versions' in action) {
+      if (action.type === 'invite' && [action.id, action.peerId].some(id => {
+        const s = book.entries.get(id)?.session;
+        return s?.forkedFrom && !s.candidateId;
+      })) throw Error('请先在新会话中生成独立候选，再邀请协作。');
       if (action.type !== 'reference') this.projects.assertFree(dir, !!binding);
       editGroup(
         book,
@@ -316,7 +361,12 @@ export class WorkCenter {
       const pair = group?.ids.includes(s.id) ? group : undefined;
       const view = state(true);
       if (pair?.id !== action.groupId || view.sessions.find((m) => m.id === s.id)?.blocked) throw stale();
-      const inherited = inheritedSource(book, pair, s);
+      const maybeSource = inheritedSource(book, pair, s);
+      const fork = !s.candidateId && s.forkedFrom;
+      if (fork && (pair || row.checkout || binding)) throw stale();
+      const priorRound = maybeSource && book.entries.get(maybeSource.owner)?.session.rounds.find(r => r.id === maybeSource.runId);
+      const inherited = fork ? pinnedSource(book, fork, action.fingerprint)
+        : maybeSource && { ...maybeSource, summary: priorRound ? sourceNotes(priorRound) : undefined };
       if (
         action.lastId !== last?.id ||
         action.candidateId !== s.candidateId ||
@@ -416,7 +466,7 @@ export class WorkCenter {
     signal: AbortSignal,
     claim: { conversationId: string; release: () => void },
     pair?: StoredWork['group'],
-    inherited?: ReturnType<typeof inheritedSource>,
+    inherited?: NonNullable<ReturnType<typeof inheritedSource>> & { summary?: string },
     evidence?: { runId: string; head: string; bytes: Uint8Array },
     binding?: Binding,
   ) {
@@ -442,6 +492,7 @@ export class WorkCenter {
         binding,
         validateGroup: (source) => {
           binding?.checkSource(source);
+          if (!s.candidateId && s.forkedFrom) pinnedSource(book, s.forkedFrom, s.member.fingerprint);
           if (!pair) return;
           const peer = book.entries.get(pair.ids.find((id) => id !== s.id)!);
           if (

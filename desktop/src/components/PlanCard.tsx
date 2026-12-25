@@ -1,4 +1,5 @@
 import { applyUsageSettings, forecastPlan } from '../../../src/core/usage';
+import { proposalAssignments } from '../../../src/core/router';
 import { PlanSummary } from './PlanSummary';
 import { PlanForecast, useUsage } from './UsageControls';
 import { useState } from 'react';
@@ -79,7 +80,12 @@ export function PlanCard({
   const inPlace = !signals?.snapshotAvailable &&
     (planIsolation === 'in-place' || (!planIsolation && signals?.snapshotAvailable === false));
   const slots = inPlace ? 1 : signals?.slotLimit ?? runtime.concurrency;
-  const preview = previewAssignments(waves, runtime, available, signals, overrides, slots);
+  const automatic = previewAssignments(waves, runtime, available, signals, overrides, slots);
+  const proposal = onCoordinate && decision === 'pending'
+    ? proposalAssignments(plan.tasks, overrides) : undefined;
+  const preview = proposal ? previewAssignments(waves, runtime, available, signals, proposal, slots) : automatic;
+  const conflicts = plan.tasks.filter(t => !overrideFor(overrides, t.id) && t.agent &&
+    (t.agent !== automatic.get(t.id)?.agent || automatic.get(t.id)?.noneAvailable));
   const estimate = decision === 'pending' && forecastPlan(
     waves, slots,
     id => preview.get(id)?.noneAvailable ? undefined : preview.get(id)?.agent,
@@ -146,6 +152,16 @@ export function PlanCard({
         ) : null}
       </div>
 
+      {decision === 'pending' && conflicts.length > 0 && (
+        <div className="mx-4 mt-2 text-xs leading-5 text-warn" role="status">
+          {conflicts.map(t => <p key={t.id}>
+            {t.title} · Lead 建议 {agentMeta(t.agent!).shortName}，自动分配为
+            {automatic.get(t.id)?.noneAvailable ? '暂不可用' : agentMeta(automatic.get(t.id)!.agent).shortName}。
+          </p>)}
+          {onCoordinate && '协调时按计划确认人选。'}批量执行前请在任务详情中指定负责人。
+          <button type="button" className="ml-1 underline" onClick={() => setShowTasks(true)}>查看分工</button>
+        </div>
+      )}
       {estimate && (
         <>
           <section aria-label="执行前摘要">
@@ -240,7 +256,7 @@ export function PlanCard({
                             value={manual ?? ''}
                             onChange={(e) => onAssign(task.id, (e.target.value || undefined) as AgentId | undefined)}
                           >
-                            <option value="">自动分配</option>
+                            <option value="">{proposal && task.agent ? '按 Lead 建议' : '自动分配'}</option>
                             {roster(runtime.enabledAgents).filter(id=>canWork(runtime,id)).map((id) => {
                               const why = !runtime.enabledAgents.includes(id) ? '未启用' : !available.has(id)
                                 ? '不可用'
@@ -261,7 +277,7 @@ export function PlanCard({
                           style={unavailable ? { color: 'var(--status-warn)' } : undefined}
                         >
                           {unavailable && <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
-                          {assign.reason}
+                          {!assigned && !manual && proposal && task.agent && !unavailable ? '按 Lead 建议' : assign.reason}
                         </span>
                       </div>
                     )}
@@ -346,7 +362,7 @@ export function PlanCard({
                 variant={onCoordinate?'secondary':'primary'}
                 size="sm"
                 onClick={onExecute}
-                disabled={busy || hasUnavailable || (inPlace && hubTask) || budgetBlocked || usage?.saving}
+                disabled={busy || conflicts.length > 0 || hasUnavailable || (inPlace && hubTask) || budgetBlocked || usage?.saving}
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 {onCoordinate?'批量执行':'执行计划'}

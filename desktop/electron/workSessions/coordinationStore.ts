@@ -42,6 +42,7 @@ export const coordinationGrant = z
     afterFirst: z.boolean(),
     combine: z.boolean(),
     callLimit: count.min(1).max(12),
+    tokenAlert: count.max(1_000_000_000).optional(),
     minutes: count.min(5).max(180),
     expiresAt: count,
   })
@@ -64,6 +65,8 @@ const schema = z.object({
   started: count,
   ended: count.optional(),
   calls: count.max(12),
+  reportedTokens: count.optional(),
+  unreportedCalls: count.max(12).optional(),
   tasks: z
     .array(
       z.object({

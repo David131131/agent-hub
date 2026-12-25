@@ -347,3 +347,43 @@ it('recovers the recorded version when delivery completed just before interrupti
   expect(list().sessions[0].candidateId).toBe(first.id);
   expect(codex.calls).toHaveLength(1);
 }, 30000);
+
+it('starts an explicit summary fork on the pinned files without borrowing or replacing the old native thread', async () => {
+  submit();
+  const original = await finish();
+  const command = {
+    type: 'fork' as const, id, projectKey, fingerprint, candidateId: original.id, head: original.head!,
+  };
+  expect(() => center.command(dir, { ...command, head: '0'.repeat(40) })).toThrow();
+  expect(() => center.command(dir, { ...command, fingerprint: '0'.repeat(64) })).toThrow();
+  const state = center.command(dir, command);
+  const next = state.sessions[0];
+  expect(next.forkedFrom?.sessionId).toBe(id);
+  expect(next.draft).toContain('feature.txt');
+  expect(JSON.stringify(state)).not.toContain(native);
+  expect(codex.calls).toHaveLength(1);
+  await reopen();
+  const firstCwd = codex.calls[0].opts.cwd;
+  handler = ({ cwd, resumeId }) => {
+    expect(cwd).not.toBe(firstCwd);
+    expect(resumeId).toBeUndefined();
+    expect(readFileSync(join(cwd, 'feature.txt'), 'utf8')).toBe('hello');
+    writeFileSync(join(cwd, 'fork.txt'), 'new');
+    return { text: 'done', sessionId: '0197ea63-4dc7-7b61-9480-f1370d996a81' };
+  };
+  center.command(dir, { type: 'run', id: next.id, projectKey, fingerprint, text: 'use these files' });
+  const branched = await finish();
+  expect(branched, branched.message).toMatchObject({ phase: 'pending', from: original.head });
+  expect(list().sessions.find(s => s.id === id)?.candidateId).toBe(original.id);
+  expect(existsSync(join(firstCwd, 'fork.txt'))).toBe(false);
+});
+
+it('rejects a stale fork draft after the original candidate is discarded', async () => {
+  submit();
+  const original = await finish();
+  const next = center.command(dir, { type: 'fork', id, projectKey, fingerprint,
+    candidateId: original.id, head: original.head! }).sessions[0];
+  await projects.decide(dir, original.id, original.head!, 'discard');
+  expect(() => center.command(dir, { type: 'run', id: next.id, projectKey, fingerprint, text: 'no' })).toThrow();
+  expect(codex.calls).toHaveLength(1);
+});

@@ -43,7 +43,7 @@ export async function combine(
   binding?: Binding,
 ) {
   const { dir } = book;
-  const { hub, approve } = projects.repairContext(dir, cid);
+  const { hub, approve, mode } = projects.repairContext(dir, cid);
   const group = owner.group!;
   const source = await inspectRepairSource(dir, undefined, group.id);
   const validate = async () => {
@@ -86,6 +86,7 @@ export async function combine(
           settings,
           signal,
           baseline: [],
+          batchChecks: mode !== 'ask',
           files,
           permissions: {
             mode: 'ask',

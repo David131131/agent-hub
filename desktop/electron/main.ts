@@ -213,13 +213,14 @@ let permissionQueue = Promise.resolve();
 const confirmPermission: PermissionDialog = (project, request, signal) => {
   const result = permissionQueue.then(async () => {
     if (quitting || signal?.aborted || !mainWindow || mainWindow.isDestroyed()) return false;
+    const separate = request.kind === 'check' && request.askSeparately;
     const full = request.kind === 'full';
     const message = full
       ? '为这个项目开启完全访问权限？'
       : request.kind === 'tool'
         ? '允许 ' + agentMeta(request.agent).name + ' 使用这项 Hub 工具？'
       : request.kind === 'check'
-        ? '允许在本机运行这项检查？'
+        ? separate ? '允许本阶段的这些检查？' : '允许在本机运行这项检查？'
         : '允许 ' + agentMeta(request.agent).name + ' 执行这次任务？';
     const detail = full
       ? [
@@ -233,7 +234,7 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
           request.kind === 'tool'
             ? '仅允许这一次。运行检查会以当前用户权限执行项目代码，可能读写本机文件或联网。'
           : request.kind === 'check'
-            ? '检查会在本机执行项目代码。拒绝将跳过这项检查。'
+            ? separate ? '仅限下列检查本次执行。项目代码可能读写本机文件或联网。可以逐项决定。' : '检查会在本机执行项目代码。拒绝将跳过这项检查。'
             : canHostHub(request.agent)
               ? '本次仅授权启动隔离任务。每项 Hub 工具会再次请求确认。'
               : '仅授权本次调用，使用「帮我批准」的工具权限。原生 Agent 内部的命令不会逐条询问。',
@@ -246,9 +247,11 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
       type: full ? 'warning' : 'question',
       message,
       detail: detail.join('\n\n'),
-      buttons: full ? ['取消', '开启完全访问权限'] : ['拒绝', '允许这一次'],
+      buttons: full ? ['取消', '开启完全访问权限'] : separate
+        ? ['跳过本组', '本次全部允许', '逐项确认'] : ['拒绝', '允许这一次'],
       defaultId: 0, cancelId: 0, signal,
     });
+    if (separate && answer.response === 2 && !quitting && !signal?.aborted) separate();
     return !quitting && !signal?.aborted && answer.response === 1;
   });
   permissionQueue = result.then(() => {}, () => {});
@@ -301,11 +304,13 @@ const work=new WorkCenter(sessions,async(dir,detail,signal)=>{
   });
   return !quitting && !signal.aborted && result.response===1;
 });
-const coordinator=new LeadCoordinator(sessions,work,async detail=>{
+const coordinator=new LeadCoordinator(sessions,work,async (detail,signal)=>{
+  const alert=!!signal;
+  if(signal?.aborted)return false;
   if(quitting || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())return false;
   const result=await dialog.showMessageBox(mainWindow,{
-    type:'question',message:'按这份分工授权 Lead 协调？',detail,
-    buttons:['取消','授权并开始'],defaultId:0,cancelId:0,
+    type:'question',message:alert?'已达到用量提醒值，继续下一次调用？':'按这份分工授权 Lead 协调？',detail,signal,
+    buttons:alert?['取消本次派发','仅继续一次']:['取消','授权并开始'],defaultId:0,cancelId:0,
   });
   return !quitting && result.response===1;
 });
