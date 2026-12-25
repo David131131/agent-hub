@@ -4,7 +4,9 @@
 
 **[下载最新桌面版](https://github.com/David131131/agent-hub/releases/latest)** · [接入自己的 Agent](#接入自己的-agent) · [第一次使用](#第一次使用) · [详细指南](docs/GUIDE.md)
 
-**v0.9.0 智能 Lead**　在主对话里给出目标，点[交给 Lead 协调](docs/GUIDE.md#交给-lead-协调)，核对分工后让一位或两位成员在独立工作会话中开发。你可以随时进入成员原会话，在聊天里预览候选成果，确认采纳后再更新项目。这个版本也包含 v0.8.8 的会话快捷切换和聊天内成果预览。
+**v0.9.1 用量与工作汇报**　聊天先展示改动、检查结果和需要你处理的事，原始汇报可以展开。[用量中心](docs/USAGE.md)可以查看每次调用的明细，并为一次委托设置 Token 提醒。项目列表现在支持按名称和路径搜索。
+
+在主对话里给出目标，点[交给 Lead 协调](docs/GUIDE.md#交给-lead-协调)，核对分工后让一位或两位成员在独立工作会话中开发。你可以沿用原生会话，也可以带着候选版本摘要新开会话。确认采纳后才更新项目。
 
 在「账号 → 官方 Agent」可以管理连接开关。点击开关即可检查安装与登录状态，按提示在系统浏览器完成授权。只有点击「开始测试」才会发送测试消息。[了解各家连接方式](docs/GUIDE.md#账号与额度说明)。
 
@@ -14,10 +16,10 @@
 
 直接下载安装包即可，无需克隆仓库、编译源码或手动安装 Node.js。首次打开后，按向导连接自己的账号。
 
-| 你的电脑 | v0.9.0 直接下载 | 安装方法 |
+| 你的电脑 | v0.9.1 直接下载 | 安装方法 |
 | --- | --- | --- |
-| Mac（Apple 芯片） | [下载 DMG](https://github.com/David131131/agent-hub/releases/download/v0.9.0/Agent-Hub-0.9.0-mac-arm64.dmg) | 打开 DMG，将 Agent Hub 拖到「应用程序」。 |
-| Windows 11 x64（测试版） | [下载安装程序](https://github.com/David131131/agent-hub/releases/download/v0.9.0/Agent-Hub-0.9.0-win-x64-Setup.exe) · [免安装 ZIP](https://github.com/David131131/agent-hub/releases/download/v0.9.0/Agent-Hub-0.9.0-win-x64.zip) | 运行安装程序，或完整解压 ZIP 后打开 `Agent Hub.exe`。 |
+| Mac（Apple 芯片） | [下载 DMG](https://github.com/David131131/agent-hub/releases/download/v0.9.1/Agent-Hub-0.9.1-mac-arm64.dmg) | 打开 DMG，将 Agent Hub 拖到「应用程序」。 |
+| Windows 11 x64（测试版） | [下载安装程序](https://github.com/David131131/agent-hub/releases/download/v0.9.1/Agent-Hub-0.9.1-win-x64-Setup.exe) · [免安装 ZIP](https://github.com/David131131/agent-hub/releases/download/v0.9.1/Agent-Hub-0.9.1-win-x64.zip) | 运行安装程序，或完整解压 ZIP 后打开 `Agent Hub.exe`。 |
 
 在[发布页](https://github.com/David131131/agent-hub/releases/latest)下载时，请在 **Assets** 中选择对应的安装包。`Source code` 是源码。Mac 版尚未通过 Apple 公证，Windows 版尚未签名，请核对下载来源和同一版本的 `SHA256SUMS`。
 
@@ -27,7 +29,7 @@
 
 ## 接入自己的 Agent
 
-首次打开会出现连接向导。以后可以从左侧「账号」管理连接，或重新打开向导。下面是 v0.9.0 的步骤，旧版安装包的按钮可能不同。
+首次打开会出现连接向导。以后可以从左侧「账号」管理连接，或重新打开向导。下面是 v0.9.1 的步骤，旧版安装包的按钮可能不同。
 
 1. **选中一个 Agent 并打开开关**。已安装且登录的账号可以直接使用。
 2. **按提示连接**。安装官方工具需要你确认。需要登录时，在系统浏览器完成授权，再回到 Agent Hub 查看状态。Gemini 首次安装请按 Google 官方指南操作。
