@@ -4,18 +4,19 @@ import { DesktopPreferences } from './DesktopPreferences';
 import { isProvider, providerId } from '../shared/types';
 import { WindowsGit } from './WindowsGit';
 import { isWindows } from '../shared/platform';
-import { useEffect, useRef, useState } from 'react';
-import { Activity, Check, ChevronRight, Copy, Download, Loader2, LogIn, RefreshCw, ShieldCheck, Terminal } from 'lucide-react';
+import { ConnectionRow } from './accountControls/ConnectionRow';
+import { connectionState, nativeIds } from './accountControls/model';
+import { useEffect, useState } from 'react';
+import { Activity, ChevronRight, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { agentMeta } from '../shared/routing';
 import type { ActionFeedback, AgentId, AgentSnapshot, DesktopMeta, HubConfig } from '../shared/types';
-import { AuthStatusPill } from './ui/Badge';
 import { Button } from './ui/Button';
 import { AgentDot } from './ui/Icons';
 import { teamHealth, type AccountChecks, type ConnectionTab } from './teamHealth';
 import { useUsage } from './UsageControls';
 
 export type { ConnectionTab };
-const tabs = [['cli','官方 CLI'],['cloud','云端 API'],['local','本地模型'],['api','自定义 API']] as const;
+const tabs = [['cli','官方 Agent'],['cloud','云端 API'],['local','本地模型'],['api','自定义 API']] as const;
 
 function TeamHealthSummary({ health, choose }: {
   health: ReturnType<typeof teamHealth>;
@@ -53,7 +54,7 @@ function TeamHealthSummary({ health, choose }: {
               onClick={() => {
                 choose(tab);
                 requestAnimationFrame(() => {
-                  const target = document.getElementById('connection-' + provider) ?? document.getElementById('tab-' + tab);
+                  const target = document.getElementById('connection-' + provider) ?? document.getElementById('connection-tab-' + provider) ?? document.getElementById('tab-' + tab);
                   target?.focus({ preventScroll: true });
                   target?.scrollIntoView({ block: 'nearest' });
                 });
@@ -68,7 +69,7 @@ function TeamHealthSummary({ health, choose }: {
           );
         })}
       </div>
-      {active > 0 && <p className="text-xs text-ink-muted">重新检测只更新状态。「官方 CLI」页的 Ping 会测试每个账号的首位成员，可能消耗额度。</p>}
+      {active > 0 && <p className="text-xs text-ink-muted">重新检测只更新状态。测试时可选择具体成员，可能消耗额度。</p>}
     </section>
   );
 }
@@ -99,24 +100,23 @@ export function AccountsView({
   onInstall,
   onLogin,
 }: AccountsViewProps) {
-  const [checking, setChecking] = useState<'detect' | 'ping' | 'runtime' | null>(null);
+  const [checking, setChecking] = useState<'detect' | 'runtime' | null>(null);
   const runtime = meta?.nodeRuntime;
   const [detectError, setDetectError] = useState('');
-  const [starting, setStarting] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<Record<string, ActionFeedback>>({});
-  const lastAutoCheckRef = useRef(0);
-  const pendingRefreshRef = useRef<AgentId | undefined>(undefined);
+  const [probes, setProbes] = useState<AgentSnapshot[]>([]);
+  const rows = [...probes, ...statuses.filter(s => !probes.some(p => p.id === s.id))];
+  const connected = nativeIds.filter(id => connectionState(id, rows).active).length;
   const localOnly = useUsage()?.settings.mode === 'local-only';
   const [checks, setChecks] = useState<AccountChecks>({});
   const [showHealth, setShowHealth] = useState(false);
-  const health = dir && config ? teamHealth(config, statuses, localOnly, checks) : undefined;
+  const health = dir && config ? teamHealth(config, rows, localOnly, checks) : undefined;
   const navigate = (next: ConnectionTab) => {
     setShowHealth(false);
     choose(next);
   };
-  useEffect(() => setChecks({}), [dir, config, statuses]);
+  useEffect(() => { setChecks({}); setProbes([]); }, [dir, config, statuses]);
   const invalidate = (id: AgentId) => {
+    setProbes(prev => prev.filter(p => providerId(p.id) !== providerId(id)));
     setChecks((previous) => ({ ...previous, [providerId(id)]: 'changed' }));
     onInvalidate(id);
   };
@@ -125,28 +125,16 @@ export function AccountsView({
     onVerified(id);
   };
 
-  // Automatically re-check agent auth status (free, no ping) when returning from Terminal.
-  useEffect(() => {
-    const onFocus = () => {
-      const now = Date.now();
-      if (!pendingRefreshRef.current && now - lastAutoCheckRef.current < 5_000) return;
-      if (checking !== null) return;
-      const pending = pendingRefreshRef.current;
-      pendingRefreshRef.current = undefined;
-      lastAutoCheckRef.current = now;
-      void onDetect(false, pending).catch(() => setDetectError('检测失败，请检查账号配置后重新检测。'));
-    };
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [checking, onDetect]);
-
-  const runCheck = async (ping: boolean) => {
-    setChecking(ping ? 'ping' : 'detect');
-    const pending = pendingRefreshRef.current;
-    pendingRefreshRef.current = undefined;
+  const verifiedNative = (id: AgentId, result: AgentSnapshot) => {
+    setChecks(prev => ({ ...prev, [providerId(id)]: undefined }));
+    setProbes(prev => [...prev.filter(p => p.id !== id), result]);
+    onVerified(id);
+  };
+  const runCheck = async () => {
+    setChecking('detect');
     try {
       setDetectError('');
-      await onDetect(ping, pending);
+      await onDetect(false);
     } catch {
       setDetectError('检测失败，请检查账号配置后重新检测。');
     } finally {
@@ -154,46 +142,14 @@ export function AccountsView({
     }
   };
 
-  const copyCmd = (key: string, cmd: string) => {
-    void navigator.clipboard.writeText(cmd);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1500);
-  };
-
-  const handleInstall = async (id: AgentId) => {
-    setStarting(true);
-    try {
-      const res = await onInstall(id);
-      if (res.ok) pendingRefreshRef.current = id;
-      setFeedback((prev) => ({ ...prev, [id]: res }));
-    } catch (e) {
-      setFeedback((prev) => ({ ...prev, [id]: { ok: false, message: String(e) } }));
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  const handleLogin = async (id: AgentId) => {
-    try {
-      const res = await onLogin(id);
-      if (res.ok) {
-        invalidate(id);
-        pendingRefreshRef.current = id;
-      }
-      setFeedback((prev) => ({ ...prev, [id]: res }));
-    } catch (error) {
-      setFeedback((prev) => ({ ...prev, [id]: { ok: false, message: String(error) } }));
-    }
-  };
-
   return (
     <div className="h-full overflow-y-auto px-6 py-6 [@media(max-height:740px)]:py-3">
       <div className="max-w-[920px] mx-auto space-y-6 [@media(max-height:740px)]:space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-ink">模型与连接</h2>
             <p className="text-[13px] text-ink-muted mt-1 max-w-2xl leading-relaxed">
-              在这里连接服务，再到「项目团队」选择成员、负责人和总结人。
+              在这台电脑上启用服务，再到「项目团队」选择参与工作的成员。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -202,7 +158,7 @@ export function AccountsView({
                 连接向导
               </Button>
             )}
-            <Button variant="secondary" size="sm" onClick={() => void runCheck(false)} disabled={checking !== null}>
+            <Button variant="secondary" size="sm" onClick={() => void runCheck()} disabled={checking !== null}>
               {checking === 'detect' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
@@ -210,20 +166,7 @@ export function AccountsView({
               )}
               重新检测
             </Button>
-            {tab === 'cli' && <Button
-              variant="primary"
-              size="sm"
-              onClick={() => void runCheck(true)}
-              disabled={checking !== null}
-              title="向每个启用账号的首位成员发送测试请求，可能消耗额度"
-            >
-              {checking === 'ping' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Activity className="w-3.5 h-3.5" />
-              )}
-              测试连接 (Ping)
-            </Button>}
+
           </div>
         </div>
 
@@ -244,192 +187,41 @@ export function AccountsView({
           </Button>}
         </div>
         {health && showHealth && <TeamHealthSummary health={health} choose={navigate} />}
-        {tab !== 'cli' ? <ConnectionsPanel key={tab} dir={dir} kind={tab} client={client} onVerified={verify} onInvalidate={invalidate} onRefresh={()=>onDetect(false)} /> : <>
-        <DesktopPreferences accountOnly />
-        <WindowsGit />
-        {runtime && (
-          <section aria-label="Node.js 和 npm" className="surface-card rounded-2xl px-5 py-4 flex gap-3 items-center">
-            {runtime.source === 'unavailable' ? (
-              <>
-                <div className="flex-1">
-                  <h3 className="text-[14px] font-semibold text-warn">Node.js 和 npm 未就绪</h3>
-                  <p className="text-xs text-ink-secondary mt-1" role="alert">
-                    {runtime.message}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  disabled={checking !== null}
-                  onClick={async () => {
-                    setChecking('runtime');
-                    try {
-                      await onRetryNode();
-                    } finally {
-                      setChecking(null);
-                    }
-                  }}
-                >
-                  {checking === 'runtime' ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-                  {checking === 'runtime' ? '正在准备…' : '重试安装'}
-                </Button>
-              </>
-            ) : (
-              <>
-                <span className="bg-ok-soft text-ok rounded-full p-1.5">
-                  <Check size={16} />
-                </span>
-                <div className="flex-1">
-                  <h3 className="text-[14px] font-semibold">
-                    Node.js {runtime.node} · npm {runtime.npm}
-                  </h3>
-                  <p className="text-xs text-ink-secondary mt-1">
-                    {runtime.source === 'managed'
-                      ? '已自动安装到 Agent Hub 专用目录，系统环境保持不变。'
-                      : '正在使用本机已有环境。'}
-                    {statuses.length > 0 && !statuses.some((s) => s.installed && s.auth !== 'missing')
-                      ? '选择一个 Agent，完成安装和登录即可开始。'
-                      : ''}
-                  </p>
-                </div>
-                <span className="text-[12px] text-ok font-medium">已就绪</span>
-              </>
-            )}
-          </section>
-        )}
-        <div className="space-y-3.5">
-          {statuses
-            .filter((s) => isProvider(s.id) && !agentMeta(s.id).connection)
-            .map((s) => {
-              const info = agentMeta(s.id);
-              const fb = feedback[s.id];
-              const display = s.installed ? s.loginCommandText : s.installCommand;
-              const command = (s.commandPrefix ?? '') + display;
-              return (
-                <div key={s.id} id={'connection-' + s.id} tabIndex={-1} className="surface-card rounded-2xl p-5 space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2.5">
-                        <AgentDot agent={s.id} size="md" />
-                        <h3 className="text-[15px] font-semibold text-ink">{s.name}</h3>
-                        <span className="text-[11px] text-ink-muted bg-hover px-1.5 py-0.5 rounded font-mono">
-                          {info.cli}
-                        </span>
-                        <span className="text-[11px] text-ink-muted">{info.provider}</span>
-                        <AuthStatusPill installed={s.installed} auth={s.auth} />
-                      </div>
-                      <p className="m-0 text-[12.5px] text-ink-secondary pl-5">
-                        {s.id === 'dsh'
-                          ? '按 DeepSeek API 用量单独计费。配置后在项目「团队」里启用。'
-                          : '擅长 ' + s.strengths}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {!s.installed ? (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          disabled={starting || (info.needsNode && runtime?.source === 'unavailable')}
-                          onClick={() => void handleInstall(s.id)}
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          {(s.id === 'dsh' || s.id === 'kimi') && s.version ? '升级 '+agentMeta(s.id).shortName : '一键安装'}
-                        </Button>
-                      ) : (
-                        <Button
-                          variant={s.auth === 'ok' ? 'secondary' : 'primary'}
-                          size="sm"
-                          onClick={() => void handleLogin(s.id)}
-                        >
-                          <LogIn className="w-3.5 h-3.5" />
-                          {s.id === 'dsh' ? '配置 API Key' : s.auth === 'ok' ? '重新登录' : '一键登录'}
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Version & detail readout */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                    <div className="rounded-xl bg-canvas border border-line px-3.5 py-2.5">
-                      <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
-                        版本与状态
-                      </div>
-                      <div className="font-mono text-[12px] text-ink truncate">
-                        {s.installed ? s.version || '已安装' : '未检测到命令行工具'}
-                      </div>
-                      {s.pingTarget && s.pingPassed && s.auth === 'ok' && !checks[providerId(s.id)] && (
-                        <div className="text-xs text-ink-secondary">
-                          已测试 {agentMeta(s.pingTarget).name}{s.pingModel && ' · ' + s.pingModel}
-                        </div>
-                      )}
-                      {s.detail ? (
-                        <div className="text-[11.5px] text-ink-muted mt-0.5 break-words">{s.detail}</div>
-                      ) : null}
-                    </div>
-
-                    <div className="rounded-xl bg-canvas border border-line px-3.5 py-2.5 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted mb-1">
-                          {s.installed ? (s.id === 'dsh' ? '编辑密钥文件' : '登录命令') : '安装命令'}
-                        </div>
-                        <code title={command} className="font-mono text-[11.5px] text-ink-secondary block truncate">
-                          {display}
-                        </code>
-                      </div>
-                      <button
-                        onClick={() => copyCmd(s.id, command)}
-                        className="p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-hover cursor-pointer shrink-0"
-                        title="复制命令"
-                      >
-                        {copiedKey === s.id ? (
-                          <Check className="w-3.5 h-3.5 text-ok" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  <p className="m-0 text-[12px] text-ink-muted flex items-start gap-2">
-                    <Terminal className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                    <span>{s.loginHint}</span>
-                  </p>
-
-                  {fb ? (
-                    <div
-                      className={`rounded-lg px-3 py-2 text-[12px] ${
-                        fb.ok ? 'text-ok bg-ok-soft' : 'text-warn bg-warn-soft'
-                      }`}
-                    >
-                      {fb.message}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-        </div>
-
-        {/* Security & path note */}
-        <div className="rounded-2xl border border-line bg-canvas p-4 space-y-2 text-[12px] text-ink-muted">
-          <div className="flex items-center gap-2 text-ink-secondary font-medium">
-            <ShieldCheck className="w-4 h-4" />
-            <span>运行环境与隐私说明</span>
+        {tab !== 'cli' ? <ConnectionsPanel key={tab} dir={dir} kind={tab} client={client} onVerified={verify}
+          statuses={statuses} config={config} onInvalidate={invalidate} onRefresh={() => onDetect(false)} /> : <>
+          <div className="flex items-center justify-between text-xs text-ink-secondary gap-2">
+            <span>{localOnly ? '仅本地模式下，官方 Agent 暂停调用。' : '启用或重新检测时，不会发送测试消息。'}</span>
+            <span className="tabular-nums">已启用 {connected} / {nativeIds.length}</span>
           </div>
-          <p className="m-0 leading-relaxed">
-            注意：Claude Code 的脚本化调用（<code className="font-mono">claude -p</code>
-            ）可能消耗账号额度，实际计量和费用请以账号页面为准。
-            {isWindows
-              ? '启动时会检测 Windows 常用安装目录。安装和登录在 PowerShell 中完成。Claude 的 Windows 原生环境不提供 Bash 沙盒，请只执行可信项目。'
-              : '启动时会自动检测 ~/.local/bin 和 /opt/homebrew/bin 等常用目录。'}
+          <section aria-label="官方 Agent" className="surface-card rounded-2xl divide-y divide-line">
+            {nativeIds.map(provider => <ConnectionRow key={provider} id={provider} statuses={rows}
+              dir={dir} client={client} config={config} localOnly={localOnly} locked={!!checking}
+              refresh={id => onDetect(false, id)} verify={verifiedNative} invalidate={invalidate}
+              install={onInstall} login={onLogin}/>)}
+          </section>
+          <p className="flex gap-2 text-xs text-ink-muted leading-5">
+            <ShieldCheck className="shrink-0 mt-0.5" size={15}/>
+            关闭后停止所有项目的新调用和额度刷新，保留官方登录、会话记录和团队分工。
           </p>
-          {meta ? (
-            <div className="font-mono text-[11px] pt-1 space-y-0.5 opacity-80 break-all">
-              <div>AGENT_HUB_HOME: {meta.hubHome}</div>
-              <div>PROJECTS_DIR: {meta.projectsDir}</div>
-              <div>PATH: {meta.enrichedPath}</div>
+          <WindowsGit />
+          {runtime?.source === 'unavailable' &&
+            <div className="flex gap-3 items-center rounded-xl bg-warn-soft p-3 text-xs text-ink">
+              <span className="flex-1">部分成员的运行环境未就绪，请重新准备。</span>
+              <Button size="sm" disabled={!!checking} onClick={async () => {
+                setChecking('runtime');
+                try { await onRetryNode(); }
+                catch { setDetectError('准备失败，请稍后重试。'); }
+                finally { setChecking(null); }
+              }}>{checking === 'runtime' ? '正在准备…' : '重试安装'}</Button>
+            </div>}
+          <details className="text-xs text-ink-secondary">
+            <summary className="cursor-pointer font-medium">额度查询与隐私</summary>
+            <div className="mt-3 space-y-2 leading-5">
+              <DesktopPreferences accountOnly />
+              {runtime && runtime.source !== 'unavailable' && <p>运行环境已就绪。</p>}
+              <p>测试和实际调用可能消耗额度，费用以服务商为准。{isWindows && 'Claude 的 Windows 原生环境缺少隔离保护，请只运行可信项目。'}</p>
             </div>
-          ) : null}
-        </div>
+          </details>
         </>}
       </div>
     </div>

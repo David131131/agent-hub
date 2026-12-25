@@ -1,3 +1,4 @@
+import { paused as globallyPaused } from './accountControls/model.js';
 import { verifiedTarget } from '../shared/setup.js';
 import {
   agentMeta, modelSettings, providerId, type AgentId, type AgentSnapshot, type HubConfig, type ProviderId,
@@ -16,6 +17,7 @@ export function teamHealth(
     const tab: ConnectionTab = connection === 'local' ? 'local'
       : account === 'compatible' ? 'api' : connection === 'api' ? 'cloud' : 'cli';
     const result = (label: string, state: HealthState = 'unchecked') => ({ id, label, state, tab });
+    if (globallyPaused(account, statuses)) return result('全局已关闭', 'paused');
     if (localOnly && tab !== 'local') return result('仅本地模式暂停', 'paused');
 
     // The account form tests the saved default. It cannot attest to a

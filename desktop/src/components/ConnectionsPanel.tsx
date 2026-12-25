@@ -1,3 +1,6 @@
+import { ConnectionRow } from './accountControls/ConnectionRow';
+import { paused } from './accountControls/model';
+import type { AgentSnapshot, HubConfig } from '../shared/types';
 import { useEffect, useRef, useState } from 'react';
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import type { HubClient } from '../shared/client';
@@ -14,6 +17,8 @@ import { LocalModelsPanel } from './localModels';
 
 type Props = {
   dir?: string;
+  statuses?: AgentSnapshot[];
+  config?: HubConfig;
   client: HubClient;
   onRefresh: () => Promise<void>;
   onVerified: (id: AgentId) => void;
@@ -59,6 +64,7 @@ export function ConnectionsPanel({ kind, ...props }: Props & { kind: 'local' | '
             return (
               <button
                 key={item}
+                id={'connection-tab-' + item}
                 type="button"
                 aria-label={agentMeta(item).shortName}
                 aria-pressed={provider === item}
@@ -78,7 +84,7 @@ export function ConnectionsPanel({ kind, ...props }: Props & { kind: 'local' | '
                   {agentMeta(item).shortName}
                 </span>
                 <span className="block mt-1 text-[11px] truncate text-ink-muted" title={saved?.model}>
-                  {saved ? '已保存 · ' + saved.model : agentMeta(item).provider}
+                  {paused(item, props.statuses ?? []) ? '已关闭' : saved ? '已保存 · ' + saved.model : agentMeta(item).provider}
                 </span>
               </button>
             );
@@ -95,7 +101,7 @@ export function ConnectionsPanel({ kind, ...props }: Props & { kind: 'local' | '
   );
 }
 
-function Local({ client, settings, onVerified, onInvalidate, onRefresh }: Props & { settings: ConnectionSettings }) {
+function Local({ client, settings, statuses = [], config, onVerified, onInvalidate, onRefresh }: Props & { settings: ConnectionSettings }) {
   const [states, update] = useState<LocalServiceViewState[]>(() =>
     services.map((provider) => ({
       service: { provider, port: settings[provider].port },
@@ -106,6 +112,17 @@ function Local({ client, settings, onVerified, onInvalidate, onRefresh }: Props 
   const seq = useRef({ ollama: 0, lmstudio: 0 });
   const pending = useRef(new Set<LocalProviderId>());
   const tested = useRef(new Set<string>());
+  const disabled = services.filter(id => paused(id, statuses));
+  const previous = useRef(disabled);
+  useEffect(() => {
+    for (const id of disabled) {
+      if (previous.current.includes(id)) continue;
+      for (const item of tested.current) if (JSON.parse(item)[0] === id) tested.current.delete(item);
+      cancel(id);
+      patch(id, { busy: undefined, testingModelId: undefined, feedback: undefined });
+    }
+    previous.current = disabled;
+  }, [statuses]);
   function patch(id: LocalProviderId, value: Partial<LocalServiceViewState>) {
     update((all) => all.map((s) => (s.service.provider === id ? { ...s, ...value } : s)));
   }
@@ -120,6 +137,10 @@ function Local({ client, settings, onVerified, onInvalidate, onRefresh }: Props 
     [client],
   );
   async function request(provider: LocalProviderId, kind: 'detect' | 'refresh' | 'test' | 'select', model?: string) {
+    if (kind === 'test' && disabled.includes(provider)) {
+      patch(provider, { feedback: { ok: false, message: '连接已关闭，请先启用后再测试模型。' } });
+      return;
+    }
     const state = states.find((s) => s.service.provider === provider)!;
     const port = state.service.port ?? settings[provider].port;
     const ticket = ++seq.current[provider];
@@ -149,7 +170,7 @@ function Local({ client, settings, onVerified, onInvalidate, onRefresh }: Props 
         patch(provider, { selectedModelId: model });
         await onRefresh();
       }
-      if (seq.current[provider] === ticket && tested.current.has(identity) && (kind === 'select' || state.selectedModelId === model)) onVerified(provider);
+      if (!disabled.includes(provider) && seq.current[provider] === ticket && tested.current.has(identity) && (kind === 'select' || state.selectedModelId === model)) onVerified(provider);
     } catch (err) {
       if (seq.current[provider] === ticket) patch(provider, { feedback: { ok: false, message: message(err) } });
     } finally {
@@ -162,6 +183,13 @@ function Local({ client, settings, onVerified, onInvalidate, onRefresh }: Props 
   const run = (kind: 'test' | 'select') => (ref: LocalModelRef) =>
     void request(ref.service.provider, kind, ref.modelId);
   return (
+    <>
+    {client.connectionAction && <div className="surface-card rounded-xl px-4 py-2 divide-y divide-line">
+      {states.map(state => <ConnectionRow key={state.service.provider} id={state.service.provider} client={client}
+        config={config} statuses={statuses} configured={!!state.selectedModelId} locked={!!state.busy}
+        refresh={onRefresh} invalidate={onInvalidate} verify={onVerified}/> )}
+      <p className="pt-2 text-xs text-ink-muted">关闭连接不会退出本机应用。仍可检查服务和设置默认模型。</p>
+    </div>}
     <LocalModelsPanel
       services={states}
       onDetect={(id) => void request(id, 'detect')}
@@ -185,11 +213,14 @@ function Local({ client, settings, onVerified, onInvalidate, onRefresh }: Props 
         });
       }}
     />
+    </>
   );
 }
 
 function Api({
   client,
+  statuses = [],
+  config,
   dir,
   id,
   settings,
@@ -207,6 +238,12 @@ function Api({
   wait: (value: boolean) => void;
 }) {
   const localOnly = useUsage()?.settings.mode === 'local-only';
+  const disabled = paused(id, statuses);
+  const epoch = useRef(0);
+  useEffect(() => {
+    ++epoch.current;
+    say('');
+  }, [disabled]);
   const custom = id === 'compatible';
   const saved = custom ? settings.api : settings.providers[id];
   const endpoints = custom ? undefined : CLOUD_ENDPOINTS[id];
@@ -222,7 +259,8 @@ function Api({
   const [feedback, say] = useState('');
   const current = saved && url === saved.url && model === saved.model && !key;
   async function handle(action: 'test' | 'save' | 'remove') {
-    if (busy) return;
+    if (busy || (action === 'test' && (disabled || localOnly || !current))) return;
+    const request = epoch.current;
     wait(true);
     onInvalidate(id);
     secret('');
@@ -230,7 +268,7 @@ function Api({
     try {
       if (action === 'test') {
         const state = await client.testAgent!(id, dir);
-        if (!mounted.current) return;
+        if (!mounted.current || request !== epoch.current || state.disabled) return;
         if (saved && verifiedTarget(state, id, saved.model)) {
           onVerified(id);
           say('测试成功。可在项目团队中启用 ' + name + '。');
@@ -262,6 +300,8 @@ function Api({
     'block w-full text-sm bg-canvas px-3 py-2 mt-1.5 rounded-lg border border-line focus:outline-none focus:border-line-strong text-ink';
   return (
     <section className="surface-card rounded-2xl p-5 text-ink space-y-5 [@media(max-height:740px)]:p-3 [@media(max-height:740px)]:space-y-3">
+      {client.connectionAction && <ConnectionRow id={id} client={client} statuses={statuses} config={config}
+        configured={!!saved} locked={busy} refresh={onRefresh} verify={onVerified} invalidate={onInvalidate}/>}
       <header className="flex gap-3">
         <KeyRound className="mt-1 text-ink-muted" size={18} />
         <div>
@@ -345,7 +385,7 @@ function Api({
           </label>
           <div className="col-span-2 flex items-start gap-2 text-xs text-ink-muted leading-5">
             <ShieldCheck size={16} className="mt-0.5 shrink-0" />
-            密钥在本机加密保存。启用后，项目上下文会发送至所选服务。
+            关闭连接会保留本机加密保存的密钥。启用后，项目上下文会发送至所选服务。
             {!custom && '请使用该区域的标准 API 密钥。'}
           </div>
           <div className="col-span-2 flex items-center gap-2 flex-wrap">
@@ -360,8 +400,8 @@ function Api({
               <Button
                 type="button"
                 variant={current ? 'primary' : 'secondary'}
-                disabled={!current || localOnly}
-                title={localOnly ? '仅本地模式不测试云端接口' : undefined}
+                disabled={!current || localOnly || disabled}
+                title={disabled ? '请先启用连接' : localOnly ? '仅本地模式不测试云端接口' : undefined}
                 onClick={() => void handle('test')}
               >
                 测试已保存的连接
