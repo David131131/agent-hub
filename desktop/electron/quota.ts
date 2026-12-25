@@ -1,9 +1,10 @@
 import { AGENT_IDS, type ProviderId, loadConfig, providerId, saveQuotaSnapshot } from '../../src/core/index.js';
 import { runCommand } from '../../src/core/exec.js';
+import { providerPaused } from '../../src/core/providerAccess.js';
 import { extractJson } from '../../src/core/json.js';
 import type { AgentQuota, QuotaBucket } from '../src/shared/types.js';
-import { fetchCodexQuota } from './codexUsage.js';
-import { claudeQuotaGrant, disabledClaudeQuota, fetchClaudeQuota } from './claudeUsage.js';
+import { fetchCodexQuota, stopQuotaServers } from './codexUsage.js';
+import { claudeQuotaGrant, disabledClaudeQuota, fetchClaudeQuota, setClaudeQuotaConsent } from './claudeUsage.js';
 
 interface AgyUsageBucket {
   id?: string;
@@ -37,10 +38,27 @@ const GEMINI_CACHE_MS = 45_000;
 let geminiCache: { key: string; at: number; value: AgentQuota } | undefined;
 
 const pendingGemini = new Map<string, Promise<AgentQuota>>();
+let geminiGrant = new AbortController();
+const generation = new Map<ProviderId, number>();
+export function resetProviderQuota(id: ProviderId) {
+  generation.set(id, (generation.get(id) ?? 0) + 1);
+  if (id === 'codex') stopQuotaServers();
+  if (id === 'gemini') {
+    geminiGrant.abort();
+    geminiGrant = new AbortController();
+    pendingGemini.clear();
+    geminiCache = undefined;
+  }
+  // Invalidate in-flight reads without granting consent or changing saved preferences.
+  if (id === 'claude' && claudeQuotaGrant()) {
+    setClaudeQuotaConsent(false);
+    setClaudeQuotaConsent(true);
+  }
+}
 export function fetchGeminiQuota(bin: string, force = false): Promise<AgentQuota> {
   const existing = pendingGemini.get(bin);
   if (existing) return existing;
-  const query = readGemini(bin, force).finally(() => pendingGemini.delete(bin));
+  const query = readGemini(bin, force).finally(() => { if (pendingGemini.get(bin) === query) pendingGemini.delete(bin); });
   pendingGemini.set(bin, query);
   return query;
 }
@@ -48,7 +66,9 @@ async function readGemini(bin: string, force = false): Promise<AgentQuota> {
   if (!force && geminiCache && geminiCache.key === bin && Date.now() - geminiCache.at < GEMINI_CACHE_MS) {
     return geminiCache.value;
   }
-  const r = await runCommand(bin, ['usage', '--json'], { timeoutMs: 20_000 });
+  const signal = geminiGrant.signal;
+  const r = await runCommand(bin, ['usage', '--json'], { timeoutMs: 20_000, signal });
+  signal.throwIfAborted();
   if (r.spawnError || r.exitCode !== 0) {
     return {
       id: 'gemini',
@@ -103,9 +123,10 @@ async function readGemini(bin: string, force = false): Promise<AgentQuota> {
 
 export async function fetchAllQuotas(projectDir?: string, force = false, providers?: readonly ProviderId[]): Promise<AgentQuota[]> {
   const cfg = loadConfig(projectDir);
+  const revisions = new Map(generation);
   // The renderer can narrow the request. The saved team remains authoritative.
   const team = projectDir ? new Set(cfg.enabledAgents.map(providerId)) : undefined;
-  const selected = AGENT_IDS.filter(id => (!team || team.has(id)) && (!providers || providers.includes(id)));
+  const selected = AGENT_IDS.filter(id => !providerPaused(id) && (!team || team.has(id)) && (!providers || providers.includes(id)));
   const consent = selected.includes('claude') ? claudeQuotaGrant() : undefined;
   const at = Date.now();
   const readers: Partial<Record<ProviderId, () => Promise<AgentQuota>>> = {
@@ -129,6 +150,8 @@ export async function fetchAllQuotas(projectDir?: string, force = false, provide
     const index = quotas.findIndex((q) => q.id === 'claude');
     if (index >= 0) quotas[index] = disabledClaudeQuota();
   }
-  if (quotas.some(q => q.supported)) saveQuotaSnapshot(cfg, quotas, at);
-  return quotas;
+  const current = quotas.filter(q => !providerPaused(q.id) &&
+    revisions.get(providerId(q.id)) === generation.get(providerId(q.id)));
+  if (current.some(q => q.supported)) saveQuotaSnapshot(cfg, current, at);
+  return current;
 }

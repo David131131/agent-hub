@@ -134,6 +134,8 @@ function readQuota(bin: string): Promise<AgentQuota> {
 const CACHE_MS = 45_000;
 const liveServers = new Set<ReturnType<typeof spawn>>();
 export function stopQuotaServers() {
+  pending.clear();
+  resultCache.clear();
   for (const child of liveServers)
     if (child.exitCode === null && child.signalCode === null) {
       if (windows) stopWindowsTree(child);
@@ -152,10 +154,10 @@ export function fetchCodexQuota(bin: string, force = false): Promise<AgentQuota>
   if (active) return active;
   const request = readQuota(bin)
     .then((value) => {
-      if (value.available) resultCache.set(bin, { at: Date.now(), value });
+      if (pending.get(bin) === request && value.available) resultCache.set(bin, { at: Date.now(), value });
       return value;
     })
-    .finally(() => pending.delete(bin));
+    .finally(() => { if (pending.get(bin) === request) pending.delete(bin); });
   pending.set(bin, request);
   return request;
 }

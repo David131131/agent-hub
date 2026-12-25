@@ -41,7 +41,19 @@ export class GeminiAdapter extends CliAdapter {
     };
   }
 
-  protected override async checkAuth(): Promise<{ auth: AuthState; detail?: string }> {
+  protected override async checkAuth(version?: string): Promise<{ auth: AuthState; detail?: string }> {
+    // Only use the non-interactive status command on versions known to support it.
+    // Older CLIs may enter an interactive sign-in flow when given unknown flags.
+    const match = version?.match(/\b(\d+)\.(\d+)\.(\d+)\b/);
+    if (match && Number(match[1]) === 1 && (Number(match[2]) > 6 ||
+        (Number(match[2]) === 6 && Number(match[3]) >= 3))) {
+      const status = await runCommand(this.bin, ['login', '--status'], { timeoutMs: 10000 });
+      if (!status.spawnError && !status.timedOut && !status.aborted) {
+        if (status.exitCode === 0) return { auth: 'ok', detail: '已登录' };
+        if (status.exitCode === 1) return { auth: 'missing', detail: '请登录 Google 账号。' };
+      }
+      return { auth: 'unknown' };
+    }
     const r = await runCommand(this.bin, ['usage', '--json'], { timeoutMs: 20_000 });
     if (r.spawnError) return { auth: 'unknown' };
     const json = extractJson(r.stdout) as AgyJson | undefined;

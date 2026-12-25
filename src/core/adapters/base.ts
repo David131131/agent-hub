@@ -26,7 +26,7 @@ export abstract class CliAdapter implements AgentAdapter {
   constructor(protected readonly bin: string) {}
 
   /** Cheap, non-interactive sign-in check, when the CLI has one. */
-  protected async checkAuth(): Promise<{ auth: AuthState; detail?: string }> {
+  protected async checkAuth(_version?: string): Promise<{ auth: AuthState; detail?: string }> {
     return { auth: 'unknown' };
   }
 
@@ -42,7 +42,7 @@ export abstract class CliAdapter implements AgentAdapter {
       };
     }
     const version = (v.stdout.trim() || v.stderr.trim()).split('\n')[0];
-    let { auth, detail } = await this.checkAuth();
+    let { auth, detail } = await this.checkAuth(version);
     if (opts.ping) {
       const r = await this.run('Reply with exactly the word OK and nothing else.', {
         cwd: process.cwd(),

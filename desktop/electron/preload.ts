@@ -21,6 +21,13 @@ function artifactRef({
   return { dir, runId, conversationId, name, source, assetId, revision };
 }
 const api: HubClient = {
+  connectionAction: (id, action, key) => ipcRenderer.invoke('hub:connectionAction', id, action, key),
+  connectionProgress: id => ipcRenderer.invoke('hub:connectionProgress', id),
+  onConnectionChange: fn => {
+    const listener = (_e: Electron.IpcRendererEvent, id: import('../src/shared/types.js').ProviderId, disabled: boolean) => fn(id, disabled);
+    ipcRenderer.on('hub:connectionChange', listener);
+    return () => ipcRenderer.removeListener('hub:connectionChange', listener);
+  },
   currentWork: () => ipcRenderer.invoke('hub:currentWork'),
   workSessions: (dir,command)=>ipcRenderer.invoke('hub:workSessions',dir,command),
   onWorkSessions: fn=>{

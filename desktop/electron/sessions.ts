@@ -6,7 +6,8 @@ import { TaskControls, type TaskCommand } from '../../src/core/taskControl.js';
 import { AssistanceQueue, type HelpTools } from './assistance.js';
 import { questionSchema, type HelpRecipient, type HelpResponse, type Interaction, type RecipientIdentity } from '../../src/core/assistance.js';
 import { leadRecipient } from '../../src/core/leadRecipient.js';
-import { agentMeta, type AgentId } from '../../src/core/registry.js';
+import { agentMeta, providerId, type AgentId, type ProviderId } from '../../src/core/registry.js';
+import { pausedStatus, providerPaused, requireConnection } from '../../src/core/providerAccess.js';
 import { availableAgents } from '../../src/core/router.js';
 import { remainingQuota } from '../../src/core/quotaCache.js';
 import { inMediaFolder } from '../../src/core/attachments.js';
@@ -80,6 +81,7 @@ interface Session {
   error?: string;
   opening?: Promise<void>;
   detection?: symbol;
+  connectionsChanged?: boolean;
   root: string;
 }
 
@@ -607,6 +609,7 @@ export class ProjectSessions {
     if (creation && usageSettings(dir).mode === 'local-only')
       throw new Error('仅本地模式不调用媒体创作服务。');
     const creator = creation ? mediaAgent(media.mode, media.agent, loadConfig(dir).enabledAgents) : undefined;
+    if (creator) requireConnection(creator);
     if (creation && !provider(media.mode) && !creator) throw new Error('请先在团队中启用相应的创作成员。');
     const hub = creation ? session.hub : this.forJob(dir).hub;
     if (!creation || creator) checkBudget(dir);
@@ -798,6 +801,18 @@ export class ProjectSessions {
     this.consultations.notify(pathFor(dir));
   }
 
+  connectionChanged(provider: ProviderId) {
+    for (const [path, session] of this.sessions) {
+      session.detection = undefined;
+      session.connectionsChanged = true;
+      if (session.hub && providerPaused(provider)) {
+        session.hub.statuses = session.hub.statuses.map(s =>
+          providerId(s.id) === provider ? pausedStatus(s.id) : s);
+      }
+      this.consultations.notify(path);
+    }
+  }
+
   async detect(dir?: string, ping = false) {
     const path = dir ? pathFor(dir) : undefined;
     const session = path ? this.sessions.get(path) : undefined;
@@ -815,7 +830,10 @@ export class ProjectSessions {
       await this.open(path);
       if (!current()) return statuses;
     }
-    if (session.hub) session.hub.statuses = statuses;
+    if (session.hub) {
+      session.hub.statuses = statuses;
+      session.connectionsChanged = false;
+    }
     this.consultations.notify(path);
     return statuses;
   }

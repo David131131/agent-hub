@@ -512,7 +512,41 @@ export function createMockClient(): HubClient {
     };
   };
 
+  const paused = new Set<import('../shared/types.js').ProviderId>();
+  const connectionListeners = new Set<Parameters<NonNullable<HubClient['onConnectionChange']>>[0]>();
+  function visibleAccounts() {
+    const result = clone(statuses);
+    for (const id of paused) {
+      const off = { id, name: agentMeta(id).name, installed:false, auth:'missing' as const, disabled:true,
+        strengths:agentMeta(id).strengths, loginHint:'', installCommand:'', loginCommandText:'' };
+      const i = result.findIndex(s => s.id === id);
+      if (i < 0) result.push(off);
+      else result[i] = off;
+    }
+    return result;
+  }
   const client: HubClient = {
+    onConnectionChange(fn) {
+      connectionListeners.add(fn);
+      return () => { connectionListeners.delete(fn); };
+    },
+    async connectionAction(id, action) {
+      const account = statuses.find(s=>s.id === id);
+      if (action === 'install' && account) account.installed = true;
+      if ((action === 'login' || action === 'dshKey') && account) account.auth = 'ok';
+      if (action === 'disable' || action === 'enable') {
+        if (action === 'disable') paused.add(id);
+        else paused.delete(id);
+        connectionListeners.forEach(fn => fn(id, paused.has(id)));
+      }
+      return { ok:true, message: '演示模式，未操作真实账号。', status: account && clone(account) };
+    },
+    async testAgent(id) {
+      if (paused.has(providerId(id))) throw Error('请先打开连接。');
+      const account = statuses.find(s=>s.id === providerId(id));
+      if (!account) throw Error('请在桌面版测试已保存的连接。');
+      return { ...account, id, auth:'ok', pingTarget:id, pingPassed:true, detail:'模拟测试通过。' };
+    },
     async getMeta(): Promise<DesktopMeta> {
       return {
         mode: 'mock',
@@ -549,7 +583,7 @@ export function createMockClient(): HubClient {
       }
       return {
         project: clone(proj),
-        statuses: memberStatuses(clone(statuses), buildConfig(dir).effective.enabledAgents),
+        statuses: memberStatuses(visibleAccounts(), buildConfig(dir).effective.enabledAgents),
         config: buildConfig(dir),
         workspace,
         leadReady: true,
@@ -632,7 +666,7 @@ export function createMockClient(): HubClient {
         }
       }
       const enabled = buildConfig(dir).effective.enabledAgents;
-      const detected = clone(statuses);
+      const detected = visibleAccounts();
       if (ping) for (const account of detected) {
         if (account.auth === 'ok' && enabled.some(id => providerId(id) === account.id)) account.pingPassed = true;
       }
@@ -772,14 +806,11 @@ export function createMockClient(): HubClient {
       ];
     },
 
-    async launchInstall(agent: AgentId): Promise<ActionFeedback> {
-      const target = statuses.find((s) => s.id === providerId(agent))!;
-      return { ok: true, message: `浏览器预览模式：请在终端运行 ${target.installCommand}` };
+    async launchInstall(): Promise<ActionFeedback> {
+      return { ok:false, message:'请在桌面版安装官方工具。' };
     },
-
-    async launchLogin(agent: AgentId): Promise<ActionFeedback> {
-      const target = statuses.find((s) => s.id === providerId(agent))!;
-      return { ok: true, message: `浏览器预览模式：请在终端运行 ${target.loginCommandText}` };
+    async launchLogin(): Promise<ActionFeedback> {
+      return { ok:false, message:'请在桌面版登录官方账号。' };
     },
 
     async listConversations(dir, query) { return session(dir).conversations(query); },
@@ -922,7 +953,7 @@ export function createMockClient(): HubClient {
       const plan = ws.pendingPlan(messageId);
       const cfg = buildConfig(dir).effective;
       let totalCostUsd = ws.state.totalCostUsd;
-      const members = memberStatuses(statuses, cfg.enabledAgents);
+      const members = memberStatuses(visibleAccounts(), cfg.enabledAgents);
       return ws.execute(messageId, plan, cfg, members, async ({signal, emit, signals, overrides}): Promise<ExecuteResponse> => {
         const avail = availableAgentSet(members);
         const runId = `20261219-${String(new Date().getHours()).padStart(2, '0')}${String(new Date().getMinutes()).padStart(2, '0')}${String(new Date().getSeconds()).padStart(2, '0')}-${Math.random().toString(16).slice(2, 6)}`;

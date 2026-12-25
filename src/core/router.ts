@@ -1,4 +1,5 @@
 import { canWork, canHostHub, agentMeta, memberOrder, providerId, supportsRole } from './registry.js';
+import { providerPaused } from './providerAccess.js';
 import type { HubConfig } from './config.js';
 import type { AgentId, AgentStatus, PlannedTask, TaskType } from './types.js';
 
@@ -24,7 +25,7 @@ export interface RoutingSignals {
 }
 
 export function availableAgents(statuses: Pick<AgentStatus, 'installed' | 'auth' | 'id'>[]): Set<AgentId> {
-  return new Set(statuses.filter((s) => s.installed && s.auth !== 'missing').map((s) => s.id));
+  return new Set(statuses.filter((s) => s.installed && s.auth !== 'missing' && !providerPaused(s.id)).map((s) => s.id));
 }
 
 export function overrideFor(overrides: Record<string, AgentId> | undefined, id: string) {

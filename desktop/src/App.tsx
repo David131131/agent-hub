@@ -144,8 +144,11 @@ export function App() {
   const [quotaRevision, setQuotaRevision] = useState(0);
   const [configSnap, setConfigSnap] = useState<ConfigSnapshot | null>(null);
   const [runs, setRuns] = useState<HistoryRow[]>([]);
-  const [leadReady, setLeadReady] = useState(true);
-  const [leadError, setLeadError] = useState<string | undefined>();
+  const [ready, setLeadReady] = useState(true);
+  const [leadIssue, setLeadError] = useState<string | undefined>();
+  const leadDisabled = configSnap && statuses.some(s => s.disabled && s.id === providerId(configSnap.effective.lead));
+  const leadReady = ready && !leadDisabled;
+  const leadError = leadDisabled ? '负责人已关闭，请在「模型与连接」中启用，或在「项目团队」中更换负责人。' : leadIssue;
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [focusTask, setFocusTask] = useState<{path: string; runId?: string; taskId: string}>();
   const [newProjectOpen, setNewProjectOpen] = useState(false);
@@ -367,6 +370,23 @@ export function App() {
   useEffect(() => client.onProgress?.(update => {
     setSessions(prev => applyProgress(prev, update));
   }), [client]);
+
+  useEffect(() => client.onConnectionChange?.((id, disabled) => {
+    // Do not let a slow refresh repopulate the sidebar or verify a previous login.
+    ++detection.current;
+    ++quotaSequence.current;
+    setQuotas(prev => prev.filter(q => providerId(q.id) !== id));
+    setQuotasLoading(false);
+    setVerifiedAgent(prev => prev && providerId(prev) === id ? undefined : prev);
+    if (disabled) {
+      setStatuses(prev => prev.map(s => providerId(s.id) === id
+        ? { ...s, installed:false, auth:'missing', disabled:true, pingPassed:false, pingTarget:undefined,
+            detail:'已在「模型与连接」中关闭。' } : s));
+    } else if (!agentMeta(id).connection && !setupRequired) {
+      setQuotaProviders(ids => ids && [...new Set([...ids,id])]);
+    }
+    setQuotaRevision(n => n + 1);
+  }), [client, setupRequired]);
 
   useEffect(() => {
     if (activeTab !== 'board') setFocusTask(undefined);

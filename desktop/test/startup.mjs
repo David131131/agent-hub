@@ -109,6 +109,29 @@ esac
     );
     assert.ok((await invoke('openProject', join(projectsDir, 'sample'))).leadReady);
   });
+  await check('全局关闭后不检测、不测试、不查额度，重新开启不改项目团队', async () => {
+    const path = join(projectsDir, 'sample');
+    const before = (await invoke('openProject', path)).config.effective;
+    const changes = [];
+    const original = sender.send;
+    sender.send = (topic,...args) => { if (topic === 'hub:connectionChange') changes.push(args); };
+    try {
+      assert.ok((await invoke('connectionAction','codex','disable')).ok);
+      assert.equal((await invoke('openProject',path)).leadReady,false);
+      assert.equal((await invoke('detectAgents',true,path)).find(s=>s.id==='codex').disabled,true);
+      await assert.rejects(invoke('testAgent','codex',path),/已关闭/);
+      assert.deepEqual(await invoke('getQuotas', true, path, ['codex']), []);
+      assert.equal((await invoke('connectionAction','codex','inspect')).status.auth,'ok');
+      assert.equal(await invoke('connectionProgress','codex'),null);
+      await assert.rejects(invoke('connectionAction','codex@person','enable'), /参数/);
+      assert.ok((await invoke('connectionAction','codex','enable')).ok);
+      const restored = await invoke('openProject',path);
+      assert.equal(restored.leadReady,true);
+      assert.deepEqual(restored.config.effective,before);
+      assert.deepEqual(changes,[['codex',true],['codex',false]]);
+      assert.equal((await invoke('testAgent','codex',path)).pingTarget,'codex');
+    } finally { sender.send = original; }
+  });
   await check('Git 初始化中断后允许原目录续建一次，保留用户内容与团队', async () => {
     const previousPath = process.env.PATH;
     writeFileSync(join(root, 'git'), '#!/bin/sh\n[ "$1" = "--version" ] || exit 13\necho "git version 2.43.0"\n', {

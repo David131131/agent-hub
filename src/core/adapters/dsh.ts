@@ -18,7 +18,7 @@ type DshConfig = HubConfig['agents']['dsh'];
 const sessionPattern = /^session-[a-z0-9-]{1,100}$/i;
 const upgrade = '请安装或升级 DeepSeek Harness，需支持 headless JSON、权限预设和非交互审批。';
 const keyHint = '在 DSH 用户目录的 .env 文件中填写 DEEPSEEK_API_KEY，保存后刷新。使用 DeepSeek API 单独计费。';
-const keyFile = () =>
+export const dshKeyFile = () =>
   join(
     process.env.DSH_HOME && isAbsolute(process.env.DSH_HOME) ? process.env.DSH_HOME : join(homedir(), '.dsh'),
     '.env',
@@ -26,7 +26,7 @@ const keyFile = () =>
 
 // Only create the user's DSH file on an explicit login action. Never overwrite existing entries.
 export function prepareDshKeyFile() {
-  const file = keyFile();
+  const file = dshKeyFile();
   mkdirSync(join(file, '..'), { recursive: true, mode: 0o700 });
   try {
     writeFileSync(file, 'DEEPSEEK_API_KEY=\n', { flag: 'wx', mode: 0o600 });
@@ -39,7 +39,7 @@ export function prepareDshKeyFile() {
 function keyConfigured() {
   if (process.env.DEEPSEEK_API_KEY?.trim()) return true;
   try {
-    const file = keyFile();
+    const file = dshKeyFile();
     if (!existsSync(file)) return false;
     const stat = lstatSync(file);
     if (!stat.isFile() || stat.size > 1024 * 1024) return false;
@@ -160,7 +160,7 @@ export class DshAdapter extends CliAdapter {
   }
 
   loginCommand() {
-    const file = keyFile();
+    const file = dshKeyFile();
     if (windows) return { cmd: join(system32, 'notepad.exe'), args: [file], hint: keyHint };
     return {
       cmd: process.platform === 'darwin' ? '/usr/bin/open' : 'xdg-open',

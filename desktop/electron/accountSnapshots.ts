@@ -2,15 +2,20 @@ import { agentMeta, createAdapters, loadConfig, providerId, type AgentStatus } f
 import type { AgentSnapshot } from '../src/shared/types.js';
 import { codexInstall, dshInstall, kimiInstall, runtimeCommandPrefix, type runtimeSetup } from './nodeRuntime.js';
 import { loginCommandText as formatLogin } from './env.js';
+import { pausedStatus, providerPaused } from '../../src/core/providerAccess.js';
 
 export function buildAgentSnapshots(
   runtime: ReturnType<typeof runtimeSetup>,
   statuses: AgentStatus[],
   dir?: string,
+  inspectPaused = false,
 ): AgentSnapshot[] {
   const adapters = createAdapters(loadConfig(dir));
   return statuses.map((s) => {
     const adapter = adapters[s.id] ?? adapters[providerId(s.id)];
+    if (!inspectPaused && providerPaused(s.id))
+      return { ...pausedStatus(s.id), disabled: true, strengths: adapter.strengths,
+        loginHint: '', loginCommandText: '', installCommand: '' };
     const login = adapter.loginCommand();
     const dsh = providerId(s.id) === 'dsh';
     const kimi = providerId(s.id) === 'kimi';

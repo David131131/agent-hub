@@ -1,5 +1,6 @@
 import { isLocalAgent, supportsRole } from './registry.js';
 import { workerSlot } from './consultationSlots.js';
+import { requireConnection, pausedStatus, providerPaused } from './providerAccess.js';
 import { projectKey, assertProject } from './projectIdentity.js';
 import { mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
@@ -145,6 +146,7 @@ export async function meterTurn<T extends AgentRunResult>(
   recheckAfterQueue?: () => Promise<void>,
 ): Promise<T> {
   signal?.throwIfAborted();
+  requireConnection(key);
   const slot = tag.kind === 'consultation' ? undefined : workerSlot(key, signal);
   try {
     if (slot?.ready) {
@@ -155,6 +157,8 @@ export async function meterTurn<T extends AgentRunResult>(
       await recheckAfterQueue?.();
       signal?.throwIfAborted();
     }
+    // A provider may have been disabled while we were queued or awaiting consent.
+    requireConnection(key);
     return await dispatch(dir, key, tag, signal, send);
   } finally {
     slot?.release();
@@ -190,7 +194,7 @@ export function meteredAdapters(dir: string, adapters: AdapterMap): AdapterMap {
       strengths: base.strengths,
       installCommand: base.installCommand,
       loginCommand: () => base.loginCommand(),
-      detect: (opts) => base.detect(opts),
+      detect: (opts) => providerPaused(key) ? Promise.resolve(pausedStatus(key)) : base.detect(opts),
       async run(prompt, opts) {
         opts.signal?.throwIfAborted();
         assertProject(dir, identity);

@@ -9,6 +9,7 @@ import { agentIdSchema } from '../../src/core/agentSchema.js';
 import { workCommand } from './workSessions/store.js';
 import { consultationCommand } from './consultationStore.js';
 import { AGENT_IDS, isProvider } from '../../src/core/registry.js';
+import { CONNECTION_ACTIONS } from '../src/shared/types.js';
 import { z } from 'zod';
 import { settingsSchema } from '../../src/core/usageStore.js';
 import { MODES } from '../../src/core/mediaTypes.js';
@@ -96,6 +97,9 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   deleteProject: [path, z.boolean().optional()],
   openProject: [path, z.boolean().optional()],
   detectAgents: [z.boolean().optional(), optionalDir],
+  connectionAction: [z.string().refine(isProvider), z.enum(CONNECTION_ACTIONS),
+    z.string().min(1).max(1024).regex(/^[A-Za-z0-9._-]+$/).optional()],
+  connectionProgress: [z.string().refine(isProvider)],
   getRouting: [path],
   getQuotas: [z.boolean().optional(), optionalDir, z.array(z.string().refine(isProvider)).max(AGENT_IDS.length).optional()],
   listModels: [optionalDir],
@@ -202,6 +206,8 @@ export function validateIpc(channel: string, args: unknown[]) {
   if (
     !channel.startsWith('hub:') ||
     !Object.hasOwn(schemas, name) ||
+    (name === 'connectionAction' && (args[1] === 'dshKey'
+      ? args[0] !== 'dsh' || args[2] === undefined : args[2] !== undefined)) ||
     args.length > schemas[name].length ||
     schemas[name].some((schema, i) => !schema.safeParse(args[i]).success)
   )

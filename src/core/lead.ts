@@ -1,4 +1,5 @@
 import { assistedRun, type Ask, type Interaction } from './assistance.js';
+import { requireConnection, providerPaused } from './providerAccess.js';
 import { canWork, DEFAULT_LEAD, agentMeta, isLocalAgent, providerId, supportsRole } from './registry.js';
 import { requireAdapter, type AdapterMap, type AgentAdapter } from './adapters/index.js';
 import { memoryContext } from './memoryStore.js';
@@ -242,6 +243,7 @@ export class LeadSession {
   }
 
   readyAgent(): AgentId | undefined {
+    if (providerPaused(this.activeAgent)) return undefined;
     const ready = this.getAvailable?.();
     if (!ready || !this.config || ready.has(this.activeAgent)) return this.activeAgent;
     return pickNextAgent(new Set(), this.config, ready);
@@ -313,6 +315,8 @@ export class LeadSession {
   ): Promise<LeadTurn> {
     const tried = new Set<AgentId>();
     let currentAgent: AgentId = this.activeAgent;
+    // An explicit account pause must not silently forward this prompt to a fallback.
+    requireConnection(currentAgent);
     const prior = this.lastDelivery;
     const latest = prior
       ? '以下为上次执行记录，仅供参考，继续时先核对已有成果。\n' + prior + '\n用户本轮要求\n' + message

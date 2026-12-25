@@ -10,7 +10,7 @@ import { cancelConnections, changeApi, localAction, useSystemVault } from './con
 import { connectionSummary } from '../../src/core/connections.js';
 import { gitAvailable, ProjectSetupError } from '../../src/core/projectSetup.js';
 import { KimiAdapter } from '../../src/core/adapters/kimi.js';
-import { HUB_TURN_LIMIT, canHostHub, isApiProvider, isLocalAgent } from '../../src/core/registry.js';
+import { isProvider, HUB_TURN_LIMIT, canHostHub, isApiProvider, isLocalAgent } from '../../src/core/registry.js';
 import { CompatibleAdapter } from '../../src/core/adapters/compatible.js';
 import type { ApiForm, LocalAction } from '../src/shared/connections.js';
 import { cleanStorage, projectStorage } from './storage.js';
@@ -19,8 +19,10 @@ import type { MemoryChange } from '../../src/core/memory.js';
 import { fileSize, type Retention } from '../src/shared/storage.js';
 import { DesktopShell, type DesktopTarget } from './desktopShell.js';
 import { onScreen } from './windowPlacement.js';
-import { prepareDshKeyFile } from '../../src/core/adapters/dsh.js';
-import { cachedNodeArchive, codexInstall, dshInstall, kimiInstall, supportsDshNode, runtimeSetup, runtimeCommandPrefix } from './nodeRuntime.js';
+import { ConnectionControls } from './connectionControls.js';
+import { runNativeSetup } from './nativeConnect/index.js';
+import { providerPaused, requireConnection, setProviderPolicy } from '../../src/core/providerAccess.js';
+import { cachedNodeArchive, runtimeSetup } from './nodeRuntime.js';
 import desktopPackage from '../package.json' with {type:'json'};
 import { AppUpdates } from './updates.js';
 import { releases } from './release.js';
@@ -69,7 +71,7 @@ import {
   type ProviderId,
 } from '../../src/core/index.js';
 import type {
-  ActionFeedback,
+  ConnectionAction,
   AgentSnapshot,
   CreateProjectInput,
   InitialTeam,
@@ -89,7 +91,7 @@ import {
   removeProjectEntry,
   updateProjectMeta,
 } from './projects.js';
-import { fetchAllQuotas } from './quota.js';
+import { fetchAllQuotas, resetProviderQuota } from './quota.js';
 import { getHistoricalRunDetail, listHistoricalRuns, readRunLog } from './runs.js';
 import { getConfigSnapshot, saveConfigLayer } from './settings.js';
 import { offerMigration, openWithRecovery } from './projectDialogs.js';
@@ -115,6 +117,7 @@ KimiAdapter.runtimePath = DshAdapter.runtimePath;
 useSystemVault();
 
 let mainWindow: BrowserWindow | null = null;
+let cancelSetup: (() => void) | undefined;
 let desktop: DesktopShell | undefined;
 let menuTarget: DesktopTarget | undefined;
 function openFromMenu(target: DesktopTarget) {
@@ -448,7 +451,11 @@ function createWindow() {
   };
   win.on('hide', () => closeTrials('主窗口已隐藏'));
   win.webContents.once('destroyed', () => closeTrials('主窗口已关闭'));
-  win.webContents.on('did-start-loading', () => closeTrials('主窗口正在重新加载'));
+  win.webContents.on('did-start-loading', () => {
+    cancelSetup?.();
+    closeTrials('主窗口正在重新加载');
+  });
+  win.webContents.once('destroyed', () => cancelSetup?.());
   win.webContents.on('render-process-gone', () => closeTrials('主窗口进程已退出'));
   mainWindow.on('closed', () => {
     closeTrials('主窗口已关闭');
@@ -519,7 +526,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(workSessions|consultations|leadDraft|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
+        /^hub:(connectionAction|launchInstall|launchLogin|workSessions|consultations|leadDraft|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -694,10 +701,8 @@ function registerIpc() {
     picked.delete(resolved);
     const session = await openWithRecovery(mainWindow!, sessions, resolved);
     desktop?.changed();
-    const changed =
-      session.hub &&
-      !session.workspace.busy &&
-      JSON.stringify(config.effective.agents) !== JSON.stringify(session.hub.config.agents);
+    const changed = session.hub && !session.workspace.busy && (session.connectionsChanged ||
+      JSON.stringify(config.effective.agents) !== JSON.stringify(session.hub.config.agents));
     if (session.hub && !session.workspace.busy) sessions.updateContext(resolved);
     const raw = changed
       ? await sessions.detect(resolved)
@@ -711,16 +716,64 @@ function registerIpc() {
       config,
       workspace: session.workspace.state,
       leadReady:
-        !!session.hub &&
-        raw.some((s) => config.effective.enabledAgents.includes(s.id) && s.installed && s.auth !== 'missing'),
+        !!session.hub && !providerPaused(session.hub.config.lead) &&
+        raw.some((s) => !providerPaused(s.id) && config.effective.enabledAgents.includes(s.id) && s.installed && s.auth !== 'missing'),
       leadError: session.error,
     };
   });
 
+  const controls = new ConnectionControls({
+    guard: guardConnections,
+    async inspect(id) {
+      const status = await createAdapters(loadConfig())[id].detect({ ping: false });
+      return buildAgentSnapshots(runtime, [status], undefined, true)[0]!;
+    },
+    async confirm(id, action, signal) {
+      const win = mainWindow;
+      if (quitting || !win || win.isDestroyed() || !win.isVisible()) return false;
+      const install = action === 'install';
+      const guide = install && id === 'gemini';
+      const response = await dialog.showMessageBox(win, {
+        type: 'question',
+        message: guide ? '查看 Google 官方安装说明？' :
+          install ? '安装或更新 ' + agentMeta(id).name + '？' : '保存 DeepSeek API 密钥？',
+        detail: guide ? '将在系统浏览器打开 Antigravity 官方安装指南。安装完成后，请返回这里重新检测。' : install
+          ? '将从 npm 官方源下载并安装到 Agent Hub 的工具目录。安装期间可以取消，已经写入的文件可能保留。'
+          : '密钥将以明文写入 DSH 用户目录，并替换已有的 DeepSeek 密钥。其他使用此配置的程序也会受到影响。调用由 DeepSeek 单独计费。',
+        buttons: ['取消', guide ? '打开指南' : install ? '继续安装' : '确认保存'], defaultId: 0, cancelId: 0, signal,
+      });
+      return response.response === 1 && win === mainWindow && !win.isDestroyed() && !signal.aborted;
+    },
+    setup(id, action, signal, progress) {
+      if (id === 'gemini' && action === 'install') {
+        return shell.openExternal('https://antigravity.google/docs/install/?tab=cli')
+          .then(() => ({ ok: false, message: '请按官方指南安装 Antigravity，完成后重新检测。' }));
+      }
+      const bin = agentMeta(id).cli;
+      if (action === 'login' && loadConfig().agents[id].bin !== bin)
+        return Promise.resolve({ok:false,message:'使用了自定义程序，请先在官方客户端登录，再重新检测。'});
+      return runNativeSetup({ id, action, signal, progress, runtime, bin });
+    },
+    changed(id, disabled) {
+      resetProviderQuota(id);
+      if (disabled && (id === 'ollama' || id === 'lmstudio'))
+        void localAction({ type: 'cancel', provider: id }, guardConnections);
+      sessions.connectionChanged(id);
+      for (const state of sessions.states) work.notify(state.path);
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('hub:connectionChange',id,disabled);
+    },
+  });
+  setProviderPolicy(id => controls.disabled(id));
+  app.once('will-quit', () => controls.cancelAll());
+  cancelSetup = () => controls.cancelAll();
+  handle('hub:connectionAction', (_e, id: ProviderId, action: ConnectionAction, key?: string) =>
+    controls.action(id, action, key));
+  handle('hub:connectionProgress', (_e, id: ProviderId) => controls.progress(id));
   handle('hub:testAgent', async (_e, rawId: string, dir?: string) => {
     if (dir) assertOpenProject(dir);
     const id = assertAgentId(rawId);
     const config = loadConfig(dir);
+    requireConnection(id);
     // The initial connection guide has no project yet. Its explicit test sends
     // only the fixed greeting from a new temporary directory.
     if (dir && usageSettings(dir).mode === 'local-only' && !isLocalAgent(id))
@@ -730,7 +783,7 @@ function registerIpc() {
       const status = await new CompatibleAdapter(undefined, id).detect({ ping: true });
       return buildAgentSnapshots(runtime, [status], dir)[0];
     }
-    if (!config.enabledAgents.includes(id) && (dir || !agentMeta(id).optIn)) throw new Error('请先在团队设置中启用该 Agent。');
+    if (!config.enabledAgents.includes(id) && (!isProvider(id) || !!agentMeta(id).connection)) throw new Error('请先在团队设置中启用该 Agent。');
     const status = await createAdapters(config)[id].detect({ ping: true });
     const passed = status.installed && status.auth === 'ok' && status.pingPassed !== false &&
       (!status.pingTarget || status.pingTarget === id);
@@ -744,45 +797,9 @@ function registerIpc() {
     fetchAllQuotas(dir, force === true, providers));
   handle('hub:listModels', (_e, dir?: string) => listModelCatalogs(dir));
 
-  handle('hub:launchInstall', async (_e, rawId: string, dir?: string): Promise<ActionFeedback> => {
-    const id = assertAgentId(rawId);
-    const adapter = createAdapters(loadConfig(dir))[providerId(id)];
-    if (agentMeta(id).connection) throw new Error('请在「模型与连接」管理此服务。');
-    if (providerId(id) === 'kimi') {
-      const node = await runtime.forDsh(true);
-      if (node.info.source === 'unavailable') return {ok:false,message:node.info.message};
-      const [major,minor] = node.info.node.replace(/^v/, '').split('.').map(Number);
-      if (major < 24 || (major === 24 && minor < 15))
-        return { ok:false, message:'Kimi Code 需要 Node.js 24.15+，请升级或使用应用内置环境的安装包。' };
-      return openInTerminal(runtimeCommandPrefix(node) + kimiInstall(node));
-    }
-    if (providerId(id) === 'dsh') {
-      const node = await runtime.forDsh(true);
-      if (node.info.source === 'unavailable') return { ok: false, message: node.info.message };
-      if (!supportsDshNode(node.info.node))
-        return {
-          ok: false,
-          message: 'DSH 需要 Node.js 24.22.3+（24 系列）或 26.13.1+。请升级 Node 或使用内置运行环境的安装包。',
-        };
-      return openInTerminal(runtimeCommandPrefix(node) + dshInstall(node));
-    }
-    if (providerId(id) === 'codex') {
-      const node = await runtime.ensure();
-      if (node.info.source === 'unavailable') return { ok: false, message: node.info.message };
-      return openInTerminal(codexInstall(node));
-    }
-    return openInTerminal(adapter.installCommand);
-  });
-
-  handle('hub:launchLogin', async (_e, rawId: string, dir?: string): Promise<ActionFeedback> => {
-    const id = assertAgentId(rawId);
-    const adapter = createAdapters(loadConfig(dir))[providerId(id)];
-    if (providerId(id) === 'dsh') prepareDshKeyFile();
-    const login = adapter.loginCommand();
-    if (agentMeta(id).connection) throw new Error('请在「模型与连接」管理此服务。');
-    const cmd = (providerId(id)==='kimi' ? runtimeCommandPrefix(await runtime.forDsh()) : '') + formatLogin(login);
-    return openInTerminal(cmd);
-  });
+  // Keep older renderers on the same confirmed path. No terminal fallback.
+  handle('hub:launchInstall', (_e, rawId: string) => controls.action(providerId(assertAgentId(rawId)), 'install'));
+  handle('hub:launchLogin', (_e, rawId: string) => controls.action(providerId(assertAgentId(rawId)), 'login'));
 
   handle('hub:setPermissionMode', (_e, dir: string, mode: PermissionMode) => {
     if (quitting) throw new Error('正在退出。');
@@ -1134,7 +1151,10 @@ function registerIpc() {
       throw new Error('请等待任务结束后再更改本机连接。');
   }
   handle('hub:getConnections', () => connectionSummary());
-  handle('hub:localAction', (_e, action: LocalAction) => localAction(action, guardConnections));
+  handle('hub:localAction', (_e, action: LocalAction) => {
+    if (action.type !== 'cancel') requireConnection(action.provider);
+    return localAction(action, guardConnections);
+  });
   handle('hub:saveApi', (_e, form: ApiForm | null) => changeApi(mainWindow!, form, guardConnections));
   handle('hub:getMemory', (_e, path: string) => readMemory(localProject(path)));
   handle('hub:changeMemory', (_e, path: string, change: MemoryChange) => {
@@ -1187,6 +1207,7 @@ function registerIpc() {
   handle('hub:setHubEngine', async (_e, dir: string, agent: AgentId, enabled: boolean) => {
     assertOpenProject(dir);
     const root = resolve(expandHome(dir));
+    if (enabled) requireConnection(agent);
     if (checkingEngines.has(root)) throw Error('该项目正在验证工具，请稍等。');
     const owner = mainWindow;
     const ready = () => {

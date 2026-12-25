@@ -34,6 +34,8 @@ import {
   type Plan,
 } from './types.js';
 
+import { pausedStatus, providerPaused } from './providerAccess.js';
+
 export interface HubOptions {
   config?: HubConfig;
   /** Swap in fake adapters (tests, or a future desktop app's own runners). */
@@ -122,6 +124,7 @@ export class Hub {
       const name = adapters[id]?.name ?? agentMeta(id).name;
       // A broken adapter must not prevent opening projects or connecting other accounts.
       const probe = async (): Promise<AgentStatus> => {
+        if (providerPaused(id)) return pausedStatus(id);
         try {
           const { pingPassed, pingTarget: _target, pingModel, ...raw } = await adapter.detect({ ping: test });
           const status = { ...raw, id, name };
@@ -139,7 +142,7 @@ export class Hub {
       };
       return [probe()];
     });
-    return memberStatuses(await Promise.all(probes), enabled);
+    return memberStatuses((await Promise.all(probes)).map(s => providerPaused(s.id) ? pausedStatus(s.id) : s), enabled);
   }
 
   private systemPrompt(query: string): string {

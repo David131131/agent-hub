@@ -58,6 +58,8 @@ async function readGemini(bin: string): Promise<ModelOption[]> {
   return models;
 }
 
+import { providerPaused } from '../../src/core/providerAccess.js';
+
 export async function listModelCatalogs(projectDir?: string): Promise<AgentModelCatalog[]> {
   const cfg = loadConfig(projectDir);
   async function local(provider: 'ollama' | 'lmstudio') {
@@ -98,9 +100,9 @@ export async function listModelCatalogs(projectDir?: string): Promise<AgentModel
   return Promise.all(
     AGENT_IDS.map(async (id) => {
       const models = await Promise.resolve()
-        .then(readers[id])
+        .then(() => providerPaused(id) ? [] : readers[id]())
         .catch(() => []);
-      return { id, models, efforts: effortOptions(id), allowCustomModel: !isLocalAgent(id) };
+      return { id, models: providerPaused(id) ? [] : models, efforts: effortOptions(id), allowCustomModel: !isLocalAgent(id) };
     }),
   );
 }
