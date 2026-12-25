@@ -87,6 +87,8 @@ export function PixelDesk({
           ? tr("异常")
           : tr("待轮到"));
 
+  const badge = help && slot.requestCount===1 ? tr("查看请求")
+    : !task && statusTag===tr("等待你处理") ? tr("等你处理") : statusTag;
   const bubblePositionClass =
     bubbleAlign === 'left'
       ? 'left-6 translate-x-0'
@@ -278,7 +280,8 @@ export function PixelDesk({
           }}
         />
         <span className="font-medium text-ink truncate">{name}</span>
-        <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0 max-w-[90px] truncate">{help && slot.requestCount===1 ? tr("查看请求") : statusTag}</span>
+        <span title={statusTag} className={'text-[10px] text-ink-muted tabular-nums shrink-0 truncate ' +
+          (task ? 'font-mono' : 'max-w-[70px]')}>{badge}</span>
       </button>
       <div title={waitingText ?? task?.steps?.at(-1)?.label} className="text-[10px] text-ink-muted truncate max-w-[126px] leading-tight">
         {!task ? waitingText || persona : waitingText
