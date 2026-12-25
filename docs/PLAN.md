@@ -486,3 +486,7 @@ macOS arm64、Electron 36.9.5、Node.js 24.19.0。每项 30 次，单位为毫�
 运行 `AGENT_HUB_MEASURE_PROMPTS=1 npm test -- test/nativeContext.test.ts test/efficiency91.test.ts` 可复测文本长度与审批边界。已安装对应 Codex CLI 的 macOS 可用 `AGENT_HUB_TEST_CODEX_LOOPBACK=1 npm test -- test/nativeUsageCodexLoopback.test.ts` 复测原生续接。桌面构建后运行 `desktop/node_modules/.bin/electron desktop/test/coordination.electron.mjs` 检查正式入口。
 
 交互参考了 [Codex 的改动查看流程](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) 与 [Claude Code 的详细记录视图](https://code.claude.com/docs/en/changelog?v=2.1.352)。
+
+## v0.9.2 提案 · 让用户看懂 Agent 的回答
+
+- [ ] [回答精简与交付展示计划](PLAIN_REPLIES.md)。普通提问先说结论，同一次工作只展示一份结果。首屏明确改了什么、是否生效、是否需要用户操作。失败与授权直接可见，原文和技术详情按需展开。
