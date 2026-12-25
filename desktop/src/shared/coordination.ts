@@ -85,6 +85,7 @@ export interface CoordinationProps {
   client:CoordinationClient;
   coordinationId?:string; // persisted after start or draft
   reviewers:ConsultationMember[];
+  repairDrafts?:string[]; // task IDs already sent to the work draft
   onOpenWork:(sessionId:string)=>void;
   onReview:(runId:string)=>void;
   onPreview:(runId:string)=>void;

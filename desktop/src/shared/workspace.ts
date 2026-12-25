@@ -374,9 +374,30 @@ export class ProjectWorkspace {
     }
   }
 
+  // This transition is deliberately not a renderer WorkspaceAction. Save before
+  // publishing the claim so a failed write can never authorize a worker.
+  bindCoordination(messageId: string, id: string, repairTask?: string) {
+    if (this.busy) throw Error('主对话正在工作。');
+    const message = this.current.messages.find(m => m.id === messageId);
+    if (!message?.plan) throw Error('原计划已失效。');
+    if (repairTask !== undefined) {
+      if (message.coordinationId !== id || message.repairDrafts?.includes(repairTask))
+        throw Error('请检查计划和已有的修复草稿。');
+    } else {
+      this.pendingPlan(messageId);
+      if (message.coordinationId) throw Error('该计划已委托。');
+    }
+    const messages = this.current.messages.map(m => m !== message ? m : {
+      ...m, planDecision: 'executed' as const, coordinationId: id,
+      ...(repairTask ? {repairDrafts: [...(m.repairDrafts ?? []), repairTask]} : {}),
+    });
+    this.save({...this.snapshot(), messages});
+    this.update({messages, saveError: undefined});
+  }
+
   pendingPlan(messageId: string) {
     const m = this.current.messages.find((m) => m.id === messageId);
-    if (!m?.plan || (m.planDecision && m.planDecision !== 'pending'))
+    if (!m?.plan || m.coordinationId || (m.planDecision && m.planDecision !== 'pending'))
       throw new Error('这个计划无法执行，请检查项目与计划状态。');
     return m.plan;
   }

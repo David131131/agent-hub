@@ -352,6 +352,8 @@ export interface ChatMessage {
   plan?: Plan;
   planErrors?: string[];
   planDecision?: PlanDecision;
+  coordinationId?: string;
+  repairDrafts?: string[];
   adaptive?: boolean;
   overrides?: Record<string, AgentId>;
   assignments?: Record<string, { agent: AgentId; reason: string }>;

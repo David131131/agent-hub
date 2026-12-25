@@ -8,6 +8,7 @@ import type { HubConfig } from './config.js';
 import type { RunResult } from './executor.js';
 import { handoff, toolActivity } from './journal.js';
 import { extractJson } from './json.js';
+import { leadIntent } from './leadIntent.js';
 import { singleEdit } from './scheduling.js';
 import { leadReplySchema, normalizePlan } from './plan.js';
 import { constraint, excerpt } from './promptContext.js';
@@ -399,7 +400,9 @@ export class LeadSession {
           planErrors = ['负责人返回格式异常，请重新生成计划'];
         } else {
           reply = typeof data.reply === 'string' ? data.reply : raw.text;
-          if (data.plan != null && this.config && !this.config.enabledAgents.some(id => canWork(this.config!, id))) {
+          if (phase === 'lead' && leadIntent(message) === 'discuss' && data.plan != null) {
+            reply += '\n\n本轮只讨论，没有创建执行任务。';
+          } else if (data.plan != null && this.config && !this.config.enabledAgents.some(id => canWork(this.config!, id))) {
             reply += '\n\n当前团队仅支持文字分析。要执行任务，请在项目团队中启用可执行成员并选择允许执行的模式。';
           } else if (data.plan != null) {
             const norm = normalizePlan(data.plan);

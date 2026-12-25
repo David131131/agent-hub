@@ -1,5 +1,6 @@
 import { pageSize, transcriptPage } from '../shared/desktop';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CoordinationContext, LeadPlan } from './LeadPlan';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BookmarkPlus, AlertCircle, ArrowUp, CheckCircle2, Loader2, Terminal, UsersRound, X } from 'lucide-react';
 import { useUsage } from './UsageControls';
 import { applyUsageSettings, DEFAULT_USAGE } from '../../../src/core/usage';
@@ -218,10 +219,14 @@ export function ChatView({
   if (localOnly && draft.mode !== 'chat') draft = {...draft, mode:'chat'};
   const { mode, files } = draft;
   const agent = config.enabledAgents.includes(draft.agent) ? draft.agent : config.lead;
+  const leadHost=useContext(CoordinationContext);
+  const progressTarget=leadHost && mode==='chat' && !files.length &&
+    /^(?:\/progress|(?:现在|目前)?(?:进度(?:如何|怎么样)?|做到哪(?:一步)?了|工作进度))[？?。！!]*$/i.test(input.trim())
+    ? [...messages].reverse().find(m=>m.coordinationId)?.id : undefined;
   const localPreview=!!onPreview && mode==='chat' && !files.length && previewCommand(input);
-  const disabled = sending || (!localPreview && (isThinking || isRunning || (mode === 'chat' && !leadReady)));
+  const disabled = sending || (!progressTarget && !localPreview && (isThinking || isRunning || (mode === 'chat' && !leadReady)));
   const submitted = messages.at(-1)?.mediaMode;
-  const showDirect = !localOnly && onDirect && supportsRole(config.lead, 'worker') && !localPreview && mode === 'chat' && !files.length;
+  const showDirect = !progressTarget && !localOnly && onDirect && supportsRole(config.lead, 'worker') && !localPreview && mode === 'chat' && !files.length;
   const update = (next: MediaDraft) => {
     setError('');
     setMedia(next);
@@ -250,6 +255,7 @@ export function ChatView({
     const trimmed = input.trim();
     if ((!trimmed && !files.length) || disabled) return;
     setPage(undefined);
+    if(progressTarget && leadHost){setInput('');setError('');leadHost.locate(progressTarget);return;}
     if(localPreview){setInput('');setError('');onPreview?.();return;}
     if (mode === 'chat' && !files.length) return onSend(trimmed);
     setSending(true);
@@ -563,7 +569,8 @@ export function ChatView({
 
                     {msg.plan ? (
                       <div ref={msg === messages.at(-1) && (!msg.planDecision || msg.planDecision === 'pending') ? pendingPlan : undefined}>
-                        <PlanCard
+                        <LeadPlan message={msg}>{open=><PlanCard
+                          onCoordinate={open}
                           busy={busy}
                           plan={msg.plan}
                           decision={msg.planDecision ?? 'pending'}
@@ -583,7 +590,7 @@ export function ChatView({
                           onRevise={(fb) => onRevisePlan(msg.id, fb)}
                           onCancel={() => onCancelPlan(msg.id)}
                           onOpenBoard={onOpenBoard}
-                        />
+                        />}</LeadPlan>
                       </div>
                     ) : null}
                   </div>
@@ -699,6 +706,7 @@ export function ChatView({
               回车正常对话。「直接执行」立即操作原目录，跳过审阅，无法一键撤销。
             </p>
           )}
+          {progressTarget&&<p className="text-xs text-ink-muted mt-2">定位本对话最近一次协调记录 · 不调用模型</p>}
           {localPreview&&<p className="text-xs text-ink-muted mt-2">本地预览 · 不发送给模型</p>}
           <ModelPickerBar
             config={config}

@@ -1,3 +1,4 @@
+import { LeadCoordinator } from './coordination.js';
 import { WorkCenter } from './workSessions/center.js';
 import { desktopCases } from './desktopChecks/cases.js';
 import { RepairCenter } from './desktopChecks/repairCenter.js';
@@ -300,6 +301,15 @@ const work=new WorkCenter(sessions,async(dir,detail,signal)=>{
   });
   return !quitting && !signal.aborted && result.response===1;
 });
+const coordinator=new LeadCoordinator(sessions,work,async detail=>{
+  if(quitting || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())return false;
+  const result=await dialog.showMessageBox(mainWindow,{
+    type:'question',message:'按这份分工授权 Lead 协调？',detail,
+    buttons:['取消','授权并开始'],defaultId:0,cancelId:0,
+  });
+  return !quitting && result.response===1;
+});
+sessions.coordinating=dir=>work.isCoordinating(dir);
 work.onChange=(dir,completed)=>{
   if(quitting){if(!sessions.busy)setImmediate(()=>app.quit());return;}
   const view=mainWindow?.webContents;
@@ -529,7 +539,7 @@ function registerIpc() {
       if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(connectionAction|launchInstall|launchLogin|workSessions|consultations|leadDraft|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
+        /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -817,6 +827,11 @@ function registerIpc() {
   handle('hub:getOpenWorkspaces', () => sessions.states);
   handle('hub:workspaceAction', (_e, dir: string, action: WorkspaceAction) => sessions.action(dir, action));
   handle('hub:currentWork',()=>work.progress());
+  handle('hub:coordinate',(_e,dir:string,cid:string,mid:string,command:import('../src/shared/coordination.js').CoordinationAction)=>{
+    assertOpenProject(dir);
+    if(quitting && command.type!=='stop')throw Error('正在退出。');
+    return coordinator.handle(resolve(expandHome(dir)),cid,mid,command);
+  });
   handle('hub:workSessions',async (_e,dir:string,command:import('../src/shared/workSessions.js').WorkCommand)=>{
     assertOpenProject(dir);
     if(quitting && command.type!=='stop')throw Error('正在退出。');
@@ -1387,6 +1402,7 @@ else {
     });
     if (choice === 1) {
       quitting = true;
+      work.stopAllCoordinations();
       sessions.stopAll();
       if (!sessions.busy) setImmediate(() => app.quit());
     }

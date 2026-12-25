@@ -41,6 +41,7 @@ interface PlanCardProps {
   onAdaptive?: (enabled: boolean) => void;
   onAssign: (taskId: string, agent?: AgentId) => void;
   onExecute: () => void;
+  onCoordinate?: () => void;
   onRevise: (feedback: string) => void;
   onCancel: () => void;
   onOpenBoard: () => void;
@@ -61,6 +62,7 @@ export function PlanCard({
   onAdaptive,
   onAssign,
   onExecute,
+  onCoordinate,
   onRevise,
   onCancel,
   onOpenBoard,
@@ -337,14 +339,17 @@ export function PlanCard({
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
+              {onCoordinate && <Button size="sm" variant="primary" disabled={busy||usage?.saving} onClick={onCoordinate}>
+                交给 Lead 协调
+              </Button>}
               <Button
-                variant="primary"
+                variant={onCoordinate?'secondary':'primary'}
                 size="sm"
                 onClick={onExecute}
                 disabled={busy || hasUnavailable || (inPlace && hubTask) || budgetBlocked || usage?.saving}
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                执行计划
+                {onCoordinate?'批量执行':'执行计划'}
               </Button>
               <Button variant="secondary" size="sm" disabled={busy} onClick={() => setRevising(true)}>
                 <MessageSquarePlus className="w-3.5 h-3.5" />

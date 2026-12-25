@@ -29,6 +29,7 @@ const api: HubClient = {
     return () => ipcRenderer.removeListener('hub:connectionChange', listener);
   },
   currentWork: () => ipcRenderer.invoke('hub:currentWork'),
+  coordinate: (dir,cid,mid,command)=>ipcRenderer.invoke('hub:coordinate',dir,cid,mid,command),
   workSessions: (dir,command)=>ipcRenderer.invoke('hub:workSessions',dir,command),
   onWorkSessions: fn=>{
     const listener=(_e:Electron.IpcRendererEvent,dir:string,progress?:import('../src/shared/workSessions.js').WorkProgress)=>fn(dir,progress);

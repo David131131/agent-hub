@@ -1,3 +1,5 @@
+import { leadIntent } from './leadIntent.js';
+import { singleEdit } from './scheduling.js';
 import { memoryContext } from './memoryStore.js';
 import { applyUsageSettings } from './usage.js';
 import { BudgetExceeded, checkBudget, meteredAdapters, usageSettings } from './usageStore.js';
@@ -184,7 +186,8 @@ export class Hub {
   ): Promise<{ turn: LeadTurn; meeting: MeetingResult | null }> {
     const initial = await this.chat(message, opts.signal, opts.files, opts.assist, opts.restored);
     const meeting = this.config.workMode !== 'economy' && (opts.meeting ?? this.config.workMode === 'quality');
-    if (!meeting || !initial.plan || initial.planErrors.length) {
+    if (!meeting || !initial.plan || initial.planErrors.length || leadIntent(message) !== 'normal' ||
+        (opts.meeting !== true && singleEdit(message))) {
       return { turn: initial, meeting: null };
     }
     const available = this.available();

@@ -125,6 +125,12 @@ export class ProjectSessions {
   private readonly singleWorkers = new Map<string, {
     dir:string; group?:string; controllers: Map<string,AbortController>;
   }>();
+  coordinating: (dir:string) => boolean = () => false;
+  coordinationContext(dir:string,cid:string) {
+    const {workspace,identity}=this.get(dir);
+    workspace.assertConversation(cid);
+    return {workspace,identity};
+  }
   hasWorkSession(dir:string) {
     const entry = this.sessions.get(pathFor(dir));
     return !!entry && this.singleWorkers.has(entry.root);
@@ -571,7 +577,7 @@ export class ProjectSessions {
       return;
     }
     const { workspace, hub } = this.get(dir);
-    if (this.hasWorkSession(dir) && action.type !== 'read') throw Error('请先等待当前成员工作完成或停止后再切换主对话。');
+    if ((this.hasWorkSession(dir) || this.coordinating(dir)) && action.type !== 'read') throw Error('请先等待当前成员工作完成或停止后再切换主对话。');
     if (this.deciding.has(this.get(dir).root) && action.type !== 'read') throw new Error('正在处理交付或清理存储，请稍候。');
     workspace.action(action, (lead) => {
       hub?.lead.reset();
@@ -597,6 +603,7 @@ export class ProjectSessions {
     media?: MediaRequest,
     restored?: Interaction,
   ) {
+    if (this.coordinating(dir)) throw Error('Lead 正在协调工作，可查看进度或先停止委托。');
     const session = this.get(dir);
     const { workspace } = session;
     workspace.assertConversation(conversationId);
@@ -698,6 +705,7 @@ export class ProjectSessions {
   }
 
   execute(dir: string, messageId: string, resumeId: string | undefined, preflight: Preflight, retryId?: string) {
+    if (this.coordinating(dir)) throw Error('请等待本次委托结束，或先停止协调。');
     const { hub, workspace } = this.forJob(dir);
     if (retryId && (resumeId || messageId)) throw new Error('重跑时无法同时执行其他计划。');
     const retry = retryId ? failedRetry(retryId, hub.cwd) : undefined;

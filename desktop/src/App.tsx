@@ -44,6 +44,7 @@ import type { RoutingSignals } from './shared/routing';
 import { validateSelection } from '../../src/core/mediaTypes';
 import { blankMedia, type MediaDraft } from './components/MediaControls';
 import type { MediaRequest } from './shared/types';
+import { CoordinationContext } from './components/LeadPlan';
 import { ChatView } from './components/ChatView';
 import { ConsultationWorkspace } from './components/consultations';
 import { WorkScreenshot, recipients as screenshotTargets, type Evidence } from './components/WorkScreenshot';
@@ -99,6 +100,8 @@ export function App() {
       ? { consultations:client.consultations, onConsultations:client.onConsultations } : undefined, [client]);
   const workClient=useMemo<WorkClient|undefined>(()=>client.workSessions && client.onWorkSessions ?
     {workSessions:client.workSessions,onWorkSessions:client.onWorkSessions,filePatch:client.filePatch}:undefined,[client]);
+  const coordinationClient=useMemo(()=>client.coordinate && client.onWorkSessions ?
+    {coordinate:client.coordinate,onWorkSessions:client.onWorkSessions}:undefined,[client]);
   const [workProgress, setWorkProgress]=useState<Record<string,WorkProgress>>({});
   const [chatFocus, focusChat] = useState<{path:string;id:string;nonce:number;work?:boolean}>();
   const chatNavigation = useRef(0);
@@ -1179,6 +1182,19 @@ export function App() {
                   openRequest(card.id);
                 }}:undefined}
               focus={chatFocus?.path===path&&!chatFocus.work?chatFocus:undefined}>
+            <CoordinationContext.Provider value={coordinationClient?{
+              client:coordinationClient,roster:consultationClient,dir:path,conversationId:active.conversationId,
+              locate:messageId=>setTarget({conversationId:active.conversationId,messageId}),
+              onOpenWork:id=>{showChat(path,id,true);setActiveTab('chat');},
+              onConsultDraft:reviewDraft,
+              onReview:id=>showReport({key:draftKey,id}),
+              onPreview:id=>setPreview({key:draftKey,pendingId:id,work:true}),
+              onAssistance:requestId=>{
+                const card=assistance.cards.find(c=>c.repairId===requestId);
+                if(!card)return setError('该成员的协助请求已结束或尚未就绪。');
+                openRequest(card.id);
+              }
+            }:undefined}>
             <ChatView
               onRemember={(text) => setMemory({ dir: path, text })}
               assistance={assistance.card ? <AssistancePanel ui={assistance} taskDecision={taskDecision}
@@ -1246,6 +1262,7 @@ export function App() {
               onDismissTeamHint={() => dismissTeamHint(path)}
               onHighlightTeam={setTeamHighlighted}
             />
+            </CoordinationContext.Provider>
             </ChatWithMembers>
             </InlineContext.Provider>
           ) : null}

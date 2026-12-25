@@ -1,0 +1,379 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { loadConfig } from '../../src/core/config.js';
+import { inspectRepairSource } from '../../src/core/desktopRepair.js';
+import { normalizePlan } from '../../src/core/plan.js';
+import { schedule } from '../../src/core/scheduling.js';
+import { overrideFor, previewAssignments } from '../../src/core/router.js';
+import { applyUsageSettings } from '../../src/core/usage.js';
+import { usageSettings, checkBudget } from '../../src/core/usageStore.js';
+import type {
+  CoordinationAction,
+  CoordinationChoice,
+  CoordinationGrant,
+  CoordinationRecord,
+  CoordinationSetup,
+  TaskGrant,
+} from '../src/shared/coordination.js';
+import type { Plan, ChatMessage } from '../src/shared/types.js';
+import type { WorkState, WorkCommand } from '../src/shared/workSessions.js';
+import type { ProjectSessions } from './sessions.js';
+import { coordinationAction } from './coordinationSchema.js';
+
+interface Work {
+  command(dir: string, action: WorkCommand): WorkState;
+  isCoordinating(dir: string): boolean;
+  startCoordination(
+    dir: string,
+    grant: CoordinationGrant,
+    hooks: { validate: () => Promise<void>; claim: () => void },
+    draft?: boolean,
+  ): Promise<CoordinationRecord>;
+  coordinationStatus(dir: string, id: string): Promise<CoordinationRecord>;
+  stopCoordination(dir: string, id: string, taskId?: string): Promise<CoordinationRecord>;
+}
+type Sessions = Pick<ProjectSessions, 'coordinationContext' | 'getRouting' | 'assertFree'>;
+const digest = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const changed = () => Error('计划、项目版本、成员或授权已经变化，请重新核对。');
+const settings = (dir: string) => applyUsageSettings(loadConfig(dir), usageSettings(dir));
+function ordered(msg: ChatMessage) {
+  const { plan } = normalizePlan(msg.plan);
+  if (!plan || plan.tasks.length > 2 || msg.planErrors?.length)
+    throw Error('请使用原计划执行入口，或先把分工调整为一到两项。');
+  const { waves, collisions } = schedule(plan);
+  return {
+    plan: { ...plan, tasks: waves.flat() },
+    forcedSequence: collisions.length
+      ? '可能改动相同的文件，后者基于前者的候选继续。'
+      : waves.length > 1
+        ? '第二项需要第一项的成果。'
+        : undefined,
+  };
+}
+export function bindTasks(plan: Plan, setup: CoordinationSetup, choice: CoordinationChoice): TaskGrant[] {
+  const { tasks, callLimit, afterFirst, combine } = choice;
+  if (callLimit < tasks.length || (tasks.length === 1 && (afterFirst || combine)))
+    throw Error('请检查任务数、顺序和授权次数。');
+  const seen = new Set<string>();
+  const used = new Set<string>();
+  let prior = -1;
+  const selected = tasks.map((t) => {
+    const i = plan.tasks.findIndex((p) => p.id === t.taskId);
+    if (i <= prior || !plan.tasks[i].dependsOn.every((id) => seen.has(id)))
+      throw Error('无法移除前置任务、重复任务或调换依赖顺序。');
+    prior = i;
+    seen.add(t.taskId);
+    return { ...plan.tasks[i], title: t.title };
+  });
+  if (
+    !afterFirst &&
+    ((tasks.length > 1 && setup.forcedSequence) || schedule({ ...plan, tasks: selected }).waves.length > 1)
+  )
+    throw Error('两项有依赖或修改相同文件，请按顺序执行。');
+  return tasks.map((item, i) => {
+    const member = setup.members.find((m) => m.id === item.member && !m.blocked);
+    if (!member || (item.liveInput && !member.liveInput)) throw Error('所选成员当前不可用或不支持实时补充。');
+    const session = setup.sessions.find((s) => s.id === item.sessionId);
+    if (item.sessionId) {
+      if (!session || session.member !== item.member || session.blocked || used.has(item.sessionId)) throw changed();
+      if (i === 1 && afterFirst && (session.candidateId || session.lastId)) throw Error('依赖任务需要新的工作会话。');
+      used.add(item.sessionId);
+    }
+    const task = selected[i];
+    const prompt = [
+      '目标：' + plan.goal,
+      '本项：' + item.title,
+      task.instructions,
+      task.acceptance ? '验收条件：' + task.acceptance : '',
+      '只处理这项分工，说明实际改动、验证结果与未验证项。不要发布或采纳改动。',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    if (prompt.length > 16000 || prompt.includes('\0')) throw Error('本项内容过长或含无效字符，请精简计划。');
+    return {
+      ...item,
+      fingerprint: member.fingerprint,
+      label: member.label,
+      prompt,
+      lastId: session?.lastId,
+      candidateId: session?.candidateId,
+      reason:
+        setup.suggested.tasks.find((s) => s.taskId === item.taskId)?.member === item.member
+          ? setup.reasons[item.taskId]
+          : '用户调整分工',
+    };
+  });
+}
+export function approvalText(dir: string, setup: CoordinationSetup, grant: CoordinationGrant) {
+  return [
+    dir + ' · ' + grant.ref + ' · ' + grant.base.slice(0, 12),
+    grant.tasks.length === 1
+      ? '单人工作'
+      : (grant.afterFirst ? '第二位成员将读取第一位的候选文件，按顺序修改。' : '两项独立工作，按可用名额启动。') +
+        (grant.combine ? '完成后尝试组合并检查。' : '分别保留候选。'),
+    '最多 ' + grant.callLimit + ' 次模型调用 · ' + grant.minutes + ' 分钟 · ' + setup.permission,
+    '沿用项目验收设置。仅在可信项目中继续，运行代码可能访问本机文件和网络。所选成员可读取项目，工作内容可能发送至其服务。不会自动采纳。',
+    '复用会话会带入已有上下文。若切换过外部账号，请取消并新建会话。',
+    ...grant.tasks.map((t, i) =>
+      [
+        String(i + 1) +
+          '. ' +
+          t.label +
+          (t.sessionId ? ' · 续接 ' + setup.sessions.find((s) => s.id === t.sessionId)?.title : ' · 新会话'),
+        t.candidateHead ? '候选 ' + t.candidateHead.slice(0, 12) : '',
+        t.liveInput ? '启用实时补充，发送仍需确认。' : '',
+        t.prompt,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    ),
+  ].join('\n\n');
+}
+
+export class LeadCoordinator {
+  private confirming = new Set<string>();
+  constructor(
+    private sessions: Sessions,
+    private work: Work,
+    private confirm: (detail: string) => Promise<boolean>,
+  ) {}
+  private context(dir: string, cid: string, messageId: string) {
+    const { workspace, identity } = this.sessions.coordinationContext(dir, cid);
+    const message = workspace.state.messages.find((m) => m.id === messageId);
+    if (!message?.plan || message.role !== 'lead') throw changed();
+    return { workspace, identity, message };
+  }
+  private async prepare(dir: string, cid: string, mid: string) {
+    const before = this.context(dir, cid, mid);
+    before.workspace.pendingPlan(mid);
+    const [routing, git] = await Promise.all([
+      this.sessions.getRouting(dir),
+      inspectRepairSource(dir, undefined, 'coordination').catch(() => undefined),
+    ]);
+    const { workspace, message, identity } = this.context(dir, cid, mid);
+    workspace.pendingPlan(mid);
+    if (before.identity !== identity || (git && git.key !== identity)) throw changed();
+    const { plan, forcedSequence } = ordered(message);
+    const state = this.work.command(dir, { type: 'list' });
+    if (state.projectKey !== identity) throw changed();
+    const config = settings(dir);
+    const policy = workspace.state.permissionMode;
+    const members = state.members;
+    const eligible = new Set(members.filter((m) => !m.blocked).map((m) => m.id));
+    const suggestions = previewAssignments(schedule(plan).waves, config, eligible, routing, message.overrides);
+    const reasons: Record<string, string> = Object.create(null);
+    const tasks = plan.tasks.map((t) => {
+      const result = suggestions.get(t.id)!;
+      const manual = overrideFor(message.overrides, t.id);
+      const member = manual ?? result.agent;
+      reasons[t.id] = eligible.has(member) ? result.reason : '原选择不可用，请明确选择其他成员。';
+      return { taskId: t.id, title: t.title.trim().replace(/\s+/g, ' ').slice(0, 120), member };
+    });
+    const sessions = state.sessions.map((s) => ({
+      id: s.id,
+      member: s.member.id,
+      title: s.title,
+      lastId: s.rounds.at(-1)?.id,
+      candidateId: s.candidateId,
+      blocked:
+        s.blocked ||
+        (!members.some((m) => m.id === s.member.id && m.fingerprint === s.member.fingerprint && !m.blocked)
+          ? '成员已变更'
+          : undefined),
+    }));
+    const base = git?.base ?? '',
+      ref = git?.ref ?? '';
+    const authorization = digest([cid, mid, identity, policy, plan, message.overrides, config]);
+    const revision = digest([
+      authorization,
+      base,
+      ref,
+      members,
+      sessions,
+      state.groups,
+      state.remaining,
+      state.revision,
+    ]);
+    const setup: CoordinationSetup = {
+      projectKey: identity,
+      revision,
+      base,
+      ref,
+      members,
+      sessions,
+      reasons,
+      forcedSequence,
+      permission:
+        policy === 'full' ? '完全访问，可能修改工作目录外的文件' : policy === 'ask' ? '每次询问' : '自动批准范围内',
+      suggested: {
+        tasks,
+        afterFirst: !!forcedSequence,
+        combine: tasks.length === 2,
+        minutes: 30,
+        callLimit: Math.max(tasks.length, Math.min(state.remaining ?? 12, tasks.length * 2)),
+      },
+      blocked:
+        state.warning ||
+        state.busy ||
+        (!eligible.size
+          ? '没有可用的执行成员，请先配置项目团队。'
+          : !git
+            ? '协调执行需要干净、已提交的 Git 分支。可以先保存分工草稿。'
+            : undefined),
+      remaining: state.remaining,
+    };
+    return { setup, plan, authorization };
+  }
+  private async authorize(
+    dir: string,
+    cid: string,
+    mid: string,
+    action: Extract<CoordinationAction, { choice: unknown }>,
+  ) {
+    const draft = action.type === 'draft';
+    const { setup, plan, authorization } = await this.prepare(dir, cid, mid);
+    if (setup.revision !== action.revision) throw changed();
+    if (!draft && setup.blocked) throw Error(setup.blocked);
+    const verify = () => {
+      this.sessions.assertFree(dir);
+      if (this.work.isCoordinating(dir)) throw Error('本项目已有协调任务。');
+      if (!draft) checkBudget(dir, action.choice.tasks.length);
+    };
+    verify();
+    const tasks = bindTasks(plan, setup, action.choice);
+    const grant: CoordinationGrant = {
+      ...action.choice,
+      id: randomUUID(),
+      conversationId: cid,
+      messageId: mid,
+      revision: setup.revision,
+      projectKey: setup.projectKey,
+      base: setup.base,
+      ref: setup.ref,
+      goal: plan.goal,
+      tasks,
+      expiresAt: 0,
+    };
+    if (!draft) {
+      for (const t of tasks)
+        if (t.sessionId && t.candidateId) {
+          const pin = await inspectRepairSource(dir, t.candidateId, t.sessionId);
+          if (pin.key !== grant.projectKey || pin.base !== grant.base || pin.ref !== grant.ref) throw changed();
+          t.candidateHead = pin.head;
+        }
+      if (!(await this.confirm(approvalText(dir, setup, grant)))) throw Error('已取消，没有开始协调。');
+      const again = await this.prepare(dir, cid, mid);
+      if (again.setup.revision !== grant.revision || again.setup.blocked) throw changed();
+      verify();
+    }
+    grant.expiresAt = Date.now() + grant.minutes * 60000;
+    let claimed = false;
+    const check = () => {
+      const { message, identity, workspace } = this.context(dir, cid, mid);
+      if (claimed) {
+        if (message.coordinationId !== grant.id) throw changed();
+      } else workspace.pendingPlan(mid);
+      if (
+        authorization !==
+        digest([
+          cid,
+          mid,
+          identity,
+          workspace.state.permissionMode,
+          ordered(message).plan,
+          message.overrides,
+          settings(dir),
+        ])
+      )
+        throw changed();
+      if (Date.now() >= grant.expiresAt) throw Error('协调授权已过期。');
+      return workspace;
+    };
+    return this.work.startCoordination(
+      dir,
+      grant,
+      {
+        claim: () => {
+          if (claimed) throw changed();
+          check().bindCoordination(mid, grant.id);
+          claimed = true;
+        },
+        validate: async () => {
+          check();
+        },
+      },
+      draft,
+    );
+  }
+  async handle(dir: string, cid: string, mid: string, input: CoordinationAction) {
+    const action = coordinationAction.parse(input);
+    const { workspace, message, identity } = this.context(dir, cid, mid);
+    if (action.type === 'prepare') return (await this.prepare(dir, cid, mid)).setup;
+    if ('choice' in action) {
+      if (this.confirming.has(identity)) throw Error('请先完成当前确认。');
+      this.confirming.add(identity);
+      try {
+        return await this.authorize(dir, cid, mid, action);
+      } finally {
+        this.confirming.delete(identity);
+      }
+    }
+    if (message.coordinationId !== action.id) throw changed();
+    const record = await this.work.coordinationStatus(dir, action.id);
+    const { grant } = record;
+    if (
+      grant.id !== action.id ||
+      grant.messageId !== mid ||
+      grant.projectKey !== identity ||
+      grant.conversationId !== cid
+    )
+      throw changed();
+    const latest = this.context(dir, cid, mid);
+    if (latest.identity !== identity || latest.message.coordinationId !== action.id) throw changed();
+    if (action.type === 'status') return record;
+    if (action.taskId && !grant.tasks.some((t) => t.taskId === action.taskId)) throw changed();
+    if (action.type === 'stop') return this.work.stopCoordination(dir, action.id, action.taskId);
+    const task = record.tasks.find((t) => t.taskId === action.taskId);
+    const member = grant.tasks.find((t) => t.taskId === action.taskId);
+    const round = task?.round;
+    if (
+      !record.ended ||
+      !round ||
+      !member ||
+      !task?.sessionId ||
+      !(round.phase === 'failed' || round.verification === 'failed') ||
+      latest.message.repairDrafts?.includes(action.taskId)
+    )
+      throw Error('没有可追加的修复草稿，请查看原工作会话。');
+    this.sessions.assertFree(dir);
+    const state = this.work.command(dir, { type: 'list' });
+    const session = state.sessions.find((s) => s.id === task.sessionId);
+    if (
+      state.projectKey !== identity ||
+      !session ||
+      session.blocked ||
+      session.member.id !== member.member ||
+      !state.members.some((m) => m.id === member.member && m.fingerprint === member.fingerprint && !m.blocked) ||
+      session.member.fingerprint !== member.fingerprint ||
+      session.rounds.at(-1)?.id !== round.id ||
+      (round.head && session.candidateId !== round.id)
+    )
+      throw changed();
+    const marker = '[修复草稿 ' + round.id + ']';
+    const text =
+      marker +
+      '\n请检查上轮「' +
+      member.title +
+      '」的失败原因，只修复这一项并复验。' +
+      (round.head ? '\n原候选 ' + round.head : '') +
+      '\n验收要求见本次分工。请说明实际复验结果，未验证项单独列出。';
+    if (!session.draft.includes(marker))
+      this.work.command(dir, {
+        type: 'draft',
+        projectKey: identity,
+        id: session.id,
+        text: [session.draft, text].filter(Boolean).join('\n\n'),
+      });
+    workspace.bindCoordination(mid, grant.id, action.taskId);
+    return record;
+  }
+}
