@@ -16,7 +16,7 @@ import { Composer, type Actions } from './Composer';
 import { ProjectFiles } from './ProjectFiles';
 import { WorkScene } from './WorkScene';
 import { EvidenceBrief } from '../briefs/Brief';
-import { Phase, RoundView } from './RoundView';
+import { ActivityClock, Phase, RoundView } from './RoundView';
 
 type Props = WorkSessionProps & {
   visible: boolean; reviewers?: ConsultationMember[]; channel: Channel;
@@ -203,7 +203,7 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
           {sessions.some(s=>s.id===session.forkedFrom?.sessionId) && <Button size="sm" variant="ghost"
             onClick={()=>go(session.forkedFrom!.sessionId)}>查看原会话</Button>}
         </div>}
-        <History session={session} review={review}
+        <History session={session} review={review} rechecking={state.rechecking}
           disabled={!!pending || !!state.busy || !channel.ready || !!session.blocked}
           recheck={(candidateId,head)=>act(session.id,async()=>{
             await channel.change({type:'recheck',projectKey,id:session.id,candidateId,head});
@@ -287,7 +287,8 @@ function SessionHeader({session,disabled,rename,opened,toggle,files}:{
   </header>;
 }
 
-function History({session,review,disabled,recheck}:{
+function History({session,review,disabled,recheck,rechecking}:{
+  rechecking?: WorkState['rechecking'];
   session:WorkSession; review:(id:string)=>void; disabled:boolean; recheck:(id:string,head:string)=>void;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
@@ -325,11 +326,22 @@ function History({session,review,disabled,recheck}:{
       {last?.head && last.ended && session.candidateId===last.id && last.canReview && last.phase==='pending' &&
         <div className="text-xs text-ink-secondary space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="ghost" disabled={disabled} onClick={()=>recheck(last.id,last.head!)}>
-              <RefreshCw size={12}/> 重新检查候选
-            </Button>
-            <span>在副本中运行，不调用模型。执行命令前会请你确认。</span>
+            {rechecking?.candidateId === last.id && rechecking.head === last.head
+              ? <span className="flex flex-wrap items-center gap-2 text-activity break-all">
+                  <RefreshCw size={12} className="motion-safe:animate-spin"/>
+                  <span role="status">正在复验 · {rechecking.stage} · 不调用模型</span>
+                  <ActivityClock started={rechecking.started} label="复验已过" />
+                </span>
+              : <>
+                  <Button size="sm" variant="ghost" disabled={disabled} onClick={()=>recheck(last.id,last.head!)}>
+                    <RefreshCw size={12}/> 重新检查候选
+                  </Button>
+                  <span>在副本中运行，逐项确认，不调用模型。复验不会更改采纳条件。</span>
+                </>}
           </div>
+          {last.recheck?.head===last.head && last.verification==='failed' && last.recheck.checks.length > 0 &&
+            last.recheck.checks.every(c=>c.state==='passed') &&
+            <p className="text-warn">复验已通过，首次验收仍有失败项。请对照两次检查的参数和环境，当前候选仍不能采纳。</p>}
           {last.recheck?.head===last.head && <details>
             <summary className="cursor-pointer">最近复验 · {new Date(last.recheck.at).toLocaleString()} ·
               通过 {last.recheck.checks.filter(c=>c.state==='passed').length}/{last.recheck.checks.length} 项</summary>

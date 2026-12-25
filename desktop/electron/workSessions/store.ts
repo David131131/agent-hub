@@ -97,6 +97,7 @@ const round = z.object({
   verification: z.enum(['passed', 'failed', 'unverified', 'cancelled']).optional(),
   calls: count.optional(),
   tokens: count.optional(),
+  includedCacheRead: count.optional(),
   liveInput: z.boolean().optional(),
   guidance: z.array(z.object({
     id: uuid, text: z.string().max(4000), at: count,

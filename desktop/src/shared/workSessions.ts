@@ -47,6 +47,7 @@ export interface WorkRound {
   verification?: Verification['status'];
   calls?: number;
   tokens?: number;
+  includedCacheRead?: number;
   canReview?: boolean;
   liveInput?: boolean; // explicitly requested for this round
   canSteer?: boolean; // ephemeral, only while the exact native turn is active
@@ -98,6 +99,7 @@ export type GroupCommand = { projectKey: string; id: string; versions: WorkVersi
     ))
 );
 export interface WorkState {
+  rechecking?: { candidateId: string; head: string; stage: string; started: number };
   groups?: WorkGroup[];
   projectKey: string;
   revision: number;

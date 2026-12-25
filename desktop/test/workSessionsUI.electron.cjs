@@ -72,6 +72,13 @@ app.whenReady().then(async()=>{
   await shot('light');
   await step('theme("dark")');
   await shot('dark');
+  await step('patch(s=>{Object.assign(last(),{ended:Date.now(),includedCacheRead:510});s.rechecking={candidateId:last().id,head:last().head,stage:"验收 · npm run test",started:Date.now()}})');
+  await wait('has("正在复验") && has("复验已过") && has("含缓存读取 510") && !btn("重新检查候选")');
+  await step('patch(s=>{delete s.rechecking;last().verification="failed";last().checks.push({name:"集成测试",state:"failed",detail:"等待超时"});last().recheck={head:last().head,at:Date.now(),checks:[{name:"项目筛选回归",state:"passed"},{name:"集成测试",state:"passed"}]}})');
+  await wait('has("复验已通过") && has("仍不能采纳") && btn("重新检查候选")');
+  await shot('recheck');
+  await step('patch(()=>{last().verification="passed";last().checks.pop();delete last().recheck})');
+  await wait('!has("仍不能采纳")');
   await step('el("[data-work-sessions] summary").click()');
   await check('has("test/projectFilter.test.ts") && has("4 项断言全部通过")');
   await shot('evidence');
@@ -109,7 +116,9 @@ app.whenReady().then(async()=>{
   await step('flags.deny=false;const b=btn("继续修改");b.click();b.click()');
   await wait('btn("停止本轮")');
   await check('all("run").length===2 && all("run").at(-1).lastId==="run-1" && all("run").at(-1).candidateId==="run-1"');
-  await check('has("原生续接已确认") && has("更新选中项逻辑") && has("Token 未上报")');
+  await check('has("原生续接已确认") && has("更新选中项逻辑") && has("等待 Token 回报") && has("本轮已过")');
+  await step('patch(()=>last().lastToolAt=Date.now())');
+  await wait('has("上次工具活动")');
   await type('这一句只能是下一轮草稿');
   await step('field("工作草稿").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,bubbles:true}))');
   await check('all("run").length===2 && has("仅存下一轮草稿")');
@@ -122,7 +131,7 @@ app.whenReady().then(async()=>{
   await step('patch(()=>Object.assign(last(),{phase:"checking",message:"正在检查"}))');
   await wait('has("检查中")');
   await step('patch(()=>Object.assign(last(),{phase:"failed",verification:"failed",message:"本轮验证失败",checks:[{name:"类型检查",state:"failed",detail:"字段缺失"}]}))');
-  await wait('btn("审阅保留的候选") && has("检查失败")');
+  await wait('btn("审阅保留的候选") && has("检查失败") && has("Token 未上报")');
   await check('all("run").length===2 && '+draft+'.value==="这一句只能是下一轮草稿"');
   await click('审阅保留的候选');
   await check('all("review").at(-1).id==="run-1"');

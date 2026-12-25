@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { stripVTControlCharacters } from 'node:util';
 import type { WorkerPolicy } from './permissions.js';
 import { checkEnvironment } from './checkEnvironment.js';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -256,11 +257,17 @@ async function runCheck(dir: string, command: CheckCommand, settings: Settings, 
             ? 'skipped'
             : 'failed';
   const detail = r.aborted ? '已取消' : r.timedOut ? '验收超时' : r.spawnError || output || 'exit ' + r.exitCode;
+  // Warnings on stderr often bury a successful suite's counts. Extract only
+  // bounded numeric summaries. The exit status above remains authoritative.
+  const summary = state === 'passed' && command.argv[1] === 'run' && command.argv[2] === 'test'
+    ? stripVTControlCharacters(r.stdout).split(/\r?\n/).map(line=>line.trim())
+        .filter(line=>/^(Test Files|Tests)\s+\d+ passed(?:\s+\|\s+\d+ skipped)?\s+\(\d+\)$/.test(line)).slice(-2).join('\n')
+    : '';
   return {
     name: command.name,
     durationMs: r.durationMs,
     state,
-    detail: state === 'passed' ? detail.slice(-220) : detail,
+    detail: state === 'passed' ? (summary || detail.slice(-220)) : detail,
   };
 }
 

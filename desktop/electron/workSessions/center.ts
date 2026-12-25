@@ -97,6 +97,7 @@ export class WorkCenter {
   private readonly coordination: Coordinations;
   private books = new Map<string, WorkBook>();
   private jobs = new Map<string, Live>();
+  private readonly rechecking = new Map<string, NonNullable<WorkState['rechecking']>>();
   onChange?: (dir: string, completed?: WorkSession) => void;
   constructor(
     private readonly projects: ProjectSessions,
@@ -168,9 +169,15 @@ export class WorkCenter {
         throw stale();
       const controller = new AbortController();
       const claim = this.projects.claimWork(dir, controller);
+      const progress = { candidateId: round.id, head: action.head, stage: '核对候选版本', started: Date.now() };
+      this.rechecking.set(action.projectKey, progress);
       this.notify(dir);
       try {
-        const result = await checkAgain(this.projects, dir, row, round.id, action.head, claim.conversationId, controller.signal);
+        const result = await checkAgain(this.projects, dir, row, round.id, action.head, claim.conversationId, controller.signal,
+          stage => {
+            progress.stage = stage;
+            this.notify(dir);
+          });
         controller.signal.throwIfAborted();
         if (book.entries.get(action.id) !== row || row.session.rounds.at(-1) !== round ||
             reconcile(book, row, true).blocked) throw stale();
@@ -180,6 +187,7 @@ export class WorkCenter {
         catch (error) { round.recheck = previous; throw error; }
         displayed.delete(round);
       } finally {
+        this.rechecking.delete(action.projectKey);
         claim.release();
         this.notify(dir);
       }
@@ -261,6 +269,7 @@ export class WorkCenter {
       if (parallel) for (const s of sessions) if (!group.ids.includes(s.id)) s.blocked = '本项目协作组正在工作。';
       return {
         projectKey: key,
+        rechecking: this.rechecking.get(key),
         revision: book.revision,
         warning,
         remaining,
@@ -574,10 +583,16 @@ export class WorkCenter {
       if (finalPhase === 'stopped') round.phase = 'stopping';
       try {
         const usage = await usageReport(dir);
-        const totals = usageTotals(usage.records.filter((r) => r.runId === round.id));
+        const reports = usage.records.filter((r) => r.runId === round.id);
+        const totals = usageTotals(reports);
         if (!usage.incomplete) {
           round.calls = totals.calls;
           round.tokens = totals.reported === totals.calls ? totals.tokens : undefined;
+          if (round.tokens && reports.every(r => r.tokenUsage?.cacheInInput === true &&
+              r.tokenUsage.scope !== 'unknown' && r.tokenUsage.cacheRead != null &&
+              r.tokenUsage.cacheRead <= (r.tokenUsage.input ?? -1) && r.tokenUsage.cacheRead <= r.tokens!)) {
+            round.includedCacheRead = reports.reduce((n, r) => n + r.tokenUsage!.cacheRead!, 0);
+          }
         }
       } catch {
         /* a missing meter cannot invalidate a candidate */

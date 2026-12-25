@@ -8,15 +8,15 @@ import { WorkPrompt, WorkReply, EvidenceBrief } from '../briefs/Brief';
 import { roundNext } from '../briefs/model';
 import { active, checkName, continuityName, elapsedLabel, phaseName, usage, verificationName } from './model';
 
-function RoundClock({ round }: { round: WorkRound }) {
+export function ActivityClock({ started, lastToolAt, label }: { started: number; lastToolAt?: number; label: string }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 1000);
     return () => window.clearInterval(timer);
   }, []);
   return <span className="tabular-nums text-ink-secondary" role="timer">
-    本轮已过 {elapsedLabel(round.started, now)}
-    {round.phase === 'running' && !!round.lastToolAt && <> · 上次工具活动 {elapsedLabel(round.lastToolAt, now)}前</>}
+    {label} {elapsedLabel(started, now)}
+    {!!lastToolAt && <> · 上次工具活动 {elapsedLabel(lastToolAt, now)}前</>}
   </span>;
 }
 
@@ -40,7 +40,8 @@ export function RoundView({ round, index, current, candidate, review, member }: 
     <div className="flex items-center gap-2 flex-wrap">
       <strong>第 {index} 轮</strong>
       <Phase round={round}/>
-      {current && inProgress && <RoundClock key={round.id} round={round} />}
+      {current && inProgress && <ActivityClock key={round.id} started={round.started} label="本轮已过"
+        lastToolAt={round.phase === 'running' ? round.lastToolAt : undefined} />}
       {round.taskId !== 'work' && <span className="text-ink-secondary select-text">任务 {round.taskId}</span>}
       {round.continuity && <span className="text-ink-muted">{continuityName[round.continuity]}</span>}
       <span className="ml-auto text-ink-muted">{new Date(round.started).toLocaleString([], {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</span>

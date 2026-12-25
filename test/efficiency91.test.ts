@@ -100,3 +100,11 @@ it('reports checks as they finish without copying command output to progress', a
   expect(events).toEqual(['基线 · npm run typecheck','npm run typecheck passed','基线 · npm run test','npm run test skipped']);
   expect(checks.map(c => c.state)).toEqual(['passed','skipped']);
 });
+it('keeps successful test counts visible above noisy warnings, never trusts them as a verdict', async () => {
+  for (const code of [0,1]) {
+    const dir = project({test:'node -e "console.log(\'Tests  22 passed | 2 skipped (24)\');console.error(\'warning\'.repeat(500));process.exit('+code+')"'} );
+    const [result] = await verify({dir, original:dir, settings, commands:discoverChecks(dir,settings), progress:()=>{}});
+    expect(result.state).toBe(code ? 'failed' : 'passed');
+    if (!code) expect(result.detail).toBe('Tests  22 passed | 2 skipped (24)');
+  }
+});

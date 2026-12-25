@@ -74,7 +74,8 @@ export function usage(round: WorkRound) {
       round.tokens === undefined ? '等待 Token 回报' : round.tokens.toLocaleString() + ' Token'].filter(Boolean).join(' · ');
   }
   return (round.calls === undefined ? '调用次数未记录' : round.calls + ' 次调用') + ' · ' +
-    (round.tokens === undefined ? 'Token 未上报' : round.tokens.toLocaleString() + ' Token');
+    (round.tokens === undefined ? 'Token 未上报' : round.tokens.toLocaleString() + ' Token') +
+    (round.tokens && round.includedCacheRead ? '（含缓存读取 ' + round.includedCacheRead.toLocaleString() + '）' : '');
 }
 
 export function forkRequest(state: WorkState, session: WorkSession): Extract<WorkCommand,{type:'fork'}>|undefined {

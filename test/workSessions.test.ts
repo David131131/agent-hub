@@ -398,7 +398,14 @@ it('checks the exact pending candidate locally without rewriting the delivery or
   expect(current.phase, current.message).toBe('pending');
   await expect(center.request(dir, {...command,head:'f'.repeat(40)})).rejects.toThrow();
   expect(()=>validateIpc('hub:workSessions',[dir,{...command,argv:['custom']}])).toThrow();
+  const stages: string[] = [];
+  center.onChange = () => {
+    const current = list().rechecking;
+    if (current) stages.push(current.stage);
+  };
   await center.request(dir, command);
+  expect(stages).toContain('验收 · npm run test');
+  expect(list().rechecking).toBeUndefined();
   const checked = latest();
   expect(checked.recheck?.checks).toContainEqual(expect.objectContaining({name:'npm run test',state:'passed'}));
   expect(checked.recheck?.head).toBe(current.head);
