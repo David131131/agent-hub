@@ -66,3 +66,12 @@ export function usage(round: WorkRound) {
   return (round.calls === undefined ? '调用次数未记录' : round.calls + ' 次调用') + ' · ' +
     (round.tokens === undefined ? 'Token 未上报' : round.tokens.toLocaleString() + ' Token');
 }
+
+export function forkRequest(state: WorkState, session: WorkSession): Extract<WorkCommand,{type:'fork'}>|undefined {
+  const round=session.rounds.at(-1);
+  const member=state.members.find(m=>m.id===session.member.id && m.fingerprint===session.member.fingerprint);
+  if (!member || member.engine!=='native' || member.resume!=='native' || member.blocked || state.busy || state.warning ||
+    session.blocked || session.forkedFrom || state.groups?.some(g=>g.ids.includes(session.id)) ||
+    !round?.ended || round.phase!=='pending' || !round.canReview || round.id!==session.candidateId || !round.head) return;
+  return {type:'fork',projectKey:state.projectKey,id:session.id,candidateId:round.id,head:round.head,fingerprint:member.fingerprint};
+}

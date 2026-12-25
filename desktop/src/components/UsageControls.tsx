@@ -18,6 +18,8 @@ import {
 import type { HubClient } from '../shared/client';
 import { agentMeta, supportsRole, type AgentId, type HubConfig } from '../shared/types';
 import { TASK_TYPE_LABELS } from '../shared/routing';
+import { UsageDetail } from './briefs/UsageDetail';
+import { alertNote, hasDetails, validAlert } from './briefs/usage';
 import { Button } from './ui/Button';
 
 const modes = { economy: '节省', balanced: '均衡', quality: '高质量', 'local-first': '本地优先', 'local-only': '仅本地' };
@@ -279,7 +281,7 @@ export function PlanForecast({
         </span>
         <span className="inline-flex items-center gap-1">
           <Coins size={13} />
-          {estimate.tokens ? '约 ' + range(estimate.tokens, number) + ' Token' : 'Token 待积累'}
+          {estimate.tokens ? '约 ' + range(estimate.tokens, number) + ' Token' : 'Token 样本不足'}
         </span>
       </div>
       <p className="mt-1 text-[11px] text-ink-muted">
@@ -299,8 +301,8 @@ export function PlanForecast({
   );
 }
 
-type Tab = 'stage' | 'agent' | 'task' | 'project';
-const tabs: Record<Tab, string> = { stage: '阶段占比', agent: '成员', task: '任务与阶段', project: '全部项目' };
+type Tab = 'detail' | 'stage' | 'agent' | 'task' | 'project';
+const tabs: Record<Tab, string> = { stage: '阶段占比', detail:'调用明细', agent: '成员', task: '任务与阶段', project: '全部项目' };
 
 function StageUsage({ records }: { records: UsageRecord[] }) {
   return (
@@ -389,10 +391,10 @@ function Statistics({
             </button>
           ))}
         </div>
-        <span className="text-[11px] text-ink-muted">按已报告 Token 排序</span>
+        <span className="text-[11px] text-ink-muted">{tab==='detail'?'最近调用优先':'按已报告 Token 排序'}</span>
       </div>
-      <div className="max-h-48 overflow-auto">
-        {tab === 'stage' && records.length ? (
+      <div className={tab==='detail'?'max-h-80 overflow-auto':'max-h-48 overflow-auto'}>
+        {tab==='detail' ? <UsageDetail records={records} kinds={kinds}/> : tab === 'stage' && records.length ? (
           <StageUsage records={records} />
         ) : rows.length ? (
           rows.map((r) => (
@@ -430,6 +432,27 @@ function Statistics({
       </div>
     </div>
   );
+}
+
+function AlertSetting() {
+  const {settings,save,saving,report}=useUsage()!;
+  const [value,write]=useState(settings.tokenAlert ? String(settings.tokenAlert) : '');
+  const valid=/^\d*$/.test(value) && validAlert(Number(value));
+  const locked=!valid || !!report?.settingsInvalid || saving || Number(value)===(settings.tokenAlert ?? 0);
+  return <form className="space-y-1.5" onSubmit={e=>{
+    e.preventDefault();
+    if (!locked) void save({tokenAlert:Number(value)});
+  }}>
+    <div className="flex items-center gap-2">
+      <label className="flex-1 font-medium" htmlFor="delegation-token-alert">新委托默认 Token 提醒</label>
+      <input id="delegation-token-alert" value={value} aria-invalid={!valid} inputMode="numeric" placeholder="关闭"
+        disabled={saving || report?.settingsInvalid} className="bg-canvas rounded-lg w-32 border border-line px-2 py-1.5 text-xs"
+        onChange={e=>write(e.target.value)}/>
+      <Button type="submit" size="sm" disabled={locked}>保存提醒</Button>
+    </div>
+    {!valid && <p role="alert" className="text-xs text-err">请输入不超过 10 亿的非负整数。</p>}
+    <p className="text-[11px] text-ink-muted">留空或填 0 关闭。{alertNote}</p>
+  </form>;
 }
 
 function Budget({ config }: { config: HubConfig }) {
@@ -509,6 +532,7 @@ function Budget({ config }: { config: HubConfig }) {
           请输入 1 到 10000 的整数，留空取消限制。
         </p>
       )}
+      <AlertSetting key={settings.tokenAlert ?? 0}/>
     </section>
   );
 }
@@ -538,6 +562,8 @@ function UsageDialog({
   const rows = report?.records.filter((r) => r.start >= periodStart(period)) ?? [];
   const totals = usageTotals(rows);
   const retries = usageTotals(rows.filter((r) => r.retry));
+  const top = usageStages(rows)[0];
+  const detailed = rows.filter(hasDetails).length;
   const repeated = usageTotals(repeatedTasks(rows));
   const handoffs = rows.filter((r) => r.handoff && !r.retry).length;
   return (
@@ -591,7 +617,7 @@ function UsageDialog({
           <div className="bg-canvas grid grid-cols-3 gap-2 rounded-xl py-4 px-5 tabular-nums">
             {[
               ['项目调用', number(totals.calls), '其中 ' + handoffs + ' 次交接调用'],
-              ['已报告 Token', number(totals.tokens), totals.reported + ' / ' + totals.calls + ' 次有数据'],
+              ['已报告 Token', totals.tokens===undefined?'未报告':number(totals.tokens), totals.reported + ' / ' + totals.calls + ' 次有数据'],
               [
                 '重试调用',
                 number(retries.calls),
@@ -600,12 +626,17 @@ function UsageDialog({
             ].map(([title, value, sub]) => (
               <div key={title}>
                 <div className="text-xs text-ink-secondary">{title}</div>
-                <div className="font-semibold text-[24px] tracking-tight my-0.5">{value}</div>
+                <div className="font-semibold text-[22px] tracking-tight my-0.5 break-all">{value}</div>
                 <div className="text-[11px] text-ink-muted">{sub}</div>
               </div>
             ))}
           </div>
-          <Statistics dir={dir} projects={report.projects} records={rows} />
+          {!!rows.length && <p className="flex flex-wrap gap-x-4 text-xs text-ink-secondary tabular-nums">
+            {top?.tokens ? <span>已报告用量最高　<strong className="text-ink">{kinds[top.stage]}</strong> · {number(top.tokens)} Token</span> :
+              <span>暂无可比较的用量</span>}
+            <span>有分项数据 {detailed} / {rows.length} 次</span>
+          </p>}
+          <Statistics key={period} dir={dir} projects={report.projects} records={rows} />
           {repeated.calls > 0 && (
             <p className="text-[11px] text-ink-muted">
               同一任务追加调用 {repeated.calls} 次 · 已报告 {number(repeated.tokens)}{' '}

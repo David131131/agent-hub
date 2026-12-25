@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, GitMerge, CircleHelp, FileDiff, RefreshCw, Square, Users } from 'lucide-react';
 import type { CoordinatedTask, CoordinationAction, CoordinationProps, CoordinationRecord } from '../../shared/coordination';
 import type { WorkRound, WorkCombination } from '../../shared/workSessions';
+import { alertLabel } from '../briefs/usage';
+import { EvidenceBrief } from '../briefs/Brief';
 import { InlineResults } from '../deliverables/InlineResults';
 import { AgentDot } from '../ui/Icons';
 import { Button } from '../ui/Button';
@@ -84,6 +86,13 @@ export function CoordinationProgress(props: ProgressProps) {
       <p className="text-ink-secondary">{record.message}</p>
       <p className="text-ink-secondary tabular-nums">已调用 {calls} / {grant.callLimit} 次 ·
         {phase==='draft'?' 仅生成草稿，未派发':' 授权截止 ' + new Date(grant.expiresAt).toLocaleString()}</p>
+      {phase!=='draft' && <p className="text-ink-secondary tabular-nums">
+        {record.reportedTokens===undefined?'Token 总量未报告':'已报告 '+record.reportedTokens.toLocaleString()+' Token'}
+        {!!record.unreportedCalls && ' · 另有 '+record.unreportedCalls+' 次未报告'}
+        {' · '}{alertLabel(grant.tokenAlert)}
+      </p>}
+      {!!grant.tokenAlert && (record.reportedTokens??0)>=grant.tokenAlert &&
+        <p role="status" className="text-warn">已达到提醒值。{active && '下一次可控派发前需确认，已发出的请求仍可能产生用量。'}</p>}
       {phase==='interrupted' && <p className="text-warn">请到原会话核对已送达的任务和工作版本。不会自动重做。</p>}
       {phase==='failed' && <p className="text-warn">请先核对失败项与检查记录。需要修改时，在对应会话确认后再执行。</p>}
       <details className="text-ink-secondary">
@@ -171,7 +180,19 @@ export function CoordinationProgress(props: ProgressProps) {
           {screen.type==='repair'?'追加并打开会话':'确认停止'}
         </Button></>}>
       <strong>{selected ? selected.label + ' · ' + selected.title : grant.goal}</strong>
-      {screen.type==='repair' ? <p>仅将修复要求追加到这项任务的原会话。不会自动发出。每项只能生成一次，实际执行需要手动确认并另计调用。</p> :
+      {screen.type==='repair' ? <>
+        {target?.round && <div className="rounded-xl bg-surface border border-line p-3 space-y-2">
+          <p>本轮记录 · {target.round.id} {target.round.head && ' · '+target.round.head.slice(0,10)}</p>
+          <p className="text-warn">{target.round.message || target.message}</p>
+          <EvidenceBrief files={target.round.files} checks={target.round.checks}/>
+          {target.round.checks.filter(c=>c.state==='failed').map((c,i)=><details key={i}>
+            <summary className="cursor-pointer">失败原文 · {c.name}</summary>
+            <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all select-text text-xs">{c.detail || '未记录详细输出'}</pre>
+          </details>)}
+        </div>}
+        <p>仅将修复要求追加到这项任务的原会话。不会自动发出。每项只能生成一次，可在原会话编辑后确认执行，另计调用。</p>
+        <p className="text-xs text-ink-secondary">先复验失败项，再核对完整交付检查。</p>
+      </> :
         <p>{taskId?'停止此项后，依赖它的任务可能无法继续。':'将停止后续派发并请求停止在途工作。'}已执行的操作不会自动撤销，请根据实际回执核对。</p>}
     </GroupSurface>}
   </>;

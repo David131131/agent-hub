@@ -1,3 +1,5 @@
+import { ForkSession } from './ForkSession';
+import type { forkRequest } from './model';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, CircleHelp, Square } from 'lucide-react';
 import type { WorkSession, WorkState } from '../../shared/workSessions';
@@ -14,7 +16,8 @@ export type Actions = {
   pending: string; stopping: boolean;
 };
 
-export function Composer({ session, state, channel, drafts, actions, review, assist, evidence, onClearEvidence }: {
+export function Composer({ fork, session, state, channel, drafts, actions, review, assist, evidence, onClearEvidence }: {
+  fork:(command:NonNullable<ReturnType<typeof forkRequest>>)=>void;
   session: WorkSession; state: WorkState; channel: Channel; drafts: Drafts; actions: Actions;
   evidence?:Evidence; onClearEvidence?:(file:File)=>void;
   review:(id:string)=>void; assist:(requestId?:string)=>void;
@@ -117,6 +120,7 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
           {working ? '保留的候选' : '继续修改候选'} <code>{candidate?.head ? source?.slice(0,10) : '运行号 ' + candidateId}</code>
           {!working && candidateId !== last?.id && ' · 保留此前改动'}
         </span>
+        <ForkSession session={session} state={state} disabled={locked || !channel.ready} confirm={fork}/>
         {candidate?.canReview && last?.id !== candidate.id &&
           <Button size="sm" variant="ghost" className="ml-auto shrink-0" onClick={() => review(candidate.id)}>审阅保留的候选</Button>}
       </div>}
@@ -166,7 +170,7 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
                 await channel.change({type:'stop',projectKey:state.projectKey,id,requestId:last.id});
               },true)}><Square size={11}/>{last.phase === 'stopping' ? '正在停止' : last.phase === 'waiting' && /排队|等待名额|并发/.test(last.message) ? '取消排队' : '停止本轮'}</Button>
             : <Button size="sm" variant="primary" className="shrink-0" disabled={!allowed} title="⌘ / Ctrl + Enter" onClick={run}>
-              {candidateId ? '继续修改' : '开始工作'}<ArrowUp size={14}/>
+              {candidateId ? '继续修改' : session.forkedFrom ? '从候选开始工作' : '开始工作'}<ArrowUp size={14}/>
             </Button>}
         </div>
       </div>
