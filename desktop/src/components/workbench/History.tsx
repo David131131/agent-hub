@@ -9,13 +9,19 @@ import { useWorkbench } from './index';
 import { Panel } from '../deliverables/Panel';
 import { labels, mergeResults, type Result } from './historyModel';
 
-const pageSize = 50;
+import { GlobalResults } from './GlobalSearch';
+import { QuickActions, SearchScope, type Scope } from './SearchScope';
+import { pageSize } from './searchModel';
 export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,active}:{
   items:(q:string)=>Entry[];leadId:string;historyOnly:boolean;close:()=>void;
   open:(row:Result)=>void;pin:(e:Entry)=>void;pinned:string[];active:string;
 }) {
   const shell=useWorkbench()!;
   const lead=shell.lead;
+  const api=shell.globalSearch;
+  const [mode,select]=useState<Scope>('local');
+  const [opening,setOpening]=useState(false);
+  const scope=api ? mode : 'local';
   const [query,search]=useState('');
   const [onlyLead,filter]=useState(historyOnly);
   const [result,show]=useState<{query:string;rows:ConversationSummary[];error?:string}>();
@@ -23,8 +29,9 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
   const scroll=useRef<HTMLButtonElement>(null);
   const input=useRef<HTMLInputElement>(null);
   const q=query.trim();
-  useEffect(()=>{input.current?.focus();},[]);
+  useEffect(()=>{input.current?.focus();},[scope]);
   useEffect(()=>{
+    if (scope!=='local') return;
     let valid=true;
     show(undefined);
     const t=window.setTimeout(async()=>{
@@ -38,9 +45,9 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
       }
     },q?150:0);
     return ()=>{valid=false;window.clearTimeout(t);};
-  },[q,leadId,lead]);
+  },[q,leadId,lead,scope]);
   const found=result?.query===q ? result : undefined;
-  const rows = pinnedFirst(mergeResults(items(q),found?.rows ?? [],leadId,onlyLead), pinned, row=>row.entry.key);
+  const rows = scope!=='local' ? [] : pinnedFirst(mergeResults(items(q),found?.rows ?? [],leadId,onlyLead), pinned, row=>row.entry.key);
   const pinnedKeys = new Set(pinned);
   const index=Math.min(cursor,Math.max(rows.length-1,0));
   const offset=Math.floor(index/pageSize)*pageSize;
@@ -48,6 +55,16 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
   const disabled=(row:Result)=>row.entry.page==='lead' && row.entry.id!==leadId && !!lead.current?.busy;
   useEffect(()=>{scroll.current?.scrollIntoView({block:'nearest'});},[index,found,onlyLead]);
   return <Panel title={tr("搜索会话")} close={close}>
+    <div className="contents" onKeyDown={e=>{
+      if (!api || opening || e.nativeEvent.isComposing || e.repeat || !(e.ctrlKey || e.metaKey) || e.code!=='KeyK') return;
+      e.preventDefault();
+      if (e.altKey) { select('local'); filter(true); move(0); }
+      else select(scope==='local'?'all':scope==='all'?'actions':'local');
+    }}>
+    {api && <SearchScope scope={scope} select={select} disabled={opening}/>}
+    {api && scope==='actions' ? <QuickActions api={api} close={close}/> :
+      api && scope==='all' ? <GlobalResults api={api} query={query} search={search} close={close}
+        opening={opening} setOpening={setOpening}/> : <>
     <label className="rounded-xl border border-line px-3 py-2 flex gap-2 items-center focus-within:border-line-strong">
       <Search size={14} className="text-ink-muted"/>
       <input ref={input} type="search" autoComplete="off" aria-label={tr("搜索项目会话")}
@@ -66,7 +83,7 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
       {[tr("全部"),tr("主线历史")].map((label,i)=><button key={label} aria-pressed={onlyLead===!!i}
         className={'rounded-lg px-2.5 py-1.5 cursor-pointer '+(onlyLead===!!i?'bg-active text-ink':'text-ink-muted')}
         onClick={()=>{filter(!!i);move(0);}}>{label}</button>)}
-      <span className="ml-auto text-ink-muted">{tr("当前项目")}</span>
+      {!api && <span className="ml-auto text-ink-muted">{tr("当前项目")}</span>}
     </div>
     <div className="max-h-[45vh] min-h-0 overflow-auto space-y-1">
       {!found && <p role="status" className="text-xs text-ink-secondary">{tr("正在查找主线历史…")}</p>}
@@ -77,7 +94,7 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
           ref={offset+i===index?scroll:undefined} aria-current={e.key===active?'true':undefined}
           disabled={disabled(rows[offset+i])} onFocus={()=>move(offset+i)} onClick={()=>open(rows[offset+i])}>
           <span className="flex items-center gap-2">
-            <span className="text-ink-muted text-[11px] shrink-0">{h && h.id!==leadId ? '历史主线' : shell.config && e.page==='consult' ? tr("单独讨论") : labels[e.page]}</span>
+            <span className="text-ink-muted text-[11px] shrink-0">{h && h.id!==leadId ? tr("历史主线") : shell.config && e.page==='consult' ? tr("单独讨论") : labels[e.page]}</span>
             <span className="truncate font-medium"><Highlight text={e.title} query={q}/></span>
             {e.key===active && <span className="text-[11px] text-ok shrink-0">{tr("当前")}</span>}
             <span className="text-[11px] text-ink-muted ml-auto max-w-[36%] truncate shrink-0">{h?dateLabel(h.updatedAt):e.member}</span>
@@ -105,5 +122,7 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
     </div>}
     {lead.current?.busy && <p className="text-xs text-warn">{tr("当前任务结束后可切换其他主线。")}</p>}
     <p className="text-xs text-ink-muted"><History size={13} className="inline mr-1"/>{tr("主线可定位正文。工作和单独讨论只搜索已加载的消息。")}</p>
+    </>}
+    </div>
   </Panel>;
 }

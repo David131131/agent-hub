@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import type { GlobalSearch } from '../../shared/workspaceSearch';
 import type { HubConfig } from '../../shared/types';
 import type { ConversationControls } from '../ConversationBar';
 import type { WorkRound, WorkSession } from '../../shared/workSessions';
@@ -19,6 +20,7 @@ export type WorkbenchTarget = {
 
 type Props = {
   children:ReactNode;
+  globalSearch?:GlobalSearch;
   config?:HubConfig;
   leadReady?:boolean;
   dir?:string;
@@ -49,7 +51,7 @@ const Workbench=createContext<Context|null>(null);
 export const useWorkbench=()=>useContext(Workbench);
 export const PageContext=createContext<WorkbenchTarget['kind']|null>(null);
 
-export function WorkbenchProvider({children,dir,config,leadReady,onInspect,inspectOpen,onTargetChange}:Props) {
+export function WorkbenchProvider({children,dir,globalSearch,config,leadReady,onInspect,inspectOpen,onTargetChange}:Props) {
   const [target,select]=useState<WorkbenchTarget|null>(null);
   const [head,setHead]=useState<HTMLDivElement|null>(null);
   const [picker,setPicker]=useState<HTMLDivElement|null>(null);
@@ -65,7 +67,7 @@ export function WorkbenchProvider({children,dir,config,leadReady,onInspect,inspe
   useLayoutEffect(()=>{latest.current=onTargetChange;});
   useLayoutEffect(()=>{latest.current?.(current);},[current]);
   useLayoutEffect(()=>{send(null);save(undefined);},[dir]);
-  return <Workbench.Provider value={{dir,config,leadReady,target:current,select,head,setHead,picker,setPicker,lead,onInspect,
+  return <Workbench.Provider value={{dir,globalSearch,config,leadReady,target:current,select,head,setHead,picker,setPicker,lead,onInspect,
     inspectOpen,command,request,consume,quick:sessions?.items ?? [],summary:sessions?.summary,cache}}>{children}</Workbench.Provider>;
 }
 
