@@ -1,3 +1,5 @@
+import { PageContext, TitleSlot, useWorkbench, useWorkbenchTarget } from './workbench';
+import { useContext, useLayoutEffect } from 'react';
 import { shortcut } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronRight, History, MessageSquare, Pencil, Search, SquarePen, X } from 'lucide-react';
@@ -15,7 +17,7 @@ export interface ConversationControls {
   rename: (title: string) => void;
 }
 
-function dateLabel(value?: string) {
+export function dateLabel(value?: string) {
   if (!value) return '';
   const date = new Date(value);
   if (!Number.isFinite(date.valueOf())) return '';
@@ -30,7 +32,7 @@ function dateLabel(value?: string) {
   });
 }
 
-function Highlight({ text, query }: { text: string; query: string }) {
+export function Highlight({ text, query }: { text: string; query: string }) {
   const needle = query.trim().replace(/\s+/g, ' ');
   const index = text.toLowerCase().indexOf(needle.toLowerCase());
   if (!needle || index < 0) return text;
@@ -202,10 +204,28 @@ function HistoryDialog({
 }
 
 export function ConversationBar({ id, title, busy, canCreate, list, select, create, rename }: ConversationControls) {
+  const shell=useWorkbench();
+  const page=useContext(PageContext);
+  const host=shell?.lead;
+  useWorkbenchTarget(shell?.dir && !page ? {kind:'lead',dir:shell.dir,id} : undefined);
+  useLayoutEffect(()=>{
+    if (!host) return;
+    const controls={id,title,busy,canCreate,list,select,create,rename};
+    host.current=controls;
+    return ()=>{if(host.current===controls) host.current=null;};
+  });
   const [open, setOpen] = useState(false);
+  useEffect(()=>{
+    if (!shell?.command || page || shell.command.dir!==shell.dir) return;
+    shell.consume();
+    if (shell.command.type==='new') {
+      if (!busy && canCreate) create();
+    } else setOpen(true);
+  },[shell?.command,page]);
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(title);
   useEffect(() => {
+    if (shell && page) return;
     const keyboard = (e: KeyboardEvent) => {
       if (
         (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.defaultPrevented &&
@@ -221,11 +241,14 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
     };
     window.addEventListener('keydown', keyboard);
     return () => window.removeEventListener('keydown', keyboard);
-  }, [busy]);
+  }, [busy,!!shell,page]);
 
+  if (shell && page && page!=='lead') return null;
   return (
-    <div className="shrink-0 px-6 pt-1 pb-0.5">
-      <div className="flex items-center gap-2 max-w-[780px] mx-auto">
+    <TitleSlot>
+    <div className={shell?'min-w-0 flex-1':'shrink-0 px-6 pt-1 pb-0.5'}>
+      <div className={shell?'flex items-center gap-2':'flex items-center gap-2 max-w-[780px] mx-auto'}>
+        {shell && <span className="text-ink-muted shrink-0">主线</span>}
         {editing ? (
           <form
             className="flex items-center gap-1 min-w-0 flex-1"
@@ -270,7 +293,7 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
             <Pencil className="w-3 h-3 text-ink-muted shrink-0 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
           </button>
         )}
-        <div className="ml-auto shrink-0 flex items-center gap-1">
+        {(!shell || !page) && <div className="ml-auto shrink-0 flex items-center gap-1">
           <Button
             variant="ghost"
             size="sm"
@@ -291,9 +314,10 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
           >
             <SquarePen className="w-3.5 h-3.5" />
           </Button>
-        </div>
+        </div>}
       </div>
       {open && <HistoryDialog id={id} list={list} select={select} close={() => setOpen(false)} />}
     </div>
+    </TitleSlot>
   );
 }

@@ -1,3 +1,4 @@
+import { TitleSlot, useWorkbench } from '../workbench';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, Paperclip, Pencil, Quote, Square, Trash2, X } from 'lucide-react';
 import type { ConsultationMember, ConsultationProps, ConsultationState, ConsultationTopic } from '../../shared/consultations';
@@ -32,6 +33,7 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
   const { member, obsolete, reason } = binding(topic, state);
   const active = busy(topic);
   const other = state.topics.find(t => t.id !== id && busy(t));
+  const shell=useWorkbench();
   const [dialog, modal] = useState<'rename' | 'delete' | 'quote' | 'return'>();
   const [title, rename] = useState(topic.title);
   const [source, choose] = useState<Source>();
@@ -115,19 +117,26 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
     .filter(Boolean).join(' · ');
   const failedQuestion = phase === 'failed' && messages.at(-1)?.role === 'user' ? messages.at(-1) : undefined;
   return <section className="flex flex-col min-h-0 flex-1" aria-label="独立话题">
-    <header className="flex items-center gap-1 px-4 py-2.5 border-b border-line shrink-0">
-      <div className="flex-1 min-w-0">
-        <h2 className="truncate font-semibold text-sm" title={topic.title}>{topic.title}</h2>
-        <div className="flex items-center gap-1.5 mt-1 text-ink-secondary" title={memberDetail(recipient)}>
+    <TitleSlot>
+    <div className={shell?'flex items-center min-w-0 gap-1.5 w-full':'flex items-center gap-1 px-4 py-2.5 border-b border-line shrink-0'}>
+      {shell && <span className="shrink-0 text-ink-muted">问问</span>}
+      <div className={shell?'flex-1 flex items-center gap-2 min-w-0':'flex-1 min-w-0'}>
+        <button className="truncate font-medium text-[13px] cursor-pointer disabled:cursor-default" title={topic.title}
+          disabled={!!pending || active || obsolete} onClick={()=>{rename(topic.title);modal('rename');}}>{topic.title}</button>
+        <div className={shell?'flex items-center gap-1.5 bg-hover rounded-full px-2 py-1 shrink-0 max-w-[46%]':'flex items-center gap-1.5 mt-1 text-ink-secondary'} title={memberDetail(recipient)}>
           <AgentDot agent={recipient.id} size="xs"/>
-          <span className="truncate">{recipient.name} · {memberDetail(recipient)}</span>
+          <span className="truncate">{recipient.name}{!shell && ' · '+memberDetail(recipient)}</span>{shell && <span className="shrink-0">· 只读</span>}
         </div>
       </div>
       <Button variant="ghost" size="sm" aria-label="重命名话题" disabled={!!pending || active || obsolete}
         onClick={() => { rename(topic.title); modal('rename'); }}><Pencil size={14}/></Button>
       <Button variant="ghost" size="sm" aria-label="删除话题" disabled={!!pending || active}
         onClick={() => modal('delete')}><Trash2 size={14}/></Button>
-    </header>
+      {shell && active && <Button size="sm" variant="danger" className="shrink-0" disabled={stopping || phase==='stopping' || !requestId}
+        onClick={()=>requestId && act(id,async()=>{await change({type:'stop',projectKey,id,requestId});},true)}>
+        <Square size={11}/>{phase==='queued'?'取消排队':'停止咨询'}</Button>}
+    </div>
+    </TitleSlot>
     <div ref={feed} className="flex-1 min-h-0 overflow-auto px-4 py-3">
       <div className="max-w-3xl mx-auto space-y-4">
         {messages.length > count && <Button size="sm" onClick={() => {
@@ -210,7 +219,7 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
             <Button size="sm" variant="ghost" className="shrink-0" disabled={obsolete || pending === id}
               onClick={() => modal('quote')}><Quote size={13}/>引用主对话</Button>
             {text.length > textLimit - 500 && <span className="truncate text-ink-muted">{text.length}/{textLimit}</span>}
-            {active ? <Button size="sm" className="ml-auto shrink-0" variant="danger"
+            {active ? shell ? <span role="status" className="ml-auto">{phaseLabel[phase]}</span> : <Button size="sm" className="ml-auto shrink-0" variant="danger"
               disabled={stopping || phase === 'stopping' || !requestId} onClick={() => requestId && act(id, async () => {
                 await change({ type: 'stop', projectKey, id, requestId });
               }, true)}><Square size={11}/>{phase === 'queued' ? '取消排队' : '停止咨询'}</Button>

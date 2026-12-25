@@ -1,3 +1,7 @@
+import { createPortal } from 'react-dom';
+import { useContext } from 'react';
+import { useWorkbench, PageContext } from './workbench';
+import { Panel } from './deliverables/Panel';
 import { useUsage } from './UsageControls';
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronUp, Users } from 'lucide-react';
@@ -51,6 +55,10 @@ export function ModelPickerBar({
   onUpdateAgent,
 }: ModelPickerBarProps) {
   const usage = useUsage();
+  const shell=useWorkbench();
+  const page=useContext(PageContext);
+  const [settings,show]=useState(false);
+  useEffect(()=>{show(false);setOpenAgent(null);},[page,shell?.dir]);
   const preset = usage && (usage.settings.mode === 'economy' || usage.settings.mode === 'quality');
   if (preset) meetingEnabled = usage.settings.mode === 'quality';
   const [alignRight, setAlignRight] = useState(false);
@@ -108,9 +116,9 @@ export function ModelPickerBar({
     setOpenAgent(id);
   };
 
-  return (
-    <div ref={wrapRef} className="relative flex flex-wrap items-center justify-between gap-2 pt-2">
-      <div className="flex flex-wrap items-center gap-1.5">
+  const content=(
+    <div ref={wrapRef} className={shell?'relative space-y-3':'relative flex flex-wrap items-center justify-between gap-2 pt-2'}>
+      <div className={shell?'grid gap-1.5':'flex flex-wrap items-center gap-1.5'}>
         {visible.map((id) => {
           const agentCfg = modelSettings(config.agents, id);
           const effortVal = modelEffort(id, agentCfg.model, agentCfg.effort);
@@ -145,7 +153,7 @@ export function ModelPickerBar({
 
               {isOpen ? (
                 <div
-                  className={`absolute bottom-9 ${alignRight ? 'right-0' : 'left-0'} z-30 w-[280px] max-h-[65vh] overflow-y-auto elevated-panel rounded-2xl border border-line p-3 space-y-3 animate-fade-up`}
+                  className={`${shell ? 'relative mt-1' : 'absolute bottom-9 ' + (alignRight ? 'right-0' : 'left-0')} z-30 w-[280px] max-h-[65vh] overflow-y-auto elevated-panel rounded-2xl border border-line p-3 space-y-3 animate-fade-up`}
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 text-[12.5px] font-semibold text-ink">
@@ -310,7 +318,7 @@ export function ModelPickerBar({
       {/* Kickoff meeting toggle */}
       <button
         aria-pressed={meetingEnabled}
-        onClick={preset ? usage.show : onToggleMeeting}
+        onClick={preset ? ()=>{ show(false);usage.show(); } : onToggleMeeting}
         title={
           preset
             ? '由项目工作模式控制，点击打开用量中心'
@@ -327,6 +335,21 @@ export function ModelPickerBar({
         <Users className="w-3.5 h-3.5" />
         全员评审
       </button>
+      {shell && <p className="text-xs text-ink-secondary">全员评审会邀请已启用成员参与讨论，可能增加调用。成员和模型设置只针对当前项目。</p>}
     </div>
   );
+  if (!shell) return content;
+  if (!shell.picker || (page && page!=='lead')) return null;
+  return createPortal(<>
+    <button type="button" onClick={()=>show(true)} aria-label="主线成员设置" aria-expanded={settings}
+      className="rounded-full bg-hover px-2.5 py-1.5 inline-flex gap-1.5 items-center text-xs cursor-pointer">
+      <AgentDot agent={lead}/><span className="max-w-[12vw] truncate font-medium">{agentMeta(lead).shortName}</span>
+      <span className="text-ink-secondary">{meetingEnabled?'全员评审':'讨论与规划'}</span>
+      <ChevronUp size={12} className={settings?'':'rotate-180'}/>
+    </button>
+    {settings && <Panel title="主线成员设置" close={()=>{show(false);setOpenAgent(null);}}>
+      <p className="text-ink-secondary text-xs">负责人为 {agentMeta(lead).name}。执行计划前仍需确认。</p>
+      {content}
+    </Panel>}
+  </>,shell.picker);
 }

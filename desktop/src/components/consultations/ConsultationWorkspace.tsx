@@ -1,3 +1,4 @@
+import { PageContext, TitleSlot, useWorkbench, useWorkbenchTarget, workTarget } from '../workbench';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BriefcaseBusiness, ChevronRight, ListTodo, MessageCircle, MessageSquarePlus, Search, Users } from 'lucide-react';
 import type { ConsultationMember, ConsultationProps, ConsultationState, ConsultationTopic } from '../../shared/consultations';
@@ -86,10 +87,17 @@ function Project(props: WorkspaceProps) {
   const selectedId = selected ?? running?.id ?? state?.topics[0]?.id ?? '';
   const current = working ? 'work:' + (resolved?.id ?? chosen) :
     open ? 'consult:' + selectedId : 'lead:' + workspace.conversationId;
+  const shell=useWorkbench();
+  const visibleTopic=state?.topics.find(t=>t.id===selectedId);
+  const latest=resolved?.rounds.at(-1);
+  useWorkbenchTarget(!shell || !state ? undefined :
+    working && resolved ? workTarget(dir,resolved,latest) :
+      {dir,kind:page,id:working?'':open ? visibleTopic?.id ?? '' : workspace.conversationId});
   const tab = (active: boolean) => 'shrink-0 rounded-lg px-3 h-7 inline-flex items-center gap-1.5 font-medium cursor-pointer ' +
     (active ? 'bg-active text-ink' : 'text-ink-secondary hover:bg-hover');
-  return <div className="h-full min-h-0 flex flex-col text-ink" data-consultations="">
-    <nav aria-label="对话工作区" className="app-no-drag shrink-0 flex items-center gap-1 px-3 py-1.5 border-b border-line text-xs">
+  return <PageContext.Provider value={shell && (state || !error) ? page : null}>
+  <div className="h-full min-h-0 flex flex-col text-ink" data-consultations="">
+    {!shell && <nav aria-label="对话工作区" className="app-no-drag shrink-0 flex items-center gap-1 px-3 py-1.5 border-b border-line text-xs">
       <button className={tab(!open && !working)} aria-pressed={!open && !working} onClick={() => navigate(false)}>
         <MessageCircle size={14}/>Lead 主对话
       </button>
@@ -99,19 +107,25 @@ function Project(props: WorkspaceProps) {
       {work && <button className={tab(working)} aria-pressed={working} onClick={showWork}>
         <BriefcaseBusiness size={14}/>工作会话
       </button>}
-      {state && <SessionSwitcher key={state.projectKey} dock={props.sessionDock} workspace={workspace}
-        state={state} work={channel.state} current={current} intent={intent}
+    </nav>}
+    {state && <SessionSwitcher key={state.projectKey} dock={props.sessionDock} workspace={workspace}
+        state={state} work={channel.state} hasWork={!!work} current={current} intent={intent}
         ready={!error && (!work || channel.ready)} open={entry => {
           if (entry.page === 'work') { pickWork(entry.id); showWork(); }
           else if (entry.page === 'consult') go(entry.id);
           else navigate(false);
         }}/>}
+    {!shell && (running || !!tasks.length) && <div className="flex gap-2 items-center text-xs px-3">
       {running && <button className="truncate text-activity cursor-pointer hover:underline px-1"
         onClick={() => go(running.id)}>{running.member.name} · {phaseLabel[running.phase]}</button>}
       {!!tasks.length && <Button className="ml-auto shrink-0" variant="ghost" size="sm" onClick={onBoard}>
         <ListTodo size={14}/>原任务 · {tasks.length}<ArrowUpRight size={13}/>
       </Button>}
-    </nav>
+    </div>}
+    {shell && ((working && !resolved) || (open && !visibleTopic)) && <TitleSlot>
+      <span className="text-ink-muted">{working?'工作':'问问'}</span>
+      <span className="font-medium text-[13px]">{working?'选择执行成员':'选择咨询成员'}</span>
+    </TitleSlot>}
     <div className={open || working ? 'hidden' : 'flex-1 min-h-0'} inert={open || working}>{children}</div>
     {work && <WorkSessionWorkspace {...work} channel={channel} selected={chosen} select={pickWork} visible={working} compact={!!props.sessionDock}
       reviewers={error ? [] : state?.members}
@@ -123,7 +137,7 @@ function Project(props: WorkspaceProps) {
     </div>}
     {state && <Topics key={state.projectKey} {...props} session={session} state={state} open={open}
       selected={selectedId} go={go} intent={intent} lead={() => navigate(false)}/>}
-  </div>;
+  </div></PageContext.Provider>;
 }
 
 type DeskProps = ConsultationProps & {
@@ -132,6 +146,7 @@ type DeskProps = ConsultationProps & {
 };
 
 function Topics({ state, session, intent, go, lead, open, selected, workspace, statuses, onBoard, onBringBack, sessionDock }: DeskProps) {
+  const shell=useWorkbench();
   const { projectKey, topics } = state;
   const drafts = useDrafts(projectKey, session.change);
   const [listOpen, showList] = useState(false);
@@ -215,7 +230,7 @@ function Topics({ state, session, intent, go, lead, open, selected, workspace, s
   }
 
   return <div className="app-no-drag flex flex-1 min-h-0 text-xs" data-topics="">
-    {(!sessionDock || listOpen) && <aside className="flex flex-col w-[clamp(172px,19vw,252px)] shrink-0 border-r border-line bg-sidebar p-2.5 gap-2">
+    {!shell && (!sessionDock || listOpen) && <aside className="flex flex-col w-[clamp(172px,19vw,252px)] shrink-0 border-r border-line bg-sidebar p-2.5 gap-2">
       <Button size="md" className="w-full" onClick={() => { search(''); go(''); }}>
         <MessageSquarePlus size={14}/>新话题
       </Button>
@@ -231,7 +246,7 @@ function Topics({ state, session, intent, go, lead, open, selected, workspace, s
       </div>
     </aside>}
     <div className="flex-1 min-w-0 flex flex-col">
-      {sessionDock && <div className="flex gap-1 px-3 pt-1.5 shrink-0">
+      {!shell && sessionDock && <div className="flex gap-1 px-3 pt-1.5 shrink-0">
         <Button variant="ghost" size="sm" aria-pressed={listOpen} onClick={() => showList(!listOpen)}><Search size={13}/>话题列表</Button>
         <Button variant="ghost" size="sm" onClick={() => { search(''); go(''); }}><MessageSquarePlus size={13}/>新话题</Button>
       </div>}
@@ -244,7 +259,7 @@ function Topics({ state, session, intent, go, lead, open, selected, workspace, s
             <Button size="sm" onClick={session.refresh}>重新加载</Button></p>}
           <h2 className="text-base font-semibold">想问哪位成员？</h2>
           <p className="mt-1 mb-4 leading-relaxed text-ink-secondary">
-            新话题只读，与原任务分开。查看原任务会打开看板。只有发送问题才会调用模型。
+            问问只读，与原任务分开。查看原任务会打开总览。只有发送问题才会调用模型。
           </p>
           <div className="divide-y divide-line">
             {state.members.map(member => <MemberRow key={member.id} member={member} workspace={workspace}
