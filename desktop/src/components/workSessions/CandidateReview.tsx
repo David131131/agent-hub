@@ -8,7 +8,7 @@ import { PatchExcerpt } from './PatchExcerpt';
 import { useGroupAction } from './useGroupAction';
 import type { Channel } from './useWorkState';
 import { eligibleForReview, reviewIssue, safeReviewFile } from './recovery';
-import { availableMaterials, compactPatch, handoffText, type Material } from './handoff';
+import { availableMaterials, patchMaterials, handoffText, type PatchMode, type SelectedMaterial } from './handoff';
 import { ReviewMaterials } from './ReviewMaterials';
 
 type Props = Pick<WorkSessionProps, 'onConsultDraft'> & {
@@ -43,7 +43,14 @@ function ReviewForm({session, projectKey, round, others, channel, state, disable
   const [preview, show] = useState('');
   const [available] = useState(()=>availableMaterials(session, round));
   const [files] = useState(()=>round.files.filter(safeReviewFile));
-  const [parts, change] = useState<Material[]>([]);
+  const [parts, change] = useState<SelectedMaterial[]>([]);
+  const [mode, setMode] = useState<PatchMode>('context');
+  function switchMode(next: PatchMode) {
+    if (next === mode || pending) return;
+    setMode(next);
+    change(previous => previous.map(({alternate, ...current}) =>
+      alternate ? {...alternate, alternate:current} : current));
+  }
   const [waiting, wait] = useState('');
   const {pending, error, alive, run} = useGroupAction();
   const recipient = others.find(m => key(m) === chosen);
@@ -83,9 +90,11 @@ function ReviewForm({session, projectKey, round, others, channel, state, disable
     void run(async () => {
       wait(name);
       try {
-        const material = compactPatch(name, await patch(round.id,name));
+        const variants = patchMaterials(name, await patch(round.id,name));
+        const material = variants[mode];
         if (material.issue) throw Error(material.issue);
-        change(prev => [...prev, material]);
+        const alternate = variants[mode === 'context' ? 'changes' : 'context'];
+        change(prev => [...prev, {...material, alternate}]);
       } finally {
         if (alive.current) wait('');
       }
@@ -128,7 +137,7 @@ function ReviewForm({session, projectKey, round, others, channel, state, disable
         </option>)}
       </select>
       <ReviewMaterials available={available} files={read ? files : []} selected={parts}
-        waiting={waiting} disabled={pending} change={change} load={load}/>
+        mode={mode} selectMode={switchMode} waiting={waiting} disabled={pending || mismatch} change={change} load={load}/>
       <label className="block">{tr("关注问题（可选）")}
         <textarea className={field} aria-label={tr("关注问题")} rows={2} value={question} maxLength={1600} onChange={e=>ask(e.target.value)}/>
       </label>

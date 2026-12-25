@@ -1,18 +1,21 @@
 import { tr } from '../../i18n/index.js';
 import { field, hint } from './GroupSurface';
-import { fileId, fileLimit, type Material } from './handoff';
+import { fileId, fileLimit, type Material, type PatchMode, type SelectedMaterial } from './handoff';
+import { CoverageNotice, ReviewMode } from './ReviewMode';
 
 type Props = {
   available: Material[];
   files: string[];
-  selected: Material[];
+  selected: SelectedMaterial[];
+  mode: PatchMode;
+  selectMode: (mode: PatchMode) => void;
   waiting: string;
   disabled: boolean;
-  change: (parts: Material[]) => void;
+  change: (parts: SelectedMaterial[]) => void;
   load: (name: string) => void;
 };
 
-export function ReviewMaterials({available, files, selected, waiting, disabled, change, load}: Props) {
+export function ReviewMaterials({available, files, selected, mode, selectMode, waiting, disabled, change, load}: Props) {
   const count = selected.filter(item => item.id.startsWith('file:')).length;
   const row = (id: string, title: string, source?: Material) => {
     const item = selected.find(part => part.id === id);
@@ -35,11 +38,11 @@ export function ReviewMaterials({available, files, selected, waiting, disabled, 
       </label>
       {issue && <p className={hint}>{issue}</p>}
       {item && !issue && <>
-        {item.shortened && <p className={hint}>{tr("材料已节选，请核对上下文。")}</p>}
+        {item.coverage ? <CoverageNotice item={item}/> : item.shortened && <p className={hint}>{tr("材料已节选，请核对上下文。")}</p>}
         <textarea aria-label={tr("编辑{0}", title)} className={field + ' mt-1 block text-xs' + (source?'':' font-mono')}
           rows={Math.min(5, Math.ceil(item.text.length / 46) + item.text.split('\n').length)}
           maxLength={8001} disabled={disabled} value={item.text}
-          onChange={e => change(selected.map(part => part === item ? {...item, text:e.target.value} : part))}/>
+          onChange={e => change(selected.map(part => part === item ? {...item, text:e.target.value, edited:true} : part))}/>
       </>}
     </div>;
   };
@@ -51,7 +54,8 @@ export function ReviewMaterials({available, files, selected, waiting, disabled, 
       <h4 className="text-xs text-ink-secondary pt-2 border-t border-line">
         {tr("文件差异 · 只读勾选的文件，最多 {0} 个", fileLimit)}
       </h4>
-      <div className="max-h-48 overflow-auto">
+      <ReviewMode mode={mode} select={selectMode} disabled={disabled}/>
+      <div className="max-h-64 overflow-auto">
         {files.map(name => row(fileId(name), name))}
       </div>
     </>}

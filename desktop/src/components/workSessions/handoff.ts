@@ -15,6 +15,10 @@ export type Material = {
   issue?: string;
 };
 
+// Only the active version participates in handoffText. The other editable
+// excerpt lives in the open form and is discarded on deselection.
+export type SelectedMaterial = Material & {alternate?: Material};
+
 const filtered = () => tr("可能含有凭证、私人信息或本机路径，已排除。请手动选取安全片段。");
 
 function concise(id: string, title: string, raw: string, limit: number, truncated = false): Material {
