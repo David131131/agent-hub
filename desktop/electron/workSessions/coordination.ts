@@ -1,3 +1,4 @@
+import { FileChecks } from '../../../src/core/verification.js';
 import { randomUUID } from 'node:crypto';
 import { inspectRepairSource, type RepairSource } from '../../../src/core/desktopRepair.js';
 import { assertProject } from '../../../src/core/projectIdentity.js';
@@ -15,6 +16,7 @@ export type CoordinationHooks = {
   validate: () => Promise<void>; claim: () => void };
 // Passed only by the coordinator, never parsed from WorkCommand or stored.
 export interface Binding extends TurnLimit {
+  fileChecks: FileChecks;
   controller: AbortController;
   checkSource: (source: RepairSource) => void;
   round: (r: WorkRound) => void;
@@ -90,6 +92,7 @@ export class Coordinations {
 
 class Job {
   readonly ledger: Ledger;
+  private readonly files = new FileChecks();
   private readonly controllers: AbortController[];
   private readonly combining = new AbortController();
   private expired = false;
@@ -322,13 +325,12 @@ class Job {
     };
     // An acknowledgement only covers this particular next dispatch. Never
     // authorise later calls, or count a cancelled confirmation as a model turn.
-    let acknowledged = false;
     const over = () => !!grant.tokenAlert && (ledger.reportedTokens ?? 0) >= grant.tokenAlert;
     return {
       grantId: grant.id,
+      fileChecks: this.files,
       beforeTurn: async () => {
         guard();
-        acknowledged = false;
         if (ledger.calls >= grant.callLimit) throw new BudgetExceeded(grant.callLimit, 0, 'grant');
         if (!over()) return;
         const proceed = await this.hooks.confirmBudget?.(
@@ -336,7 +338,7 @@ class Job {
         );
         guard();
         if (!proceed) throw Error('已取消后续调用。可缩小工作范围后再发起。');
-        acknowledged = true;
+        return true;
       },
       onUsage: (tokens) => {
         if (tokens === undefined || !Number.isSafeInteger(tokens) || tokens < 0)
@@ -363,10 +365,9 @@ class Job {
           signal.removeEventListener('abort', stop);
         }
       },
-      reserve: () => {
+      reserve: (acknowledged = false) => {
         // A parallel worker may have finished during asynchronous revalidation.
         if (over() && !acknowledged) throw Error('委托已达到用量提醒值，请核对后重新确认。');
-        acknowledged = false;
         guard();
         if (ledger.calls >= grant.callLimit) throw new BudgetExceeded(grant.callLimit, 0, 'grant');
         ledger.calls++;

@@ -86,6 +86,7 @@ export async function combine(
           settings,
           signal,
           baseline: [],
+          fileChecks: binding?.fileChecks,
           batchChecks: mode !== 'ask',
           files,
           permissions: {

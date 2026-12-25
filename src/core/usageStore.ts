@@ -157,10 +157,10 @@ function finishReservation(file: string, entry: UsageRecord, result: AgentRunRes
 // meter tag instead of relying on the async context of the original request.
 export interface TurnLimit {
   grantId?: string;
-  beforeTurn?(): Promise<void>;
+  beforeTurn?(): Promise<boolean | void>;
   onUsage?(tokens?: number): void;
   validate(): Promise<void>;
-  reserve(): () => void; // refund only if dispatch definitely did not happen
+  reserve(acknowledged?: boolean): () => void; // refund only if dispatch definitely did not happen
 }
 const limits = new Map<string, { dir: string; agent: AgentId; limit: TurnLimit }>();
 export async function withTurnLimit<T>(
@@ -198,9 +198,10 @@ export async function meterTurn<T extends AgentRunResult>(
       await recheckAfterQueue?.();
       signal?.throwIfAborted();
     }
+    let acknowledged = false;
     if (guard) {
       if (guard.dir !== dir || guard.agent !== key) throw Error('委托项目或成员已经改变。');
-      await guard.limit.beforeTurn?.();
+      acknowledged = (await guard.limit.beforeTurn?.()) === true;
       signal?.throwIfAborted();
       await guard.limit.validate();
       signal?.throwIfAborted();
@@ -211,7 +212,7 @@ export async function meterTurn<T extends AgentRunResult>(
     if (!guard) return await dispatch(dir, key, tag, signal, send);
     // Both reservations are synchronous. Another ready task cannot spend
     // the last grant between validation, the daily slot and the call.
-    const refund = guard.limit.reserve();
+    const refund = guard.limit.reserve(acknowledged);
     let started = false;
     let response: T | undefined;
     try {

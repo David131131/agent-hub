@@ -492,7 +492,11 @@ export class WorkCenter {
         binding,
         validateGroup: (source) => {
           binding?.checkSource(source);
-          if (!s.candidateId && s.forkedFrom) pinnedSource(book, s.forkedFrom, s.member.fingerprint);
+          if (!s.candidateId && s.forkedFrom) {
+            pinnedSource(book, s.forkedFrom, s.member.fingerprint);
+            if (!source.candidateKey || book.entries.get(s.forkedFrom.sessionId)?.candidateKey !== source.candidateKey)
+              throw stale();
+          }
           if (!pair) return;
           const peer = book.entries.get(pair.ids.find((id) => id !== s.id)!);
           if (

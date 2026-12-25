@@ -49,7 +49,13 @@ export async function runHubWorker(
   const model = createTurn(target);
   const turn: Turn = (request) => {
     validate();
-    return meterTurn(dir, agent, tag, request.signal, () => model(request), async () => {
+    const contextChars = {
+      ...tag.contextChars,
+      prompt: request.messages.find(m => m.role === 'user')?.content.length,
+      system: request.messages.find(m => m.role === 'system')?.content.length,
+      references: request.messages.reduce((n, m) => n + (m.role === 'tool' ? m.content.length : 0), 0),
+    };
+    return meterTurn(dir, agent, { ...tag, contextChars }, request.signal, () => model(request), async () => {
       validate();
       await opts.recheckAfterQueue?.();
     });

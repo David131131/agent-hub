@@ -87,6 +87,32 @@ function clip(text: string, limit: number) {
   return text.slice(0, limit - marker.length).replace(/[\uD800-\uDBFF]$/, '') + marker;
 }
 
+// Compact the wire copy only. Keep every call and receipt paired. Never
+// deduplicate different tool inputs, failures or a clipped / superseded read.
+export function compactToolEvidence(messages: ToolMessage[]): ToolMessage[] {
+  const calls = new Map<string, string>();
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    for (const call of message.calls) calls.set(call.id, JSON.stringify([call.name, call.arguments]));
+  }
+  const seen = new Map<string, string>();
+  const out = [...messages];
+  for (let i = out.length - 1; i >= 0; --i) {
+    const m = out[i];
+    if (m.role !== 'tool') continue;
+    if (!['read_file', 'list_files', 'search_files', 'git_status', 'git_diff'].includes(m.name)) {
+      seen.clear();
+      continue;
+    }
+    const key = calls.get(m.id);
+    if (!key || m.content.length < 512 || m.content.includes('…') || m.content.startsWith('工具执行失败')) continue;
+    if (seen.get(key) === m.content) {
+      out[i] = { ...m, content: '内容与后面同参数的工具结果完全相同，见后文。' };
+    } else seen.set(key, m.content);
+  }
+  return out;
+}
+
 export async function runHubLoop(prompt: string, opts: AgentRunOptions, context: Context): Promise<AgentRunResult> {
   const start = Date.now();
   let dispatched = false;
@@ -159,7 +185,7 @@ export async function runHubLoop(prompt: string, opts: AgentRunOptions, context:
   try {
     for (let round = 1; round <= maxTurns; round++) {
       stage = '请求模型';
-      const messages = [...base, ...history.flat()];
+      const messages = [...base, ...compactToolEvidence(history.flat())];
       const timeoutMs = remaining();
       dispatched = true; // Uncertain dispatch on an exception or timeout remains counted.
       const reply = await Promise.race([context.turn({ messages, tools: context.tools, signal, timeoutMs }), stopped]);

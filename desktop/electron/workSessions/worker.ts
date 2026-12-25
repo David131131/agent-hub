@@ -211,6 +211,7 @@ export async function perform(input: Input) {
         const settings = hub.config.verification;
         const commands = discoverChecks(targetDir, settings);
         const checks = await verify({
+          fileChecks: input.binding?.fileChecks,
           batchChecks: mode !== 'ask',
           dir: targetDir,
           original: dir,

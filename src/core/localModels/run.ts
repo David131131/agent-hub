@@ -1,3 +1,4 @@
+import { usageReportFor } from '../adapters/usage.js';
 import type { LocalModelInfo, LocalModelRef, LocalRequestOptions, LocalRunOptions, LocalRunResult } from './types.js';
 import type { TurnRequest, TurnResult } from '../engine/protocol.js';
 import { toolInput } from './toolTurn.js';
@@ -139,7 +140,7 @@ async function exchange(
       });
       return { text, ...result, usage, structured: parsed };
     });
-    return { ...base, ...answer, dispatched, ok: true, tokens: usage?.totalTokens, durationMs: Date.now() - start };
+    return { ...base, ...answer, dispatched, ok: true, ...usageReportFor(usage, 'other', 'request'), durationMs: Date.now() - start };
   } catch (e) {
     const error = safeError(e);
     return {
@@ -150,7 +151,7 @@ async function exchange(
       error: error.message,
       errorCode: error.code,
       usage,
-      tokens: usage?.totalTokens,
+      ...usageReportFor(usage, 'other', 'request'),
       durationMs: Date.now() - start,
     };
   }

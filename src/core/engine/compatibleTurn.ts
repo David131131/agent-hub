@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { failedText } from '../adapters/text.js';
-import { reportedTokens } from '../adapters/usage.js';
+import { usageReportFor, type UsageReport } from '../adapters/usage.js';
 import { apiCredentials } from '../connections.js';
 import type { ToolCall, TurnRequest, TurnResult } from './protocol.js';
 
@@ -131,10 +131,10 @@ async function readReply(response: Response, signal: AbortSignal): Promise<unkno
 export async function compatibleToolTurn(model: string, endpoint: string, request: TurnRequest): Promise<TurnResult> {
   const start = Date.now();
   let dispatched = false;
-  let tokens: number | undefined;
+  let usage: UsageReport = {};
   let deadline: AbortSignal | undefined;
   const fail = (error: string, errorKind: TurnResult['errorKind'] = 'service'): TurnResult =>
-    ({ ...failedText(error, start), errorKind, dispatched, tokens });
+    ({ ...failedText(error, start), errorKind, dispatched, ...usage });
 
   if (request.signal.aborted) return fail('已取消');
   let config;
@@ -166,7 +166,7 @@ export async function compatibleToolTurn(model: string, endpoint: string, reques
     });
     failure = '模型回复不完整或工具调用格式无效。';
     const data = await readReply(response, signal).catch(() => undefined);
-    tokens = reportedTokens((data as { usage?: unknown } | undefined)?.usage);
+    usage = usageReportFor((data as { usage?: unknown } | undefined)?.usage, 'compatible', 'request');
     signal.throwIfAborted();
     if (response.redirected) return fail('已拒绝自定义 API 重定向。');
     if (!response.ok) {
@@ -175,7 +175,7 @@ export async function compatibleToolTurn(model: string, endpoint: string, reques
       return fail('接口请求失败（HTTP ' + response.status + '）');
     }
     const result = decode(data, names, ids);
-    return { ok: true, ...result, dispatched, tokens, stdout: '', stderr: '', exitCode: null, durationMs: Date.now() - start };
+    return { ok: true, ...result, dispatched, ...usage, stdout: '', stderr: '', exitCode: null, durationMs: Date.now() - start };
   } catch {
     return fail(request.signal.aborted ? '已取消' : deadline?.aborted ? '模型接口请求超时。' : failure);
   }
