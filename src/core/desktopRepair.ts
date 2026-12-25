@@ -25,16 +25,12 @@ const changed = () => new Error('项目、分支或候选版本已改变，请�
 /** A report's version is pinned before the first approval, never inferred from the latest run. */
 export async function inspectRepairSource(dir: string, runId?: string, workSessionId?: string): Promise<RepairSource> {
   const key = projectKey(dir);
-  const [root, base, ref, clean] = await Promise.all([
-    G.atRepoRoot(dir),
-    G.headSha(dir),
-    G.branchRef(dir),
-    G.isClean(dir),
-  ]);
-  if (!root || !base || !objectId.test(base) || !ref.startsWith('refs/heads/') || !clean)
+  const [revision, clean] = await Promise.all([G.rootRevision(dir), G.isClean(dir)]);
+  if (!revision || !objectId.test(revision.head) || !clean)
     throw Error(workSessionId
       ? '工作会话需要在 Git 项目根目录打开已提交的分支。请先保存并提交本地改动。'
       : '桌面修复需要已提交且干净的 Git 项目和当前分支，请先核对本地改动。');
+  const {head: base, ref} = revision;
   let head = base;
   let candidateKey: string | undefined;
   if (runId !== undefined) {

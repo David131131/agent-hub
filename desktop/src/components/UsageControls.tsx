@@ -73,6 +73,7 @@ export function UsageProvider({
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [period, select] = useState<UsagePeriod>();
+  const [tab, setTab] = useState<Tab>('stage');
   const [tick, refresh] = useState(0);
   const seq = useRef(0);
   const lock = useRef(false);
@@ -116,28 +117,31 @@ export function UsageProvider({
     // A progress snapshot omits the transcript and meter. Coalesce log bursts into
     // one local read, keeping usage out of the high-frequency workspace channel.
     let pending: number | undefined;
-    if (busy && period) {
-      onProgress.current = () => {
-        if (pending !== undefined || document.hidden) return;
-        pending = window.setTimeout(() => {
-          pending = undefined;
-          whenVisible();
-        }, 750);
-      };
-    }
+    const invalidate = () => {
+      if (pending !== undefined || document.hidden) return;
+      pending = window.setTimeout(() => {
+        pending = undefined;
+        whenVisible();
+      }, 300);
+    };
+    const unsubscribe = client.onUsageChanged?.(changedDir => {
+      if (changedDir === dir || (period && tab === 'project')) invalidate();
+    });
+    if (!unsubscribe && busy && period) onProgress.current = invalidate;
     void fetch();
     const timer = window.setInterval(whenVisible, busy && period ? 5000 : 60000);
     window.addEventListener('focus', whenVisible);
     document.addEventListener('visibilitychange', whenVisible);
     return () => {
       stop = true;
+      unsubscribe?.();
       onProgress.current = undefined;
       clearTimeout(pending);
       clearInterval(timer);
       window.removeEventListener('focus', whenVisible);
       document.removeEventListener('visibilitychange', whenVisible);
     };
-  }, [client, dir, period, busy, tick]);
+  }, [client, dir, period, busy, tick, tab === 'project']);
   useEffect(() => {
     onProgress.current?.();
   }, [revision]);
@@ -170,6 +174,7 @@ export function UsageProvider({
           name={name ?? '当前项目'}
           dir={dir}
           config={config}
+          tab={tab} setTab={setTab}
           period={period}
           select={select}
           refresh={() => refresh((n) => n + 1)}
@@ -333,15 +338,17 @@ function StageUsage({ records }: { records: UsageRecord[] }) {
 }
 
 function Statistics({
+  tab, setTab,
   records,
   projects,
   dir,
 }: {
   records: UsageRecord[];
+  tab: Tab;
+  setTab: (tab: Tab) => void;
   projects: UsageReport['projects'];
   dir: string;
 }) {
-  const [tab, setTab] = useState<Tab>('stage');
   const groups = new Map<string, UsageRecord[]>();
   for (const r of tab === 'agent' || tab === 'task' ? records : []) {
     const key = tab === 'agent' ? r.agent : r.kind === 'task' ? [r.runId, r.taskId].join('/') : r.kind;
@@ -538,6 +545,7 @@ function Budget({ config }: { config: HubConfig }) {
 }
 
 function UsageDialog({
+  tab, setTab,
   name,
   dir,
   config,
@@ -549,6 +557,8 @@ function UsageDialog({
   name: string;
   dir: string;
   config: HubConfig;
+  tab: Tab;
+  setTab: (tab: Tab) => void;
   period: UsagePeriod;
   select: (p: UsagePeriod) => void;
   refresh: () => void;
@@ -560,6 +570,7 @@ function UsageDialog({
     dialog.current?.showModal();
   }, []);
   const rows = report?.records.filter((r) => r.start >= periodStart(period)) ?? [];
+  const inFlight = rows.filter(r => r.inFlight).length;
   const totals = usageTotals(rows);
   const retries = usageTotals(rows.filter((r) => r.retry));
   const top = usageStages(rows)[0];
@@ -616,7 +627,7 @@ function UsageDialog({
         <div className="space-y-4">
           <div className="bg-canvas grid grid-cols-3 gap-2 rounded-xl py-4 px-5 tabular-nums">
             {[
-              ['项目调用', number(totals.calls), '其中 ' + handoffs + ' 次交接调用'],
+              ['项目调用', number(totals.calls), inFlight ? inFlight + ' 次调用中，结束后更新' : '其中 ' + handoffs + ' 次交接调用'],
               ['已报告 Token', totals.tokens===undefined?'未报告':number(totals.tokens), totals.reported + ' / ' + totals.calls + ' 次有数据'],
               [
                 '重试调用',
@@ -636,7 +647,7 @@ function UsageDialog({
               <span>暂无可比较的用量</span>}
             <span>有分项数据 {detailed} / {rows.length} 次</span>
           </p>}
-          <Statistics key={dir} dir={dir} projects={report.projects} records={rows} />
+          <Statistics tab={tab} setTab={setTab} key={dir} dir={dir} projects={report.projects} records={rows} />
           {repeated.calls > 0 && (
             <p className="text-[11px] text-ink-muted">
               同一任务追加调用 {repeated.calls} 次 · 已报告 {number(repeated.tokens)}{' '}

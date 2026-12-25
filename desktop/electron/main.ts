@@ -1,4 +1,5 @@
 import { LeadCoordinator } from './coordination.js';
+import { projectKey } from '../../src/core/projectIdentity.js';
 import { WorkCenter } from './workSessions/center.js';
 import { desktopCases } from './desktopChecks/cases.js';
 import { RepairCenter } from './desktopChecks/repairCenter.js';
@@ -11,7 +12,7 @@ import { cancelConnections, changeApi, localAction, useSystemVault } from './con
 import { connectionSummary } from '../../src/core/connections.js';
 import { gitAvailable, ProjectSetupError } from '../../src/core/projectSetup.js';
 import { KimiAdapter } from '../../src/core/adapters/kimi.js';
-import { isProvider, HUB_TURN_LIMIT, canHostHub, isApiProvider, isLocalAgent } from '../../src/core/registry.js';
+import { supportsRole, isProvider, HUB_TURN_LIMIT, canHostHub, isApiProvider, isLocalAgent } from '../../src/core/registry.js';
 import { CompatibleAdapter } from '../../src/core/adapters/compatible.js';
 import type { ApiForm, LocalAction } from '../src/shared/connections.js';
 import { cleanStorage, projectStorage } from './storage.js';
@@ -55,7 +56,7 @@ import { writeFile } from 'node:fs/promises';
 import { MODES, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
 import { notificationIsCurrent, notificationKey, taskNotice, type NotificationTarget } from '../src/shared/notifications.js';
 import { resolveCommand, system32, windows } from '../../src/core/commands.js';
-import { usageReport, saveUsageSettings, usageSettings, usageModelKeys } from '../../src/core/usageStore.js';
+import { onUsageChanged, usageReport, saveUsageSettings, usageSettings, usageModelKeys } from '../../src/core/usageStore.js';
 import type { UsagePeriod, UsageSettings } from '../../src/core/usage.js';
 import { app, Menu, Tray, Notification, BrowserWindow, dialog, ipcMain, shell, protocol } from 'electron';
 import {
@@ -315,6 +316,10 @@ const coordinator=new LeadCoordinator(sessions,work,async (detail,signal)=>{
   return !quitting && result.response===1;
 });
 sessions.coordinating=dir=>work.isCoordinating(dir);
+onUsageChanged(dir => {
+  const view = mainWindow?.webContents;
+  if (!quitting && view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:usageChanged', dir);
+});
 work.onChange=(dir,completed)=>{
   if(quitting){if(!sessions.busy)setImmediate(()=>app.quit());return;}
   const view=mainWindow?.webContents;
@@ -1273,9 +1278,21 @@ function registerIpc() {
       checkingEngines.delete(root);
     }
   });
-  handle('hub:saveTeam', (_e, dir: string, team: unknown) => {
+  handle('hub:saveTeam', (_e, dir: string, team: unknown, inherited?: {key:string;from:AgentId}) => {
     assertOpenProject(dir);
     const resolved = resolve(expandHome(dir));
+    if (inherited) {
+      if (projectKey(resolved) !== inherited.key) throw Error('目录已更换，请重新打开项目。');
+      const current = getConfigSnapshot(resolved);
+      const { lead, reviewer, review, enabledAgents, concurrency, parallelWorkers, compactContext } = current.effective;
+      const next = (team as {lead?:AgentId} | null)?.lead;
+      if (current.team || current.projectRaw || lead !== inherited.from || !providerPaused(lead) ||
+          !next || !isProvider(next) || !supportsRole(next,'lead') || !enabledAgents.includes(next) ||
+          providerPaused(next) || usageSettings(resolved).mode === 'local-only')
+        return current;
+      // Import may replace only the disabled default lead. Keep every other setting.
+      team = { lead: next, reviewer, review, enabledAgents, concurrency, parallelWorkers, compactContext };
+    }
     sessions.saveProjectTeam(resolved, team);
     return getConfigSnapshot(resolved);
   });

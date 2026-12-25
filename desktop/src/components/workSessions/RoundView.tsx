@@ -21,6 +21,21 @@ export function ActivityClock({ started, lastToolAt, label }: { started: number;
   </span>;
 }
 
+export function CheckActivity({ progress }: { progress: NonNullable<WorkRound['checkProgress']> }) {
+  const [now, setNow] = useState(Date.now);
+  const { index, total, name, started, lastOutput } = progress;
+  useEffect(() => {
+    if (!started) return;
+    const timer = window.setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 1000);
+    return () => window.clearInterval(timer);
+  }, [started]);
+  return <span className="flex flex-wrap items-center gap-x-2 tabular-nums" data-live-check="">
+    <span role="status" className="text-activity">第 {index}/{total} 项 · {name}</span>
+    <span className="text-ink-secondary">{!started ? '等待你确认' :
+      <>已运行 {elapsedLabel(started, now)} · {lastOutput ? '上次输出 ' + elapsedLabel(lastOutput, now) + '前' : '等待首次输出'}</>}</span>
+  </span>;
+}
+
 export function Phase({ round }: { round?: WorkRound }) {
   const tone = !round ? 'text-ink-muted' : ['failed','interrupted'].includes(round.phase) ? 'text-err'
     : ['waiting','pending','confirming'].includes(round.phase) ? 'text-warn'
@@ -68,15 +83,21 @@ export function RoundView({ round, index, current, candidate, review, member }: 
     </div>}
     <div className="border border-line bg-surface rounded-xl px-3 py-2.5 space-y-2">
       <div className="flex items-center gap-x-3 gap-y-1 flex-wrap">
-        <span className="inline-flex items-center gap-1.5"><FileDiff size={14}/>{files.length} 个变更文件</span>
+        <span className="inline-flex items-center gap-1.5"><FileDiff size={14}/>{phase === 'checking'
+          ? round.checkProgress?.candidateFiles !== undefined ? `候选涉及 ${round.checkProgress.candidateFiles} 个文件` : '正在核对文件'
+          : `${files.length} 个变更文件`}</span>
         <span className={'inline-flex items-center gap-1.5 ' + (verification === 'failed' ? 'text-err' : verification === 'passed' ? 'text-ok' : 'text-ink-secondary')}>
-          <ListChecks size={14}/>{verification ? verificationName[verification] : inProgress ? '等待检查结果' : '未记录检查结论'}
+          <ListChecks size={14}/>{verification ? verificationName[verification] : phase === 'checking' ? '检查中' : inProgress ? '等待检查结果' : '未记录检查结论'}
         </span>
         {round.canReview && <Button size="sm" className="ml-auto" onClick={() => review(round.id)}>
           {phase==='published'?'查看已采纳改动':'查看差异与审阅'}
         </Button>}
       </div>
-      {phase==='checking' && <p role="status">成员已结束，应用检查中。{checks.length > 0 && <>已返回 {checks.length} 项结果，详见检查记录。</>}</p>}
+      {phase==='checking' && <div className="space-y-1">
+        <p>成员已结束，应用检查中。{checks.length > 0 && <>已返回 {checks.length} 项结果，详见检查记录。</>}</p>
+        {round.checkProgress && <CheckActivity progress={round.checkProgress}/>}
+        <p className="text-ink-muted">本地检查不调用模型，可以切到其他会话。</p>
+      </div>}
       {!inProgress && <EvidenceBrief files={files} checks={checks} next={roundNext(round,!!candidate)}/>}
       <details className="group text-ink-secondary" onToggle={e => {
         if (e.currentTarget.open) e.currentTarget.scrollIntoView({block:'nearest'});

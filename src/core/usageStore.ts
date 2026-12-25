@@ -233,6 +233,18 @@ export async function meterTurn<T extends AgentRunResult>(
   }
 }
 
+const activeFiles = new Set<string>();
+const usageListeners = new Set<(dir: string) => void>();
+export function onUsageChanged(listener: (dir: string) => void) {
+  usageListeners.add(listener);
+  return () => { usageListeners.delete(listener); };
+}
+function changed(dir: string) {
+  for (const listener of usageListeners) {
+    try { listener(dir); } catch { /* The renderer may have closed. Never interrupt dispatch or accounting. */ }
+  }
+}
+
 async function dispatch<T extends AgentRunResult>(
   dir: string, key: AgentId, tag: UsageTag, signal: AbortSignal | undefined, send: () => Promise<T>,
 ): Promise<T> {
@@ -240,12 +252,17 @@ async function dispatch<T extends AgentRunResult>(
     throw Error('仅本地模式已阻止云端调用，请选择本机模型或更改工作模式。');
   const entry: UsageRecord = recordSchema.parse({ ...tag, agent: key, start: Date.now(), result: 'started' });
   const file = reserve(dir, entry);
+  activeFiles.add(file);
+  changed(dir);
   let result: T | undefined;
   try {
     result = await send();
     return result;
   } finally {
+    activeFiles.delete(file);
     finishReservation(file, entry, result, !!signal?.aborted);
+    cache.delete(dirname(file));
+    changed(dir);
   }
 }
 
@@ -309,7 +326,7 @@ async function readDay(day: string) {
       names.slice(i, i + 32).map(async (name) => {
         try {
           const r = recordSchema.parse(JSON.parse(await readFile(join(day, name), 'utf8')));
-          records.push(r);
+          records.push(r.result === 'started' && activeFiles.has(join(day, name)) ? { ...r, inFlight: true } : r);
         } catch (e) {
           // A preflight may have released this reservation since readdir.
           if (!missing(e)) incomplete = true;

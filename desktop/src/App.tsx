@@ -1,3 +1,4 @@
+import { canApplyImportChoice, type ImportChoice } from './shared/importLead';
 import type { HistoryRow } from './shared/history';
 import { DeliverablesView, OpenDeliverables } from './components/deliverables';
 import { CheckFeedback } from './components/DeliveryReport';
@@ -434,7 +435,7 @@ export function App() {
   }, [client]);
 
   const openProjectDir = useCallback(
-    async (dir: string, tab?: NavTab, overview?: ProjectEntry) => {
+    async (dir: string, tab?: NavTab, overview?: ProjectEntry, fallback?: ImportChoice) => {
       const request = ++openSequence.current;
       setOpening(dir);
       setError('');
@@ -442,6 +443,21 @@ export function App() {
         const res = await client.openProject(dir, !!overview);
         if (request !== openSequence.current) return;
         const path = res.project.path;
+        if (fallback && res.project.projectKey && res.workspace.activity === 'idle' && !res.workspace.requests?.length &&
+            canApplyImportChoice(res.config, res.statuses, fallback)) {
+          try {
+            res.config = await client.saveTeam(path, { ...projectSettings(res.config), lead: fallback.lead },
+              { key: res.project.projectKey, from: fallback.from });
+            if (request !== openSequence.current) return;
+            if (res.config.effective.lead === fallback.lead) {
+              res.leadReady = true;
+              res.leadError = undefined;
+            }
+          } catch {
+            if (request !== openSequence.current) return;
+            setError('已导入项目，备用负责人未能保存。请在项目团队中确认。');
+          }
+        }
         if (currentPath.current !== path) setQuotas([]);
         else setQuotaRevision(n => n + 1);
         currentPath.current = path;
@@ -749,7 +765,8 @@ export function App() {
         modelSettings(configSnap.effective.agents, s.id).model === modelSettings(next.effective.agents, s.id).model));
     setStatuses(known);
     setTeamProbe(request);
-    setLeadReady(leadReady && known.some(s => enabledAgents.includes(s.id) && s.installed && s.auth !== 'missing'));
+    const readyOwner = known.find(s => s.id === lead);
+    setLeadReady(!!readyOwner?.installed && !readyOwner.disabled && readyOwner.auth === 'ok');
     setLeadError(undefined);
     // A slow or unreachable CLI must not hold the saved dialog open.
     void client.detectAgents(false, path).then(members => {
@@ -1432,17 +1449,18 @@ export function App() {
       <NewProjectModal
         open={newProjectOpen}
         statuses={newAccounts}
+        defaults={configSnap?.globalEffective}
         verifiedAgent={verifiedAgent}
         gitAvailable={projectGit}
         onManageAgents={() => { setNewProjectOpen(false); setActiveTab('accounts'); }}
         defaultProjectsDir={meta?.projectsDir}
         onClose={() => setNewProjectOpen(false)}
         onPickFolder={() => client.pickFolder()}
-        onSubmit={async (input, team) => {
+        onSubmit={async (input, team, fallback) => {
           const created = await client.createProject(input, team);
           if (created.setupError) return { createdDir: created.path, message: created.setupError };
           resetTeamHint(created.path);
-          await openProjectDir(created.path);
+          await openProjectDir(created.path, undefined, undefined, fallback);
         }}
       />
 

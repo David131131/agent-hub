@@ -19,7 +19,7 @@ import { CandidateReview } from './CandidateReview';
 import { RecheckResults } from './RecheckResults';
 import { repairBrief } from '../../shared/repairBrief';
 import { appendRecovery } from './recovery';
-import { ActivityClock, Phase, RoundView } from './RoundView';
+import { ActivityClock, CheckActivity, Phase, RoundView } from './RoundView';
 
 type Props = WorkSessionProps & {
   visible: boolean; reviewers?: ConsultationMember[]; channel: Channel;
@@ -362,7 +362,8 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
               ? <span className="flex flex-wrap items-center gap-2 text-activity break-all">
                   <RefreshCw size={12} className="motion-safe:animate-spin"/>
                   <span role="status">正在复验 · {rechecking.stage} · 不调用模型</span>
-                  <ActivityClock started={rechecking.started} label="复验已过" />
+                  {rechecking.checkProgress ? <CheckActivity progress={rechecking.checkProgress}/> :
+                    <ActivityClock started={rechecking.started} label="复验已过" />}
                 </span>
               : <>
                   <Button size="sm" variant="ghost" disabled={disabled} onClick={()=>startCheck()}>

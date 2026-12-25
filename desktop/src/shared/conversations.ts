@@ -1,3 +1,4 @@
+import { sessionTitle } from './sessionTitle.js';
 import type { ChatMessage, ConversationSummary, PersistedWorkspace } from './types.js';
 
 /** Only the active conversation crosses IPC in full. The archive stays in the main process. */
@@ -9,7 +10,7 @@ export interface ConversationArchive {
 
 export function conversationTitle(chat: Pick<PersistedWorkspace, 'conversationTitle' | 'messages'>): string {
   const first = chat.messages.find((m) => m.role === 'user')?.content;
-  return chat.conversationTitle || first?.trim().replace(/\s+/g, ' ').slice(0, 60) || '新对话';
+  return chat.conversationTitle || sessionTitle(first ?? '', 60) || '新对话';
 }
 
 function searchableText(message: ChatMessage) {

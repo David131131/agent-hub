@@ -2,7 +2,8 @@ import { WindowsGit } from './WindowsGit';
 import { isWindows } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
 import { FolderOpen, FolderPlus, Loader2, X } from 'lucide-react';
-import type { AgentId, AgentSnapshot, CreateProjectInput } from '../shared/types';
+import { importLeads, type ImportChoice } from '../shared/importLead';
+import { agentMeta, type AgentId, type AgentSnapshot, type CreateProjectInput, type HubConfig } from '../shared/types';
 import { Button } from './ui/Button';
 import { ProjectTeamChoice, projectMembers, selectedTeam, type TeamChoice, type ProjectTeam } from './ProjectTeamChoice';
 
@@ -14,13 +15,14 @@ interface CreatedDirectory {
 interface NewProjectModalProps {
   gitAvailable?: boolean | 'checking';
   statuses?: AgentSnapshot[];
+  defaults?: HubConfig;
   verifiedAgent?: AgentId;
   onManageAgents?: () => void;
   open: boolean;
   defaultProjectsDir?: string;
   onClose: () => void;
   onPickFolder: () => Promise<string | null>;
-  onSubmit: (input: CreateProjectInput, team?: ProjectTeam) => Promise<void | CreatedDirectory>;
+  onSubmit: (input: CreateProjectInput, team?: ProjectTeam, fallback?: ImportChoice) => Promise<void | CreatedDirectory>;
 }
 
 export function NewProjectModal({
@@ -28,6 +30,7 @@ export function NewProjectModal({
   defaultProjectsDir,
   gitAvailable,
   statuses,
+  defaults,
   verifiedAgent,
   onManageAgents,
   onClose,
@@ -36,8 +39,10 @@ export function NewProjectModal({
 }: NewProjectModalProps) {
   const [choice, setChoice] = useState<TeamChoice>();
   const options = projectMembers(statuses ?? [], verifiedAgent);
-  const [name, setName] = useState('');
+  const [customName, setName] = useState<string>();
+  const [preference, setPreference] = useState<AgentId | ''>();
   const [existingDir, setExistingDir] = useState('');
+  const name = customName ?? existingDir.trim().split(/[\\/]/).filter(Boolean).pop() ?? '';
   const [context, setContext] = useState('');
   const [windowsGit, setWindowsGit] = useState<boolean>();
   const hasGit = windowsGit ?? gitAvailable ?? (!isWindows || !window.agentHub?.windowsGit);
@@ -52,6 +57,7 @@ export function NewProjectModal({
     if (!open) {
       setChoice(undefined);
       setWindowsGit(undefined);
+      setPreference(undefined);
       setCreated(undefined);
       setError('');
       return;
@@ -69,6 +75,8 @@ export function NewProjectModal({
     if (!inFlight.current) onClose();
   };
   const importing = !!existingDir.trim();
+  const leads = importing ? importLeads(defaults, statuses ?? []) : [];
+  const fallback = preference === undefined ? leads[0] : preference && leads.includes(preference) ? preference : undefined;
   const team = importing ? undefined : selectedTeam(choice, options);
   const invalidTeam = !importing && !!choice && !team;
 
@@ -76,12 +84,9 @@ export function NewProjectModal({
     const dir = await onPickFolder();
     if (!dir) return;
     setChoice(undefined);
+    setPreference(undefined);
     setExistingDir(dir);
     setInitGit(false);
-    if (!name.trim()) {
-      const folderName = dir.split(/[\\/]/).filter(Boolean).pop() ?? '';
-      setName(folderName);
-    }
   };
 
   const submit = async (input: CreateProjectInput, selected?: ProjectTeam) => {
@@ -90,7 +95,9 @@ export function NewProjectModal({
     setSubmitting(true);
     setError('');
     try {
-      const result = await onSubmit(input, selected);
+      const result = defaults && fallback && input.existingDir && !created
+        ? await onSubmit(input, undefined, {from: defaults.lead, lead: fallback})
+        : await onSubmit(input, selected);
       if (result) {
         // Only a fresh creation can explicitly report partial success. Never infer a path from an error.
         if (input.existingDir || !input.initGit || !result.createdDir.trim()) {
@@ -100,7 +107,7 @@ export function NewProjectModal({
         setCreated({ ...result, name: input.name, team: selected });
         return;
       }
-      setName('');
+      setName(undefined);
       setExistingDir('');
       setContext('');
       setInitGit(true);
@@ -201,6 +208,7 @@ export function NewProjectModal({
                   value={existingDir}
                   onChange={(e) => {
                     if (e.target.value.trim()) setChoice(undefined);
+                    setPreference(undefined);
                     setExistingDir(e.target.value);
                     setInitGit(!e.target.value.trim());
                   }}
@@ -233,7 +241,17 @@ export function NewProjectModal({
             </label>
 
             {importing ? (
-              <p className="text-xs text-ink-muted">导入时保留项目原有团队，进入项目后可在「团队」中调整。</p>
+              <div className="space-y-2 text-xs text-ink-secondary">
+                <p>导入时保留项目原有团队，进入项目后可在「团队」中调整。</p>
+                {!!leads.length && defaults && <label className="flex items-center gap-2 flex-wrap">
+                  <span>默认负责人 {agentMeta(defaults.lead).shortName} 已关闭。未配置团队时</span>
+                  <select aria-label="导入时的备用负责人" className="rounded-lg border border-line p-1.5 bg-canvas text-ink"
+                    value={fallback ?? ''} onChange={e => setPreference(e.target.value as AgentId | '')}>
+                    {leads.map(id => <option key={id} value={id}>由 {agentMeta(id).shortName} 负责</option>)}
+                    <option value="">保留默认设置</option>
+                  </select>
+                </label>}
+              </div>
             ) : statuses && (
               <ProjectTeamChoice options={options} choice={choice} onChange={setChoice} onManageAgents={onManageAgents} />
             )}
@@ -273,7 +291,7 @@ export function NewProjectModal({
             <Button key="create" type="submit" variant="primary" size="sm"
               disabled={submitting || invalidTeam || !name.trim() || (checkingGit && initGit)}>
               {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              创建并进入项目
+              {fallback ? '导入并确认备用负责人' : '创建并进入项目'}
             </Button>
           )}
         </div>

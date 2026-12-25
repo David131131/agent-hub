@@ -1,3 +1,4 @@
+import { sessionTitle } from '../src/shared/sessionTitle.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { loadConfig, type HubConfig } from '../../src/core/config.js';
 import { agentMeta, isApiProvider, isLocalAgent, providerId, type AgentId } from '../../src/core/registry.js';
@@ -230,7 +231,7 @@ export class ConsultationCenter {
           draft: '',
           title:
             topic.messages.length === 0 && topic.title === topic.member.name + ' · 新话题'
-              ? message.text.replace(/\s+/g, ' ').slice(0, 48)
+              ? sessionTitle(message.text, 48)
               : topic.title,
           updated: now,
           messages: [...topic.messages, message],

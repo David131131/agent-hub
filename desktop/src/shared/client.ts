@@ -69,10 +69,11 @@ export interface HubClient extends DevPreviewClient, ArtifactClient, Partial<imp
   changeMemory(dir: string, change: MemoryChange): Promise<MemoryBook>;
   getStorage(dir: string, days: Retention): Promise<ProjectStorage>;
   cleanStorage(dir: string, days: Retention, ids: string[]): Promise<CleanupResult>;
+  onUsageChanged?(listener: (dir: string) => void): () => void;
   getUsage(dir: string, period?: UsagePeriod): Promise<UsageReport>;
   saveUsage(dir: string, settings: UsageSettings): Promise<void>;
   setHubEngine?(dir: string, agent: AgentId, enabled: boolean): Promise<ConfigSnapshot>;
-  saveTeam(dir: string, settings: import('./types.js').TeamSettings | null): Promise<ConfigSnapshot>;
+  saveTeam(dir: string, settings: import('./types.js').TeamSettings | null, inherited?: {key:string; from:AgentId}): Promise<ConfigSnapshot>;
   windowsGit?(action: 'status' | 'install'): Promise<{ available: boolean; message?: string }>;
   getMeta(): Promise<DesktopMeta>;
   retryNode?(): Promise<DesktopMeta>;

@@ -13,8 +13,8 @@ export interface TeamChoice {
 }
 
 export function projectMembers(statuses: AgentSnapshot[], verifiedAgent?: AgentId) {
-  const members = statuses.filter(({ id, installed, auth }) =>
-    isProvider(id) && installed && (auth === 'ok' || (auth === 'unknown' && id === verifiedAgent)),
+  const members = statuses.filter(({ id, installed, auth, disabled }) =>
+    isProvider(id) && !disabled && installed && (auth === 'ok' || (auth === 'unknown' && id === verifiedAgent)),
   ).map(({ id }) => id);
   const verified = verifiedAgent && members.includes(verifiedAgent) ? verifiedAgent : undefined;
   return { members, verified };

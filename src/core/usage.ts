@@ -52,6 +52,8 @@ export interface UsageTag {
   handoff?: boolean;
 }
 export interface UsageRecord extends UsageTag {
+  /** Derived at read time only. A started record alone may be left over after a crash. */
+  inFlight?: boolean;
   tokenUsage?: TokenUsage;
   agent: AgentId;
   start: number;

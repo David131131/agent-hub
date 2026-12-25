@@ -3,7 +3,7 @@ import { inspectRepairSource, makeRepairCandidate } from '../../../src/core/desk
 import { newRunId } from '../../../src/core/executor.js';
 import { projectKey } from '../../../src/core/projectIdentity.js';
 import { reviewRecord } from '../../../src/core/review.js';
-import { discoverChecks, verify, type CheckCommand } from '../../../src/core/verification.js';
+import { discoverChecks, verify, type CheckCommand, type CheckProgress } from '../../../src/core/verification.js';
 import type { WorkRound } from '../../src/shared/workSessions.js';
 import { compareRecheck } from '../../src/shared/recheckComparison.js';
 import type { ProjectSessions } from '../sessions.js';
@@ -30,7 +30,7 @@ export async function pinCandidate(dir: string, row: StoredWork, runId: string, 
 // new pending report. Neither flow edits the old report or calls a model.
 export async function checkAgain(
   projects: ProjectSessions, dir: string, row: StoredWork, initial: WorkRound, head: string,
-  cid: string, signal: AbortSignal, progress: (stage: string) => void, exact: boolean,
+  cid: string, signal: AbortSignal, progress: (stage: string) => void, exact: boolean, onProgress?: (value?: CheckProgress) => void,
 ) {
   const runId = initial.id;
   const { hub, mode, approve } = projects.repairContext(dir, cid);
@@ -60,7 +60,7 @@ export async function checkAgain(
   };
   if (exact) assertPlan(target, files);
   const checks = await verify({
-    dir: target, original: dir, settings, files, commands, signal, baseline: [], progress,
+    dir: target, original: dir, settings, files, commands, signal, baseline: [], progress, onProgress,
     permissions: {
       mode: 'ask',
       approve: async (request, abort) => {

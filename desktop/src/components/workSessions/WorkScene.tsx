@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Activity, FileCode2, FileDiff, ListChecks, MonitorPlay, X } from 'lucide-react';
 import type { WorkRound, WorkSession, WorkSessionProps } from '../../shared/workSessions';
 import { Button } from '../ui/Button';
-import { Phase } from './RoundView';
+import { CheckActivity, Phase } from './RoundView';
 import { PatchExcerpt } from './PatchExcerpt';
 import { active, checkName, currentCandidate, usage, verificationName } from './model';
 import type { Channel } from './useWorkState';
@@ -36,6 +36,7 @@ function CheckList({round}:{round: WorkRound}) {
       <span className="font-normal text-ink-secondary ml-auto">{verification ? verificationName[verification]
         : round.phase === 'checking' ? '正在检查' : active(round) ? '等待检查结果' : '结论未记录'}</span>
     </h4>
+    {round.phase === 'checking' && round.checkProgress && <CheckActivity progress={round.checkProgress}/>}
     {checks.length ? checks.map((check,i) => <details key={i} className="py-1" open={check.state === 'failed'}>
       <summary className="cursor-pointer">
         <span className={check.state === 'passed' ? 'text-ok' : 'text-warn'}>{checkName[check.state]}</span>
@@ -77,9 +78,9 @@ export function WorkScene({session,channel,review,preview,wide,close}:SceneProps
           {round.activity.length > 6 && <p className="mt-2 text-ink-muted">最近 6 条，完整记录见本轮详情。</p>}
         </div>
         <div>
-          <h4 className={heading}><FileCode2 size={14}/>本轮文件变动 · {round.files.length}</h4>
+          <h4 className={heading}><FileCode2 size={14}/>本轮文件变动{(round.files.length > 0 || !active(round)) && ` · ${round.files.length}`}</h4>
           {round.files.length ? <ul className="space-y-1 max-h-44 overflow-auto font-mono text-[11px] select-text">
-            {round.files.map((file,i) => <li key={i}>{file}</li>)}</ul> : <p>暂无文件变动记录</p>}
+            {round.files.map((file,i) => <li key={i}>{file}</li>)}</ul> : <p>{round.phase === 'checking' ? '本轮清单待确认' : '暂无文件变动记录'}</p>}
         </div>
         <CheckList round={round}/>
       </> : <div>开始工作后，这里会显示实际活动、文件变动与检查结果。</div>}

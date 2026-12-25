@@ -16,7 +16,7 @@ function Call({row,stage}:{row:UsageRecord;stage:string}) {
   const agent=agentMeta(row.agent).shortName;
   return <details className="text-xs py-2 border-b border-line last:border-0 [overflow-wrap:anywhere]">
     <summary className="cursor-pointer hover:text-ink text-ink-secondary">
-      <span className="float-right text-ink font-medium tabular-nums">{amount(row.tokens)}{row.tokens!==undefined && ' Token'}</span>
+      <span className="float-right text-ink font-medium tabular-nums">{row.inFlight ? '调用中' : row.result === 'started' ? '未收到结束记录' : amount(row.tokens)}{row.tokens!==undefined && ' Token'}</span>
       <span className="font-medium text-ink">{agent}</span> · {stage}
       {row.retry && ' · 重试'}{row.handoff && ' · 交接'}{row.continuation && ' · '+continuation[row.continuation]}
       {' · '}{time}
@@ -49,11 +49,19 @@ export function UsageDetail({records,kinds}:{records:UsageRecord[];kinds:Record<
   const q=query.trim().toLowerCase();
   const list=records.filter(r=>!q || [r.grantId,r.taskId,r.runId,r.agent,agentMeta(r.agent).shortName,kinds[r.kind]]
     .some(s=>s?.toLowerCase().includes(q))).sort((a,b)=>b.start-a.start);
+  // Inserting a newer call should not collapse an expanded detail.
+  const occurrences = new Map<string, number>();
+  const rowKey = (r: UsageRecord) => {
+    const key = JSON.stringify([r.agent,r.start,r.grantId,r.runId,r.taskId,r.kind]);
+    const n = occurrences.get(key) ?? 0;
+    occurrences.set(key,n+1);
+    return key + ':' + n;
+  };
   return <div>
     <input className="w-full py-1.5 px-2.5 text-xs rounded-lg bg-canvas border border-line mb-1" type="search"
       aria-label="筛选用量明细" placeholder="按成员、阶段、委托号、运行号或任务筛选"
       value={query} onChange={e=>{search(e.target.value);show(16);}}/>
-    {list.slice(0,limit).map((r,i)=><Call key={JSON.stringify([r.agent,r.start,r.runId,r.taskId,r.kind,i])} row={r} stage={kinds[r.kind]}/>)}
+    {list.slice(0,limit).map(r=><Call key={rowKey(r)} row={r} stage={kinds[r.kind]}/>)}
     {!list.length && <p className="text-xs text-ink-muted py-2">没有匹配的调用记录。</p>}
     {list.length>limit && <Button size="sm" onClick={()=>show(limit+16)}>更多调用</Button>}
   </div>;

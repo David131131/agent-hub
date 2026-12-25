@@ -74,12 +74,10 @@ export async function checkCandidate(record: ReviewRecord) {
   const { cwd, d, target, repo, branch, range } = record;
   assertPrivatePath(target);
   if (repo !== cwd) assertPrivatePath(repo);
+  if (d.candidateDir !== target || d.candidate !== branch) throw new Error('候选目录或分支不符。');
+  const revision = await G.rootRevision(target);
   if (
-    d.candidateDir !== target ||
-    d.candidate !== branch ||
-    !(await G.atRepoRoot(target)) ||
-    (await G.branchRef(target)) !== 'refs/heads/' + branch ||
-    (await G.headSha(target)) !== range.head ||
+    !revision || revision.ref !== 'refs/heads/' + branch || revision.head !== range.head ||
     !(await G.isClean(target)) ||
     !(await G.isAncestor(repo, range.base, range.head)) ||
     (repo !== cwd && (await G.headSha(repo)) !== range.base)

@@ -225,6 +225,10 @@ export async function perform(input: Input) {
           baseline: [],
           files,
           progress: step,
+          onProgress: (checkProgress) => {
+            round.checkProgress = checkProgress && { ...checkProgress, candidateFiles: files.length };
+            if (checkProgress && !signal.aborted && round.phase === 'checking') notify();
+          },
           onCheck: (check) => {
             if (!signal.aborted && round.phase === 'checking') {
               round.checks = [...round.checks, check];
@@ -232,6 +236,7 @@ export async function perform(input: Input) {
             }
           },
         });
+        delete round.checkProgress;
         signal.throwIfAborted();
         if ((await G.headSha(targetDir)) !== head || !(await G.isClean(targetDir))) throw stale();
         round.checks = checks.map((c) => ({ ...c, detail: c.detail && redactText(c.detail).slice(-3000) }));

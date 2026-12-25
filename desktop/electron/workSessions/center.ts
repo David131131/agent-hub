@@ -1,3 +1,4 @@
+import { sessionTitle } from '../../src/shared/sessionTitle.js';
 import type { CoordinationGrant, CoordinationRecord } from '../../src/shared/coordination.js';
 import { Coordinations, type Binding, type CoordinationHooks } from './coordination.js';
 import { checkAgain, pinCandidate } from './recheck.js';
@@ -180,7 +181,7 @@ export class WorkCenter {
         throw Error('会话过长，无法另建审阅记录。请先新开工作会话。');
       const controller = new AbortController();
       const claim = this.projects.claimWork(dir, controller);
-      const progress = { candidateId: round.id, head: action.head, stage: '核对候选版本', started: Date.now() };
+      const progress: NonNullable<WorkState['rechecking']> = { candidateId: round.id, head: action.head, stage: '核对候选版本', started: Date.now() };
       this.rechecking.set(action.projectKey, progress);
       this.notify(dir);
       try {
@@ -188,7 +189,10 @@ export class WorkCenter {
           stage => {
             progress.stage = stage;
             this.notify(dir);
-          }, action.type === 'revalidate');
+          }, action.type === 'revalidate', value => {
+            progress.checkProgress = value;
+            if (!controller.signal.aborted && value) this.notify(dir);
+          });
         controller.signal.throwIfAborted();
         if (book.entries.get(action.id) !== row || row.session.rounds.at(-1) !== round ||
             reconcile(book, row, true).blocked) throw stale();
@@ -316,7 +320,7 @@ export class WorkCenter {
       if (!found) throw stale();
       const session: WorkSession = {
         id: randomUUID(), member: found.member, forkedFrom: pin, updated: Date.now(), rounds: [],
-        title: ('接续 · ' + original.title).slice(0, 80),
+        title: sessionTitle('接续 · ' + original.title, 80),
         draft: '继续修改这份候选。请优先检查相关文件，保留已有成果。\n' + source.summary,
       };
       book.save({ projectKey: key, session });
@@ -474,7 +478,7 @@ export class WorkCenter {
       try {
         if (!last && s.title === '新工作会话') {
           // Keep quoted file contents out of navigation and notifications.
-          s.title = round.prompt.split(/\r?\n/, 1)[0].replace(/\s+/g, ' ').slice(0, 45);
+          s.title = sessionTitle(round.prompt);
         }
         s.updated = round.started;
         if (!binding) s.draft = '';

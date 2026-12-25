@@ -1,5 +1,5 @@
 import type { AgentId, AgentSnapshot, WorkspaceState } from './types.js';
-import type { Check, Verification } from '../../../src/core/verification.js';
+import type { Check, CheckProgress, Verification } from '../../../src/core/verification.js';
 
 export interface WorkMember {
   id: AgentId;
@@ -40,6 +40,7 @@ export interface WorkRound {
   answer?: string;
   answerTruncated?: boolean;
   activity: string[]; // bounded safe labels, oldest first
+  checkProgress?: CheckProgress & { candidateFiles?: number };
   lastToolAt?: number; // last observed tool event, not a progress estimate
   files: string[]; // changes for this round
   checks: Check[];
@@ -101,7 +102,7 @@ export type GroupCommand = { projectKey: string; id: string; versions: WorkVersi
     ))
 );
 export interface WorkState {
-  rechecking?: { candidateId: string; head: string; stage: string; started: number };
+  rechecking?: { candidateId: string; head: string; stage: string; started: number; checkProgress?: CheckProgress };
   groups?: WorkGroup[];
   projectKey: string;
   revision: number;

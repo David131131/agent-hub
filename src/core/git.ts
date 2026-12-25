@@ -32,6 +32,17 @@ export async function atRepoRoot(cwd: string): Promise<boolean> {
   return r.ok && !r.out;
 }
 
+// Read the prefix, object and symbolic ref together. Never cache across approvals
+// or reuse the result for the later dirty-tree check.
+export async function rootRevision(cwd: string) {
+  const r = await git(cwd, ['rev-parse', '--show-prefix', 'HEAD', '--symbolic-full-name', 'HEAD']);
+  if (!r.ok || r.err) return;
+  const lines = r.out.split(/\r?\n/);
+  if (lines.length !== 3 || lines[0] || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(lines[1]) ||
+      !lines[2].startsWith('refs/heads/')) return;
+  return { head: lines[1], ref: lines[2] };
+}
+
 export async function headSha(cwd: string): Promise<string | undefined> {
   const r = await git(cwd, ['rev-parse', 'HEAD']);
   return r.ok ? r.out : undefined;
@@ -208,7 +219,8 @@ export async function branchRef(cwd: string) {
 }
 
 export async function assertPublishable(cwd: string, base: string, ref: string) {
-  if ((await headSha(cwd)) !== base || (await branchRef(cwd)) !== ref || !(await isClean(cwd))) {
+  const revision = await rootRevision(cwd);
+  if (!revision || revision.head !== base || revision.ref !== ref || !(await isClean(cwd))) {
     throw new Error('原项目有新改动、提交或已切换分支，操作已停止。请先核对项目。');
   }
 }

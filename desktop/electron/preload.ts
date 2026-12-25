@@ -125,10 +125,15 @@ const api: HubClient = {
   changeMemory: (dir, change) => ipcRenderer.invoke('hub:changeMemory', dir, change),
   getStorage: (dir, days) => ipcRenderer.invoke('hub:getStorage', dir, days),
   cleanStorage: (dir, days, ids) => ipcRenderer.invoke('hub:cleanStorage', dir, days, ids),
+  onUsageChanged: fn => {
+    const listener = (_event: Electron.IpcRendererEvent, dir: string) => fn(dir);
+    ipcRenderer.on('hub:usageChanged', listener);
+    return () => ipcRenderer.removeListener('hub:usageChanged', listener);
+  },
   getUsage: (dir, period) => ipcRenderer.invoke('hub:getUsage', dir, period),
   saveUsage: (dir, settings) => ipcRenderer.invoke('hub:saveUsage', dir, settings),
   setHubEngine: (dir, agent, enabled) => ipcRenderer.invoke('hub:setHubEngine', dir, agent, enabled),
-  saveTeam: (dir, team) => ipcRenderer.invoke('hub:saveTeam', dir, team),
+  saveTeam: (dir, team, inherited) => ipcRenderer.invoke('hub:saveTeam', dir, team, inherited),
   windowsGit: (action) => ipcRenderer.invoke('hub:windowsGit', action),
   getMeta: () => ipcRenderer.invoke('hub:getMeta'),
   retryNode: () => ipcRenderer.invoke('hub:retryNode'),

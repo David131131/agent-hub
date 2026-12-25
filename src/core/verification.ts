@@ -230,7 +230,17 @@ async function checkCopy(dir: string, original: string, target: string) {
   for (const [src, dest] of links) await symlink(src, dest, process.platform === 'win32' ? 'junction' : 'dir');
 }
 
-async function runCheck(dir: string, command: CheckCommand, settings: Settings, signal?: AbortSignal): Promise<Check> {
+/** Live hints only. Never include stdout, stderr or an estimated percentage. */
+export interface CheckProgress {
+  index: number;
+  total: number;
+  name: string;
+  started?: number;
+  lastOutput?: number;
+}
+
+async function runCheck(dir: string, command: CheckCommand, settings: Settings, signal?: AbortSignal,
+  onOutput?: () => void): Promise<Check> {
   if (command.smokeEntry)
     return smoke(dir, command.smokeEntry, command.name, Math.min(settings.timeoutSeconds * 1000, 10000), signal);
   const [bin, ...args] = command.argv;
@@ -239,6 +249,7 @@ async function runCheck(dir: string, command: CheckCommand, settings: Settings, 
     signal,
     timeoutMs: settings.timeoutSeconds * 1000,
     maxOutputChars: 12000,
+    onOutput,
     env: checkEnvironment(),
   });
   const output = [r.stdout, r.stderr].join('\n').replaceAll(dir, '.').trim().slice(-3000);
@@ -285,6 +296,7 @@ export async function verify(opts: {
   signal?: AbortSignal;
   progress: (message: string) => void;
   /** In-progress summary only. Command output belongs in the final, redacted report. */
+  onProgress?: (value: CheckProgress | undefined) => void;
   onCheck?: (summary: Pick<Check, 'name' | 'state' | 'durationMs'>) => void;
 }): Promise<Check[]> {
   const { dir, original, commands, settings, baseline, files, signal, progress } = opts;
@@ -315,6 +327,7 @@ export async function verify(opts: {
       const queued = commands.map(c => ({ ...c, argv: [...c.argv] }));
       const prefix = opts.candidateHead ? '候选 ' + opts.candidateHead.slice(0, 10) + ' · ' : '';
       let batch: boolean | undefined;
+      const total = checks.length + queued.length;
       const approvedScripts = JSON.stringify(manifest(temp));
       if (opts.batchChecks && opts.permissions?.mode === 'ask' && queued.length > 1 &&
           queued.every(c => !c.smokeEntry && c.argv.length === 3 && /^(npm|pnpm|yarn)$/.test(c.argv[0]) &&
@@ -322,6 +335,7 @@ export async function verify(opts: {
         const detail = queued.map(c => JSON.stringify(c.argv)).join('\n');
         if (detail.length <= 580) {
           let individual = false;
+          opts.onProgress?.({ index: checks.length + 1, total, name: '本阶段检查' });
           const allowed = await opts.permissions.approve({
             kind: 'check', title: prefix + '验收 · ' + queued.length + ' 项检查', cwd: temp, detail,
             askSeparately: () => { individual = true; },
@@ -332,18 +346,46 @@ export async function verify(opts: {
       for (const cmd of queued) {
         if (signal?.aborted) break;
         const title = (baseline ? '验收 · ' : '基线 · ') + cmd.name;
+        const current = { index: checks.length + 1, total,
+          name: /^(npm|pnpm|yarn|bun) run (typecheck|test|build|test:smoke)( -- --testTimeout=60000)?$/.test(cmd.name)
+            ? cmd.name : '项目检查' };
         progress(title);
         if (opts.permissions?.mode === 'ask') {
           const detail = cmd.smokeEntry || JSON.stringify(cmd.argv);
           if (batch && JSON.stringify(manifest(temp)) !== approvedScripts) batch = undefined;
+          if (batch === undefined) opts.onProgress?.(current);
           const allowed = batch ?? await opts.permissions.approve({ kind: 'check', title: prefix + title, detail, cwd: temp }, signal);
           if (signal?.aborted) break;
           if (!allowed) {
+            opts.onProgress?.(undefined);
             record({ name: cmd.name, state: 'skipped', detail: '你已拒绝运行这项检查' });
             continue;
           }
         }
-        const result = await runCheck(temp, cmd, settings, signal);
+        const started = Date.now();
+        opts.onProgress?.({ ...current, started });
+        let lastOutput = 0;
+        let published = 0;
+        // Report the first activity promptly, then coalesce even very noisy test runners.
+        const timer = opts.onProgress && setInterval(() => {
+          if (lastOutput > published && !signal?.aborted) {
+            published = lastOutput;
+            opts.onProgress?.({ ...current, started, lastOutput });
+          }
+        }, 1500);
+        let result: Check;
+        try {
+          result = await runCheck(temp, cmd, settings, signal, opts.onProgress && (() => {
+            lastOutput = Date.now();
+            if (!published && !signal?.aborted) {
+              published = lastOutput;
+              opts.onProgress?.({ ...current, started, lastOutput });
+            }
+          }));
+        } finally {
+          clearInterval(timer);
+          opts.onProgress?.(undefined);
+        }
         const prior = baseline?.find((b) => b.name === cmd.name);
         if (prior?.state === 'passed' && result.state === 'skipped' && !signal?.aborted) result.state = 'failed';
         if (
@@ -358,6 +400,7 @@ export async function verify(opts: {
         record(result);
       }
     } finally {
+      opts.onProgress?.(undefined);
       await rm(temp, { recursive: true, force: true });
     }
   }

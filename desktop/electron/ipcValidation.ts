@@ -196,7 +196,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   getUsage: [path, z.enum(['today', 'week', 'month']).optional()],
   saveUsage: [path, settingsSchema],
   setHubEngine: [path, agent, z.boolean()],
-  saveTeam: [path, z.object({}).passthrough().nullable()],
+  saveTeam: [path, z.object({}).passthrough().nullable(), z.object({ key: id, from: agent }).strict().optional()],
   getConfig: [optionalDir],
   reviewConfig: [path, z.string().regex(/^[0-9a-f]{64}$/)],
   saveConfig: [z.enum(['global', 'project']), z.object({}).passthrough(), optionalDir],
