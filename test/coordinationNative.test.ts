@@ -1,3 +1,7 @@
+import { saveTeam } from '../src/core/config.js';
+import { verifyEngine } from '../src/core/engine/verification.js';
+import { withConsultationSlot } from '../src/core/consultationSlots.js';
+import { steeringListener } from '../src/core/workSessions/native/codex.js';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { writeFileSync, existsSync, rmSync } from 'node:fs';
@@ -77,6 +81,7 @@ afterEach(async () => {
     await center.stopCoordination(dir, grant.id);
     await finish();
   }
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   for (const p of [dir, home]) rmSync(p, { recursive: true, force: true, maxRetries: 3 });
 });
@@ -168,3 +173,394 @@ it('allows only one real dispatch when two independent tasks compete for the fin
   expect(codex.calls).toHaveLength(1);
   expect(result.tasks.filter((t) => t.phase === 'pending')).toHaveLength(1);
 }, 60000);
+
+function pair(dependent = false) {
+  grant.tasks.push(task('B'));
+  grant.callLimit = 2;
+  grant.afterFirst = dependent;
+  grant.combine = true;
+}
+const until = (check: () => void | Promise<void>) => vi.waitFor(check, { timeout: 18000, interval: 50 });
+function gate() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { wait, release };
+}
+
+it('never executes, creates sessions, or runs the claim twice when the shared claim throws', async () => {
+  hooks.claim.mockImplementationOnce(() => {
+    throw Error('计划已处理');
+  });
+  await expect(start()).rejects.toThrow('计划已处理');
+  expect((await status()).phase).toBe('failed');
+  await expect(start()).rejects.toThrow(/已登记/);
+  expect(hooks.claim).toHaveBeenCalledTimes(1);
+  expect(list().sessions).toHaveLength(0);
+  expect(codex.calls).toHaveLength(0);
+});
+
+it('checks identity, deadline, branch, task and existing session versions before claiming', async () => {
+  pair();
+  for (const delta of [
+    { projectKey: 'f'.repeat(64) },
+    { conversationId: randomUUID() },
+    { expiresAt: 1 },
+    { base: '1'.repeat(40) },
+    { ref: 'refs/heads/feature' },
+    { callLimit: 1 },
+    { tasks: [task('A'), task('A')] },
+    { tasks: [task('A'), { ...task('B'), fingerprint: '0'.repeat(64) }] },
+    { tasks: [task('A'), { ...task('B'), sessionId: randomUUID() }] },
+  ]) {
+    await expect(center.startCoordination(dir, { ...grant, ...delta }, hooks)).rejects.toThrow();
+  }
+  expect(hooks.claim).not.toHaveBeenCalled();
+  expect(list().sessions).toHaveLength(0);
+  await expect(center.coordinationStatus(dir, '../escape')).rejects.toThrow();
+  expect(codex.calls).toHaveLength(0);
+});
+it('accepts a draft on a dirty worktree without a Git base and preflights the entire append', async () => {
+  pair();
+  grant.ref = grant.base = '';
+  writeFileSync(join(dir, 'README.md'), 'pending');
+  const s = center.command(dir, {
+    type: 'create',
+    projectKey: grant.projectKey,
+    member: 'codex',
+    fingerprint: grant.tasks[0].fingerprint,
+  }).sessions[0];
+  grant.tasks[1].sessionId = s.id;
+  center.command(dir, { type: 'draft', projectKey: grant.projectKey, id: s.id, text: 'x'.repeat(16000) });
+  await expect(start(true)).rejects.toThrow(/16000/);
+  expect(list().sessions).toHaveLength(1);
+  expect(hooks.claim).not.toHaveBeenCalled();
+  center.command(dir, { type: 'draft', projectKey: grant.projectKey, id: s.id, text: 'old' });
+  expect((await start(true)).phase).toBe('draft');
+  expect(list().groups).toHaveLength(0);
+  expect(codex.calls).toHaveLength(0);
+});
+
+it('keeps unrelated independent work running when one side is stopped and receives a late success', async () => {
+  pair();
+  const both = gate();
+  const plain = handler;
+  handler = async (p, o) => {
+    if (p.endsWith('A')) {
+      await new Promise<void>((resolve) => o.signal!.addEventListener('abort', () => resolve(), { once: true }));
+      return { text: 'late', sessionId: randomUUID() };
+    }
+    await both.wait;
+    return plain(p, o);
+  };
+  const first = await start();
+  try {
+    await until(() => expect(codex.calls).toHaveLength(2));
+    expect((await status()).calls).toBe(2);
+    expect(new Set(codex.calls.map((c) => c.opts.cwd)).size).toBe(2);
+    await expect(center.stopCoordination(dir, grant.id, 'other')).rejects.toThrow();
+    await center.stopCoordination(dir, grant.id, 'A');
+    await until(async () => expect((await status()).tasks[0].phase).toBe('stopped'));
+    expect(codex.calls.find((c) => c.prompt.endsWith('B'))!.opts.signal!.aborted).toBe(false);
+    expect(first.tasks[0].phase).toBe('queued');
+  } finally {
+    both.release();
+  }
+  const r = await finish();
+  expect(r).toMatchObject({ phase: 'stopped', calls: 2, tasks: [{ phase: 'stopped' }, { phase: 'pending' }] });
+  expect(r.tasks[0].round?.head).toBeUndefined();
+  expect(r.combination).toBeUndefined();
+}, 60000);
+
+it('does not run downstream or combine on a no-op upstream response', async () => {
+  pair(true);
+  handler = () => ({ sessionId: randomUUID(), text: 'already done' });
+  await start();
+  const r = await finish();
+  expect(r).toMatchObject({ phase: 'failed', calls: 1, tasks: [{ phase: 'failed' }, { phase: 'blocked' }] });
+  expect(codex.calls).toHaveLength(1);
+  expect(r.combination).toBeUndefined();
+});
+it('blocks a second manual route while waiting and stops during asynchronous validation', async () => {
+  const blocked = gate();
+  hooks.validate.mockImplementationOnce(() => blocked.wait);
+  const r = await start();
+  try {
+    await expect(start()).rejects.toThrow(/已有委托/);
+    expect(() =>
+      center.command(dir, {
+        type: 'run',
+        projectKey: grant.projectKey,
+        id: r.tasks[0].sessionId!,
+        fingerprint: grant.tasks[0].fingerprint,
+        text: 'other',
+      }),
+    ).toThrow(/委托/);
+    center.stopAllCoordinations();
+    await vi.waitFor(() => expect(center.isCoordinating(dir)).toBe(false), { timeout: 1500 });
+  } finally {
+    blocked.release();
+  }
+  expect((await finish()).phase).toBe('stopped');
+  expect(codex.calls).toHaveLength(0);
+});
+it('cancels before dispatch without occupying a slot for a queued worker', async () => {
+  pair();
+  const blocked = gate();
+  const consultation = withConsultationSlot(
+    grant.projectKey,
+    'codex',
+    new AbortController().signal,
+    () => {},
+    () => blocked.wait,
+  );
+  try {
+    await start();
+    await until(async () => expect((await status()).tasks.map((t) => t.phase)).toEqual(['waiting', 'waiting']));
+    await center.stopCoordination(dir, grant.id, 'B');
+    await until(async () => expect((await status()).tasks[1].phase).toBe('stopped'));
+    expect((await status()).calls).toBe(0);
+    expect((await usageReport(dir)).records).toHaveLength(0);
+  } finally {
+    blocked.release();
+    await consultation;
+  }
+  const result = await finish();
+  expect(result).toMatchObject({ phase: 'stopped', calls: 1, tasks: [{ phase: 'pending' }, { phase: 'stopped' }] });
+  expect(codex.calls).toHaveLength(1);
+}, 60000);
+
+it('revalidates a changed project on wakeup before the first metered call', async () => {
+  const blocked = gate();
+  const consultation = withConsultationSlot(
+    grant.projectKey,
+    'codex',
+    new AbortController().signal,
+    () => {},
+    () => blocked.wait,
+  );
+  try {
+    await start();
+    await until(async () => expect((await status()).tasks[0].round?.activity).toContain('等待成员执行'));
+    writeFileSync(join(dir, 'README.md'), 'unapproved changes');
+  } finally {
+    blocked.release();
+    await consultation;
+  }
+  expect(await finish()).toMatchObject({ phase: 'failed', calls: 0 });
+  expect(codex.calls).toHaveLength(0);
+});
+
+it('recovers an interrupted reservation on reload without launching a second model or guessing receipt', async () => {
+  const block = gate();
+  handler = async () => {
+    await block.wait;
+    return { sessionId: randomUUID(), text: 'late' };
+  };
+  await start();
+  try {
+    await until(() => expect(codex.calls).toHaveLength(1));
+    const other = new WorkCenter(projects, confirm);
+    expect(await other.coordinationStatus(dir, grant.id)).toMatchObject({
+      phase: 'interrupted',
+      calls: 1,
+      tasks: [{ phase: 'interrupted' }],
+    });
+    expect(codex.calls).toHaveLength(1);
+    await center.stopCoordination(dir, grant.id);
+  } finally {
+    block.release();
+  }
+  expect((await finish()).phase).toBe('stopped');
+  expect(codex.calls).toHaveLength(1);
+});
+
+it.each([false, undefined])('refunds only an explicit non-dispatch (%s)', async (dispatched) => {
+  handler = () => ({ ok: false, dispatched, error: 'could not complete' });
+  await start();
+  const charged = dispatched === false ? 0 : 1;
+  expect(await finish()).toMatchObject({ phase: 'failed', calls: charged });
+  expect((await usageReport(dir)).records).toHaveLength(charged);
+});
+
+it('retains per-use approval and the grant ceiling during assistance', async () => {
+  handler = () => ({
+    sessionId: randomUUID(),
+    text: 'AGENT_HUB_REQUEST {"kind":"choice","question":"范围？","options":["全部","仅活跃"]}',
+  });
+  await start();
+  await until(() => expect(projects.states[0].requests?.length).toBe(1));
+  const req = projects.states[0].requests![0];
+  await projects.respond(
+    dir,
+    grant.conversationId,
+    { id: req.id, action: 'answer', selection: [1] },
+    async () => 'worktree',
+  );
+  expect(await finish()).toMatchObject({ phase: 'failed', calls: 1 });
+  expect(codex.calls).toHaveLength(1);
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect((await usageReport(dir)).records).toHaveLength(1);
+}, 60000);
+
+it.runIf(process.platform === 'darwin')(
+  'charges accepted live guidance against the same grant and blocks another send',
+  async () => {
+    grant.tasks[0].liveInput = true;
+    grant.callLimit = 2;
+    const block = gate();
+    const plain = handler;
+    const steer = vi.fn(async () => ({ ok: true, dispatched: true, message: 'ok' }));
+    handler = async (p, o) => {
+      steeringListener(o)!(steer);
+      await block.wait;
+      return plain(p, o);
+    };
+    const initial = await start();
+    const id = initial.tasks[0].sessionId!;
+    try {
+      await until(async () => expect((await status()).tasks[0].round?.canSteer).toBe(true));
+      const requestId = (await status()).tasks[0].round!.id;
+      const send = (text: string) => {
+        center.command(dir, { type: 'draft', id, projectKey: grant.projectKey, text });
+        return center.request(dir, {
+          type: 'steer',
+          id,
+          requestId,
+          projectKey: grant.projectKey,
+          fingerprint: grant.tasks[0].fingerprint,
+          guidanceId: randomUUID(),
+          text,
+        });
+      };
+      await send('first');
+      await expect(send('next')).rejects.toThrow(/额度/);
+      expect(steer).toHaveBeenCalledTimes(1);
+      expect(list().sessions[0].draft).toBe('next');
+      expect((await status()).calls).toBe(2);
+    } finally {
+      block.release();
+    }
+    expect(await finish()).toMatchObject({ phase: 'completed', calls: 2, tasks: [{ round: { calls: 2 } }] });
+    expect((await usageReport(dir)).records).toHaveLength(2);
+  },
+  60000,
+);
+
+it('expires a pending authorization without accepting a later validation reply', async () => {
+  const block = gate();
+  hooks.validate.mockImplementationOnce(() => block.wait);
+  grant.expiresAt = Date.now() + 2000;
+  try {
+    await start();
+    await until(() => expect(center.isCoordinating(dir)).toBe(false));
+    expect(await status()).toMatchObject({ phase: 'stopped', calls: 0, message: expect.stringContaining('到期') });
+  } finally {
+    block.release();
+  }
+  expect(codex.calls).toHaveLength(0);
+});
+
+it.each([1, 2])(
+  'enforces the grant on each Hub model request with a %i-call ceiling',
+  async (callLimit) => {
+    vi.stubEnv('AGENT_HUB_API_BASE', 'https://independent.example.invalid/v1');
+    vi.stubEnv('AGENT_HUB_API_MODEL', 'independent-test');
+    vi.stubEnv('AGENT_HUB_API_KEY', 'fixture-key');
+    saveTeam(dir, { lead: 'codex', enabledAgents: ['codex', 'compatible'], review: false });
+    await verifyEngine(
+      dir,
+      'compatible',
+      async () => true,
+      () =>
+        async ({ messages }) => {
+          const last = messages.at(-1)!;
+          const ok = { ok: true, stdout: '', stderr: '', exitCode: 0, durationMs: 1, text: '' };
+          if (last.role === 'tool') return { ...ok, text: JSON.parse(last.content).receipt };
+          const nonce = last.content.match(/nonce "([^"]+)"/)![1];
+          return { ...ok, calls: [{ id: 'p1', name: 'hub_probe', arguments: { nonce } }] };
+        },
+      () => {},
+    );
+    const fallback = new MockAdapter('compatible', () => ({ text: 'wrong route' }));
+    let count = 0;
+    const request = vi.fn(async () => {
+      count++;
+      const message =
+        count === 1
+          ? {
+              role: 'assistant',
+              content: null,
+              tool_calls: [
+                {
+                  id: 'a',
+                  type: 'function',
+                  function: {
+                    name: 'create_file',
+                    arguments: JSON.stringify({ path: 'result.txt', content: 'created' }),
+                  },
+                },
+              ],
+            }
+          : { role: 'assistant', content: 'done' };
+      return Response.json({
+        choices: [{ finish_reason: count === 1 ? 'tool_calls' : 'stop', message }],
+        usage: { total_tokens: 5 },
+      });
+    });
+    vi.stubGlobal('fetch', request);
+    projects = new ProjectSessions(
+      () => {},
+      async (path) => Hub.open(path, { adapters: { codex, compatible: fallback } }),
+      async () => true,
+    );
+    await projects.open(dir);
+    center = new WorkCenter(projects, confirm);
+    const m = list().members.find((m) => m.id === 'compatible')!;
+    expect(m?.engine).toBe('hub');
+    grant = {
+      ...grant,
+      conversationId: projects.states[0].conversationId,
+      callLimit,
+      tasks: [{ ...task('A'), member: m.id, label: m.label, fingerprint: m.fingerprint }],
+    };
+    await start();
+    const result = await finish();
+    expect(result, result.message).toMatchObject({
+      phase: callLimit === 1 ? 'failed' : 'completed',
+      calls: callLimit,
+      tasks: [{ round: { calls: callLimit } }],
+    });
+    expect(request).toHaveBeenCalledTimes(callLimit);
+    if (callLimit === 1) expect(result.message).toContain('额度');
+    expect((await usageReport(dir)).records.filter((r) => r.kind === 'task')).toHaveLength(callLimit);
+    expect(existsSync(join(dir, 'result.txt'))).toBe(false);
+    expect(fallback.calls).toHaveLength(0);
+    expect(codex.calls).toHaveLength(0);
+  },
+  60000,
+);
+
+it('requires the same pinned candidate for a draft and preserves it on append', async () => {
+  await start();
+  const first = await finish();
+  const { round, sessionId } = first.tasks[0];
+  grant = {
+    ...grant,
+    id: randomUUID(),
+    messageId: randomUUID(),
+    tasks: [{ ...task('B'), sessionId, lastId: round!.id, candidateId: round!.id }],
+  };
+  await expect(start()).rejects.toThrow();
+  await expect(start(true)).rejects.toThrow();
+  grant.tasks[0].candidateHead = '1'.repeat(40);
+  await expect(start(true)).rejects.toThrow();
+  grant.tasks[0].candidateHead = round!.head;
+  writeFileSync(join(dir, 'README.md'), 'uncommitted edits');
+  grant.base = grant.ref = '';
+  expect(await start(true)).toMatchObject({ phase: 'draft', calls: 0 });
+  expect(list().sessions[0].draft).toBe('work B');
+  expect(list().sessions[0].candidateId).toBe(round!.id);
+  expect(codex.calls).toHaveLength(1);
+});

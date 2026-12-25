@@ -72,8 +72,10 @@ function slotCount(path: string) {
   }
 }
 export class BudgetExceeded extends Error {
-  constructor(limit: number, left: number) {
-    super('本项目今日调用预算不足（上限 ' + limit + ' 次，剩余 ' + left + ' 次）。请在用量中心调整预算或明天再试。');
+  constructor(limit: number, left: number, scope: 'daily' | 'grant' = 'daily') {
+    super(scope === 'grant'
+      ? '本次委托的调用额度已用完（上限 ' + limit + ' 次），未派发额外请求。'
+      : '本项目今日调用预算不足（上限 ' + limit + ' 次，剩余 ' + left + ' 次）。请在用量中心调整预算或明天再试。');
   }
 }
 // A preview needs today's occupied slots, not a month of call descriptions.
@@ -167,6 +169,7 @@ export async function meterTurn<T extends AgentRunResult>(
 ): Promise<T> {
   signal?.throwIfAborted();
   requireConnection(key);
+  const guard = tag.runId && tag.kind === 'task' ? limits.get(tag.runId) : undefined;
   const slot = tag.kind === 'consultation' ? undefined : workerSlot(key, signal);
   try {
     if (slot?.ready) {
@@ -177,7 +180,6 @@ export async function meterTurn<T extends AgentRunResult>(
       await recheckAfterQueue?.();
       signal?.throwIfAborted();
     }
-    const guard = tag.runId && tag.kind === 'task' ? limits.get(tag.runId) : undefined;
     if (guard) {
       if (guard.dir !== dir || guard.agent !== key) throw Error('委托项目或成员已经改变。');
       await guard.limit.validate();
