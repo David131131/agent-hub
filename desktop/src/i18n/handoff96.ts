@@ -9,5 +9,7 @@ export const handoff96: Readonly<Record<string, string>> = {
   "已保留 {0}/{1} 行变动，附 {2} 行上下文。": "Included {0}/{1} changed lines and {2} lines of context.",
   "原始差异已截断，后续内容未知。": "The source diff was cut off. Further changes may be missing.",
   "节选超出预算，部分变动未包含。": "Some changed lines exceeded the excerpt limit.",
-  "无法确认上下文是否足够，建议手动补充。": "Context may be incomplete. Consider adding an excerpt."
+  "无法确认上下文是否足够，建议手动补充。": "Context may be incomplete. Consider adding an excerpt.",
+  "（节选，变动不完整）": " (excerpt, some changes missing)",
+  "（节选，可能缺少上下文）": " (excerpt, context may be incomplete)"
 };

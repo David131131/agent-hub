@@ -39,7 +39,7 @@ export function ReviewMaterials({available, files, selected, mode, selectMode, w
       {issue && <p className={hint}>{issue}</p>}
       {item && !issue && <>
         {item.coverage ? <CoverageNotice item={item}/> : item.shortened && <p className={hint}>{tr("材料已节选，请核对上下文。")}</p>}
-        <textarea aria-label={tr("编辑{0}", title)} className={field + ' mt-1 block text-xs' + (source?'':' font-mono')}
+        <textarea aria-label={tr("编辑{0}", title)} className={field + ' mt-1 block text-xs' + (source?'':' font-mono [field-sizing:content] min-h-16 max-h-64')}
           rows={Math.min(5, Math.ceil(item.text.length / 46) + item.text.split('\n').length)}
           maxLength={8001} disabled={disabled} value={item.text}
           onChange={e => change(selected.map(part => part === item ? {...item, text:e.target.value, edited:true} : part))}/>
@@ -55,7 +55,7 @@ export function ReviewMaterials({available, files, selected, mode, selectMode, w
         {tr("文件差异 · 只读勾选的文件，最多 {0} 个", fileLimit)}
       </h4>
       <ReviewMode mode={mode} select={selectMode} disabled={disabled}/>
-      <div className="max-h-64 overflow-auto">
+      <div className="max-h-80 overflow-auto">
         {files.map(name => row(fileId(name), name))}
       </div>
     </>}

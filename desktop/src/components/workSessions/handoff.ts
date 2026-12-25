@@ -2,7 +2,7 @@ import { caution, checkCounts, excerpt } from '../briefs/model.js';
 import { tr } from '../../i18n/index.js';
 import type { WorkRound, WorkSession } from '../../shared/workSessions.js';
 import { reviewText, safeReviewFile, sensitiveReviewText } from './recovery.js';
-import { patchSelections, type PatchCoverage, type PatchMode } from './patchContext.js';
+import { patchQualifier, patchSelections, type PatchCoverage, type PatchMode } from './patchContext.js';
 export type { PatchMode } from './patchContext.js';
 
 export type Material = {
@@ -95,6 +95,6 @@ export function compactPatch(name: string, patch: Patch, mode: PatchMode = 'cont
 
 export function handoffText(round: WorkRound, question: string, excerpt: string, parts: Material[]) {
   const selected = parts.filter(p => !p.issue && p.text.trim()).map(p =>
-    p.title + (p.shortened ? tr("（节选）") : '') + '\n' + p.text.trimEnd());
+    p.title + (p.coverage ? patchQualifier(p.coverage) : p.shortened ? tr("（节选）") : '') + '\n' + p.text.trimEnd());
   return reviewText(round, question, excerpt, selected);
 }
