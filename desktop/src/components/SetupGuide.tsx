@@ -59,7 +59,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
           </div>
         </header>
         <WindowsGit />
-        <div className="flex flex-wrap gap-2">
+        <div className={'grid gap-2 ' + (enabled.length > 5 ? 'grid-cols-3' : 'grid-flow-col auto-cols-fr')}>
           {enabled.map(id => (
             <button key={id} disabled={busy} aria-pressed={selected === id} onClick={() => select(id)}
               className="cursor-pointer min-w-[90px] max-w-full flex-1 border rounded-xl py-2 px-2 space-y-1 transition-colors hover:bg-hover"
@@ -74,7 +74,7 @@ export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, re
         </div>
         {selected ? <div className="rounded-xl border border-line">
           <ConnectionRow key={selected} id={selected} statuses={passed && probe ? [probe, ...statuses] : statuses}
-            dir={dir} client={client} locked={busy} refresh={id => refresh(false, id)}
+            dir={dir} client={client} locked={busy} onBusy={wait} refresh={id => refresh(false, id)}
             verify={(_, value) => setProbe(value)} invalidate={reset}/>
         </div> : <p className="text-sm text-ink-secondary">当前团队没有官方成员，请选择其他连接方式。</p>}
         <p className="text-xs leading-5 text-ink-secondary" role="status">

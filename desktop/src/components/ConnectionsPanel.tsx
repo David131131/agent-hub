@@ -2,7 +2,7 @@ import { ConnectionRow } from './accountControls/ConnectionRow';
 import { paused } from './accountControls/model';
 import type { AgentSnapshot, HubConfig } from '../shared/types';
 import { useEffect, useRef, useState } from 'react';
-import { KeyRound, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import type { HubClient } from '../shared/client';
 import type { ConnectionSettings } from '../shared/connections';
 import type { LocalProviderId, LocalServiceViewState, LocalModelRef } from '../shared/localModels';
@@ -111,15 +111,15 @@ function Local({ client, settings, statuses = [], config, onVerified, onInvalida
   );
   const seq = useRef({ ollama: 0, lmstudio: 0 });
   const pending = useRef(new Set<LocalProviderId>());
-  const tested = useRef(new Set<string>());
+  const tested = useRef({ ollama: new Set<string>(), lmstudio: new Set<string>() });
   const disabled = services.filter(id => paused(id, statuses));
   const previous = useRef(disabled);
   useEffect(() => {
     for (const id of disabled) {
       if (previous.current.includes(id)) continue;
-      for (const item of tested.current) if (JSON.parse(item)[0] === id) tested.current.delete(item);
+      tested.current[id].clear();
       cancel(id);
-      patch(id, { busy: undefined, testingModelId: undefined, feedback: undefined });
+      patch(id, { busy: undefined, testingModelId: undefined, feedback: undefined, status: undefined, models: [] });
     }
     previous.current = disabled;
   }, [statuses]);
@@ -137,15 +137,12 @@ function Local({ client, settings, statuses = [], config, onVerified, onInvalida
     [client],
   );
   async function request(provider: LocalProviderId, kind: 'detect' | 'refresh' | 'test' | 'select', model?: string) {
-    if (kind === 'test' && disabled.includes(provider)) {
-      patch(provider, { feedback: { ok: false, message: '连接已关闭，请先启用后再测试模型。' } });
-      return;
-    }
+    if (disabled.includes(provider)) return;
     const state = states.find((s) => s.service.provider === provider)!;
     const port = state.service.port ?? settings[provider].port;
     const ticket = ++seq.current[provider];
     const identity = JSON.stringify([provider, port, model]);
-    if (kind === 'test') tested.current.delete(identity);
+    if (kind === 'test') tested.current[provider].delete(identity);
     if (kind === 'select' || (kind === 'test' && state.selectedModelId === model)) onInvalidate(provider);
     pending.current.add(provider);
     patch(provider, {
@@ -165,12 +162,12 @@ function Local({ client, settings, statuses = [], config, onVerified, onInvalida
         feedback: reply.feedback,
       });
       if (!model || !reply.feedback?.ok) return;
-      if (kind === 'test') tested.current.add(identity);
+      if (kind === 'test') tested.current[provider].add(identity);
       if (kind === 'select') {
         patch(provider, { selectedModelId: model });
         await onRefresh();
       }
-      if (!disabled.includes(provider) && seq.current[provider] === ticket && tested.current.has(identity) && (kind === 'select' || state.selectedModelId === model)) onVerified(provider);
+      if (!disabled.includes(provider) && seq.current[provider] === ticket && tested.current[provider].has(identity) && (kind === 'select' || state.selectedModelId === model)) onVerified(provider);
     } catch (err) {
       if (seq.current[provider] === ticket) patch(provider, { feedback: { ok: false, message: message(err) } });
     } finally {
@@ -188,10 +185,10 @@ function Local({ client, settings, statuses = [], config, onVerified, onInvalida
       {states.map(state => <ConnectionRow key={state.service.provider} id={state.service.provider} client={client}
         config={config} statuses={statuses} configured={!!state.selectedModelId} locked={!!state.busy}
         refresh={onRefresh} invalidate={onInvalidate} verify={onVerified}/> )}
-      <p className="pt-2 text-xs text-ink-muted">关闭连接不会退出本机应用。仍可检查服务和设置默认模型。</p>
+      <p className="pt-2 text-xs text-ink-muted">关闭连接会保留端口和默认模型，不退出本机应用。启用后可检查服务和选择模型。</p>
     </div>}
     <LocalModelsPanel
-      services={states}
+      services={states.filter(s => !disabled.includes(s.service.provider))}
       onDetect={(id) => void request(id, 'detect')}
       onRefresh={(id) => void request(id, 'refresh')}
       onSelect={run('select')}
@@ -240,10 +237,7 @@ function Api({
   const localOnly = useUsage()?.settings.mode === 'local-only';
   const disabled = paused(id, statuses);
   const epoch = useRef(0);
-  useEffect(() => {
-    ++epoch.current;
-    say('');
-  }, [disabled]);
+  const [changing, setChanging] = useState(false);
   const custom = id === 'compatible';
   const saved = custom ? settings.api : settings.providers[id];
   const endpoints = custom ? undefined : CLOUD_ENDPOINTS[id];
@@ -257,9 +251,13 @@ function Api({
   }, []);
   const [key, secret] = useState('');
   const [feedback, say] = useState('');
+  useEffect(() => {
+    ++epoch.current;
+    say('');
+  }, [disabled, localOnly]);
   const current = saved && url === saved.url && model === saved.model && !key;
   async function handle(action: 'test' | 'save' | 'remove') {
-    if (busy || (action === 'test' && (disabled || localOnly || !current))) return;
+    if (busy || changing || (action === 'test' && (disabled || localOnly || !current))) return;
     const request = epoch.current;
     wait(true);
     onInvalidate(id);
@@ -273,7 +271,7 @@ function Api({
           onVerified(id);
           say('测试成功。可在项目团队中启用 ' + name + '。');
         } else {
-          say(state.auth === 'ok' ? '测试结果与已保存的模型不符，请重新检测。' : state.detail || '测试失败。');
+          say(state.auth === 'ok' ? '测试结果与已保存的模型不符，请重新检测。' : '测试失败，请检查密钥、模型和网络。');
         }
       } else {
         const next = await client.saveApi(
@@ -300,16 +298,12 @@ function Api({
     'block w-full text-sm bg-canvas px-3 py-2 mt-1.5 rounded-lg border border-line focus:outline-none focus:border-line-strong text-ink';
   return (
     <section className="surface-card rounded-2xl p-5 text-ink space-y-5 [@media(max-height:740px)]:p-3 [@media(max-height:740px)]:space-y-3">
-      {client.connectionAction && <ConnectionRow id={id} client={client} statuses={statuses} config={config}
-        configured={!!saved} locked={busy} refresh={onRefresh} verify={onVerified} invalidate={onInvalidate}/>}
-      <header className="flex gap-3">
-        <KeyRound className="mt-1 text-ink-muted" size={18} />
-        <div>
-          <h3 className="font-semibold text-[15px]">{custom ? 'OpenAI 兼容接口' : name + ' API'}</h3>
-          <p className="mt-1 text-xs text-ink-muted">
-            用于对话、规划、评审和总结。请选择支持 Chat Completions 的模型，测试和调用可能单独计费。
-          </p>
-        </div>
+      <header>
+        <ConnectionRow id={id} client={client} statuses={statuses} config={config} onBusy={setChanging}
+          configured={!!saved} locked={busy} refresh={onRefresh} verify={onVerified} invalidate={onInvalidate}/>
+        <p className="mt-1 text-xs text-ink-muted">
+          用于对话、规划、评审和总结。请选择支持 Chat Completions 的模型，测试和调用可能单独计费。
+        </p>
       </header>
       <form
         autoComplete="off"
@@ -319,7 +313,7 @@ function Api({
         }}
       >
         <fieldset
-          disabled={busy}
+          disabled={busy || changing}
           className="grid grid-cols-2 gap-4 text-xs text-ink-secondary [@media(max-height:740px)]:gap-3"
         >
           {endpoints ? (

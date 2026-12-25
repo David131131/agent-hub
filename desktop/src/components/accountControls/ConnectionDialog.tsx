@@ -15,6 +15,7 @@ export function ConnectionDialog({ controls: c, config, id, localOnly }: Connect
   const targets = config?.enabledAgents.filter(agent => providerId(agent) === c.provider) ?? [];
   if (!targets.includes(id)) targets.unshift(id);
   const dsh = c.provider === 'dsh';
+  const guide = c.provider === 'gemini' && c.available;
   const close = () => c.cancellable ? void c.act('cancel') : c.show(undefined);
   const test = () => { c.select(id); c.show('test'); };
   useEffect(() => {
@@ -42,7 +43,7 @@ export function ConnectionDialog({ controls: c, config, id, localOnly }: Connect
         <h3 tabIndex={-1} className="text-[17px] font-semibold text-ink outline-none">
           {c.cancellable ? c.busy === 'install' ? '正在安装' : '等待官方授权'
             : c.prompt === 'disable' ? '在这台电脑上关闭 ' + name + '？'
-            : c.prompt === 'install' ? (dsh && version ? '升级官方工具？' : '安装官方工具？')
+            : c.prompt === 'install' ? (guide ? '查看 Google 官方安装说明？' : version ? '升级官方工具？' : '安装官方工具？')
             : c.prompt === 'dshKey' ? '配置 DeepSeek 密钥'
             : c.prompt === 'login' ? '使用官方账号连接'
             : c.prompt === 'test' ? '只测试这一个成员？' : '连接详情'}
@@ -60,6 +61,8 @@ export function ConnectionDialog({ controls: c, config, id, localOnly }: Connect
         </> : c.prompt === 'details' ? <>
           <div className={box}>{c.label}{version && ' · ' + version}
             <p>{c.provider === 'kimi' ? '只读对话、规划与评审。' : '沿用官方工具、账号、权限和会话。'}</p>
+            {c.state?.auth === 'unknown' && !c.disabled &&
+              <p>免费检测尚未确认账号可用。可单独测试，或在此更新授权。</p>}
             {role && <p>当前项目涉及 {role}</p>}
             {localOnly && <p>仅本地模式下暂停云端调用。</p>}
           </div>
@@ -68,7 +71,7 @@ export function ConnectionDialog({ controls: c, config, id, localOnly }: Connect
             {c.state?.installed && c.active && <Button variant="ghost" className="justify-between" onClick={() => c.connect(true)}>
               {dsh ? '更换密钥' : '重新登录'}<ChevronRight size={14}/></Button>}
             {c.allowTest && <Button variant="ghost" className="justify-between" onClick={test}>
-              {c.active ? '测试连接' : dsh ? '已配置密钥，继续测试' : '我已登录，继续测试'}<ChevronRight size={14}/></Button>}
+              测试连接<ChevronRight size={14}/></Button>}
             <Button variant="ghost" className="justify-between" onClick={() => void c.act('inspect', undefined, 'check')}>
               重新检测<ChevronRight size={14}/></Button>
           </div>
@@ -97,8 +100,9 @@ export function ConnectionDialog({ controls: c, config, id, localOnly }: Connect
           <div className={footer}><Button type="button" variant="ghost" onClick={close}>取消</Button>
             <Button type="submit" variant="primary">保存并启用</Button></div>
         </form> : c.prompt === 'install' ? <>
-          <p>将下载并安装 {name} 到这台电脑。完成后再检查账号状态，不发送测试消息。</p>
-          <div className={footer}>{cancel}<Button variant="primary" onClick={() => void c.act('install')}>{dsh && version ? '确认升级' : '确认安装'}</Button></div>
+          {guide ? <p>将在浏览器打开 Antigravity 官方安装指南。完成安装后，请返回这里重新检测。</p> :
+            <p>将下载并安装 {name} 到这台电脑。完成后再检查账号状态，不发送测试消息。</p>}
+          <div className={footer}>{cancel}<Button variant="primary" onClick={() => void c.act('install')}>{guide ? '打开指南' : version ? '确认升级' : '确认安装'}</Button></div>
         </> : <>
           <p>{dsh ? '请完成官方密钥配置后再检测。' : '请在官方授权页面登录。登录后，Agent Hub 将使用这台电脑上的官方账号。'}</p>
           <div className={footer}>{cancel}<Button variant="primary" onClick={() => void c.act('login')}>{dsh ? '配置密钥' : '继续授权'}</Button></div>

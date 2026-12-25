@@ -104,7 +104,7 @@ export function AccountsView({
   const runtime = meta?.nodeRuntime;
   const [detectError, setDetectError] = useState('');
   const [probes, setProbes] = useState<AgentSnapshot[]>([]);
-  const rows = [...probes, ...statuses.filter(s => !probes.some(p => p.id === s.id))];
+  const rows = [...probes, ...statuses];
   const connected = nativeIds.filter(id => connectionState(id, rows).active).length;
   const localOnly = useUsage()?.settings.mode === 'local-only';
   const [checks, setChecks] = useState<AccountChecks>({});
@@ -166,7 +166,6 @@ export function AccountsView({
               )}
               重新检测
             </Button>
-
           </div>
         </div>
 
