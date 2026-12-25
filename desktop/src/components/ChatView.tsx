@@ -572,7 +572,7 @@ export function ChatView({
                         <LeadPlan message={msg}>{open=><PlanCard
                           onCoordinate={open}
                           busy={busy}
-                          plan={msg.plan}
+                          plan={msg.plan!}
                           decision={msg.planDecision ?? 'pending'}
                           config={config}
                           statuses={statuses}

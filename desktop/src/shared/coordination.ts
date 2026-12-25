@@ -46,7 +46,7 @@ export interface CoordinatedTask {
 }
 export interface CoordinationRecord {
   grant: CoordinationGrant;
-  phase: 'running'|'combining'|'stopped'|'interrupted'|'failed'|'completed'|'draft';
+  phase: 'running' | 'combining' | 'stopped' | 'interrupted' | 'failed' | 'completed' | 'draft';
   message: string;
   tasks: CoordinatedTask[];
   combination?: WorkCombination;
@@ -60,37 +60,50 @@ export interface CoordinationSetup {
   base: string;
   ref: string;
   members: WorkMember[];
-  sessions: {id:string;member:AgentId;title:string;candidateId?:string;lastId?:string;blocked?:string}[];
+  sessions: {
+    id: string;
+    member: AgentId;
+    title: string;
+    candidateId?: string;
+    candidateHead?: string;
+    lastId?: string;
+    blocked?: string;
+  }[];
   suggested: CoordinationChoice;
-  reasons: Record<string,string>;
+  reasons: Record<string, string>;
   blocked?: string;
+  draftOnly?: boolean;
   remaining?: number;
   forcedSequence?: string;
   permission: string;
 }
 export type CoordinationAction =
-  | {type:'prepare'}
-  | {type:'start'|'draft';revision:string;choice:CoordinationChoice}
-  | {type:'status'|'stop';id:string;taskId?:string}
-  | {type:'repair';id:string;taskId:string};
+  | { type: 'prepare' }
+  | { type: 'start' | 'draft'; revision: string; choice: CoordinationChoice }
+  | { type: 'status' | 'stop'; id: string; taskId?: string }
+  | { type: 'repair'; id: string; taskId: string };
 export interface CoordinationClient {
-  coordinate(dir:string, conversationId:string, messageId:string, command:CoordinationAction):Promise<CoordinationSetup | CoordinationRecord>;
-  onWorkSessions(fn:(dir:string)=>void):()=>void;
+  coordinate(
+    dir: string,
+    conversationId: string,
+    messageId: string,
+    command: CoordinationAction,
+  ): Promise<CoordinationSetup | CoordinationRecord>;
+  onWorkSessions(fn: (dir: string) => void): () => void;
 }
 export interface CoordinationProps {
-  dir:string;
-  conversationId:string;
-  messageId:string;
-  plan:Plan;
-  client:CoordinationClient;
-  coordinationId?:string; // persisted after start or draft
-  reviewers:ConsultationMember[];
-  repairDrafts?:string[]; // task IDs already sent to the work draft
-  onOpenWork:(sessionId:string)=>void;
-  onReview:(runId:string)=>void;
-  onPreview:(runId:string)=>void;
-  onAssistance:(runId:string)=>void;
-  onConsultDraft:(member:AgentId,text:string,fingerprint:string)=>Promise<void>;
-  onBack:()=>void; // go back to existing plan without dispatch
+  dir: string;
+  conversationId: string;
+  messageId: string;
+  plan: Plan;
+  client: CoordinationClient;
+  coordinationId?: string; // persisted after start or draft
+  reviewers: ConsultationMember[];
+  repairDrafts?: string[]; // task IDs already sent to the work draft
+  onOpenWork: (sessionId: string) => void;
+  onReview: (runId: string) => void;
+  onPreview: (runId: string) => void;
+  onAssistance: (runId: string) => void;
+  onConsultDraft: (member: AgentId, text: string, fingerprint: string) => Promise<void>;
+  onBack: () => void; // go back to existing plan without dispatch
 }
-

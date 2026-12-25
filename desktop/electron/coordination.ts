@@ -164,8 +164,14 @@ export class LeadCoordinator {
     const tasks = plan.tasks.map((t) => {
       const result = suggestions.get(t.id)!;
       const manual = overrideFor(message.overrides, t.id);
-      const member = manual ?? result.agent;
-      reasons[t.id] = eligible.has(member) ? result.reason : '原选择不可用，请明确选择其他成员。';
+      const member = manual ?? t.agent ?? result.agent;
+      reasons[t.id] = !eligible.has(member)
+        ? '原选择不可用，请明确选择其他成员。'
+        : manual
+          ? '沿用你在计划中指定的成员'
+          : t.agent
+            ? '按 Lead 计划指定的成员'
+            : result.reason;
       return { taskId: t.id, title: t.title.trim().replace(/\s+/g, ' ').slice(0, 120), member };
     });
     const sessions = state.sessions.map((s) => ({
@@ -174,6 +180,7 @@ export class LeadCoordinator {
       title: s.title,
       lastId: s.rounds.at(-1)?.id,
       candidateId: s.candidateId,
+      candidateHead: s.rounds.find((r) => r.id === s.candidateId)?.head,
       blocked:
         s.blocked ||
         (!members.some((m) => m.id === s.member.id && m.fingerprint === s.member.fingerprint && !m.blocked)
@@ -219,6 +226,7 @@ export class LeadCoordinator {
           : !git
             ? '协调执行需要干净、已提交的 Git 分支。可以先保存分工草稿。'
             : undefined),
+      draftOnly: !state.warning && !state.busy && !!eligible.size && !git,
       remaining: state.remaining,
     };
     return { setup, plan, authorization };
@@ -232,7 +240,7 @@ export class LeadCoordinator {
     const draft = action.type === 'draft';
     const { setup, plan, authorization } = await this.prepare(dir, cid, mid);
     if (setup.revision !== action.revision) throw changed();
-    if (!draft && setup.blocked) throw Error(setup.blocked);
+    if (setup.blocked && !(draft && setup.draftOnly)) throw Error(setup.blocked);
     const verify = () => {
       this.sessions.assertFree(dir);
       if (this.work.isCoordinating(dir)) throw Error('本项目已有协调任务。');
@@ -253,12 +261,17 @@ export class LeadCoordinator {
       tasks,
       expiresAt: 0,
     };
+    for (const t of tasks)
+      if (t.sessionId && t.candidateId) {
+        t.candidateHead = setup.sessions.find((s) => s.id === t.sessionId)?.candidateHead;
+        if (!t.candidateHead) throw changed();
+      }
     if (!draft) {
       for (const t of tasks)
         if (t.sessionId && t.candidateId) {
           const pin = await inspectRepairSource(dir, t.candidateId, t.sessionId);
           if (pin.key !== grant.projectKey || pin.base !== grant.base || pin.ref !== grant.ref) throw changed();
-          t.candidateHead = pin.head;
+          if (t.candidateHead !== pin.head) throw changed();
         }
       if (!(await this.confirm(approvalText(dir, setup, grant)))) throw Error('已取消，没有开始协调。');
       const again = await this.prepare(dir, cid, mid);

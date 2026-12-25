@@ -1183,7 +1183,7 @@ export function App() {
                 }}:undefined}
               focus={chatFocus?.path===path&&!chatFocus.work?chatFocus:undefined}>
             <CoordinationContext.Provider value={coordinationClient?{
-              client:coordinationClient,roster:consultationClient,dir:path,conversationId:active.conversationId,
+              client:coordinationClient,roster:consultationClient,resultVersion,dir:path,conversationId:active.conversationId,
               locate:messageId=>setTarget({conversationId:active.conversationId,messageId}),
               onOpenWork:id=>{showChat(path,id,true);setActiveTab('chat');},
               onConsultDraft:reviewDraft,

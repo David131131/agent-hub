@@ -2,10 +2,12 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import type { CoordinationProps } from '../shared/coordination';
 import type { ConsultationClient, ConsultationMember } from '../shared/consultations';
 import type { ChatMessage } from '../shared/types';
+import { schedule } from '../../../src/core/scheduling';
 import { CoordinationCard } from './coordination';
 
 type Host = Omit<CoordinationProps, 'messageId' | 'plan' | 'coordinationId' | 'onBack' | 'reviewers'> & {
   roster?: ConsultationClient;
+  resultVersion: number;
   locate: (id: string) => void;
 };
 export const CoordinationContext = createContext<Host | undefined>(undefined);
@@ -30,9 +32,10 @@ function OpenPlan({ host, message, onBack }: { host: Host; message: ChatMessage;
   }, [dir, roster]);
   return (
     <CoordinationCard
+      key={message.coordinationId ? host.resultVersion : 'plan'}
       {...host}
       messageId={message.id}
-      plan={message.plan!}
+      plan={{...message.plan!, tasks:schedule(message.plan!,true).waves.flat()}}
       coordinationId={message.coordinationId}
       reviewers={reviewers}
       repairDrafts={message.repairDrafts}

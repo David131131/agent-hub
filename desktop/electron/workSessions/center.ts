@@ -240,7 +240,7 @@ export class WorkCenter {
       return result;
     }
     if ('versions' in action) {
-      if (action.type !== 'reference') this.projects.assertFree(dir);
+      if (action.type !== 'reference') this.projects.assertFree(dir, !!binding);
       editGroup(
         book,
         action,

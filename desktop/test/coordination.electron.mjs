@@ -1,0 +1,201 @@
+// Isolated, offline test of the shipped preload, renderer, worktrees, review and undo.
+import { app, BrowserWindow, dialog } from 'electron';
+import { isolatedDesktop } from './isolatedDesktop.mjs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { execFileSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+
+const { data, projectsDir, agents } = isolatedDesktop({ review: false });
+const config = join(data, 'config.json');
+writeFileSync(
+  config,
+  JSON.stringify({
+    ...JSON.parse(readFileSync(config, 'utf8')),
+    lead: 'codex',
+    enabledAgents: ['codex'],
+    reviewer: 'codex',
+  }),
+);
+const dir = join(projectsDir, 'Ledger');
+mkdirSync(dir, { recursive: true });
+const git = (...args) => execFileSync('git', args, { cwd: dir });
+git('init', '-b', 'main');
+const html =
+  '<!doctype html><meta charset="utf-8"><label>搜索<input type="search"></label><output></output><script src="search.js"></script><script src="view.js"></script>';
+const view =
+  "const input=document.querySelector('input'), output=document.querySelector('output'); const draw=()=>output.textContent=filter(['咖啡','午餐'],input.value).join(','); draw();";
+writeFileSync(join(dir, 'index.html'), html);
+writeFileSync(join(dir, 'search.js'), 'function filter(rows,q){return rows}');
+writeFileSync(join(dir, 'view.js'), view);
+git('add', '-A');
+git('commit', '-m', 'broken ledger');
+const plan = {
+  goal: '让记账应用的明细随搜索内容更新',
+  summary: '先修正筛选，再连接页面输入事件。',
+  tasks: [
+    {
+      id: 'filter',
+      title: '筛选账单',
+      type: 'backend',
+      agent: 'codex',
+      instructions: '修改 search.js 实现本地筛选。',
+      dependsOn: [],
+      acceptance: '按关键字筛选结果',
+    },
+    {
+      id: 'view',
+      title: '同步搜索结果',
+      type: 'frontend',
+      agent: 'codex',
+      instructions: '修改 view.js，在输入时重新渲染。',
+      dependsOn: ['filter'],
+      acceptance: '搜索午餐后不再显示咖啡',
+    },
+  ],
+};
+const calls = join(data, 'calls');
+function fixture(plan, calls) {
+  const fs = require('node:fs');
+  const args = process.argv.slice(2);
+  if (args[0] === '--version') {
+    console.log('codex-cli 0.179.0');
+    return;
+  }
+  if (args[0] === 'login') {
+    console.log('Logged in with fixture');
+    return;
+  }
+  if (args[0] !== 'exec') process.exit(3);
+  const readonly = args.includes('read-only');
+  const input = args.at(-1) === '-' ? fs.readFileSync(0, 'utf8') : args.at(-1);
+  const out = args[args.indexOf('-o') + 1];
+  fs.appendFileSync(calls, process.cwd() + '\n');
+  console.log(JSON.stringify({ type: 'thread.started', thread_id: require('node:crypto').randomUUID() }));
+  if (readonly) fs.writeFileSync(out, JSON.stringify({ reply: '我建议两步完成，第二项沿用第一项的筛选逻辑。', plan }));
+  else if (input.includes('在输入时重新渲染')) {
+    if (!fs.readFileSync('search.js', 'utf8').includes('rows.filter')) process.exit(4);
+    fs.appendFileSync('view.js', "\ninput.addEventListener('input',draw);");
+    fs.writeFileSync(out, '已接入搜索事件。');
+  } else {
+    if (!input.includes('实现本地筛选')) process.exit(5);
+    fs.writeFileSync('search.js', 'function filter(rows,q){return rows.filter(x=>x.includes(q))}');
+    fs.writeFileSync(out, '已实现按文字筛选。');
+  }
+  console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 18, output_tokens: 8 } }));
+}
+writeFileSync(
+  agents.codex.bin,
+  '#!/usr/bin/env node\n(' + fixture.toString() + ')(' + JSON.stringify(plan) + ',' + JSON.stringify(calls) + ')\n',
+  { mode: 0o755 },
+);
+async function search() {
+  const test = new BrowserWindow({
+    show: false,
+    webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true },
+  });
+  try {
+    await test.loadFile(join(dir, 'index.html'));
+    return await test.webContents.executeJavaScript(
+      "(()=>{const el=document.querySelector('input');el.value='午餐';el.dispatchEvent(new Event('input'));return document.querySelector('output').textContent})()",
+    );
+  } finally {
+    test.destroy();
+  }
+}
+let approved = 0;
+dialog.showMessageBox = async (...args) => {
+  const { buttons, message, detail } = args.at(-1);
+  if (buttons[1] === '授权并开始') {
+    assert.ok(detail.includes('搜索午餐') && detail.includes('第二位成员'));
+    approved++;
+    return { response: 1 };
+  }
+  if (buttons[1] === '允许这一次') return { response: 1 };
+  if (['采纳改动', '撤销改动'].includes(buttons[0])) return { response: 0 };
+  throw Error('Unexpected confirmation ' + message);
+};
+const timer = setTimeout(() => app.exit(1), 120000);
+app.once('browser-window-created', (_, win) => {
+  const js = (code) => win.webContents.executeJavaScript(code);
+  async function until(code) {
+    for (let i = 0; i < 1000; i++) {
+      if (await js(code)) return;
+      await wait(40);
+    }
+    throw Error('Timeout ' + code);
+  }
+  async function click(label) {
+    const query =
+      '[...document.querySelectorAll("button")].find(b=>!b.disabled&&b.offsetWidth&&b.innerText.trim()===' +
+      JSON.stringify(label) +
+      ')';
+    await until('!!' + query);
+    await js(query + '.click()');
+  }
+  async function capture(name) {
+    if (!process.argv[2]) return;
+    mkdirSync(process.argv[2], { recursive: true });
+    await js("document.querySelector('[data-coordination]')?.scrollIntoView({block:'start'})");
+    await wait(380);
+    const image = await win.webContents.capturePage();
+    assert.ok(!image.isEmpty());
+    writeFileSync(join(process.argv[2], name + '.png'), image.toPNG());
+  }
+  win.webContents.once('did-finish-load', async () => {
+    try {
+      await until("document.body.innerText.includes('独立问问')");
+      win.setSize(980, 640);
+      win.showInactive();
+      const before = await search();
+      assert.equal(before, '咖啡,午餐');
+      const scope = 'agentHub.getOpenWorkspaces().then(all=>all.find(s=>s.path===' + JSON.stringify(dir) + '))';
+      const cid = await js(scope + '.then(s=>s.conversationId)');
+      await js('agentHub.chat(' + JSON.stringify(dir) + ',"修复搜索明细",undefined,' + JSON.stringify(cid) + ')');
+      await click('交给 Lead 协调');
+      await until("document.body.innerText.includes('核对授权')");
+      await capture('plan');
+      await click('核对授权');
+      await click('按此计划协调');
+      await until(scope + '.then(s=>!!s.messages.at(-1).coordinationId)');
+      const last = await js(scope + '.then(s=>s.messages.at(-1))');
+      const id = last.coordinationId;
+      const status = 'agentHub.coordinate(...' + JSON.stringify([dir, cid, last.id, { type: 'status', id }]) + ')';
+      await until(status + '.then(r=>!!r.ended)');
+      const record = await js(status);
+      assert.equal(record.phase, 'completed', JSON.stringify(record));
+      assert.equal(record.calls, 2);
+      assert.equal(approved, 1);
+      assert.equal(record.tasks[1].round.from, record.tasks[0].round.head);
+      const combo = record.combination;
+      assert.equal(combo.phase, 'pending');
+      assert.equal(await search(), before);
+      assert.ok(!JSON.stringify(record).includes('thread_id'));
+      await until("document.body.innerText.includes('协调结束')");
+      await js("document.querySelector('button[title^=切换到][title$=模式]').click()");
+      win.setSize(1260, 840);
+      await capture('result');
+      const decide = (action) => js('agentHub.decideReview(...' + JSON.stringify([combo.id, combo.head, action]) + ')');
+      await decide('accept');
+      assert.equal(await search(), '午餐');
+      await decide('undo');
+      assert.equal(await search(), before);
+      assert.ok(existsSync(calls));
+      const log = readFileSync(calls, 'utf8').trim().split('\n');
+      assert.equal(log.length, 3);
+      assert.equal(new Set(log).size, 3);
+      console.log(
+        'PASS ledger before, two native worktrees, dependent version, review, search and undo',
+        record.calls,
+        record.tasks.map((t) => t.round.tokens),
+      );
+      clearTimeout(timer);
+      app.exit(0);
+    } catch (error) {
+      console.error(error, await js('document.body.innerText.slice(-1700)').catch(() => null));
+      app.exit(1);
+    }
+  });
+});
+await import('../dist-electron/main.mjs');

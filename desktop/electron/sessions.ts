@@ -142,7 +142,7 @@ export class ProjectSessions {
     const {root,workspace}=this.get(dir);
     const existing=this.singleWorkers.get(root);
     const id=pair?.id ?? '';
-    if (!existing) this.forJob(dir);
+    if (!existing) this.forJob(dir, true);
     else if (!pair || existing.group!==pair.group || existing.dir!==dir || existing.controllers.has(id) ||
       existing.controllers.size>=2 || this.previewRoot(dir)!==root || workspace.busy)
       throw Error('该目录有成员正在工作，请等待完成或先停止。');
@@ -194,7 +194,7 @@ export class ProjectSessions {
   }
 
   get busy() {
-    return this.singleWorkers.size>0 || this.consultations.busy || [...this.sessions.values()].some((s) => s.workspace.busy);
+    return this.singleWorkers.size>0 || this.consultations.busy || [...this.sessions.values()].some((s) => s.workspace.busy || this.coordinating(s.workspace.state.path));
   }
 
   stopAll() {
@@ -205,7 +205,7 @@ export class ProjectSessions {
     }
   }
 
-  assertFree(dir: string) {
+  assertFree(dir: string, delegated = false) {
     const path = pathFor(dir);
     let root: string;
     try {
@@ -217,7 +217,9 @@ export class ProjectSessions {
     if ([...this.deciding].some((p) => overlaps(p, root))) throw new Error('正在处理交付或清理存储，请稍候。');
     if ([...this.singleWorkers.keys()].some(p=>overlaps(p, root) || overlaps(p,path))) throw Error('该目录有成员正在工作，请等待完成或先停止。');
     for (const s of this.sessions.values()) {
-      if (s.workspace.busy && (overlaps(root, s.root) || overlaps(path, s.workspace.state.path))) {
+      // The project stays reserved between dependent workers, during setup and before combination.
+      const claimed = this.coordinating(s.workspace.state.path) && !(delegated && path === s.workspace.state.path);
+      if ((s.workspace.busy || claimed) && (overlaps(root, s.root) || overlaps(path, s.workspace.state.path))) {
         throw new Error('这个目录或关联目录已有任务运行，请等待完成或先停止。');
       }
     }
@@ -364,11 +366,11 @@ export class ProjectSessions {
     return { hub, mode, approve, ask, retain: () => workspace.retainRepairConversation() };
   }
 
-  private forJob(dir: string) {
+  private forJob(dir: string, delegated = false) {
     const session = this.get(dir);
     const { hub, workspace } = session;
     if (!hub) throw new Error(session.error || '请确认 Lead 已就绪。');
-    const root = this.assertFree(dir);
+    const root = this.assertFree(dir, delegated);
     if (root !== session.root) throw new Error('项目的实际路径已改变，请重新打开应用。');
     // Freeze the running session, including its reviewer and adapters, until its job settles.
     this.refresh(hub);

@@ -1391,7 +1391,7 @@ else {
       }
       return;
     }
-    const count = sessions.states.filter((s) => s.activity !== 'idle' || sessions.hasWorkSession(s.path) || sessions.hasConsultation(s.path)).length;
+    const count = sessions.states.filter((s) => s.activity !== 'idle' || sessions.hasWorkSession(s.path) || work.isCoordinating(s.path) || sessions.hasConsultation(s.path)).length;
     const choice = dialog.showMessageBoxSync({
       type: 'warning',
       message: `还有 ${count} 个项目正在运行`,

@@ -238,7 +238,7 @@ class Job {
     }
     this.combining.signal.throwIfAborted();
     this.check();
-    this.host.projects.assertFree(this.dir);
+    this.host.projects.assertFree(this.dir, true);
     const rows = this.rows(this.state(), draft);
     const drafts = rows.map((r, i) => [r.session.draft, grant.tasks[i].prompt].filter(Boolean).join('\n\n'));
     if (draft && drafts.some((t) => t.length > 16000)) throw Error('追加后草稿超出 16000 字，请先整理原草稿。');
