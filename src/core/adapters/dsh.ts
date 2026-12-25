@@ -1,5 +1,5 @@
 import { reportTool, type ToolAction } from '../toolProgress.js';
-import { reportedTokens } from './usage.js';
+import { usageReportFor, type UsageReport } from './usage.js';
 import { workerAccess } from '../permissions.js';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -71,7 +71,7 @@ function describeFailure(detail: string): string {
   return 'DSH 未正常完成，请检查模型、API Key 和 headless 配置。';
 }
 
-function projection(send: AgentRunOptions['onOutput']) {
+function projection(send: AgentRunOptions['onOutput'], resumed: boolean) {
   let pending = '',
     failure = '',
     text = '',
@@ -90,7 +90,7 @@ function projection(send: AgentRunOptions['onOutput']) {
     exec_command: 'command',
     grep: 'search',
   };
-  let tokens: number | undefined;
+  let usage: UsageReport = {};
   function line(raw: string) {
     if (!raw.trim()) return;
     let event;
@@ -116,11 +116,11 @@ function projection(send: AgentRunOptions['onOutput']) {
         failure = 'DSH 会话标识不一致。';
         return;
       }
+      usage = usageReportFor(event.usage ?? event.stats?.usage, 'other', resumed ? 'unknown' : 'turn');
       if (event.reason?.kind !== 'completed') {
         failure = describeFailure(JSON.stringify(event.reason ?? {}));
         return;
       }
-      tokens = reportedTokens(event.usage ?? event.stats?.usage);
       complete = true;
       text = typeof event.text === 'string' ? event.text.trim() : '';
     }
@@ -144,7 +144,7 @@ function projection(send: AgentRunOptions['onOutput']) {
     },
     finish() {
       if (!discard) line(pending);
-      return { sessionId, text, failure, complete, tokens };
+      return { sessionId, text, failure, complete, usage };
     },
   };
 }
@@ -273,7 +273,7 @@ export class DshAdapter extends CliAdapter {
       ]
         .filter(Boolean)
         .join('\n\n');
-      const stream = projection(opts.onOutput);
+      const stream = projection(opts.onOutput, !!opts.resumeId);
       const env = await this.environment();
       const exec = await runCommand(this.bin, args, {
         cwd: opts.cwd,
@@ -290,19 +290,22 @@ export class DshAdapter extends CliAdapter {
         maxOutputChars: 8192,
         onOutput: stream.push,
       });
-      if (exec.aborted) return fail('已取消');
-      if (exec.timedOut) return fail('超时，已停止');
-      if (exec.spawnError) return fail('DSH 启动失败，请检查安装。');
       const result = stream.finish();
+      const failed = (message: string, exitCode?: number | null) => ({
+        ...fail(message, exitCode), ...result.usage,
+      });
+      if (exec.aborted) return failed('已取消');
+      if (exec.timedOut) return failed('超时，已停止');
+      if (exec.spawnError) return failed('DSH 启动失败，请检查安装。');
       if (result.failure || exec.exitCode !== 0)
-        return fail(result.failure || describeFailure(exec.stderr), exec.exitCode);
+        return failed(result.failure || describeFailure(exec.stderr), exec.exitCode);
       if (opts.resumeId && result.complete && opts.resumeId !== result.sessionId)
-        return fail('DSH 恢复的会话标识与请求不符。');
-      if (!result.complete || !result.text) return fail('DSH 未返回完整的最终答复，请检查版本或重试。', exec.exitCode);
+        return failed('DSH 恢复的会话标识与请求不符。');
+      if (!result.complete || !result.text) return failed('DSH 未返回完整的最终答复，请检查版本或重试。', exec.exitCode);
       return {
         ok: true,
         text: result.text,
-        tokens: result.tokens,
+        ...result.usage,
         sessionId: result.sessionId,
         structured: opts.schema ? extractJson(result.text) : undefined,
         exitCode: 0,

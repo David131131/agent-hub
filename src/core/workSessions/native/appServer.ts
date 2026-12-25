@@ -3,7 +3,7 @@ import { isAbsolute } from 'node:path';
 import { resolveCommand, windows } from '../../commands.js';
 import { stopWindowsTree } from '../../exec.js';
 import { extractJson } from '../../json.js';
-import { reportedTokens } from '../../adapters/usage.js';
+import { codexTurnUsage } from './codexUsage.js';
 import { assertProject, projectKey } from '../../projectIdentity.js';
 import { requireConnection } from '../../providerAccess.js';
 import { reportTool } from '../../toolProgress.js';
@@ -121,9 +121,8 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
     let thread = '',
       turn = '',
       started = '',
-      answer = '',
-      tokens: number | undefined,
-      lastTotal: number | undefined;
+      answer = '';
+    const usage = codexTurnUsage();
     let sequence = 0,
       sent = false,
       active = false,
@@ -362,19 +361,7 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
       }
       if (!turn || turn !== started || params.turnId !== turn) return;
       if (method === 'thread/tokenUsage/updated') {
-        const usage = object(params.tokenUsage),
-          total = reportedTokens(usage.total),
-          last = reportedTokens(usage.last);
-        // total spans earlier turns, and resume may emit an old turn's usage.
-        if (
-          total === undefined ||
-          last === undefined ||
-          total < last ||
-          (lastTotal !== undefined && total <= lastTotal)
-        )
-          return;
-        tokens = (tokens ?? 0) + (lastTotal === undefined ? last : total - lastTotal);
-        lastTotal = total;
+        usage.update(params.tokenUsage);
       } else if (method === 'item/started') {
         const kind = object(params.item).type;
         if (kind === 'commandExecution') reportTool(opts.onOutput, 'Codex', 'command');
@@ -433,7 +420,7 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
         exitCode: code,
         dispatched: sent,
         errorKind,
-        tokens,
+        ...usage.result(),
         ...(ok ? { sessionId: thread, text: answer.trim(), structured, error: undefined } : {}),
       });
     });

@@ -3,7 +3,7 @@ import { CLOUD_ENDPOINTS, PROVIDERS, type ApiProvider } from '../registry.js';
 import type { AgentRunOptions, AgentRunResult, AgentStatus } from '../types.js';
 import { apiCredentials, apiConfigured, apiEnvPrefix, type ApiSelection } from '../connections.js';
 import { canSendText, failedText, modelInstructions, readOnlyHint, textAnswer } from './text.js';
-import { reportedTokens } from './usage.js';
+import { usageReportFor } from './usage.js';
 
 async function readResponse(response: Response) {
   const reader = response.body?.getReader();
@@ -107,9 +107,9 @@ export class CompatibleAdapter implements AgentAdapter {
       });
       // Token usage belongs to the request, even when a reply cannot be used.
       const body = res.ok ? await readResponse(res) : await readResponse(res).catch(() => undefined);
-      const tokens = reportedTokens(body?.usage);
+      const usage = usageReportFor(body?.usage, 'compatible', 'request');
       const failure = (message: string, errorKind: AgentRunResult['errorKind'] = 'service'): AgentRunResult =>
-        ({ ...failedText(message, start), tokens, errorKind });
+        ({ ...failedText(message, start), ...usage, errorKind });
       if (!res.ok) {
         if (res.status === 429) return failure('接口限流（429）', 'rate-limit');
         if ([401, 403].includes(res.status)) return failure('接口授权失败，请检查密钥。', 'auth');
@@ -120,7 +120,7 @@ export class CompatibleAdapter implements AgentAdapter {
       if (typeof choice?.message?.content !== 'string' || (choice.finish_reason && choice.finish_reason !== 'stop'))
         return failure('接口未返回完整的文本回复。');
       if (!choice.message.content.trim()) return failure('模型没有返回文字。');
-      return textAnswer(choice.message.content, start, opts, tokens);
+      return { ...textAnswer(choice.message.content, start, opts), ...usage };
     } catch {
       return failedText(
         opts.signal?.aborted
