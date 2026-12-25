@@ -218,12 +218,16 @@ export function App() {
           inspector.active.current.head!==preview.owner.head || inspector.active.current.candidateId!==preview.pendingId))
         throw Error('工作会话或版本已变化，请重新预览。');
       if(attachmentTarget.current.preview!==preview || currentPath.current!==path)throw Error('预览已切换。');
+      inspector.close();
       chooseScreenshot({file,targets,key:draftKey});
       return;
     }
     const draft = current.draft ?? blankMedia;
     const files = [...draft.files, file];
     validateSelection(files, draft.mode);
+    // The preview temporarily unmounts the inspector. Once a screenshot goes
+    // to the draft, don't reopen a modal inspector over the composer.
+    inspector.close();
     setMediaDrafts(prev => ({ ...prev, [draftKey]: { ...draft, files } }));
     if (path) showChat(path);
     setActiveTab('chat');

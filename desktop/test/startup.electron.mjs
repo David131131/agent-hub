@@ -264,10 +264,14 @@ app.once('browser-window-created', (_, win) => {
         assert.equal(await run('typeof agentHub.' + method), 'function');
       }
       writeFileSync(join(sample.path, 'index.html'), '<!doctype html><h1>preview fixture</h1>');
+      // On smaller screens the inspector is modal. After attaching the screenshot
+      // it must not come back on top of the chat draft.
+      win.setSize(980, 640);
+      await until("matchMedia('(max-width: 1219px)').matches");
       const inspect = "[...document.querySelectorAll('button[aria-expanded]')].find(b=>b.innerText.trim()==='检查')";
       await until(inspect);
       await run(inspect + '.click()');
-      await until("document.querySelector('[data-inspector] select[aria-label=检查版本]')");
+      await until("document.querySelector('dialog[open][data-inspector] select[aria-label=检查版本]')");
       await run(`(()=>{
         const versions=document.querySelector('[data-inspector] select[aria-label=检查版本]');
         versions.value='current';
@@ -284,7 +288,7 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(afterShot.messages.length, prior.messages.length);
       assert.equal(afterShot.activity, 'idle');
       console.log('PASS real preview capture attached to the active draft without sending');
-      await run("document.querySelector('button[aria-label=关闭检查栏]')?.click()");
+      assert.equal(await run("!!document.querySelector('[data-inspector]')"), false);
       await run("document.querySelector('button[aria-label=设置]').click()");
       await until("document.querySelector('[data-project-tools] button') && getComputedStyle(document.querySelector('[data-project-tools]')).visibility==='visible'");
       await run("[...document.querySelectorAll('[data-project-tools] button')].find(b=>b.innerText.startsWith('账号与工具')).click()");
