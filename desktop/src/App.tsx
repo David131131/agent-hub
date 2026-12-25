@@ -1,3 +1,5 @@
+import { ActivityContext } from './components/workSessions/WorkScene';
+import { OpeningProject, useProjectStatus } from './components/ProjectStartup';
 import { WorkbenchProvider, type WorkbenchTarget } from './components/workbench';
 import { Inspector } from './components/inspection/Inspector';
 import { DraftContext } from './components/inspection/ContinueHere';
@@ -116,6 +118,7 @@ export function App() {
     focusChat({path,id,nonce:++chatNavigation.current,work});
   }, []);
 
+  const [indexReady, setIndexReady] = useState(false);
   const [initialized,setInitialized]=useState(false);
   const [connectionTab, setConnectionTab] = useState<ConnectionTab>('cli');
   const [guide,setGuide]=useState(false);
@@ -194,6 +197,7 @@ export function App() {
   const quotaSequence = useRef(0);
   const catalogSequence = useRef(0);
   const path = currentProject?.path;
+  const status = useProjectStatus(client, currentProject, setCurrentProject);
   const [memory, setMemory] = useState<{ dir: string; text?: string }>();
   useEffect(() => setMemory(undefined), [path]);
   const active = (path && sessions[path]) || emptyWorkspace('');
@@ -266,10 +270,12 @@ export function App() {
   const inspectFromHeader = useCallback((next:WorkbenchTarget)=>{
     if(next.dir!==path || (next.kind==='lead' && next.id!==active.conversationId))return;
     if(!next.tab && inspection){inspector.close();return;}
-    if(next.kind==='lead' && !next.runId && delivery && runId)
+    if(next.kind==='lead' && !next.runId && (isThinking||isRunning||single)) {
+      inspector.open({...next,live:true});
+    } else if(next.kind==='lead' && !next.runId && delivery && runId)
       inspector.open({...next,runId,head:delivery.comparison?.head});
     else inspector.open(next);
-  },[inspection,inspector.open,inspector.close,path,delivery,runId,active.conversationId]);
+  },[inspection,inspector.open,inspector.close,path,delivery,runId,active.conversationId,isThinking,isRunning,single]);
   const inspectLead = (id:string,tab:Section,head?:string) => {
     if (path) inspector.open({dir:path,id:active.conversationId,kind:'lead',tab,runId:id,head});
   };
@@ -454,13 +460,17 @@ export function App() {
     if (request === listSequence.current) {
       setProjects(p);
       setRuns(r);
-      setCurrentProject((prev) => p.find((item) => item.path === prev?.path) ?? prev);
+      setCurrentProject(prev => {
+        const next = p.find(item=>item.path===prev?.path);
+        if (!prev || !next || prev.projectKey !== next.projectKey) return prev;
+        return {...next, isGit:prev.isGit, isClean:prev.isClean, gitState:prev.gitState};
+      });
     }
     return p;
   }, [client]);
 
   const openProjectDir = useCallback(
-    async (dir: string, tab?: NavTab, overview?: ProjectEntry, fallback?: ImportChoice) => {
+    async (dir: string, tab?: NavTab, overview?: ProjectEntry, fallback?: ImportChoice, restoring = false) => {
       const request = ++openSequence.current;
       setOpening(dir);
       setError('');
@@ -498,15 +508,23 @@ export function App() {
           ? { ...res.project, runCount: overview.runCount, lastRunAt: overview.lastRunAt }
           : res.project;
         setCurrentProject(project);
+        status.refresh();
         setStatuses(res.statuses);
         setConfigSnap(res.config);
         setLeadReady(res.leadReady);
         setLeadError(res.leadError);
         setCatalogs([]);
         const busy = res.workspace.activity;
-        setActiveTab(tab ?? (res.workspace.requests?.length ? 'chat' : busy === 'running' || busy === 'reviewing' ? 'board' : 'chat'));
+        const home = tab ?? (res.workspace.requests?.length ? 'chat' : busy === 'running' || busy === 'reviewing' ? 'board' : 'chat');
+        // Don't pull the user out of Settings or Projects when startup finishes late.
+        setActiveTab(previous=>restoring && previous!=='chat' ? previous : home);
         if (reuse) {
-          setProjects(previous => [project, ...previous.filter(item => item.path !== path)]);
+          setProjects(previous => {
+            // History may have arrived while we were checking the selected member.
+            const row = previous.find(item => item.path === path && item.projectKey === project.projectKey);
+            const selected = row ? { ...project, runCount:row.runCount, lastRunAt:row.lastRunAt } : project;
+            return [selected, ...previous.filter(item => item.path !== path)];
+          });
         } else {
           if (overview?.path === path && overview.projectKey !== project.projectKey)
             setRuns(previous => previous.filter(row => row.cwd !== path));
@@ -520,7 +538,7 @@ export function App() {
         if (request === openSequence.current) setOpening('');
       }
     },
-    [client, isElectron, refreshProjectsAndRuns, refreshCatalogs, reportError],
+    [client, isElectron, refreshProjectsAndRuns, refreshCatalogs, reportError, status.refresh],
   );
 
   useEffect(
@@ -529,11 +547,12 @@ export function App() {
         setSessions((prev) => mergeWorkspace(prev, state));
         if (reason === 'run-start' && currentPath.current === state.path) setActiveTab('board');
         if (reason === 'finished') {
+          if (currentPath.current === state.path) status.refresh();
           void refreshProjectsAndRuns().catch(reportError);
           if (currentPath.current === state.path) void refreshQuotas();
         }
       }),
-    [client, refreshProjectsAndRuns, refreshQuotas, reportError],
+    [client, refreshProjectsAndRuns, refreshQuotas, reportError, status.refresh],
   );
 
   // The main process keeps working if the last window is closed on macOS.
@@ -541,38 +560,53 @@ export function App() {
     if (initDone.current) return;
     initDone.current = true;
     void (async () => {
-      const [m, { projects: projs, runs: rns }, cfg, open] = await Promise.all([
-        client.getMeta().then(value => {setMeta(value); return value;}),
-        projectOverview(client),
+      // Render the project switcher before runtime setup or the first CLI probe.
+      // A slow account check in one directory must not serialize every project.
+      const fast = isElectron && !!client.projectIndex;
+      const metaPromise = client.getMeta().then(value => { setMeta(value); return value; }).catch(reportError);
+      const [index, cfg, open] = await Promise.all([
+        fast ? client.projectIndex!().then(projects=>({projects,runs:[]})) : projectOverview(client),
         client.getConfig(),
         client.getOpenWorkspaces(),
       ]);
+      const {projects:projs, runs:rns} = index;
       setProjects(projs);
       setRuns(rns);
       setConfigSnap(cfg);
       setSessions((prev) => open.reduce(mergeWorkspace, prev));
-      const first=m.mode==='electron'&&!!client.testAgent&&needsSetup(localStorage.getItem('agent-hub-setup'),projs.length>0);
+      const first=isElectron&&!!client.testAgent&&needsSetup(localStorage.getItem('agent-hub-setup'),projs.length>0);
       if(first){
         localStorage.setItem('agent-hub-setup','pending');
         setSetupRequired(true);
       }
+      setIndexReady(true);
       const recent = isElectron && localStorage.getItem('agent-hub-last-project');
       if (projs.length > 0) {
         const selected = projs.find(p => p.path === recent) ?? projs[0]!;
-        await openProjectDir(selected.path, undefined, selected);
+        const opening = openProjectDir(selected.path, undefined, selected, undefined, true);
+        if (fast) {
+          // Read history once, after the sidebar has had a chance to paint.
+          requestAnimationFrame(() => {
+            if (!listSequence.current) void refreshProjectsAndRuns().catch(reportError);
+          });
+        }
+        await opening;
       } else {
+        if (fast) void refreshProjectsAndRuns().catch(reportError);
+        const m = await metaPromise;
         // A slow local model service shouldn't hold up the initial account screen.
         refreshCatalogs();
         const detected = await client.detectAgents(false);
         if (!currentPath.current) {
           setStatuses(detected);
-          if (m.nodeRuntime && (m.nodeRuntime.source==='unavailable' || !detected.some(s=>s.installed && s.auth!=='missing')))
+          if (m?.nodeRuntime && (m.nodeRuntime.source==='unavailable' || !detected.some(s=>s.installed && s.auth!=='missing')))
             setActiveTab(tab=>tab==='chat'?'accounts':tab);
         }
       }
+      await metaPromise;
       if(first)setGuide(true);
     })().catch(reportError).finally(()=>setInitialized(true));
-  }, [client, isElectron, openProjectDir, refreshCatalogs, reportError]);
+  }, [client, isElectron, openProjectDir, refreshCatalogs, refreshProjectsAndRuns, reportError]);
 
   // Native clicks are explicit navigation. Passive assistance events never switch tabs.
   const latest = useRef({ sessions, drafts, mediaDrafts });
@@ -612,7 +646,7 @@ export function App() {
       if (!saved && latest.current.drafts[draftKey]===draftText) save();
     };
   },[draftKey,client,cid,path,draftText,reportError]);
-  const reviewDraft = async (member:AgentId,text:string,fingerprint?:string,expectedKey?:string) => {
+  const reviewDraft = async (member:AgentId,text:string,fingerprint?:string,expectedKey?:string,reviewSource?:import('./shared/consultations').ReviewSource) => {
     if(!path || !client.consultations || !fingerprint || !text.trim() || text.length>16000)
       throw Error('评审成员不可用或内容超出 16000 字。');
     const check=()=>{
@@ -626,10 +660,13 @@ export function App() {
       throw Error('评审成员或模型已改变，请重新选择。');
     check();
     const projectKey=roster.projectKey;
-    const created=await client.consultations(path,{type:'create',member,projectKey,fingerprint});
+    const created=await client.consultations(path,{type:'create',member,projectKey,fingerprint,...(reviewSource && { reviewSource })});
     const topic=created.topics[0];
     check();
-    if(!topic || topic.member.id!==member || topic.member.fingerprint!==fingerprint || topic.draft || topic.messages.length)
+    if(!topic || (reviewSource && (topic.reviewSource?.sessionId!==reviewSource.sessionId ||
+        topic.reviewSource.candidateId!==reviewSource.candidateId || topic.reviewSource.head!==reviewSource.head ||
+        topic.reviewSource.fingerprint!==reviewSource.fingerprint || topic.reviewSource.projectKey!==projectKey ||
+        topic.reviewSource.member!==reviewSource.member)) || topic.member.id!==member || topic.member.fingerprint!==fingerprint || topic.draft || topic.messages.length)
       throw Error('无法确认新话题，未写入评审资料。');
     await client.consultations(path,{type:'draft',id:topic.id,projectKey,text});
     check();
@@ -874,9 +911,10 @@ export function App() {
     async (input: UpdateProjectInput) => {
       const updated = await client.updateProject(input);
       setProjects((prev) => prev.map((p) => (p.path === updated.path ? updated : p)));
-      setCurrentProject((prev) => (prev?.path === updated.path ? updated : prev));
+      setCurrentProject(prev => prev?.path === updated.path && prev.projectKey === updated.projectKey ? updated : prev);
+      if (currentPath.current===updated.path) status.refresh();
     },
-    [client],
+    [client, status.refresh],
   );
 
   const handleDeleteProjectConfirm = useCallback(
@@ -1043,11 +1081,11 @@ export function App() {
   const groups = taskGroups(liveTasks, byTask(active.requests, runId));
   const runningCount = activity === 'running' ? groups.running.length + groups.merging.length : 0;
 
-  if (isElectron && (!meta||!initialized) && !error) return (
+  if (isElectron && !indexReady && !error) return (
     <main className="app-drag h-screen flex flex-col items-center justify-center bg-canvas text-ink gap-3" role="status">
       <HubLogo className="w-12 h-12" />
       <h1 className="text-lg font-semibold">正在准备 Agent Hub</h1>
-      <p className="text-[13px] text-ink-secondary">正在检查 Node.js 和 npm，缺少时会自动安装。</p>
+      <p className="text-[13px] text-ink-secondary">正在读取项目列表…</p>
       <div className="h-1 w-32 rounded-full bg-hover overflow-hidden"><div className="h-full rounded-full bg-accent animate-pulse" /></div>
     </main>
   );
@@ -1056,8 +1094,9 @@ export function App() {
     <DesktopProvider client={client} quotaChanged={quotaChanged}>
     <MascotModeContext.Provider value={mascotMode}>
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
-      <WorkbenchProvider dir={path} onInspect={inspectFromHeader} onTargetChange={inspector.follow} inspectOpen={!!inspection}>
+      <WorkbenchProvider dir={path} config={configSnap?.effective} leadReady={leadReady && !setupRequired} onInspect={inspectFromHeader} onTargetChange={inspector.follow} inspectOpen={!!inspection}>
       <DraftContext.Provider value={inspector.draftSlot}>
+      <ActivityContext.Provider value={inspector.progress}>
       <ActionContext.Provider value={inspector.slot}>
       <UsageProvider
         key={path}
@@ -1110,6 +1149,7 @@ export function App() {
         projectActivities={projectActivities}
         onSelectProject={(dir) => {
           if (dir === opening) return;
+          if (opening && dir===path) { ++openSequence.current; setOpening(''); }
           if (dir === path && firstRequest) return openRequest();
           if (dir === path) { showChat(dir); setActiveTab('chat'); return; }
           void openProjectDir(dir, undefined, projects.find(p => p.path === dir));
@@ -1158,6 +1198,7 @@ export function App() {
           onOpenProjects={() => setActiveTab('projects')}
         />
 
+        {status.notice}
         {meta?.nodeRuntime?.source === 'unavailable' && activeTab !== 'accounts' &&
           <button className="px-5 py-2 text-xs text-warn bg-warn-soft text-left cursor-pointer" onClick={()=>setActiveTab('accounts')}>
             Node.js 和 npm 未就绪，点此前往「账号」重试。已安装的独立 CLI 仍可使用。
@@ -1200,12 +1241,22 @@ export function App() {
         <CheckFeedback.Provider value={path ? {dir:path, client, onFeedback:checkFeedback} : undefined}>
         {path && (activeTab==='deliverables'||activeTab==='chat'||activeTab==='board') && report?.key===draftKey &&
           <ResultReview client={client} id={report.id} dir={path} close={()=>showReport(undefined)}
-            changed={()=>{showReport(undefined);reloadResults(n=>n+1);void refreshProjectsAndRuns().catch(reportError);}}/>}
+            changed={()=>{showReport(undefined);reloadResults(n=>n+1);status.refresh();void refreshProjectsAndRuns().catch(reportError);}}/>}
         <OpenDeliverables.Provider value={client.listArtifacts ? openResults : undefined}>
         <OpenResultPage.Provider value={path && openPreview && (activeTab==='chat'||activeTab==='board')
           ?(name,pendingId)=>setPreview({key:draftKey,first:'project/'+name,pendingId}):undefined}>
         <div className="flex-1 min-h-0 flex overflow-hidden">
         <main className="flex-1 min-w-0 min-h-0 overflow-hidden bg-canvas">
+          {activeTab==='chat' && !path && opening && <OpeningProject key={opening} dir={opening}
+            project={projects.find(p=>p.path===opening)} client={client} runtimeReady={!!meta}
+            cancel={()=>{++openSequence.current;setOpening('');setInitialized(true);}}
+            value={cid=>drafts[opening+'\0'+cid]}
+            update={(cid,text)=>{
+              const key=opening+'\0'+cid;
+              if (!transfers.current.has(key)) showChat(opening);
+              transfers.current.add(key);
+              setDrafts(prev=>({...prev,[key]:text}));
+            }}/> }
           {activeTab === 'chat' && configSnap && !path && !opening && (
             <div className="h-full flex flex-col justify-center items-center gap-4 text-sm text-ink-secondary">
               <span>选择项目开始对话</span>
@@ -1391,7 +1442,7 @@ export function App() {
               sessions={sessions}
               runs={runs}
               opening={opening}
-              onRefresh={async () => { await refreshProjectsAndRuns(); }}
+              onRefresh={async () => { status.refresh(); await refreshProjectsAndRuns(); }}
               onOpenProject={async (dir) => { await openProjectDir(dir, undefined, projects.find(p => p.path === dir)); }}
               onPickFolder={async () => {
                 const dir = await client.pickFolder();
@@ -1467,9 +1518,21 @@ export function App() {
           ) : null}
         </main>
         {path && inspection && preview?.key!==draftKey && report?.key!==draftKey &&
-          <Inspector key={inspection.number} client={client} target={inspection.target} close={inspector.close} dock={inspector.dock} draftDock={inspector.draftDock} leadDraft={text=>{bringBack(text);setActiveTab('chat');}}
+          <Inspector progressDock={inspector.progressDock}
+            leadProgress={inspection.target.kind==='lead' && (
+              <div className="p-4 space-y-3">
+                <strong>{isThinking?'负责人正在思考':isRunning?'正在执行任务':single?'成员正在工作':'本次工作已结束'}</strong>
+                {active.phase && <p>{active.phase}</p>}
+                {active.liveTasks.filter(t=>t.status==="running").map(t=><p key={t.task.id}>{t.task.title} · 执行中</p>)}
+                {single && [single,...(single.others??[])].map(job=>
+                  <button type="button" className="block text-left underline cursor-pointer" key={job.id}
+                    onClick={()=>{inspector.close();showChat(path,job.id,true);}}>{job.title} · {job.message}</button>)}
+                <button className="block underline cursor-pointer" onClick={()=>{inspector.close();setActiveTab('board');}}>打开总览</button>
+              </div>
+            )}
+            projectStatus={status.changes} refreshStatus={status.refresh} key={inspection.number} client={client} target={inspection.target} close={inspector.close} dock={inspector.dock} draftDock={inspector.draftDock} leadDraft={text=>{bringBack(text);setActiveTab('chat');}}
             review={id=>showReport({key:draftKey,id})}
-            changed={()=>{inspector.close();reloadResults(n=>n+1);void refreshProjectsAndRuns().catch(reportError);}}
+            changed={()=>{inspector.close();reloadResults(n=>n+1);status.refresh();void refreshProjectsAndRuns().catch(reportError);}}
             history={(id,item)=>{
               if(id)openResults(id,item);
               else {
@@ -1489,6 +1552,7 @@ export function App() {
       </div>
       </UsageProvider>
       </ActionContext.Provider>
+      </ActivityContext.Provider>
       </DraftContext.Provider>
       </WorkbenchProvider>
       {guide && meta && configSnap && <SetupGuide key={path} client={client} meta={meta} dir={path}

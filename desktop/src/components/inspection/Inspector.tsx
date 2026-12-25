@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, CheckCircle2, FileDiff, History, RefreshCw, X } from 'lucide-react';
+import { Activity, BookOpen, CheckCircle2, FileDiff, History, RefreshCw, X } from 'lucide-react';
 import type { Delivery } from '../../shared/types';
 import { Button } from '../ui/Button';
 import { selectStyle } from '../deliverables/Panel';
@@ -14,11 +14,27 @@ const sections = [
 
 export function Inspector(props: InspectionProps) {
   const { target, client, close, history } = props;
-  const [tab, choose] = useState<Section>(target.tab ?? (target.runId ? 'changes' : 'preview'));
+  const isWork=target.kind==='work' && !target.group && !target.tab && !!target.runId;
+  const hasProgress=isWork || (target.live && target.kind==='lead');
+  const [tab, choose] = useState<Section|'progress'>(target.tab ?? (hasProgress && (target.live || !target.head) ? 'progress' : target.runId ? 'changes' : 'preview'));
   const [current, project] = useState(!target.runId);
+  const wasRunning = useRef(target.live);
+  useEffect(()=>{
+    if (wasRunning.current && !target.live && target.head && isWork && !current && tab==='progress') {
+      choose('changes');
+    }
+    wasRunning.current=target.live;
+  },[target.live,target.head,isWork,current,tab]);
   const [tick, refresh] = useState(0);
   const [version, set] = useState<{ d?: Delivery; error?: string }>();
   const id = target.runId;
+  const slot=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    if(tab!=='progress' || !slot.current || !props.progressDock || !isWork)return;
+    props.progressDock({id:target.id,runId:id,node:slot.current,close});
+    return ()=>props.progressDock?.(null);
+  },[isWork,tab,props.progressDock,id,target.id,close]);
+  const entries=hasProgress && !current ? [['progress', '进度', Activity] as const, ...sections] : sections;
   const live = useMemo(() => ({ ...target, runId: undefined, head: undefined }), [target]);
   const ref = useRef<HTMLDialogElement>(null);
   const [drawer, setDrawer] = useState(() => matchMedia('(max-width: 1219px)').matches);
@@ -39,7 +55,7 @@ export function Inspector(props: InspectionProps) {
     };
   }, [drawer]);
   useEffect(() => {
-    if (!id || current) return;
+    if (!id || current || target.live || tab==="progress") return;
     let alive = true;
     client.getRunDetail(id).then(
       (detail) => {
@@ -54,10 +70,11 @@ export function Inspector(props: InspectionProps) {
     return () => {
       alive = false;
     };
-  }, [client, target, id, current, tick]);
+  }, [client, target, id, current, tick, tab==='progress']);
   const d = version?.d;
   const reload = () => {
     set(undefined);
+    if(current) props.refreshStatus?.();
     refresh((x) => x + 1);
   };
   const label = d ? versionName(d) : target.kind === 'work' ? '本轮工作' : '本次交付';
@@ -87,7 +104,7 @@ export function Inspector(props: InspectionProps) {
     >
       <div className="flex flex-col h-full min-w-0">
         <header className={'flex gap-2 items-center px-4 pb-3 ' + (drawer ? 'pt-6' : 'pt-3')}>
-          <strong className="flex-1 text-[13px]">项目检查</strong>
+          <strong className="flex-1 text-[13px]">{tab==='progress'?'工作进度':'项目检查'}</strong>
           <button
             type="button"
             data-close=""
@@ -99,7 +116,7 @@ export function Inspector(props: InspectionProps) {
             <X size={16} />
           </button>
         </header>
-        <div className="flex gap-1 items-center px-4 pb-3">
+        {!(tab==='progress' && !id) && <div className="flex gap-1 items-center px-4 pb-3">
           <select
             aria-label="检查版本"
             value={current ? 'current' : 'run'}
@@ -109,6 +126,7 @@ export function Inspector(props: InspectionProps) {
               if (v === 'history') return history(id);
               project(v === 'current');
               if (v === 'current') choose('preview');
+              else if (target.live) choose('progress');
               else reload();
             }}
           >
@@ -134,9 +152,9 @@ export function Inspector(props: InspectionProps) {
           >
             <History size={14} />
           </Button>
-        </div>
+        </div>}
         <div className="flex gap-1 px-4 pb-2 border-b border-line" role="group" aria-label="检查栏内容">
-          {sections.map(([key, name, Icon]) => (
+          {!(tab==='progress' && !id) && entries.map(([key, name, Icon]) => (
             <button
               key={key}
               type="button"
@@ -152,13 +170,17 @@ export function Inspector(props: InspectionProps) {
             </button>
           ))}
         </div>
-        {current ? (
+        {tab==='progress' ? (
+          target.kind==='lead' ? props.leadProgress : <div className="flex-1 min-h-0" ref={slot} data-progress-dock=""/>
+        ) : current ? (
           tab === 'preview' ? (
             <Preview key={tick} {...props} target={live} />
+          ) : tab==='changes' && props.refreshStatus ? (
+            <LocalChanges status={props.projectStatus} retry={props.refreshStatus}/>
           ) : (
             <div className="p-4 text-ink-secondary space-y-3">
               <p>
-                {target.kind === 'consult' ? '这是只读咨询。' : '当前项目未绑定交付版本。'}
+                {target.kind === 'consult' ? '这是只读咨询。' : '还没有这份项目的检查记录。'}
                 请选择一次交付以查看对应的改动和检查结果。
               </p>
               <Button size="sm" onClick={() => history(id)}>
@@ -166,7 +188,7 @@ export function Inspector(props: InspectionProps) {
               </Button>
             </div>
           )
-        ) : !d || !id ? (
+        ) : target.live ? <p className="text-ink-secondary p-4">本轮仍在进行，完成后可查看结果。</p> : !d || !id ? (
           <p className="text-ink-secondary p-4" role="status">
             {version?.error || '正在核对工作版本…'}
           </p>
@@ -189,4 +211,22 @@ export function Inspector(props: InspectionProps) {
       </div>
     </Container>
   );
+}
+
+function LocalChanges({status,retry}:{status:InspectionProps['projectStatus'];retry:()=>void}) {
+  if(!status) return <p role="status" className="p-4">正在检查当前项目…</p>;
+  if(status.kind!=='repository') return <div className="p-4 space-y-2">
+    <p>{status.kind==='folder'?'这个文件夹没有使用 Git，无法列出本地改动。':
+       status.kind==='timeout'?'读取本地改动超时。':'暂时无法读取本地改动。'}</p>
+    <Button size="sm" onClick={retry}>重试</Button>
+  </div>;
+  return <div className="overflow-auto p-4 space-y-3">
+    <p>{status.clean?'当前项目没有未提交的改动。':'当前项目的本地改动也可能包含你自己编辑的文件。'}</p>
+    {status.files.map((file,i)=><div key={i} className="flex items-baseline gap-2">
+      <span className="text-ink-secondary shrink-0">{file.status==='??'?'新增':['AA','DD'].includes(file.status)||file.status.includes('U')?'冲突':
+        file.status.includes('D')?'删除':file.status.includes('A')?'新增':'修改'}</span>
+      <code className="select-text break-all">{file.name}</code>
+    </div>)}
+    {status.limited && <p className="text-warn">清单不完整，请在项目中核对全部改动。</p>}
+  </div>;
 }

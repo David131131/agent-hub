@@ -7,6 +7,7 @@ export interface Inspection {
   dir: string;
   kind: 'lead' | 'work' | 'consult';
   id: string;
+  live?: boolean;
   tab?: Section;
   runId?: string;
   head?: string;

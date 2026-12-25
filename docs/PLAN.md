@@ -15,7 +15,7 @@
 
 ## 路线图
 
-当前开发版本为 [v0.9.2 工作台与简明回答](#v092-工作台与简明回答)，延续 [v0.9.1 用量与工作汇报](#v091-用量与工作汇报)。
+当前开发版本为 [v0.9.3 快速启动与成员协作](#v093-快速启动与成员协作)，延续 [v0.9.2 工作台与简明回答](#v092-工作台与简明回答)。
 
 - [x] **阶段 0：验证** 三个适配器（参数、输出解析、免费登录状态检测），用假 CLI 测试。
 - [x] **阶段 1：命令行 MVP** 对话 → 计划 → 确认 → 执行 → 总结；`doctor` / `login` / `install` / `new` / `config`。
@@ -510,3 +510,17 @@ macOS 上用临时 Git 项目和模拟成员走正式桌面入口。单人工作
 两版各重载 10 次，页面重载至输入框可见后一帧的中位数均为 33.1 毫秒。新版已加载会话间切换的中位数为 17 毫秒（12 次，测到第二帧）。这些数据只反映本机样例，不能用来推断冷启动速度、模型响应或节省的 Token。搜索与检查栏已测功能，尚缺独立延迟对照。
 
 复测时在仓库根目录依次执行 `npm run typecheck`、`npm test -- --testTimeout=60000`、`npm run build`、`npm run desktop:build`。桌面回归使用 `desktop/node_modules/.bin/electron desktop/test/developerFlow.electron.mjs coverage/workbench-flow`，另有 `workbenchUI.electron.cjs`、`plainReplies.electron.cjs`、`taskBriefsUI.electron.cjs`、`workGroups.electron.mjs` 和 `coordination.electron.mjs`。用 `assistance.electron.cjs` 加 `--benchmark` 可测长对话交互。
+
+## v0.9.3 快速启动与成员协作
+
+- [x] 首屏先列出项目。项目身份与信任检查通过后，可在成员连接完成前查看近期主对话并写草稿。启动时只检查选中项目的 Git 状态，2.4 秒超时后可重试。项目列表与历史记录共用一次扫描。
+- [x] 新建时先选成员。按实际能力展示单独讨论或修改副本，可继续旧任务或另开会话。普通讨论可选取原文为同一成员新建工作草稿，不沿用只读线程。
+- [x] 复核意见可以追加到原工作草稿。写前复核两位成员、项目身份、版本、原文及草稿，保留原有内容。过期版本可对照各自的文件差异，禁止自动转交。
+- [x] 顶栏统一进度和结果入口。检查通过时先展示改动说明，失败或缺项优先显示风险。当前项目的未提交文件与各次交付分开，文件列表上限 100 项，输出超限或路径归属不明确时标为不完整。
+- [x] 保留原生工具、会话续接、计量、权限和独立停止。仅浏览、选择和保存草稿不请求模型。
+
+### 启动对照与复测
+
+在 macOS 上，用相同的隔离项目和模拟成员启动真实桌面窗口。三个项目中有两个项目的每次 Git 调用延迟 3 秒。计时从测试入口开始，到侧栏、可输入的文本框和选中项目分别就绪。基线 1fbb802 侧栏约 13.32 秒，可输入约 13.33 秒，三个项目共启动 8 次 Git。新版本仅为当前项目启动 1 次后台检查，多轮测得约 0.75 至 0.98 秒可输入。额外延迟成员连接的一次测试中，0.75 秒可写草稿，约 3.33 秒打开完整工作台，草稿保留。这是模拟慢项目的对照，不代表所有机器的启动时间，不能据此断定之前一次实际长等待的全部原因。
+
+构建桌面端后，在仓库根目录用 desktop/node_modules/.bin/electron 执行 desktop/test/slowStartup.electron.mjs，加 --slow-member 检查草稿恢复，加 --timeout 检查超时后继续使用。projectOverview.electron.mjs 验证读盘次数，developerFlow.electron.mjs 验证进度与交付，workSessions.electron.mjs --recovery 验证原工作复核和采纳撤销。consultations.electron.mjs 覆盖独立讨论、新工作草稿和原生续接。测试使用临时 Git 项目和固定回复，不需要真实账号。

@@ -117,7 +117,8 @@ export type WorkCommand =
   | GroupCommand
   | { type: 'list' }
   | ({ projectKey: string } & (
-      | { type: 'create'; member: AgentId; fingerprint: string }
+      | { type: 'create'; member: AgentId; fingerprint: string;
+          suggestion?: { topicId: string; messageId: string; text: string } }
       | { type: 'recheck'; id: string; candidateId: string; head: string }
       | { type: 'revalidate'; id: string; candidateId: string; head: string }
       | { type: 'pinReview'; id: string; candidateId: string; head: string }

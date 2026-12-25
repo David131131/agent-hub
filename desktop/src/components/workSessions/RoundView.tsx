@@ -77,10 +77,12 @@ export function RoundView({
   candidate,
   review,
   member,
+  consult,
   onInspect,
 }: {
   onInspect?: Inspect;
   member?: string;
+  consult?: React.ReactNode;
   round: WorkRound;
   index: number;
   current: boolean;
@@ -99,6 +101,18 @@ export function RoundView({
   const pending = phase === 'pending';
   const needsReview = current && pending && candidate && !!round.head && !evidence.failed;
   const receipt = round.guidance?.find((item) => item.status !== 'received');
+  const checkSummary = (!inProgress || evidence.failed) && (
+    <CheckSummary
+      evidence={evidence}
+      blocked={pending && candidate && evidence.failed && !round.message?.includes('不能采纳')}
+      historical={
+        !current ||
+        phase === 'discarded' ||
+        phase === 'reverted' ||
+        (pending && (!candidate || !round.canReview || !round.head))
+      }
+    />
+  );
   const details = (current || expanded) && (
     <div className="space-y-2.5 text-xs leading-relaxed [overflow-wrap:anywhere]">
       <div className="ml-auto w-fit max-w-[94%] px-3 py-2 rounded-2xl bg-hover text-[13px] whitespace-pre-wrap select-text">
@@ -111,7 +125,7 @@ export function RoundView({
         {!current && <span className="text-ink-muted">仅对应当时的版本</span>}
         {current && pending && (
           <span className="text-ink-secondary">
-            {candidate && round.head && round.canReview ? '改动在候选版本，原项目未更新' : '当前候选暂时无法核对'}
+            {candidate && round.head && round.canReview ? '改动只在副本中，原项目未更新' : '当前候选暂时无法核对'}
           </span>
         )}
         {current && inProgress && (
@@ -127,7 +141,7 @@ export function RoundView({
         )}
       </div>
       {round.message &&
-        !(pending && round.message === '已保留候选，请审阅或继续修改。') &&
+        !(pending && ['已保留候选，请审阅或继续修改。','候选版本已保存，等待你审阅。'].includes(round.message)) &&
         !(inProgress && activity.at(-1) === round.message) && (
           <p role={current ? 'status' : undefined} className={phase === 'failed' ? 'text-err' : 'text-ink-secondary'}>
             {round.message}
@@ -169,18 +183,7 @@ export function RoundView({
             <p className="text-ink-muted">本地检查不调用模型，可以切到其他会话。</p>
           </div>
         )}
-        {(!inProgress || evidence.failed) && (
-          <CheckSummary
-            evidence={evidence}
-            blocked={pending && candidate && evidence.failed && !round.message?.includes('不能采纳')}
-            historical={
-              !current ||
-              phase === 'discarded' ||
-              phase === 'reverted' ||
-              (pending && (!candidate || !round.canReview || !round.head))
-            }
-          />
-        )}
+        {!evidence.passed && checkSummary}
         {round.answer && (
           <ResultReply
             key={round.id}
@@ -195,6 +198,7 @@ export function RoundView({
             }
           />
         )}
+        {evidence.passed && checkSummary}
         <div className="flex gap-2 flex-wrap items-center empty:hidden">
           {inspect && evidence.failed && !!checks.length && (
             <Button size="sm" variant="primary" onClick={() => inspect('checks')}>
@@ -220,6 +224,7 @@ export function RoundView({
               {published ? '查看成果' : '预览效果'}
             </Button>
           )}
+          {consult}
           {inspect && !evidence.failed && !!checks.length && (
             <Button size="sm" variant="ghost" onClick={() => inspect('checks')}>
               检查详情

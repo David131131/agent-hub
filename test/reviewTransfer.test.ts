@@ -142,6 +142,7 @@ async function setup() {
     open,
     list,
     topicNow,
+    work: work!,
     discuss,
     current,
     create,
@@ -340,4 +341,29 @@ it('does not fall back to a session with the same display title or a changed wor
   expect(() => reviewDestination({ ...state, projectKey: 'new' }, source)).toThrow();
   s.rounds[0].phase = 'published';
   expect(() => reviewDestination(state, source)).toThrow();
+});
+
+it('only creates new work from a verified ordinary suggestion by the same member, without a native resume', async () => {
+  const a = await setup();
+  const worker = a.list().members.find(m=>m.id==='claude')!;
+  const projectKey = a.projectKey;
+  const create = {type:'create' as const,projectKey,member:worker.id,fingerprint:worker.fingerprint};
+  const initial = a.list().sessions.length;
+  const fromReview = {topicId:a.topicNow().id,messageId:a.action.messageId,text:selected};
+  expect(()=>a.work.command(a.dir,{...create,suggestion:fromReview})).toThrow();
+  const center = a.discuss();
+  const topic = center.command(a.dir,{...a.proposal,reviewSource:undefined}).topics[0];
+  center.command(a.dir,{type:'send',projectKey,id:topic.id,fingerprint:topic.member.fingerprint,text:'讨论建议'});
+  await vi.waitFor(()=>expect(center.busy).toBe(false));
+  const row=center.command(a.dir,{type:'list'}).topics.find(t=>t.id===topic.id)!;
+  const suggestion={topicId:topic.id,messageId:row.messages.at(-1)!.id,text:selected};
+  expect(()=>a.work.command(a.dir,{...create,suggestion:{...suggestion,text:'伪造的建议'}})).toThrow();
+  expect(()=>a.work.command(a.dir,{...create,suggestion,member:'codex',fingerprint:a.source.fingerprint})).toThrow();
+  expect(a.list().sessions).toHaveLength(initial);
+  const result=a.work.command(a.dir,{...create,suggestion}).sessions[0];
+  expect(result).toMatchObject({draft:selected,rounds:[],member:{id:'claude'}});
+  expect(result.candidateId).toBeUndefined();
+  expect(a.current().draft).toEqual(draft);
+  expect(a.claude.calls).toHaveLength(2);
+  expect(a.codex.calls).toHaveLength(1);
 });

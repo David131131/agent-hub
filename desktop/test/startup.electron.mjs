@@ -268,7 +268,7 @@ app.once('browser-window-created', (_, win) => {
       // it must not come back on top of the chat draft.
       win.setSize(980, 640);
       await until("matchMedia('(max-width: 1219px)').matches");
-      const inspect = "[...document.querySelectorAll('button[aria-expanded]')].find(b=>b.innerText.trim()==='检查')";
+      const inspect = "document.querySelector('button[aria-label=检查]')";
       await until(inspect);
       await run(inspect + '.click()');
       await until("document.querySelector('dialog[open][data-inspector] select[aria-label=检查版本]')");

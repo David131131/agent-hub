@@ -109,13 +109,17 @@ app.once('browser-window-created',(_,win)=>{
       assert.equal(await js('agentHub.getConfig('+JSON.stringify(base)+').then(c=>c.team?.lead)'),undefined);
       console.log('PASS disabled default, explicit import, other project and global settings unchanged');
       await click("document.querySelector('button[aria-label=新建会话]')");
-      await click("[...document.querySelectorAll('button strong')].find(b=>b.textContent==='工作')?.closest('button')");
-      await click("document.querySelector('button[aria-label^=\"选择 Codex\"]')");
+      await click("[...document.querySelectorAll('button')].find(b=>!b.disabled&&b.ariaLabel?.includes('Codex')&&b.ariaLabel.endsWith('修改副本'))");
       await until("!!document.querySelector('textarea[aria-label=工作草稿]')");
       const first='为记账项目添加月度报表。';
       await input('textarea[aria-label=工作草稿]',first+'只修改 desktop/src/shared/VeryLongFileNameForReport.ts 并生成报告。');
       await button('开始工作');
       await until("document.querySelector('button[title^=用量中心]')?.title.includes('今日 1 次')");
+      await until("document.querySelector('button[aria-label=检查]')?.innerText.includes('看进度')");
+      await click("document.querySelector('button[aria-label=检查]')");
+      await until("document.querySelector('[data-progress-dock]')?.innerText.includes('工具与活动')");
+      await shot('progress-light','light');
+      await click("document.querySelector('button[aria-label=关闭检查栏]')");
       assert.equal(await js("agentHub.workSessions(flowDir,{type:'list'}).then(s=>s.sessions[0].title)"),first);
       const openUsage=async()=>{
         await click("document.querySelector('button[aria-label=设置]')");
@@ -147,13 +151,20 @@ app.once('browser-window-created',(_,win)=>{
       await until("document.body.innerText.includes('候选涉及 1 个文件')");
       await until("[...document.querySelectorAll('[data-live-check]')].some(el=>/已运行 [1-9]/.test(el.innerText))");
       await shot('checks-dark','dark');
+      // Keep the live drawer open through completion. It should follow this round only.
+      await click("document.querySelector('button[aria-label=检查]')");
+      await until("!!document.querySelector('[data-progress-dock]')");
       writeFileSync(join(data,'finish-check'),'done');
       await until("agentHub.workSessions(flowDir,{type:'list'}).then(s=>s.sessions[0].rounds[0]?.verification==='passed')");
+      await until("document.querySelector('[data-inspector]')?.innerText.includes('report.md') && !document.querySelector('[data-progress-dock]')");
+      await click("document.querySelector('button[aria-label=关闭检查栏]')");
+      console.log('PASS live progress followed the completed round to its own results');
       await until("!document.querySelector('[data-live-check]')");
       const dockCount="document.querySelectorAll('[data-session-dock]').length";
       assert.equal(await js(dockCount),1);
       await until("document.querySelector('[data-inline-candidate] article')?.innerText.includes('本月收支汇总')");
       await input('textarea[aria-label=工作草稿]', '保留原来的补充');
+      assert.ok(await js("document.querySelector('[data-result-reply]')?.parentElement.innerText.match(/已添加收支汇总说明[\\s\\S]*2 项检查通过/)"));
       await shot('result-light','light');
       const panel="document.querySelector('[data-inspector]')";
       const inside=name=>click("[...document.querySelectorAll('[data-inspector] button')].find(el=>el.innerText.trim()==="+JSON.stringify(name)+")");

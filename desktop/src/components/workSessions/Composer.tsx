@@ -119,7 +119,7 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
       {inherited && !group?.afterFirst && <p className="text-ink-secondary px-1 truncate" title={inherited}>从 A 的受邀版本继续 · {inherited.slice(0,10)}</p>}
       {candidateId && !closed && <div className="px-1 flex items-center gap-2 text-ink-secondary">
         <span className="truncate" title={source}>
-          {working ? '保留的候选' : '继续修改候选'} <code>{candidate?.head ? source?.slice(0,10) : '运行号 ' + candidateId}</code>
+          {working ? '保留上一版' : '在这份副本上继续'}
           {!working && candidateId !== last?.id && ' · 保留此前改动'}
         </span>
         <ForkSession session={session} state={state} disabled={locked || !channel.ready} confirm={fork}/>
@@ -144,7 +144,7 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
         {evidence && <EvidenceChip evidence={evidence} issue={issue} disabled={locked} remove={onClearEvidence}/>}
         <textarea aria-label="工作草稿" maxLength={maxPrompt} rows={2}
           className="w-full resize-none block leading-relaxed bg-transparent outline-none text-[13px] text-ink"
-          placeholder={closed ? '仅在此处保存备注…' : steering ? '写下补充，默认保留到下一轮…' : working ? '先记下下一轮要求…' : candidateId ? '在当前候选上继续修改…' : '说明要完成的修改和验收要求…'}
+          placeholder={closed ? '仅在此处保存备注…' : steering ? '写下补充，默认保留到下一轮…' : working ? '先记下下一轮要求…' : candidateId ? '想在这份副本上改什么？' : '说明要完成的修改和验收要求…'}
           readOnly={locked} value={text} onBlur={() => void drafts.flush(id)}
           onChange={e => drafts.update(id,e.target.value)}
           onKeyDown={e => {
@@ -158,7 +158,7 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
             {steering ? (evidence ? '附图仅供下一轮使用' :
               ((text.trim() || remaining <= 0) && problem) || '默认存入下一轮 · 补充需确认，可能额外计量')
               : working ? '仅存下一轮草稿，本轮不会收到' : locked ? '等待处理…' :
-              closed ? '备注仅保存在本机，不会发送给成员' : (candidateId ? '保留候选，修改后重新检查' : '在隔离环境执行，开始前需确认')}
+              closed ? '备注仅保存在本机，不会发送给成员' : (candidateId ? '修改后会重新检查' : '在隔离环境执行，开始前需确认')}
             {steering ? ' · ' + text.length + '/' + maxGuidance + ' 字 · 剩余 ' + Math.max(0, remaining) + ' 条' : text.length > maxPrompt - 500 && ' · ' + text.length + '/' + maxPrompt}
           </span>
           {last?.phase === 'waiting' && !/排队|等待名额|并发|前置任务/.test(last.message) && <Button size="sm" className="shrink-0" onClick={() => assist(last.id)}>

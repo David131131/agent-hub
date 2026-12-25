@@ -31,7 +31,7 @@ export const ResultReply = memo(function ResultReply({
         <div>
           <span className="text-ink-muted text-[11px]">
             {author}
-            {restrictClaims && selected === text && ' · 进度以应用记录为准'}
+            {restrictClaims && !verifiedCandidate && selected === text && ' · 进度以应用记录为准'}
           </span>
           <RichText compact text={selected} />
         </div>

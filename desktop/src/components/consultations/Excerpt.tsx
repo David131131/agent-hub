@@ -11,6 +11,7 @@ export interface Source {
 }
 
 export interface WorkReturn {
+  newTask?: boolean;
   label: string;
   info: ReactNode;
   blocked: boolean;
@@ -49,7 +50,7 @@ export function Excerpt({
   const valid = source && excerpt.trim() && source.text.includes(excerpt) && output.length <= limit;
   const action = credit ? '带给负责人' : '插入讨论草稿';
   return (
-    <Panel title={work ? '带回复核意见' : credit ? '选段带给负责人' : '引用主对话'} close={close}>
+    <Panel title={work?.newTask ? '用这段建议开始修改' : work ? '带回复核意见' : credit ? '选段带给负责人' : '引用主对话'} close={close}>
       <div className="flex items-center gap-2 text-xs text-ink-secondary">
         {credit ? (
           <span className="truncate">{source?.name}</span>
@@ -110,7 +111,7 @@ export function Excerpt({
           )}
           <div className="text-xs">
             <div className="flex items-center justify-between text-ink-secondary">
-              <span>将追加的文字</span>
+              <span>{work?.newTask ? '新工作草稿' : '将追加的文字'}</span>
               <span className={output.length > limit ? 'text-err' : ''}>
                 {output.length} / {limit}
               </span>
@@ -122,7 +123,7 @@ export function Excerpt({
               {output || '尚未选取文字'}
             </p>
           </div>
-          <p className="text-xs text-ink-secondary">只追加以上文字，不带附件。确认后仍需手动发送。</p>
+          <p className="text-xs text-ink-secondary">{work?.newTask ? '只复制以上文字。不会带入讨论记录或附件，也不会自动执行。' : '只追加以上文字，不带附件。确认后仍需手动发送。'}</p>
           {work?.info}
           <div className="flex items-center gap-2 flex-wrap">
             {!source.task && (
@@ -139,12 +140,12 @@ export function Excerpt({
                 选取全文
               </Button>
             )}
-            {!work && (
+            {(!work || work.newTask) && (
               <Button className="ml-auto" onClick={close}>
                 取消
               </Button>
             )}
-            <Button
+            {!work?.newTask && <Button
               className={work ? 'ml-auto' : ''}
               variant={work ? 'secondary' : 'primary'}
               title={recipient}
@@ -154,7 +155,7 @@ export function Excerpt({
               }}
             >
               {action}
-            </Button>
+            </Button>}
             {work && (
               <Button
                 variant="primary"

@@ -51,7 +51,7 @@ export function TitleBar({
 }: TitleBarProps) {
   const shell=useWorkbench();
   const unified=shell && project && activeTab==='chat';
-  const gitState = (project as (ProjectEntry & {gitState?:'unchecked'|'checking'|'unavailable'}) | null)?.gitState;
+  const gitState = project?.gitState;
   const detail = gitState==='unchecked' ? '尚未检查 Git 状态'
     : gitState==='checking' ? '正在检查 Git 状态'
     : gitState==='unavailable' ? '暂时无法读取 Git 状态'

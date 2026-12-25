@@ -1,4 +1,5 @@
 import { LeadCoordinator } from './coordination.js';
+import { ProjectStatus } from './projectStatus.js';
 import { projectKey } from '../../src/core/projectIdentity.js';
 import { WorkCenter } from './workSessions/center.js';
 import { desktopCases } from './desktopChecks/cases.js';
@@ -546,7 +547,8 @@ function registerIpc() {
         throw new Error('拒绝非主窗口请求。');
       validateIpc(channel, args);
       // Probes, login and workers all need the same PATH, including during first launch.
-      if (channel !== 'hub:appUpdate' && channel !== 'hub:desktop' && !runtime.current) await runtime.ensure();
+      if (!runtime.current && !['hub:appUpdate', 'hub:desktop', 'hub:projectIndex', 'hub:getConfig',
+        'hub:getOpenWorkspaces', 'hub:projectOverview'].includes(channel)) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
         /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
@@ -616,9 +618,29 @@ function registerIpc() {
   });
 
   handle('hub:listProjects', () => listProjects());
+  // Opening a project and listing its siblings must never wait on Git.
+  const projectStatus = new ProjectStatus();
+  app.once('will-quit', () => projectStatus.dispose());
+  handle('hub:openingDraft', (_e, dir:string, key:string) => {
+    // Only the workspace already opened after migration and configuration review.
+    const state = sessions.states.find(row => row.path === dir);
+    if (!state || projectKey(dir) !== key) return;
+    sessions.previewRoot(dir);
+    return {
+      conversationId: state.conversationId,
+      text: sessions.leadDraft(dir,state.conversationId),
+      recent: state.messages.slice(-8).map(({role,id,content}) =>
+        ({role,id,content:content.length > 2000 ? content.slice(0,2000)+'…' : content})),
+    };
+  });
+  handle('hub:projectIndex', () => listProjects([], 'index'));
+  handle('hub:projectStatus', (_e, dir:string, key:string) => {
+    sessions.previewRoot(dir);
+    return projectStatus.read(dir,key);
+  });
   handle('hub:projectOverview', async () => {
     const runs = listHistoricalRuns();
-    return { projects: await listProjects(runs), runs };
+    return { projects: await listProjects(runs, 'metadata'), runs };
   });
 
   handle('hub:pickFolder', async (): Promise<string | null> => {
@@ -666,7 +688,7 @@ function registerIpc() {
       if (!(error instanceof ProjectSetupError)) throw error;
       dir = resolve(error.createdDir);
       unfinished.set(dir, folderKey(dir));
-      return { ...(await inspectProject(dir, 'projectsDir')), setupError: error.message };
+      return { ...(await inspectProject(dir, 'projectsDir', undefined, undefined, undefined, 'metadata')), setupError: error.message };
     }
     if (continued && unfinished.get(dir) !== folderKey(dir)) throw Error('文件夹已经改变，请重新选择项目。');
     unfinished.delete(dir);
@@ -674,7 +696,7 @@ function registerIpc() {
       compactContext: cfg.compactContext, parallelWorkers: cfg.parallelWorkers, concurrency: cfg.concurrency });
     if (existing && !continued) updateProjectMeta({ dir, name: opts.name });
     recordRecentProject(dir);
-    return inspectProject(dir, 'projectsDir', new Date().toISOString());
+    return inspectProject(dir, 'projectsDir', new Date().toISOString(), undefined, undefined, 'metadata');
   });
 
   handle('hub:updateProject', async (_e, input: UpdateProjectInput) => {
@@ -684,7 +706,7 @@ function registerIpc() {
     sessions.updateContext(dir);
     const runs = listHistoricalRuns(dir);
     const runMap = new Map([[dir, { count: runs.length, lastRunAt: runs[0]?.startedAt }]]);
-    return inspectProject(dir, 'recent', new Date().toISOString(), runMap);
+    return inspectProject(dir, 'recent', new Date().toISOString(), runMap, undefined, 'metadata');
   });
 
   handle('hub:deleteProject', async (_e, dir: string, moveToTrash?: boolean) => {
@@ -732,7 +754,8 @@ function registerIpc() {
       : (session.hub?.statuses ?? (await sessions.detect(resolved)));
     const runs = reuseOverview ? [] : listHistoricalRuns(resolved);
     const runMap = new Map([[resolved, { count: runs.length, lastRunAt: runs[0]?.startedAt }]]);
-    const project = await inspectProject(resolved, 'recent', new Date().toISOString(), runMap);
+    const project = await inspectProject(resolved, 'recent', new Date().toISOString(), runMap, undefined, 'metadata');
+    sessions.previewRoot(resolved);
     return {
       project,
       statuses: buildAgentSnapshots(runtime, raw, resolved),

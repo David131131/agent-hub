@@ -18,7 +18,9 @@ import { badge, groupOf } from './groups';
 import type { ConsultationMember } from '../../shared/consultations';
 import { Composer, type Actions } from './Composer';
 import { ProjectFiles } from './ProjectFiles';
-import { WorkScene } from './WorkScene';
+import { agentMeta } from '../../shared/routing';
+import { MemberModel } from '../workbench/MemberModel';
+import { DockedScene, WorkScene } from './WorkScene';
 import { CandidateReview } from './CandidateReview';
 import { RecheckResults } from './RecheckResults';
 import { repairBrief } from '../../shared/repairBrief';
@@ -219,7 +221,9 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
       </div>}
       {error && <p role="alert" className="shrink-0 max-h-16 overflow-auto text-err break-all px-4 py-2">{error}</p>}
       {session ? <div className="flex flex-col flex-1 min-h-0" key={session.id}>
-        <TitleSlot><SessionHeader session={session} files={<ProjectFiles member={session.member.label} disabled={!channel.ready || !!pending}
+        <TitleSlot><SessionHeader session={session}
+          currentMember={state.members.some(m=>m.id===session.member.id && m.fingerprint===session.member.fingerprint)}
+          files={<ProjectFiles member={session.member.label} disabled={!channel.ready || !!pending}
           draft={drafts.text(session)} update={value=>drafts.update(session.id,value)}/>} opened={opened} toggle={() => showScene(!opened)} disabled={!!pending || !channel.ready} rename={title => act(session.id,async () => {
           await channel.change({type:'rename',projectKey,id:session.id,title});
         })}/>
@@ -270,6 +274,7 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
       </div>}
     </section>
     <div ref={setDock} data-group-dock="" className="peer empty:hidden w-[390px] min-h-0 shrink-0 border-l border-line bg-canvas"/>
+    {shell?.onInspect && session && <DockedScene session={session} channel={channel} review={review} preview={previewVersion}/>}
     {session && opened && <WorkScene key={session.id} session={session} channel={channel} wide={!shell && wide}
       close={() => showScene(false)} review={review} preview={previewVersion}/>}
 
@@ -297,7 +302,8 @@ function Member({ member, running, disabled, open, create }: {
   </div>;
 }
 
-function SessionHeader({session,disabled,rename,opened,toggle,files}:{
+function SessionHeader({session,disabled,rename,opened,toggle,files,currentMember}:{
+  currentMember: boolean;
   files: React.ReactNode;
   session: WorkSession; disabled: boolean; rename:(title:string)=>void; opened: boolean; toggle:()=>void;
 }) {
@@ -315,7 +321,7 @@ function SessionHeader({session,disabled,rename,opened,toggle,files}:{
       </button>
       <span className="bg-hover flex gap-1.5 items-center shrink-0 max-w-[46%] rounded-full px-2.5 py-1.5"
         title={[member.label,modelLabel(member),member.note].filter(Boolean).join(' · ')}>
-        <AgentDot agent={member.id}/><span className="truncate">{member.label}</span><span className="shrink-0">· 修改副本</span>
+        <AgentDot agent={member.id}/><span className="truncate">{currentMember ? agentMeta(member.id).shortName : member.label}</span>{currentMember && <MemberModel agent={member.id}/>}<span className="shrink-0">· 修改副本</span>
       </span>
     </> :
     <div className="flex-1 min-w-0">
@@ -325,7 +331,7 @@ function SessionHeader({session,disabled,rename,opened,toggle,files}:{
       </div>
     </div>}
     {files}
-    {!shell?.inspectOpen && <Button size="sm" variant="ghost" className="shrink-0" aria-expanded={opened} onClick={toggle}
+    {!shell?.onInspect && <Button size="sm" variant="ghost" className="shrink-0" aria-expanded={opened} onClick={toggle}
       title="查看工具、文件与活动" aria-label="工作现场">
       <PanelRight size={14}/>{!shell && '工作现场'}
     </Button>}
@@ -407,7 +413,6 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
                   <Button size="sm" variant="ghost" disabled={disabled} onClick={()=>startCheck()}>
                     <RefreshCw size={12}/> 重新检查候选
                   </Button>
-                  {consult}
                   <span>重新检查在副本中逐项确认，不调用模型，不更改采纳条件。</span>
                 </>}
           </div>
@@ -430,7 +435,8 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
         {session.member.note && <p>{session.member.note}</p>}
       </div>}
       {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>查看更早轮次</Button>}
-      {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round} member={session.member.label}
+      {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round} member={agentMeta(session.member.id).shortName}
+        consult={checks && round.id===last?.id && !runningCheck ? consult : null}
         {...(shell?.onInspect && shell.dir ? {onInspect:(tab:NonNullable<WorkbenchTarget['tab']>)=>
           shell.onInspect?.({...workTarget(shell.dir!,session,round),tab})} : {})}
         index={Math.max(0, rounds.length-limit)+i+1} current={last?.id === round.id} candidate={session.candidateId === round.id} review={review}/>)}

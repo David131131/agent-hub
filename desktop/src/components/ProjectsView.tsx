@@ -245,6 +245,7 @@ export function ProjectsView({
             )}
             {filteredProjects.map((proj) => {
               const active = currentProject?.path === proj.path;
+              const git = active && currentProject.projectKey===proj.projectKey ? currentProject : proj;
               const activity = projectActivities[proj.path] ?? 'idle';
               const isWorking = activity !== 'idle';
               const requests = shortSummary(sessions[proj.path]?.requests ?? []);
@@ -253,7 +254,8 @@ export function ProjectsView({
               const details = [
                 proj.path,
                 status,
-                proj.isGit ? (proj.isClean === false ? 'Git 有改动' : 'Git 就绪') : '非 Git',
+                git.gitState==='checking' ? '正在检查 Git' : git.gitState==='unavailable' ? 'Git 状态暂不可用' :
+                  git.gitState ? '打开项目后检查 Git' : git.isGit ? (git.isClean === false ? 'Git 有改动' : 'Git 就绪') : '非 Git',
                 proj.hasProjectMd && 'PROJECT.md',
                 proj.hasLocalConfig && '.agent-hub.json',
                 `${proj.runCount} 次运行`,

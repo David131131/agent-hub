@@ -102,6 +102,7 @@ export function DeliveryReport({
   const inspect = runId ? onInspect : undefined;
   const preview = !recovery && (pending || applied || d.outcome === 'partial') && (hasPreview || !!v.files.length);
   const priority = !!recovery || failed || !!d.reviewTaskIds?.length || (pending && d.published);
+  const checkSummary = <CheckSummary evidence={evidence} historical={d.outcome === 'reverted' || d.outcome === 'discarded'} />;
   const reviewAction =
     d.comparison && runId && d.outcome !== 'discarded' && (inspect || window.agentHub?.changeList) ? (
       <Button
@@ -175,7 +176,7 @@ export function DeliveryReport({
       )}
       {v.repairs.some((r) => !!r.error) && <p className="text-warn">有自动修复未成功，请核对修复记录。</p>}
       {d.comparison?.incomplete && <p className="text-warn">部分任务未完成，请核对可交付的改动。</p>}
-      <CheckSummary evidence={evidence} historical={d.outcome === 'reverted' || d.outcome === 'discarded'} />
+      {!evidence.passed && checkSummary}
       {author && (
         <ResultReply
           key={author.id}
@@ -185,6 +186,7 @@ export function DeliveryReport({
           verifiedCandidate={pending && !priority && !incomplete && evidence.passed}
         />
       )}
+      {evidence.passed && checkSummary}
       <div className="flex gap-2 flex-wrap items-center">
         {evidence.failed && checksAction}
         {pending && reviewAction}

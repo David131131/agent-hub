@@ -124,7 +124,7 @@ app.once('browser-window-created', (_, win) => {
       for (let i = 0; i < 150 && !existsSync(trace); i++) await wait(30);
       assert.ok(existsSync(trace));
       await js("document.querySelector('button[aria-label=新建会话]').click()");
-      const newChat = "[...document.querySelectorAll('button strong')].find(b=>b.textContent==='问问')?.closest('button')";
+      const newChat = "[...document.querySelectorAll('button')].find(b=>!b.disabled&&b.ariaLabel?.includes('Claude')&&b.ariaLabel.endsWith('单独讨论'))";
       await until('!!('+newChat+')');
       await js('('+newChat+').click()');
       const switchTo=async kind=>{
@@ -132,8 +132,7 @@ app.once('browser-window-created', (_, win) => {
         await until('!!document.querySelector('+JSON.stringify(selector)+')');
         await js('document.querySelector('+JSON.stringify(selector)+').click()');
       };
-      await until('!!document.querySelector(\'[aria-label="独立问问 Claude Code"]\')');
-      await js('document.querySelector(\'[aria-label="独立问问 Claude Code"]\').click()');
+      await until("!!document.querySelector('textarea[aria-label=独立咨询草稿]')");
       await input('切换项目时怎么避免跳动？');
       await click('发送给 Claude Code');
       await until(visible('建议保留当前项目'));
@@ -144,15 +143,22 @@ app.once('browser-window-created', (_, win) => {
       console.log('PASS independent consultation with Lead still busy');
       await capture('light', 'light');
       await capture('dark', 'dark');
-      await click('选段带回 Lead');
+      await click('选段带给负责人');
       await click('选取全文');
       await capture('excerpt', 'dark');
-      await click('带回 Lead 草稿');
+      await click('带给负责人');
       await until(
         "[...document.querySelectorAll('textarea')].some(t=>t.value.includes('保留草稿')&&t.value.includes('建议保留当前项目'))",
       );
       assert.equal(readFileSync(trace, 'utf8'), 'codex\nclaude\n');
-      await switchTo('问问');
+      await switchTo('单独讨论');
+      await click('用这段建议开始修改');
+      await click('选取全文');
+      await click('新建工作草稿');
+      await until("document.querySelector('textarea[aria-label=工作草稿]')?.value==='建议保留当前项目，避免列表跳动。'");
+      assert.equal(readFileSync(trace, 'utf8'), 'codex\nclaude\n');
+      await switchTo('单独讨论');
+      console.log('PASS discussion excerpt opens a fresh, unsent work draft with the same member');
       await input('DELAY');
       await click('发送给 Claude Code');
       await until(visible('停止咨询'));
@@ -181,7 +187,7 @@ app.once('browser-window-created', (_, win) => {
       await until(
         "[...document.querySelectorAll('textarea')].some(t=>t.value.includes('保留草稿')&&t.value.includes('建议保留当前项目'))",
       );
-      await switchTo('问问');
+      await switchTo('单独讨论');
       await until("document.querySelector('textarea[aria-label=独立咨询草稿]')?.value==='未发送的咨询草稿'");
       console.log('PASS production IPC, metering, renderer restart and both drafts');
       await switchTo('主线');
@@ -192,7 +198,7 @@ app.once('browser-window-created', (_, win) => {
       await wait(450);
       assert.equal(await js(savedLead), '');
       console.log('PASS clearing a quote ends Lead draft persistence');
-      await switchTo('问问');
+      await switchTo('单独讨论');
       const dialog = "document.querySelector('dialog[aria-label=项目团队][open]')";
       await js("document.querySelector('button[aria-label=设置]').click()");
       await js("document.querySelector('button[title^=项目团队]').click()");

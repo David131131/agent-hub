@@ -208,7 +208,7 @@ function Browser({
   return (
     <Panel wide title={'项目文件 · ' + member} close={close}>
       <div className="text-xs text-ink-muted">
-        只读查看当前项目。候选改动请在工作现场查看。引用只添加到草稿，发送前请检查敏感内容。
+        只读查看当前项目。副本的改动请点「看结果」。引用只添加到草稿，发送前请检查敏感内容。
       </div>
       <div className="flex gap-4 flex-1 min-h-0">
         <aside className="flex flex-col w-[27%] min-w-48 gap-2">

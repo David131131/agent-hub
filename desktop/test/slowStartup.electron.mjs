@@ -1,0 +1,82 @@
+// Production main + preload + renderer. Slow down only the fixture projects' Git.
+import { app } from 'electron';
+import assert from 'node:assert/strict';
+import child from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, basename } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { isolatedDesktop } from './isolatedDesktop.mjs';
+
+const start = performance.now();
+const slowMember=process.argv.includes('--slow-member');
+const {projectsDir, data, agents} = isolatedDesktop();
+const config = join(data, 'config.json');
+writeFileSync(config, JSON.stringify({...JSON.parse(readFileSync(config,'utf8')),lead:'codex', enabledAgents:['codex']}));
+writeFileSync(agents.codex.bin, '#!/bin/sh\n'+(slowMember?'sleep 1\n':'')+'case "$1" in\n --version) echo "codex-cli 0.179.0";;\n login) echo "Logged in with fixture";;\n *) exit 1;; esac\n', {mode:0o755});
+const folders = ['A-Slow','B-Fast','C-Other'].map(x=>join(projectsDir,x));
+for(const dir of folders){
+  mkdirSync(dir,{recursive:true});
+  child.execFileSync('git',['init','-q'],{cwd:dir});
+  writeFileSync(join(dir,'note.txt'),'fixture');
+}
+const spawn=child.spawn;
+const calls=[];
+child.spawn=(cmd,args,options)=>{
+  if(basename(cmd)==='git' && folders.includes(options?.cwd)){
+    calls.push([basename(options.cwd),args[0]]);
+    if(options.cwd!==folders[1]) return spawn('/bin/sh',['-c','sleep 3; exec "$@"','slow-git',cmd,...args],options);
+  }
+  return spawn(cmd,args,options);
+};
+syncBuiltinESMExports();
+const timer = setTimeout(()=>app.exit(2),22000);
+app.once('browser-window-created',(_,win)=>{
+  win.hide();
+  const js = x=>win.webContents.executeJavaScript(x);
+  const until=async expression=>{
+    for(let i=0;i<450;i++){if(await js('Boolean('+expression+')'))return Math.round(performance.now()-start); await wait(30);}
+    throw Error(expression);
+  };
+  win.webContents.once('did-finish-load',async()=>{
+    try {
+      const sidebar=await until('document.body.innerText.includes("B-Fast")');
+      const input=await until('document.querySelector("textarea:not([disabled])")');
+      if (slowMember) {
+        await until('!!document.querySelector("textarea[aria-label=负责人草稿]")');
+        await js('(()=>{const el=document.querySelector("textarea[aria-label=负责人草稿]");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(el,"接着上次的工作");el.dispatchEvent(new Event("input",{bubbles:true}))})()');
+      }
+      const ready=await until('localStorage.getItem("agent-hub-last-project")==='+JSON.stringify(folders[0]));
+      if(slowMember) {
+        await until('!document.querySelector("textarea[aria-label=负责人草稿]") && [...document.querySelectorAll("textarea")].some(t=>t.value==="接着上次的工作")');
+        console.log('PASS early draft preserved when the member is ready');
+      }
+      console.log('Startup ms from entry' ,{sidebar,input,ready,calls});
+      assert.ok(!calls.some(c=>c[0]==='C-Other'),'never scan unrelated Git roots');
+      assert.ok(input<3000,'can type before the first Git check finishes');
+      if(process.argv.includes('--timeout')){
+        await until('document.body.innerText.includes("A-Slow 的 Git 状态检查超时")');
+        await js('[...document.querySelectorAll("button")].find(b=>b.innerText==="稍后检查").click()');
+        await until('!document.body.innerText.includes("Git 状态检查超时")');
+        assert.ok(await js('!!document.querySelector("textarea[aria-label=消息]")'));
+        console.log('PASS timeout can be deferred without losing access to the chat');
+      }
+      await js('[...document.querySelectorAll("button")].find(b=>b.innerText.includes("B-Fast")).click()');
+      await until('localStorage.getItem("agent-hub-last-project")==='+JSON.stringify(folders[1]));
+      await wait(3200);
+      await until("!!document.querySelector('button[aria-label=检查]')");
+      await js("document.querySelector('button[aria-label=检查]').click()");
+      await until("!!document.querySelector('[data-inspector]')");
+      await js("[...document.querySelectorAll('[data-inspector] button')].find(b=>b.innerText.trim()==='改动').click()");
+      await until("document.querySelector('[data-inspector]')?.innerText.includes('note.txt')");
+      assert.ok(!await js('document.body.innerText.includes("A-Slow 的 Git 状态检查超时")'));
+      assert.equal(await js('localStorage.getItem("agent-hub-last-project")'),folders[1]);
+      assert.equal(calls.filter(c=>c[0]==='A-Slow').length,1);
+      assert.equal(calls.filter(c=>c[0]==='B-Fast').length,1);
+      console.log('PASS selected project only, no duplicate probes or stale switch');
+      clearTimeout(timer);
+      app.exit(0);
+    }catch(e){console.error(e,calls,await js('document.body.innerText.slice(0,350)').catch(()=>'')); app.exit(1);}
+  });
+});
+await import('../dist-electron/main.mjs');

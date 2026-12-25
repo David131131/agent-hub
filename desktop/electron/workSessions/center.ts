@@ -375,11 +375,12 @@ export class WorkCenter {
     if (action.type === 'create') {
       const found = members.find((t) => t.member.id === action.member && t.member.fingerprint === action.fingerprint);
       if (!found || found.member.blocked) throw stale();
+      if (action.suggestion) this.projects.consultations.checkSuggestion(dir,key,action.member,action.suggestion);
       const session: WorkSession = {
         id: randomUUID(),
         title: '新工作会话',
         member: found.member,
-        draft: '',
+        draft: action.suggestion?.text ?? '',
         updated: Date.now(),
         rounds: [],
       };

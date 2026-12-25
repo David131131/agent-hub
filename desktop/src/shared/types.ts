@@ -172,11 +172,23 @@ export interface ExecuteResponse {
   totalCostUsd: number;
 }
 
+export interface OpeningDraft {
+  conversationId: string;
+  text: string;
+  recent: Pick<ChatMessage, 'role' | 'content' | 'id'>[];
+}
+
+export type ProjectChanges =
+  | { kind: 'repository'; files: {name: string; status: string}[]; clean: boolean; limited: boolean }
+  | { kind: 'folder' | 'unavailable' | 'timeout' };
+
 export interface ProjectEntry {
   name: string;
   path: string;
   /** A previous overview at the same path might describe a different directory. */
   projectKey?: string;
+  /** Advisory only. Writes always revalidate the actual project and revision. */
+  gitState?: 'unchecked' | 'checking' | 'unavailable';
   isGit: boolean;
   isClean?: boolean;
   hasProjectMd: boolean;

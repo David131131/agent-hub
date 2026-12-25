@@ -78,6 +78,9 @@ export interface HubClient extends DevPreviewClient, ArtifactClient, Partial<imp
   getMeta(): Promise<DesktopMeta>;
   retryNode?(): Promise<DesktopMeta>;
   listProjects(): Promise<ProjectEntry[]>;
+  openingDraft?(dir:string, key:string): Promise<import('./types.js').OpeningDraft | undefined>;
+  projectIndex?(): Promise<ProjectEntry[]>;
+  projectStatus?(dir:string, projectKey:string): Promise<import('./types.js').ProjectChanges>;
   projectOverview?(): Promise<{ projects: ProjectEntry[]; runs: HistoricalRun[] }>;
   /** The renderer supplies counts from its current projectOverview when restoring the last project. */
   openProject(dir: string, reuseOverview?: boolean): Promise<OpenProjectResult>;

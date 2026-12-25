@@ -89,6 +89,15 @@ function selectedReply(topic: ConsultationTopic, messageId: string, text: string
 export class ConsultationCenter {
   checkReviewSource?: (dir: string, source: ReviewSource) => void;
 
+  // Check the author without reusing a read-only thread or a review candidate.
+  checkSuggestion(dir:string, key:string, member:AgentId, quote:{ topicId:string; messageId:string; text:string }) {
+    if (this.opened(dir).key !== key) throw Error(changed);
+    const { topic } = this.book(dir,key).get(quote.topicId);
+    if (topic.reviewSource || topic.member.id !== member) throw Error(changed);
+    this.recipient(this.recipients(dir,key).members, member, topic.member.fingerprint);
+    selectedReply(topic, quote.messageId, quote.text);
+  }
+
   // A return can only quote an assistant reply in this exact local discussion.
   reviewSelection(dir: string, action: ReviewAppend) {
     const { key } = this.opened(dir);

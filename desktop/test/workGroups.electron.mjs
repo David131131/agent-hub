@@ -121,10 +121,7 @@ app.once('browser-window-created', (_, win) => {
       win.setSize(980, 640);
       win.showInactive();
       await js("document.querySelector('button[aria-label=新建会话]').click()");
-      const workChoice="[...document.querySelectorAll('button strong')].find(b=>b.textContent==='工作')?.closest('button')";
-      await until('!!('+workChoice+')');
-      await js('('+workChoice+').click()');
-      const pick = 'document.querySelector(\'button[aria-label^="选择 Codex"]\')';
+      const pick = "[...document.querySelectorAll('button')].find(b=>!b.disabled&&b.ariaLabel?.includes('Codex')&&b.ariaLabel.endsWith('修改副本'))";
       await until('!!' + pick);
       await js(pick + '.click()');
       const list = "agentHub.workSessions(fixtureDir,{type:'list'})";

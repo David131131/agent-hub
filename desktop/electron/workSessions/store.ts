@@ -23,7 +23,11 @@ const groupScope = { ...scope, versions, groupId: uuid };
 const excerpt = z.string().trim().min(1).max(8000);
 export const workCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('list') }).strict(),
-  z.object({ type: z.literal('create'), projectKey: key, member: agentIdSchema, fingerprint: key }).strict(),
+  z.object({
+    type: z.literal('create'), projectKey: key, member: agentIdSchema, fingerprint: key,
+    suggestion: z.object({ topicId: uuid, messageId: uuid,
+      text: text.refine(t => !!t.trim() && !t.includes('\0')) }).strict().optional(),
+  }).strict(),
   z.object({ type: z.literal('invite'), ...scope, peerId: uuid, tasks, afterFirst: z.boolean(), versions }).strict(),
   z.object({ type: z.literal('offer'), ...groupScope, text: excerpt }).strict(),
   z.object({ type: z.literal('reference'), ...groupScope, text: excerpt }).strict(),

@@ -8,6 +8,7 @@ import { Panel } from '../deliverables/Panel';
 import { RichText } from '../ui/RichText';
 import { AgentDot } from '../ui/Icons';
 import { attribution, binding, busy, checkFiles, memberDetail, phaseLabel, taskSources, textLimit } from './model';
+import { useGroupAction } from '../workSessions/useGroupAction';
 import { ReviewReturn } from './ReviewReturn';
 import type { Channel } from '../workSessions/useWorkState';
 import { Excerpt, type Source } from './Excerpt';
@@ -45,7 +46,11 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
   const active = busy(topic);
   const other = state.topics.find(t => t.id !== id && busy(t));
   const shell=useWorkbench();
-  const [dialog, modal] = useState<'rename' | 'delete' | 'quote' | 'return'>();
+  const [dialog, modal] = useState<'rename' | 'delete' | 'quote' | 'return' | 'start'>();
+  const draftAttempt = useRef(0);
+  const createDraft = useGroupAction();
+  const worker = !topic.reviewSource && !reason && !session.error && onOpenWork && workChannel?.ready &&
+    workChannel.state?.projectKey===projectKey ? workChannel.state.members.find(m=>m.id===recipient.id && !m.blocked) : undefined;
   const [title, rename] = useState(topic.title);
   const [source, choose] = useState<Source>();
   const [selection, select] = useState('');
@@ -60,7 +65,7 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
   const edit = drafts.edits.get(id);
   const blocked = !!pending || !!session.error || !!reason || !!other || active;
   const allowed = !blocked && !!text.trim() && text.length <= textLimit;
-  const close = () => modal(undefined);
+  const close = () => { draftAttempt.current++; modal(undefined); };
 
   useLayoutEffect(() => {
     live.current = visible;
@@ -135,6 +140,15 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
       t.member.fingerprint===recipient.fingerprint && t.messages.some(m=>m.id===source?.id &&
         m.role==='assistant' && m.text.replace(/\r\n?/g,'\n')===source.text));
   };
+  function selectReply(button:HTMLButtonElement, message:{id:string; text:string}, destination:'return'|'start') {
+    const range = window.getSelection();
+    const container = button.closest('article')?.querySelector('[data-reply]');
+    const part = range && container?.contains(range.anchorNode) && container.contains(range.focusNode) ? range.toString() : '';
+    const original = message.text.replace(/\r\n?/g,'\n');
+    select(part && original.includes(part) ? part : '');
+    choose({ id: message.id, name: recipient.name + ' · ' + topic.title, text: original });
+    modal(destination);
+  }
   function bringBack(part:string) {
     if(!canReturn())return;
     close();
@@ -179,16 +193,12 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
             <div className="flex items-center gap-1.5 mb-1">
               <AgentDot agent={recipient.id}/><strong className="truncate">{recipient.name}</strong>
               <span className="text-ink-muted shrink-0">{new Date(m.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}</span>
-              <Button size="sm" variant="ghost" className="ml-auto shrink-0" onMouseDown={e => e.preventDefault()}
-                onClick={e => {
-                  const range = window.getSelection();
-                  const container = e.currentTarget.closest('article')?.querySelector('[data-reply]');
-                  const part = range && container?.contains(range.anchorNode) && container.contains(range.focusNode) ? range.toString() : '';
-                  const original=m.text.replace(/\r\n?/g,'\n');
-                  select(part && original.includes(part) ? part : '');
-                  choose({ id: m.id, name: recipient.name + ' · ' + topic.title, text: original });
-                  modal('return');
-                }}><Quote size={12}/>{topic.reviewSource?'带回复核意见':'选段带给负责人'}</Button>
+              <div className="flex flex-wrap ml-auto justify-end">
+                <Button size="sm" variant="ghost" onMouseDown={e => e.preventDefault()}
+                  onClick={e=>selectReply(e.currentTarget,m,'return')}><Quote size={12}/>{topic.reviewSource?'带回复核意见':'选段带给负责人'}</Button>
+                {worker && <Button size="sm" variant="ghost" onMouseDown={e=>e.preventDefault()}
+                  onClick={e=>selectReply(e.currentTarget,m,'start')}>用这段建议开始修改</Button>}
+              </div>
             </div>
             <div data-reply="" className="select-text"><RichText text={m.text}/></div>
           </article>)}
@@ -273,6 +283,32 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
     {dialog === 'quote' && !obsolete && <Excerpt sources={leadSources} recipient={recipient.name}
       limit={Math.max(0, textLimit - text.length - separator.length)} close={close}
       accept={part => { drafts.update(id, text + separator + part); close(); }}/>}
+    {dialog==='start' && visible && source && <Excerpt sources={[source]} initial={selection} credit={source.name}
+      recipient={recipient.name} limit={16000} close={close} accept={()=>{}} work={{
+        newTask:true, label:'新建工作草稿', pending:createDraft.pending, blocked:!worker,
+        info:<div className="text-xs text-ink-secondary">
+          {worker ? <p>{worker.label} · 从当前项目新开副本，不沿用先前的改动。执行前需确认版本和权限。</p>
+            : <p role="alert">成员或项目已变化，请重新选择。</p>}
+          {createDraft.error && <p className="text-err" role="alert">{createDraft.error}</p>}
+        </div>,
+        append:part=>{
+          if(!worker || !workChannel || !onOpenWork || !canReturn()) return;
+          const attempt=++draftAttempt.current;
+          const previous=workChannel.current.current?.sessions;
+          void createDraft.run(async()=>{
+            const next=await workChannel.change({type:'create',projectKey,member:worker.id,fingerprint:worker.fingerprint,
+              suggestion:{topicId:id,messageId:source.id,text:part}});
+            if(attempt!==draftAttempt.current || !createDraft.alive.current || !canReturn()) return;
+            const row=next.sessions[0];
+            if(!row || !previous || previous.some(s=>s.id===row.id) || row.member.id!==worker.id ||
+              row.member.fingerprint!==worker.fingerprint || row.draft!==part || next.projectKey!==projectKey ||
+              !workChannel.current.current?.sessions.some(s=>s.id===row.id && s.draft===part))
+              throw Error('无法定位新草稿，请在会话列表核对。');
+            close();
+            onOpenWork(row.id);
+          });
+        },
+      }}/>}
     {dialog === 'return' && visible && source && (topic.reviewSource ?
       <ReviewReturn topic={topic} origin={topic.reviewSource} initial={selection} source={source} close={close}
         recipient={leadName} lead={bringBack} live={canReturn} channel={workChannel} onOpenWork={onOpenWork}

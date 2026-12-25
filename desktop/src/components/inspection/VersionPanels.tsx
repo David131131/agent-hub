@@ -14,6 +14,10 @@ import { ContinueHere, type DraftDock } from './ContinueHere';
 import type { ActionDock } from './RoundActions';
 
 export interface InspectionProps {
+  progressDock?: (node:import('../workSessions/WorkScene').ActivityDock|null)=>void;
+  leadProgress?: React.ReactNode;
+  projectStatus?: import('../../shared/types').ProjectChanges;
+  refreshStatus?: () => void;
   target: Inspection;
   client: HubClient;
   dock: (slot: ActionDock | null) => void;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Activity, FileCode2, FileDiff, ListChecks, MonitorPlay, X } from 'lucide-react';
 import type { WorkRound, WorkSession, WorkSessionProps } from '../../shared/workSessions';
@@ -8,7 +8,16 @@ import { PatchExcerpt } from './PatchExcerpt';
 import { active, checkName, currentCandidate, usage, verificationName } from './model';
 import type { Channel } from './useWorkState';
 
+export type ActivityDock = {id:string; runId?:string; node:HTMLElement; close:()=>void};
+export const ActivityContext = createContext<ActivityDock|null>(null);
+export function DockedScene(props:Omit<SceneProps,'wide'|'close'>) {
+  const slot=useContext(ActivityContext);
+  if(!slot || props.session.id!==slot.id || props.session.rounds.at(-1)?.id!==slot.runId) return null;
+  return createPortal(<WorkScene {...props} wide={false} docked close={slot.close}/>,slot.node);
+}
+
 interface SceneProps {
+  docked?:boolean;
   session: WorkSession; channel: Channel; close: () => void; wide: boolean;
   review: WorkSessionProps['onReview']; preview?: WorkSessionProps['onPreview'];
 }
@@ -47,17 +56,17 @@ function CheckList({round}:{round: WorkRound}) {
   </div>;
 }
 
-export function WorkScene({session,channel,review,preview,wide,close}:SceneProps) {
+export function WorkScene({session,channel,review,preview,wide,close,docked}:SceneProps) {
   const round = session.rounds.at(-1);
   const candidate = currentCandidate(session);
   const inspect = candidate?.head && candidate.canReview && candidate.phase !== 'published' ? candidate : undefined;
   const leave = (action:()=>void) => { if (!wide) close(); action(); };
   const panel = <div className="flex flex-col h-full leading-relaxed">
-    <header className="shrink-0 px-4 py-2.5 border-b border-line flex items-center gap-2">
+    {!docked && <header className="shrink-0 px-4 py-2.5 border-b border-line flex items-center gap-2">
       <strong className="text-[13px]">工作现场</strong>
       <span className="ml-auto text-ink-secondary truncate">{session.member.label}</span>
       <Button size="sm" variant="ghost" aria-label="关闭工作现场" onClick={close}><X size={15}/></Button>
-    </header>
+    </header>}
     <div className="flex-1 min-h-0 overflow-auto text-ink-secondary divide-y divide-line [overflow-wrap:anywhere] [&>div]:px-4 [&>div]:py-3">
       {round ? <>
         <div>
@@ -100,6 +109,7 @@ export function WorkScene({session,channel,review,preview,wide,close}:SceneProps
       {!channel.ready && <div className="text-warn">连接已断开，仅显示上次读取的记录。</div>}
     </div>
   </div>;
+  if (docked) return panel;
   return wide ? <aside data-work-scene="" aria-label="工作现场" className="shrink-0 w-[clamp(300px,23vw,360px)] min-h-0 bg-surface border-l border-line peer-[:not(:empty)]:hidden">
     {panel}
   </aside> : <Drawer close={close}>{panel}</Drawer>;

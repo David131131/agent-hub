@@ -28,6 +28,7 @@ import { AgentDot } from './ui/Icons';
 import { WorkReply } from './briefs/Brief';
 import { RichText } from './ui/RichText';
 import { AgentSprite } from './pixel/AgentSprite';
+import { MemberWelcome } from './workbench/MemberWelcome';
 import { PixelWelcomeRow } from './pixel/PixelStage';
 import { shouldShowMascot, useMascotMode } from './pixel/registry';
 
@@ -372,7 +373,7 @@ export function ChatView({
 
           {messages.length === 0 ? (
             <div className="pt-6 pb-4 text-center animate-fade-up">
-              {mascotMode === 'always' ? (
+              {mascotMode === 'always' ? desk ? <MemberWelcome agents={config.enabledAgents}/> : (
                 <PixelWelcomeRow
                   agents={config.enabledAgents.filter(
                     (id) => config.enabledAgents.length <= 4 || id === config.lead || (config.review && id === config.reviewer),

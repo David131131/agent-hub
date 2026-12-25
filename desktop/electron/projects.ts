@@ -186,9 +186,10 @@ export async function inspectProject(
   lastOpenedAt?: string,
   runsByCwd?: Map<string, { count: number; lastRunAt?: string }>,
   state = readState(),
+  detail: 'full' | 'metadata' | 'index' = 'full',
 ): Promise<ProjectEntry> {
   const resolved = resolve(expandHome(dir));
-  const repo = await isGitRepo(resolved);
+  const repo = detail === 'full' && await isGitRepo(resolved);
   const clean = repo ? await isClean(resolved) : undefined;
   const runMeta = runsByCwd?.get(resolved);
   const label = state.labels[resolved];
@@ -203,6 +204,7 @@ export async function inspectProject(
     name: typeof label === 'string' && id && id === folderId(resolved) ? label : basename(resolved),
     path: resolved,
     projectKey: key,
+    ...(detail !== 'full' && { gitState: 'unchecked' as const }),
     isGit: repo,
     isClean: clean,
     hasProjectMd: existsSync(join(resolved, 'PROJECT.md')),
@@ -211,12 +213,14 @@ export async function inspectProject(
     runCount: runMeta?.count ?? 0,
     lastRunAt: runMeta?.lastRunAt,
     source,
-    context: readNote(resolved),
+    context: detail === 'index' ? undefined : readNote(resolved),
   };
 }
 
 // Pass the same full, newest-first snapshot used by the history view for a combined refresh.
-export async function listProjects(runs: readonly HistoryRow[] = listHistoricalRuns()): Promise<ProjectEntry[]> {
+export async function listProjects(
+  runs: readonly HistoryRow[] = listHistoricalRuns(), detail: 'full' | 'metadata' | 'index' = 'full',
+): Promise<ProjectEntry[]> {
   const runsByCwd = new Map<string, { count: number; lastRunAt?: string }>();
   for (const r of runs) {
     if (r.previousProject) continue;
@@ -242,7 +246,7 @@ export async function listProjects(runs: readonly HistoryRow[] = listHistoricalR
   // Imported projects are no longer capped at 20. Bound concurrent Git subprocesses.
   for (let i = 0; i < candidates.length; i += 8) {
     const batch = candidates.slice(i, i + 8).map(path =>
-      inspectProject(path, imported.has(path) ? 'recent' : 'projectsDir', recent.get(path), runsByCwd, state),
+      inspectProject(path, imported.has(path) ? 'recent' : 'projectsDir', recent.get(path), runsByCwd, state, detail),
     );
     entries.push(...await Promise.all(batch));
   }

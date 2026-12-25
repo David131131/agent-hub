@@ -33,6 +33,8 @@ case "$1" in
   --version) echo "agy 1.6.3"; exit 0 ;;
   login) exit 0 ;;
   usage|models) echo "$1" >> "$AGENT_HUB_HOME/metadata"; exit 1 ;;
+  -p) echo review >> "$AGENT_HUB_HOME/discussions"
+      echo '{"response":"请保留原来的收支明细。","status":"success","conversation_id":"fixture-consultation"}'; exit 0 ;;
   *) echo "unexpected $1" >> "$AGENT_HUB_HOME/calls"; exit 1 ;;
 esac
 `, {mode:0o755});
@@ -127,15 +129,12 @@ app.once('browser-window-created', (_, win) => {
       win.setSize(980, 640);
       win.showInactive();
       await js("document.querySelector('button[aria-label=新建会话]').click()");
-      const newChat = "[...document.querySelectorAll('button strong')].find(b=>b.textContent==='工作')?.closest('button')";
-      await until('!!('+newChat+')');
-      await js('('+newChat+').click()');
       const switchTo=async kind=>{
         const selector='[data-session-dock] button[aria-label^="切换到'+kind+' · "]';
         await until('!!document.querySelector('+JSON.stringify(selector)+')');
         await js('document.querySelector('+JSON.stringify(selector)+').click()');
       };
-      const pick = 'document.querySelector(\'button[aria-label^="选择 Codex"]\')';
+      const pick = "[...document.querySelectorAll('button')].find(b=>!b.disabled&&b.ariaLabel?.includes('Codex')&&b.ariaLabel.endsWith('修改副本'))";
       await until('!!' + pick);
       await js(pick + '.click()');
       const list = "agentHub.workSessions(fixtureDir,{type:'list'})";
@@ -213,7 +212,29 @@ app.once('browser-window-created', (_, win) => {
         assert.equal(topics[0].messages.length,0);
         assert.equal(topics[0].draft,preview);
         console.log('PASS selected Git hunk → exact Gemini draft via production bridge, no send');
+        assert.equal(topics[0].reviewSource.candidateId, first.id);
+        assert.equal(topics[0].reviewSource.head, first.head);
         await switchTo('工作');
+        await input('原有工作草稿');
+        await switchTo('单独讨论');
+        const send = "[...document.querySelectorAll('button')].find(b=>!b.disabled&&b.innerText.trim().startsWith('发送给 Gemini'))";
+        await until('!!('+send+')');
+        await js('('+send+').click()');
+        await click('带回复核意见');
+        await click('选取全文');
+        const back = "[...document.querySelectorAll('dialog button')].find(b=>!b.disabled&&b.innerText.trim().startsWith('带回 Codex'))";
+        await until('!!('+back+')');
+        await capture('review-return-light','light');
+        await js('('+back+').click()');
+        await until("document.querySelector('textarea[aria-label=工作草稿]')?.value.includes('请保留原来的收支明细。')");
+        const text=await js("document.querySelector('textarea[aria-label=工作草稿]').value");
+        assert.ok(text.startsWith('原有工作草稿'));
+        assert.equal(text.split('请保留原来的收支明细。').length,2);
+        assert.equal((await js(list)).sessions[0].draft,text);
+        assert.equal(readFileSync(join(data,'discussions'),'utf8').trim(),'review');
+        assert.equal((await rounds()).length,1);
+        await capture('returned-dark','dark');
+        console.log('PASS one offline review → existing original draft, no new work round');
         writeFileSync(ready,'ready');
         await until("!![...document.querySelectorAll('summary')].find(s=>s.innerText.includes('检查选项'))");
         await js("[...document.querySelectorAll('summary')].find(s=>s.innerText.includes('检查选项')&&!s.parentElement.open)?.click()");
