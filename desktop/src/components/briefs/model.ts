@@ -1,39 +1,51 @@
 import type { Check, Delivery } from '../../shared/types.js';
 import type { WorkRound } from '../../shared/workSessions.js';
 
-const sensitive = /错误|失败|异常|未完成|未通过|没能|无法|未验证|跳过|未运行|尚未|限制|风险|警告|阻塞|中断|停止|取消|待办|冲突|登录|授权|权限|确认|批准|协助|需要你|请你|[?？]|\b(?:error|failed?|failure|unable|cannot|can't|blocked|permission|approval|confirm|question|please|warning|risk|skipped|not|pending|login|sign in)\b/i;
+const sensitive = /错误|失败|异常|未完成|未通过|没能|无法|未验证|未检查|跳过|未运行|尚未|限制|风险|警告|阻塞|中断|停止|取消|待办|冲突|登录|授权|权限|确认|批准|协助|需要你|请你|请先|请提供|请在|下一步|[?？]|\b(?:errors?|fail(?:ed|ure)?|unable|cannot|can't|blocked|permission|approval|confirm|question|please|warning|risk|skipped|not|unverified|pending|login|sign in|next steps?)\b/i;
+const milestone = /已完成|已实现|已增加|已修复|已支持|已添加|交付结果|最终|修复了|完成了|已更新|测试通过|检查通过|\b(?:implemented|completed|fixed|delivered|passed)\b/i;
 const code = /(?:^|\n)\s*(?:```|~~~|\$ |>|\||(?:export |import |function |const |def |class )\w)|(?:^|\n)(?: {4}|\t)\S/;
-const section = /^(?:#{1,5}\s*|\*\*)(做了什么|分工与改动|还没做什么[^\n]*|建议下一步|下一步|验证结果|改动摘要|完成内容|改动文件|修改内容|测试结果|存在的问题)[\s*：:]*$/;
+const heading = /^(?:#{1,6}\s+|\*\*)([^*]{1,64}?)(?:\*\*)?[：:]?$/;
+const important = /还没做|未完成|下一步|问题|风险|错误|失败|协助|确认|权限|注意|待处理|阻塞|限制|未验证|warning|issue|next step|todo|error|fail|risk/i;
+const resultHeading = /做了什么|最终|交付|完成内容|改动摘要|工作总结|修改内容|结果摘要|总结|summary|result/i;
 
-// Only quote complete lines from a work report. Ordinary conversation never calls this function.
+// Prefer verbatim delivery lines. Never infer success, splice sentences or summarize ordinary chat.
 export function excerpt(text:string) {
-  if (text.length <= 320 || code.test(text)) return;
-  const lines = text.split(/\r?\n/);
-  const keep:string[] = [];
-  let important=false;
-  let first=true;
-  let heading='';
+  if (text.length<=320 || code.test(text)) return;
+  const lines=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const notices:string[]=[];
+  let result='';
+  let milestoneLine='';
+  let context='';
+  let section='';
   for (const line of lines) {
-    const row=line.trim();
-    if (!row) continue;
-    const match=section.exec(row);
-    if (match) {
-      important=/还没做|下一步|问题/.test(row);
-      heading=row;
+    const title=heading.exec(line);
+    if (title) {
+      section=title[1];
+      if (milestone.test(section) && !sensitive.test(section)) milestoneLine=line;
+      if (important.test(section) || sensitive.test(section)) notices.push(line);
+      context='';
       continue;
     }
-    if (/^#{1,6}\s/.test(row)) return;
-    // Do not separate a warning from its instructions or hide an unrecognized request.
-    if (!important && sensitive.test(row) && !first) return;
-    if (first || important || keep.length < 3 && keep.join('\n').length+row.length < 165) {
-      if (heading) keep.push(heading);
-      keep.push(line);
-    }
-    heading='';
-    first=false;
+    const notice=important.test(section) || sensitive.test(line) || !!context;
+    if (notice) {
+      notices.push(line);
+      // An instruction or diagnosis can follow a label on the next line.
+      context=/[：:]$/.test(line) ? line : '';
+    } else if (resultHeading.test(section) && (!result || /最终|交付结果/.test(section) && milestone.test(line))) result=line;
+    else if (milestone.test(line)) milestoneLine=line;
   }
-  const brief=keep.join('\n').trim();
-  if (brief && brief.length<=480 && brief.length+100 < text.length) return brief;
+  const lead=result || milestoneLine;
+  if (!lead && notices.length===0) return;
+  const brief=[lead,...notices].filter(Boolean).map(line=>line.replace(/^#{1,6}\s+(.+)$/, '**$1**')).join('\n')
+    .replace(/^\*\*(还没做什么[^\n*]*|建议下一步|下一步|存在的问题)\*\*\n(?:[-*]\s+)?/gm,'**$1**　');
+  if (brief && brief.length<=640 && brief.length+80<text.length) return brief;
+}
+
+export function instructionPreview(text:string) {
+  if (text.length<=280 && text.split('\n',8).length<8) return;
+  const first=text.split(/\r?\n/,1)[0].trim();
+  const tail=first.length>96 ? '…' : '';
+  return first.slice(0,96).replace(/[\uD800-\uDBFF]$/,'') + tail;
 }
 
 export function checkCounts(checks:Check[]) {

@@ -137,7 +137,7 @@ export function DeliveryReport({
           {recovery
             ? '采纳状态待核对'
             : pending
-              ? '等待你采纳'
+              ? v.status==='passed' && !d.comparison?.incomplete ? '等待你采纳' : '候选待核对'
               : d.outcome === 'discarded'
                 ? '原项目未更新'
                 : d.outcome === 'reverted'
@@ -232,13 +232,14 @@ export function DeliveryReport({
         </details>
       )}
       {!!v.repairs.length && (
-        <div className="space-y-1 text-ink-secondary">
+        <details open={v.repairs.some(r=>!!r.error)} className="space-y-1 text-ink-secondary">
+          <summary className="cursor-pointer">自动修复记录</summary>
           {v.repairs.map((r, i) => (
             <div className="break-all" key={i}>
               第 {i + 1} 轮 · {agentShortName(r.agent)} · {r.errors.join('、')} {r.error}
             </div>
           ))}
-        </div>
+        </details>
       )}
       {!!v.baseline.length && (
         <details>
