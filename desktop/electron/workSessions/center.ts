@@ -137,6 +137,12 @@ export class WorkCenter {
   stopAllCoordinations() {
     this.coordination.stopAll();
   }
+  searchStatus(dir:string,id:string){
+    for(const job of this.jobs.values()) if(job.dir===dir && job.id===id){
+      const phase=job.session.rounds.at(-1)?.phase;
+      return phase==='waiting'||phase==='confirming'?'waiting' as const:'running' as const;
+    }
+  }
   progress() {
     const live: Record<string, WorkProgress> = {};
     for (const [requestId, { dir, id, session, combination, role }] of this.jobs) {

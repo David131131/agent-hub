@@ -82,9 +82,10 @@ export interface HubClient extends DevPreviewClient, ArtifactClient, Partial<imp
   projectIndex?(): Promise<ProjectEntry[]>;
   onProjectReply?(listener: (dir: string) => void): () => void;
   projectStatus?(dir:string, projectKey:string): Promise<import('./types.js').ProjectChanges>;
+  workspaceSearch?(query: import('./workspaceSearch.js').WorkspaceQuery): Promise<import('./workspaceSearch.js').WorkspaceResults>;
   projectOverview?(): Promise<{ projects: ProjectEntry[]; runs: HistoricalRun[] }>;
   /** The renderer supplies counts from its current projectOverview when restoring the last project. */
-  openProject(dir: string, reuseOverview?: boolean): Promise<OpenProjectResult>;
+  openProject(dir: string, reuseOverview?: boolean, expectedKey?:string): Promise<OpenProjectResult>;
   pickFolder(): Promise<string | null>;
   gitAvailable?(): Promise<boolean>;
   createProject(input: string | CreateProjectInput, team?: InitialTeam): Promise<ProjectEntry & { setupError?: string }>;

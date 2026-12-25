@@ -80,6 +80,7 @@ const saved = z.object({
     tokens: count.optional(),
   }),
 });
+export {saved as storedConsultation};
 export type StoredTopic = z.infer<typeof saved>;
 const maxFile = 4 * 1024 * 1024;
 

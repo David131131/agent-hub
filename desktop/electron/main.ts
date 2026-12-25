@@ -3,6 +3,7 @@ import { hasNewReply } from '../src/shared/workspace.js';
 import { LeadCoordinator } from './coordination.js';
 import { ProjectStatus } from './projectStatus.js';
 import { projectKey } from '../../src/core/projectIdentity.js';
+import { WorkspaceIndex } from './workspaceSearch.js';
 import { WorkCenter } from './workSessions/center.js';
 import { desktopCases } from './desktopChecks/cases.js';
 import { RepairCenter } from './desktopChecks/repairCenter.js';
@@ -276,6 +277,7 @@ function projectReplied(dir: string) {
 }
 
 const sessions: ProjectSessions = new ProjectSessions((update) => {
+  if(update.reason!=='change'||update.state.activity==='idle') library.invalidate(update.state.path);
   if (hasNewReply(update)) projectReplied(update.state.path);
   taskbarProgress();
   desktop?.changed();
@@ -331,12 +333,20 @@ const coordinator=new LeadCoordinator(sessions,work,async (detail,signal)=>{
   });
   return !quitting && result.response===1;
 });
+const library=new WorkspaceIndex((dir,item)=>{
+  if(item.kind==='work') return work.searchStatus(dir,item.id);
+  if(item.kind==='consult') return item.request && sessions.consultations.hasRequest(item.request) ? 'running' : undefined;
+  const state=sessions.states.find(s=>s.path===dir && s.conversationId===item.id);
+  if(state?.requests?.length) return state.requests.some(r=>r.phase!=='interrupted')?'waiting':'interrupted';
+  if(state && state.activity!=='idle')return 'running';
+});
 sessions.coordinating=dir=>work.isCoordinating(dir);
 onUsageChanged(dir => {
   const view = mainWindow?.webContents;
   if (!quitting && view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:usageChanged', dir);
 });
 work.onChange=(dir,completed)=>{
+  library.invalidate(dir);
   if (completed?.rounds.at(-1)?.phase === 'pending') projectReplied(dir);
   if(quitting){if(!sessions.busy)setImmediate(()=>app.quit());return;}
   const view=mainWindow?.webContents;
@@ -350,6 +360,7 @@ work.onChange=(dir,completed)=>{
   showAlert(target,completed.rounds.at(-1)?.phase==='pending'?tr("成员工作已完成，请审阅改动"):tr("成员工作需要检查"));
 };
 sessions.consultations.onChange = (dir, topic) => {
+  library.invalidate(dir);
   if (topic?.phase === 'idle' && topic.messages.at(-1)?.role === 'assistant') projectReplied(dir);
   work.notify(dir);
   const view = mainWindow?.webContents;
@@ -570,7 +581,7 @@ function registerIpc() {
       validateIpc(channel, args);
       // Probes, login and workers all need the same PATH, including during first launch.
       if (!runtime.current && !['hub:appUpdate', 'hub:desktop', 'hub:projectIndex', 'hub:getConfig',
-        'hub:getOpenWorkspaces', 'hub:projectOverview'].includes(channel)) await runtime.ensure();
+        'hub:getOpenWorkspaces', 'hub:workspaceSearch', 'hub:projectOverview'].includes(channel)) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
         /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
@@ -659,6 +670,7 @@ function registerIpc() {
         ({role,id,content:content.length > 2000 ? content.slice(0,2000)+'…' : content})),
     };
   });
+  handle('hub:workspaceSearch', (_e, query:import('../src/shared/workspaceSearch.js').WorkspaceQuery)=>library.search(query));
   handle('hub:projectIndex', () => listProjects([], 'index'));
   handle('hub:projectStatus', (_e, dir:string, key:string) => {
     sessions.previewRoot(dir);
@@ -760,12 +772,18 @@ function registerIpc() {
     return removed;
   });
 
-  handle('hub:openProject', async (_e, dir: string, reuseOverview = false): Promise<OpenProjectResult> => {
+  handle('hub:openProject', async (_e, dir: string, reuseOverview = false, expectedKey?:string): Promise<OpenProjectResult> => {
     const resolved = resolve(expandHome(dir));
     if (!existsSync(resolved) || !statSync(resolved).isDirectory()) throw new Error(`目录不存在：${resolved}`);
     if (!known(resolved)) throw new Error('请通过文件夹选择器打开或导入项目。');
+    const checkSearchTarget = () => {
+      if (expectedKey && projectKey(resolved)!==expectedKey) throw Error(tr("项目已更换，请重新搜索。"));
+    };
+    checkSearchTarget();
     await offerMigration(mainWindow!, resolved);
+    checkSearchTarget();
     await reviewConfig(resolved);
+    checkSearchTarget();
     if (quitting) throw new Error('正在退出。');
     const config = getConfigSnapshot(resolved);
     const lastOpenedAt = registerProject(resolved);

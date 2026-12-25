@@ -14,7 +14,7 @@ export function conversationTitle(chat: Pick<PersistedWorkspace, 'conversationTi
   return chat.conversationTitle || sessionTitle(first ?? '', 60) || tr("新对话");
 }
 
-function searchableText(message: ChatMessage) {
+export function searchableText(message: ChatMessage) {
   const plan = message.plan;
   return [
     message.content,

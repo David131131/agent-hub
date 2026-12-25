@@ -176,6 +176,7 @@ const stored = z.object({
     })
     .optional(),
 });
+export {stored as storedWork};
 export type StoredWork = Omit<z.infer<typeof stored>, 'session'> & { session: WorkSession };
 const maxBytes = 8 * 1024 * 1024;
 export const active = (r: WorkRound) =>

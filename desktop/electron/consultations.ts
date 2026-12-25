@@ -133,6 +133,9 @@ export class ConsultationCenter {
   get busy() {
     return this.jobs.size > 0;
   }
+  hasRequest(requestId: string) {
+    return this.jobs.has(requestId);
+  }
   has(key: string) {
     return [...this.jobs.values()].some((job) => job.key === key);
   }
