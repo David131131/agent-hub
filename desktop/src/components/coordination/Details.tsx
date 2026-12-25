@@ -69,16 +69,19 @@ export function Evidence({result, title, close, prompt, acceptance}:{
   </GroupSurface>;
 }
 
-export function Consult({record,reviewers,onConsultDraft,close}: Pick<CoordinationProps,'reviewers'|'onConsultDraft'> & {
-  record:CoordinationRecord; close:()=>void;
+export function Consult({record,reviewers,onConsultDraft,close,disabled}: Pick<CoordinationProps,'reviewers'|'onConsultDraft'> & {
+  record:CoordinationRecord; close:()=>void; disabled:boolean;
 }) {
   const [selected, select] = useState<CoordinationProps['reviewers'][number]>();
-  const [text, write] = useState(()=>reviewText(record));
+  const materials = reviewText(record);
+  const [snapshot, capture] = useState(materials);
+  const [text, write] = useState(materials);
+  const changed = snapshot!==materials;
   const [error, fail] = useState('');
   const [pending, wait] = useState(false);
   const locked = useRef(false);
   const reviewer = reviewers.find(m=>m.id===selected?.id && m.fingerprint===selected.fingerprint);
-  const valid = reviewer && !reviewer.blocked && !!reviewer.fingerprint && !!text.trim() && text.length<=8000;
+  const valid = !disabled && !changed && reviewer && !reviewer.blocked && !!reviewer.fingerprint && !!text.trim() && text.length<=8000;
   async function send() {
     if (locked.current || !valid || !reviewer) return;
     locked.current = true;
@@ -109,6 +112,17 @@ export function Consult({record,reviewers,onConsultDraft,close}: Pick<Coordinati
       </select>
     </label>
     {selected && !reviewer && <p role="alert" className="text-warn">成员配置已变更，请重新选择。</p>}
+    {disabled ? <p role="alert" className="text-warn">暂时无法核对进度，请保留文字并刷新协调记录。</p> :
+      changed && <div className="space-y-1.5">
+        <p role="alert" className="text-warn">协调进度已变化，已保留你的文字。请核对最新记录后再追加。</p>
+        <details className={box}><summary className="cursor-pointer">最新记录</summary>
+          <p className="whitespace-pre-wrap">{materials}</p>
+        </details>
+        <div className="flex gap-2 flex-wrap">
+          <Button size="sm" disabled={pending} onClick={()=>{capture(materials);write(materials);}}>用最新记录替换</Button>
+          <Button size="sm" disabled={pending} onClick={()=>capture(materials)}>已核对，保留现有文字</Button>
+        </div>
+      </div>}
     <label className="block">材料预览
       <textarea className={field} aria-label="评审材料" disabled={pending} rows={10} maxLength={8000}
         value={text} onChange={e=>write(e.target.value)}/>

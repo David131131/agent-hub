@@ -104,13 +104,14 @@ export function matchesRecord(record: CoordinationRecord, props: Pick<Coordinati
 }
 
 // A reviewer has no access to a private transcript or an isolated candidate by default.
-export function reviewText({grant,tasks,combination}: CoordinationRecord) {
+export function reviewText({grant,tasks,combination,phase}: CoordinationRecord) {
   return [
     '请独立评审以下分工与检查记录，指出风险和未验证项。原项目可能尚未采纳候选，请勿假定可以读取候选内容。',
     '目标　' + grant.goal, '基线　' + (grant.base || '未记录'),
     ...grant.tasks.map(item => {
       const state = tasks.find(t => t.taskId === item.taskId);
-      return item.title + ' · ' + item.label + ' · ' + (state ? taskLabel[state.phase] : '状态未记录') +
+      return item.title + ' · ' + item.label + ' · ' + (!state ? '状态未记录' :
+        phase==='draft' && state.phase==='queued' ? '草稿未发送' : taskLabel[state.phase]) +
         (state?.round?.head ? ' · ' + state.round.head : '') +
         (state?.round?.verification ? ' · ' + verificationName[state.round.verification] : '');
     }),

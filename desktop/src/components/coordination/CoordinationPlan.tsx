@@ -15,6 +15,9 @@ const field = 'block mt-1 w-full min-w-0 rounded-lg px-2.5 py-2 bg-canvas border
 const hint = 'text-xs text-ink-secondary leading-relaxed';
 const input = 'flex items-center gap-2 cursor-pointer';
 const sessionLabel = (s:CoordinationSetup['sessions'][number]) => s.title + ' · ' + s.id.slice(0,8);
+function candidate(s:CoordinationSetup['sessions'][number] & {candidateHead?:string}) {
+  return s.candidateId ? '候选 ' + s.candidateId + (s.candidateHead ? ' · ' + s.candidateHead : '') : '无保留候选';
+}
 function materials(plan: CoordinationProps['plan'], item: TaskChoice) {
   const task = plan.tasks.find(row=>row.id === item.taskId);
   return <div className="space-y-1.5 whitespace-pre-wrap select-text">
@@ -150,7 +153,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
             })}
           </select></label>
           {selected && <p className={hint}>沿用原会话上下文 · {selected.lastId ? '上轮 ' + selected.lastId : '暂无历史轮次'}
-            {selected.candidateId ? ' · 候选 ' + selected.candidateId : ' · 无保留候选'}</p>}
+            {' · ' + candidate(selected)}</p>}
           {member?.liveInput && <label className={input}><input type="checkbox" checked={!!task.liveInput}
             aria-label={'实时补充 ' + (index+1)} onChange={e=>edit(task,{liveInput:e.target.checked || undefined})}/>
             本轮允许实时补充，另需确认并可能计量</label>}
@@ -186,6 +189,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
         <p>{strategy} · {setup.permission}</p>
         {screen==='draft' ? <p>只将分工放入对应会话，保留已有草稿。不会发送或调用模型。</p> :
           <><p>{calls} · 授权 {choice.minutes} 分钟</p>
+            <p>所选成员可读取项目，相关内容可能发送至其服务。不会自动采纳。</p>
             <p>授权仅限以下分工和项目基线。追加、协助和 Hub 工具的模型请求也计入上限。额外权限、登录及采纳仍需另行确认。</p></>}
       </div>
       {!!diff.length && <div className={hint}><strong>与建议相比</strong>{diff.map((line,i)=><p key={i}>{line}</p>)}</div>}
@@ -195,8 +199,8 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
         return <div key={task.taskId} className="space-y-2">
           <strong>{task.title}</strong>
           <p>{member?.label} · {task.member} · {session ? sessionLabel(session) : '新建独立工作会话'}</p>
-          {session && <p className={hint}>将复用已有上下文。上轮 {session.lastId ?? '无'} · 候选 {session.candidateId ?? '无'}</p>}
-          {task.liveInput && <p>本轮申请实时补充，实际可用性取决于原生成员。</p>}
+          {session && <p className={hint}>将复用已有上下文。上轮 {session.lastId ?? '无'} · {candidate(session)}</p>}
+          {task.liveInput && screen==='start' && <p>本轮申请实时补充，实际可用性取决于原生成员。</p>}
           <div className={hint}>{materials(plan,task)}</div>
         </div>;
       })}

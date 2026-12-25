@@ -37,7 +37,10 @@ export function CoordinationProgress(props: ProgressProps) {
   const result = taskId ? target?.round : combination;
   const stamp = JSON.stringify([grant.id,phase,tasks.map(t=>[t.taskId,t.sessionId,t.phase,t.round?.id,t.round?.head]),
     combination?.id,combination?.phase,combination?.head,combination?.stale,stale,props.repairDrafts]);
-  useLayoutEffect(()=>{ close(); },[stamp]);
+  useLayoutEffect(()=>{
+    // A changing task must invalidate an action confirmation, not an edited review draft.
+    show(current=>current?.type==='consult' ? current : undefined);
+  },[stamp]);
   useLayoutEffect(()=>{ mounted.current=true;return ()=>{mounted.current=false;}; },[]);
 
   function previewable(output: WorkRound|WorkCombination) {
@@ -49,7 +52,8 @@ export function CoordinationProgress(props: ProgressProps) {
     const hasPreview = previewable(output);
     return <>
       <Button size="sm" variant="ghost" onClick={()=>show({type:'evidence',taskId:id})}><FileDiff size={13}/>查看证据</Button>
-      {output.canReview && live && <Button size="sm" disabled={locked} onClick={()=>onReview(output.id)}>审阅候选</Button>}
+      {output.canReview && live && <Button size="sm" disabled={locked} onClick={()=>onReview(output.id)}>
+        {output.phase==='published'?'查看采纳记录':'审阅候选'}</Button>}
       {hasPreview && <Button size="sm" disabled={locked} onClick={()=>onPreview(output.id)}>预览版本</Button>}
     </>;
   }
@@ -86,11 +90,13 @@ export function CoordinationProgress(props: ProgressProps) {
         <summary className="cursor-pointer">查看委托范围</summary>
         <div className="space-y-1.5 mt-2 select-text">
           <p>{grant.ref} · 基线 {grant.base || '未记录'}</p>
-          <p>委托号　{grant.id} · 授权时长 {grant.minutes} 分钟</p>
+          <p>委托号　{grant.id}{phase!=='draft' && ' · 授权时长 ' + grant.minutes + ' 分钟'}</p>
           <p>{grant.tasks.length===1?'单人执行':grant.afterFirst?'依次执行':'允许并行'}{grant.combine && ' · 组合检查'}</p>
           {grant.tasks.map(row=><details key={row.taskId}>
             <summary className="cursor-pointer">{row.label} · {row.title}</summary>
-            <p>{row.member} · {row.reason} {row.liveInput && ' · 申请实时补充'}</p>
+            <p>{row.member} · {row.reason} {row.liveInput && phase!=='draft' && ' · 申请实时补充'}</p>
+            <p>工作会话　{tasks.find(t=>t.taskId===row.taskId)?.sessionId || '未记录'}</p>
+            {row.candidateId && <p>原候选　{row.candidateId} · {row.candidateHead || '未记录版本'}</p>}
             <p className="whitespace-pre-wrap">{row.prompt}</p>
           </details>)}
         </div>
@@ -110,7 +116,7 @@ export function CoordinationProgress(props: ProgressProps) {
               : <strong>{item.label}</strong>}
             <span className="flex-1 min-w-0 text-[13px]">{item.title}</span>
             <span className={task && ['failed','blocked','waiting','interrupted'].includes(task.phase)?'text-warn':'text-ink-secondary'}>
-              {task ? taskLabel[task.phase] : '尚无任务记录'}
+              {!task ? '尚无任务记录' : phase==='draft' && task.phase==='queued' ? '草稿未发送' : taskLabel[task.phase]}
             </span>
           </div>
           {task?.message && <p className="text-ink-secondary">{task.message}</p>}
@@ -135,7 +141,7 @@ export function CoordinationProgress(props: ProgressProps) {
         </div>;
       })}
     </div>
-    {grant.combine && <div className="border-t border-line px-4 py-3 space-y-1.5">
+    {grant.combine && phase!=='draft' && <div className="border-t border-line px-4 py-3 space-y-1.5">
       <div className="flex items-center gap-2">
         <GitMerge size={14}/><strong>组合版本</strong>
         <span>{combination ? combinationLabel[combination.phase] : '未取得组合结果'}</span>
@@ -157,7 +163,7 @@ export function CoordinationProgress(props: ProgressProps) {
 
     {screen?.type==='evidence' && result && <Evidence result={result} close={close} title={selected?.title || '组合版本'}
       prompt={selected?.prompt} acceptance={plan.tasks.find(t=>t.id===taskId)?.acceptance}/>}
-    {screen?.type==='consult' && <Consult {...props} close={close}/>}
+    {screen?.type==='consult' && <Consult {...props} close={close} disabled={stale}/>}
     {(screen?.type==='stop' || screen?.type==='repair') && <GroupSurface close={close}
       title={screen.type==='repair'?'追加修复草稿？':taskId?'停止这项任务？':'停止全部协调任务？'}
       footer={<><Button variant="ghost" onClick={close}>取消</Button>
