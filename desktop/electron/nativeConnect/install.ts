@@ -1,5 +1,5 @@
-import { link, lstat, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { link, lstat, mkdir, mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises';
+import { isAbsolute, join, relative } from 'node:path';
 import { windows } from '../../../src/core/commands.js';
 import { runCommand } from '../../../src/core/exec.js';
 import { DSH_PACKAGE, KIMI_PACKAGE } from '../../../src/core/registry.js';
@@ -22,6 +22,32 @@ async function directory(path: string) {
   if (stat && !stat.isDirectory()) throw Error('invalid directory');
 }
 
+async function stagedFile(root: string, path: string) {
+  const stat = await lstat(path);
+  if (!stat.isFile() || stat.nlink !== 1 || (await realpath(path)) !== join(root, relative(root, path)))
+    throw Error('unexpected staged file');
+  return stat;
+}
+async function manifest(root: string, dir: string) {
+  const path = join(dir, 'package.json');
+  if ((await stagedFile(root, path)).size > 128 * 1024) throw Error('invalid manifest');
+  return JSON.parse(await readFile(path, 'utf8'));
+}
+async function nativeBinary(root: string, path: string) {
+  const stat = await stagedFile(root, path);
+  if (stat.size < 1024 * 1024 || (!windows && !(stat.mode & 0o111))) return false;
+  const file = await open(path, 'r');
+  try {
+    const head = Buffer.alloc(4);
+    await file.read(head, 0, 4, 0);
+    if (windows) return head.readUInt16BE(0) === 0x4d5a;
+    if (process.platform === 'darwin') return [0xcffaedfe, 0xcafebabe, 0xcafebabf].includes(head.readUInt32BE(0));
+    return head.readUInt32BE(0) === 0x7f454c46;
+  } finally {
+    await file.close();
+  }
+}
+
 // npm is deliberately run with lifecycle scripts disabled. Claude normally
 // links its platform executable during postinstall. Publish only that binary
 // from an isolated prefix, without running the hook or replacing an old CLI.
@@ -30,9 +56,10 @@ async function publishClaude(stage: string, tools: string, signal: AbortSignal):
     return manual;
   const scope = '@anthropic-ai',
     name = 'claude-code-' + process.platform + '-' + process.arch;
+  stage = await realpath(stage);
   const cli = join(modules(stage), scope, 'claude-code');
   const target = join(binaries(tools), windows ? 'claude.exe' : 'claude');
-  const meta = JSON.parse(await readFile(join(cli, 'package.json'), 'utf8'));
+  const meta = await manifest(stage, cli);
   if (
     meta.name !== packages.claude.split('@latest')[0] ||
     typeof meta.version !== 'string' ||
@@ -41,14 +68,12 @@ async function publishClaude(stage: string, tools: string, signal: AbortSignal):
     return manual;
   for (const root of [join(cli, 'node_modules'), modules(stage)]) {
     const dir = join(root, scope, name);
-    const info = await readFile(join(dir, 'package.json'), 'utf8').catch(() => undefined);
-    if (!info) continue;
-    const platform = JSON.parse(info);
+    const platform = await manifest(stage, dir).catch(() => undefined);
+    if (!platform) continue;
     if (platform.name !== scope + '/' + name || platform.version !== meta.version) return manual;
     for (const filename of windows ? ['claude.exe'] : ['claude', 'claude.exe']) {
       const file = join(dir, filename);
-      const stat = await lstat(file).catch(() => undefined);
-      if (!stat?.isFile() || stat.size < 1024 * 1024 || (!windows && !(stat.mode & 0o111))) continue;
+      if (!(await nativeBinary(stage, file).catch(() => false))) continue;
       signal.throwIfAborted();
       await link(file, target);
       return { ok: true, message: '已将 Claude Code 安装到 Agent Hub 工具目录，请重新检测。' };
@@ -136,7 +161,7 @@ export async function install(opts: NativeSetupOptions, node: Runtime, cwd: stri
     if (result.spawnError || result.exitCode !== 0)
       return { ok: false, message: '未能完成安装，请检查 npm、网络和目录权限，或使用官方安装指南。' };
     if (stage) return await publishClaude(stage, tools, signal).catch(() => manual);
-    return { ok: true, message: '安装命令已完成，请重新检测客户端。' };
+    return { ok: true, message: '安装流程已完成，请重新检测客户端。' };
   } finally {
     if (stage) await rm(stage, { recursive: true, force: true, maxRetries: 2 }).catch(() => {});
     installing.delete(tools);
