@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useWorkbench } from '../workbench';
+import { agentMeta } from '../../shared/routing';
+import { SessionLabel } from '../workbench/SessionLabel';
+import { MemberPicker, type PickerActions } from '../workbench/MemberPicker';
 import { SessionSearch } from '../workbench/History';
 import { historyEntry, labels, localMatches } from '../workbench/historyModel';
 import type { ConversationSummary } from '../../shared/types';
@@ -13,6 +16,7 @@ import { Panel } from '../deliverables/Panel';
 import { directory, ordered, preferences, restore, unread, visit, type Entry, type Preferences } from './sessions';
 
 type Props = {
+  pickerActions?: PickerActions;
   waitingForWork?: boolean;
   hasWork?: boolean; dock?: HTMLElement | null; workspace: WorkspaceState; state: ConsultationState; work?: WorkState;
   current: string; ready: boolean; intent: { current: number }; open: (entry: Entry) => void;
@@ -27,9 +31,10 @@ function load(key: string) {
   try { return preferences(localStorage.getItem(key)); } catch { return preferences(null); }
 }
 
-export function SessionSwitcher({dock, waitingForWork, hasWork, workspace, state, work, current, ready, intent, open}: Props) {
+export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, workspace, state, work, current, ready, intent, open}: Props) {
   const shell=useWorkbench();
   const lead=shell?.lead;
+  const [initial,prefer]=useState<string>();
   const [creating,create]=useState(false);
   const [historyOnly,history]=useState(false);
   const [loaded,setLoaded]=useState<string>();
@@ -52,11 +57,12 @@ export function SessionSwitcher({dock, waitingForWork, hasWork, workspace, state
   const entries = useMemo(() => {
     const items=directory(workspace,state,work);
     if (shell) {
+      if (shell.config) items[0].member=agentMeta(shell.config.lead).shortName;
       items[0].title=workspace.conversationTitle || (lead?.current?.id===workspace.conversationId ? lead.current.title : '当前主线');
       for (const row of old) if(row.id!==workspace.conversationId) items.push(historyEntry(row));
     }
     return items;
-  }, [old,lead,!!shell,
+  }, [old,lead,!!shell,shell?.config?.lead,workspace.requests,workspace.runId,workspace.notice,
     workspace.conversationId, workspace.conversationTitle, workspace.phase, workspace.activity, last?.id, last?.role, state, work,
   ]);
   const selected = entries.find(e => e.key === current);
@@ -115,7 +121,7 @@ export function SessionSwitcher({dock, waitingForWork, hasWork, workspace, state
     if ((request.type==='last' || (request.type==='jump' && request.key?.startsWith('lead:'))) && loaded!==workspace.conversationId) return;
     if (waitingForWork && (request.type==='last' || (request.type==='jump' && request.key?.startsWith('work:')))) return;
     shell.consume();
-    if(request.type==='new') create(true);
+    if(request.type==='new') { prefer(request.key);create(true); }
     else if (request.type==='last') previous ? choose(previous) : list();
     else if (request.type==='jump') {
       const selected=entries.find(e=>e.key===request.key);
@@ -143,7 +149,7 @@ export function SessionSwitcher({dock, waitingForWork, hasWork, workspace, state
   function row(entry: Entry, compact: boolean) {
     const { icon: Icon } = kinds[entry.page];
     const past = entry.page==='lead' && entry.id!==workspace.conversationId;
-    const label = shell ? past ? '历史' : labels[entry.page] : kinds[entry.page].label;
+    const label = shell ? past ? '历史' : shell.config && entry.page==='consult' ? '单独讨论' : labels[entry.page] : kinds[entry.page].label;
     const active = current === entry.key;
     const favorite = prefs.pinned.includes(entry.key);
     const hasNew = unread(entry,prefs,current);
@@ -152,6 +158,7 @@ export function SessionSwitcher({dock, waitingForWork, hasWork, workspace, state
       <button type="button" className="flex flex-1 min-w-0 gap-1.5 items-center cursor-pointer px-1.5 py-1.5 rounded-lg text-left"
         aria-label={'切换到' + label + ' · ' + entry.title + (hasNew ? '，未读' : '')}
         aria-current={active ? 'true' : undefined} title={title} onClick={()=>choose(entry)}>
+        {shell?.config && compact ? <SessionLabel kind={entry.page} {...entry}/> : <>
         {shell ? <span className={'text-[10px] shrink-0 '+(entry.live?'text-activity':'text-ink-muted')}>{label}</span> :
           <Icon size={13} className={'shrink-0 ' + (entry.live ? 'text-activity' : '')}/>}
         <span className="min-w-0 flex-1">
@@ -160,6 +167,7 @@ export function SessionSwitcher({dock, waitingForWork, hasWork, workspace, state
             <span className={'truncate block text-[10px] '+(entry.live && !entry.status.includes('等待')?'text-activity':'text-warn')}>{entry.status}</span>}
           {!compact && <span className="truncate block text-xs text-ink-muted">{[label, entry.member, entry.status].filter(Boolean).join(' · ')}</span>}
         </span>
+        </>}
         {hasNew && <span className="size-1.5 rounded-full bg-activity shrink-0" aria-label="未读"/>}
       </button>
       <button type="button" aria-label={(favorite ? '取消收藏 ' : '收藏 ') + entry.title} aria-pressed={favorite}
@@ -169,14 +177,21 @@ export function SessionSwitcher({dock, waitingForWork, hasWork, workspace, state
     </div>;
   }
 
-  const urgent = shell ? sorted.filter(e=>e.live || /待协助|待接手|待恢复/.test(e.status)) : [];
-  const quick = [...new Set([entries[0], ...(selected ? [selected] : []), ...urgent, ...sorted])].slice(0,shell?8:5);
+  const urgent = shell ? sorted.filter(e=>e.live || /等你|待协助|待接手|待恢复|待确认/.test(e.status)) : [];
+  const priority=sorted.filter(e=>prefs.pinned.includes(e.key));
+  const liveOrder = [...new Set([entries[0], ...(selected ? [selected] : []), ...urgent, ...priority, ...sorted])].slice(0,shell?8:5);
+  // Preserve the position of each hit target until the pointer leaves the list.
+  const [held,hold]=useState<string[]>([]);
+  const quick=held.length && held.includes(current)
+    ? [...new Set([...held.map(k=>entries.find(e=>e.key===k)).filter((e):e is Entry=>!!e), ...liveOrder])].slice(0,8)
+    : liveOrder;
   const snapshot=JSON.stringify(quick.map(e=>({key:e.key,title:e.title,member:e.member,kind:e.page,
     live:e.live,status:e.status,unread:unread(e,prefs,current),favorite:prefs.pinned.includes(e.key)})));
   const cache=shell?.cache;
   useEffect(()=>{cache?.(JSON.parse(snapshot));},[snapshot,cache]);
   if (shell) return <>
-    {dock && createPortal(<div data-session-dock="" data-session-switcher="" className="app-no-drag pl-2 py-1 text-xs">
+    {dock && createPortal(<div data-session-dock="" data-session-switcher=""
+      onPointerEnter={()=>hold(liveOrder.map(e=>e.key))} onPointerLeave={()=>hold([])} className="app-no-drag pl-2 py-1 text-xs">
       {quick.map(e=>row(e,true))}
       <div className="flex items-center justify-between text-ink-muted">
         <button className="cursor-pointer hover:text-ink py-1.5 px-2 text-[11px]" aria-label="切换会话"
@@ -185,7 +200,11 @@ export function SessionSwitcher({dock, waitingForWork, hasWork, workspace, state
           aria-label="上次会话" title="上次会话 · ⌘ / Ctrl + Shift + K" onClick={()=>previous && choose(previous)}><History size={13}/></button>
       </div>
     </div>,dock)}
-    {creating && <Panel title="新建会话" close={()=>create(false)}>
+    {creating && shell.config && pickerActions ? <MemberPicker key={current} config={shell.config} topics={state} work={work}
+      initial={initial} actions={pickerActions} close={()=>create(false)}
+      lead={fresh=>{if(fresh)start('lead');else {create(false);choose(entries[0]);}}}
+      go={(page,id)=>{create(false);open({...entries[0],key:page+':'+id,id,page});}}/>
+      : creating && <Panel title="新建会话" close={()=>create(false)}>
       <div className="space-y-1.5">
         {(['lead','work','consult'] as const).map(page=>{
           const disabled=page==='lead' ? !lead?.current?.canCreate || lead.current.busy : page==='work' && !hasWork;

@@ -23,7 +23,7 @@ export function localMatches(entries: Entry[], leadId: string, topics: Consultat
   const bySession = new Map(work?.sessions.map(s => [s.id, s]));
   return entries.filter(e => {
     if (e.page === 'lead' && e.id !== leadId) return false;
-    if (!q || [e.title, e.member, e.status, labels[e.page]].join(' ').toLowerCase().includes(q)) return true;
+    if (!q || [e.title, e.member, e.status, labels[e.page], e.page==='consult' ? '单独讨论 只读' : ''].join(' ').toLowerCase().includes(q)) return true;
     if (e.page === 'consult') {
       const topic = byTopic.get(e.id);
       return !!topic && matches(topic, q);

@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BriefcaseBusiness, ChevronRight, ListTodo, MessageCircle, MessageSquarePlus, Search, Users } from 'lucide-react';
 import type { ConsultationMember, ConsultationProps, ConsultationState, ConsultationTopic } from '../../shared/consultations';
 import type { WorkSessionProps } from '../../shared/workSessions';
+import { boundTo, matchesRoute, type Route } from '../workbench/members';
 import { SessionSwitcher } from './SessionSwitcher';
 import { active, findWork } from '../workSessions/model';
 import { useWorkState, type Channel } from '../workSessions/useWorkState';
@@ -100,8 +101,28 @@ function Project(props: WorkspaceProps) {
       {dir,kind:page,id:working?'':open ? visibleTopic?.id ?? '' : workspace.conversationId});
   const tab = (active: boolean) => 'shrink-0 rounded-lg px-3 h-7 inline-flex items-center gap-1.5 font-medium cursor-pointer ' +
     (active ? 'bg-active text-ink' : 'text-ink-secondary hover:bg-hover');
+  async function createFor(route:Route) {
+    const current=session.current.current;
+    if (!current || !matchesRoute(route,current,channel.current.current))
+      throw Error('成员配置已变化，请重新选择。');
+    const command={type:'create' as const,projectKey:route.projectKey,member:route.id,fingerprint:route.fingerprint};
+    const created=route.page==='work'
+      ? (await channel.change(command)).sessions[0]
+      : (await session.change(command)).topics[0];
+    const topics=session.current.current;
+    const updated=channel.current.current;
+    const entries=route.page==='work' ? updated?.sessions : topics?.topics;
+    if (!created || !topics || !matchesRoute(route,topics,updated) || !boundTo(created.member,route) ||
+        !entries?.some(row=>row.id===created.id && boundTo(row.member,route)))
+      throw Error('无法确认新会话的成员，请重新查看列表。');
+    return created.id;
+  }
   const switcher=state && <SessionSwitcher key={'sessions:'+state.projectKey} dock={props.sessionDock} workspace={workspace}
-        state={state} work={channel.state} hasWork={!!work} waitingForWork={!!work && !channel.state && !channel.error} current={current} intent={intent}
+        state={state} work={channel.state} pickerActions={{
+          create:createFor, consultationError:error,
+          workError:work ? channel.error || (!channel.ready ? '正在读取可修改项目的成员…' : '') : undefined,
+          retry:()=>{void refresh();if(work)void channel.refresh();},
+        }} hasWork={!!work} waitingForWork={!!work && !channel.state && !channel.error} current={current} intent={intent}
         ready={!error && (!work || channel.ready)} open={entry => {
           if (entry.page === 'work') { pickWork(entry.id); showWork(); }
           else if (entry.page === 'consult') go(entry.id);
