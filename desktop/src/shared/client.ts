@@ -85,6 +85,10 @@ export interface HubClient extends DevPreviewClient, ArtifactClient, Partial<imp
   updateProject(input: UpdateProjectInput): Promise<ProjectEntry>;
   deleteProject(dir: string, moveToTrash?: boolean): Promise<DeleteProjectResult>;
   detectAgents(ping?: boolean, dir?: string): Promise<AgentSnapshot[]>;
+  connectionAction?(agent: ProviderId, action: import('./types.js').ConnectionAction, key?: string):
+    Promise<ActionFeedback & { status?: AgentSnapshot }>;
+  connectionProgress?(agent: ProviderId): Promise<import('./types.js').ConnectionProgress | null>;
+  onConnectionChange?(fn: (provider: ProviderId, disabled: boolean) => void): () => void;
   getRouting(dir: string): Promise<import('./routing.js').RoutingSignals>;
   /** force=true skips the short server-side cache (manual refresh). */
   getQuotas(force?: boolean, dir?: string, providers?: ProviderId[]): Promise<AgentQuota[]>;

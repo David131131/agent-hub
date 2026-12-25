@@ -18,7 +18,14 @@ export interface AgentInfo {
   loginCommandText: string;
 }
 
-export interface AgentSnapshot extends AgentStatus, AgentInfo {}
+export interface AgentSnapshot extends AgentStatus, AgentInfo {
+  /** This account is paused in the desktop app, including all of its named members. */
+  disabled?: boolean;
+}
+
+export const CONNECTION_ACTIONS = ['inspect', 'enable', 'disable', 'install', 'login', 'cancel', 'dshKey'] as const;
+export type ConnectionAction = (typeof CONNECTION_ACTIONS)[number];
+export interface ConnectionProgress { message: string; code?: string }
 
 export interface QuotaBucket {
   id: string;
