@@ -2,7 +2,15 @@ import { extname, isAbsolute } from 'node:path';
 import type { ConsultationTurn, RunConsultation } from '../consultation.js';
 import { FORMATS } from '../mediaTypes.js';
 import { agentMeta, isAgentId, providerId, type AgentId } from '../registry.js';
-import type { AgentRunResult } from '../types.js';
+import type { AgentRunOptions, AgentRunResult } from '../types.js';
+import { uuid } from '../workSessions/native/codex.js';
+import { supportedExecVersion, trackCodex, validCodexTotals } from '../workSessions/native/codexUsage.js';
+
+export function supportsConsultationResume(agent: AgentId, version?: string): boolean {
+  if (!isAgentId(agent)) return false;
+  if (providerId(agent) !== 'codex') return agentMeta(agent).session === 'native';
+  return process.platform === 'darwin' && supportedExecVersion(version);
+}
 
 const instructions = [
   '只读咨询。用用户的语言先答结论，再讲依据、取舍和未核实之处。按需给完整解释、代码或指定格式。',
@@ -14,6 +22,7 @@ const instructions = [
 // Never accept flags, paths, title searches or shortcuts to another session.
 function validId(agent: AgentId, value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 128) return false;
+  if (providerId(agent) === 'codex') return uuid(value);
   if (providerId(agent) === 'dsh') return /^session-[a-z0-9-]{1,100}$/i.test(value);
   return /^[a-z0-9][a-z0-9_-]*$/i.test(value) && !/^(?:last|latest|current|new|all|continue|resume)$/i.test(value);
 }
@@ -63,6 +72,7 @@ export const runConsultation: RunConsultation = async ({
   text,
   history,
   resumeId,
+  codexMeter,
   images,
   signal,
   timeoutMs,
@@ -80,7 +90,12 @@ export const runConsultation: RunConsultation = async ({
     return failure('咨询目录、话题或超时设置无效，请重新打开项目。');
   if (!text.trim() && !images?.length) return failure('请输入咨询问题。');
   const member = agentMeta(agent);
-  const native = member.session === 'native';
+  if (codexMeter !== undefined && (
+    !codexMeter || providerId(agent) !== 'codex' || !supportsConsultationResume(agent, codexMeter.version) ||
+    codexMeter.thread !== resumeId ||
+    (codexMeter.total !== undefined && (!resumeId || !validCodexTotals(codexMeter.total)))
+  )) return failure('无法核对 Codex 版本或原生会话，未派发咨询。');
+  const native = member.session === 'native' || !!codexMeter;
   if (resumeId !== undefined && (!native || !validId(agent, resumeId)))
     return failure('无法核对原生咨询会话，请新建话题。');
   if (images?.length && (!member.supportsImages || images.length > 5 || !images.every(validImage)))
@@ -88,7 +103,7 @@ export const runConsultation: RunConsultation = async ({
 
   const previous = resumeId ? '' : context(history);
   const prompt = previous + '当前问题\n' + (text.trim() ? text : '请分析本轮选中的图片。');
-  const raw = await adapter.run(prompt, {
+  const options: AgentRunOptions = {
     cwd,
     mode: 'readonly',
     timeoutMs,
@@ -102,7 +117,10 @@ export const runConsultation: RunConsultation = async ({
     },
     ...(resumeId ? { resumeId } : {}),
     ...(images?.length ? { images: [...images] } : {}),
-  });
+  };
+  // Only publish the staged counters after a valid, non-cancelled reply.
+  const staged = codexMeter && { ...codexMeter };
+  const raw = await adapter.run(prompt, staged ? trackCodex(options, staged) : options);
   signal.throwIfAborted();
 
   // CLI traces can contain prompts, paths and tool output. The meter has
@@ -114,6 +132,7 @@ export const runConsultation: RunConsultation = async ({
     exitCode: raw.exitCode,
     ...(raw.dispatched !== undefined ? { dispatched: raw.dispatched } : {}),
     ...(raw.tokens !== undefined ? { tokens: raw.tokens } : {}),
+    ...(codexMeter && raw.tokenUsage ? { tokenUsage: raw.tokenUsage } : {}),
     ...(raw.costUsd !== undefined ? { costUsd: raw.costUsd } : {}),
     ...(raw.errorKind ? { errorKind: raw.errorKind } : {}),
   };
@@ -122,5 +141,9 @@ export const runConsultation: RunConsultation = async ({
   const sessionId = native && validId(agent, raw.sessionId) ? raw.sessionId : undefined;
   if (resumeId && sessionId !== resumeId)
     return { ...metadata, ok: false, text: '', error: '未能核对续接的原生会话，已停止本次咨询。' };
+  if (codexMeter && staged && sessionId) {
+    codexMeter.thread = sessionId;
+    codexMeter.total = staged.thread === sessionId && staged.total !== codexMeter.total ? staged.total : undefined;
+  }
   return { ...metadata, ok: true, text: raw.text, ...(sessionId ? { sessionId } : {}) };
 };

@@ -14,6 +14,17 @@ export function trackCodex(options: AgentRunOptions, history: CodexMeter): Agent
   const bound: Metered = { ...options, [meter]: history };
   return bound;
 }
+// A bare resumeId or usage tag must never turn an ordinary call into a resume.
+// The host attaches the private meter only for the authorized consultation.
+export function isCodexConsultation(options: AgentRunOptions): boolean {
+  return options.mode === 'readonly' && options.usageTag?.kind === 'consultation' &&
+    !!(options as Metered)[meter] && !options.isolatedMedia;
+}
+
+export function supportedExecVersion(version?: string) {
+  return typeof version === 'string' && /^(?:codex-cli )?0\.179\.0$/.test(version);
+}
+
 function totals(report: UsageReport) {
   if (report.tokens === undefined) return;
   const result: CodexTotals = { tokens: report.tokens };
@@ -23,7 +34,8 @@ function totals(report: UsageReport) {
   }
   return result;
 }
-function valid(n: CodexTotals) {
+export function validCodexTotals(n: CodexTotals) {
+  if (!n || !Number.isSafeInteger(n.tokens)) return false;
   const { tokens, input, output, cacheRead, reasoning } = n;
   if (![tokens, ...counters.map((k) => n[k])].every((x) => x === undefined || (Number.isSafeInteger(x) && x >= 0)))
     return false;
@@ -41,7 +53,7 @@ function difference(current: CodexTotals, previous: CodexTotals): CodexTotals | 
       b = previous[key];
     if (a !== undefined && b !== undefined) diff[key] = a - b;
   }
-  return valid(diff) ? diff : undefined;
+  return validCodexTotals(diff) ? diff : undefined;
 }
 function project(c: CodexTotals): UsageReport {
   const { tokens, ...parts } = c;
@@ -57,21 +69,26 @@ export function execUsage(opts: AgentRunOptions, session: string | undefined, us
   const state = (opts as Metered)[meter];
   const current = totals(usage);
   const resume = opts.resumeId;
-  const unknown: UsageReport = usage.tokenUsage
-    ? { tokens: usage.tokens, tokenUsage: { ...usage.tokenUsage, scope: 'unknown' } }
-    : {};
+  const consultation = isCodexConsultation(opts);
+  // The ledger sums any numeric tokens, even with an unknown scope. Never put
+  // a cumulative or unverified consultation total into a per-call record.
+  const unknown: UsageReport = !usage.tokenUsage ? {} : consultation
+    ? { tokenUsage: { scope: 'unknown' } }
+    : { tokens: usage.tokens, tokenUsage: { ...usage.tokenUsage, scope: 'unknown' } };
+  const trustworthy = current && validCodexTotals(current);
+  const first = consultation && !trustworthy ? unknown : usage;
   if (
     !state ||
-    !/^(?:codex-cli )?0\.179\.0$/.test(state.version ?? '') ||
+    !supportedExecVersion(state.version) ||
     !uuid(session) ||
     (resume && resume !== session)
   )
-    return resume ? unknown : usage;
+    return resume ? unknown : first;
   const prior = state.thread === session ? state.total : undefined;
   state.thread = session;
-  state.total = current && valid(current) ? current : undefined;
-  if (!resume) return usage;
-  if (!prior || !valid(prior) || !state.total) return unknown;
+  state.total = trustworthy ? current : undefined;
+  if (!resume) return first;
+  if (!prior || !validCodexTotals(prior) || !state.total) return unknown;
   const delta = difference(state.total, prior);
   if (!delta) {
     state.total = undefined;
@@ -92,7 +109,7 @@ export function codexTurnUsage() {
       const { total, last } = raw as { total?: unknown; last?: unknown };
       const current = totals(usageReportFor(total, 'codex', 'delta'));
       const request = totals(usageReportFor(last, 'codex', 'request'));
-      if (!current || !request || !valid(current) || !valid(request) || current.tokens < request.tokens) return;
+      if (!current || !request || !validCodexTotals(current) || !validCodexTotals(request) || current.tokens < request.tokens) return;
       if (latest && current.tokens <= latest.tokens) return;
       if (!latest) {
         baseline = difference(current, request);

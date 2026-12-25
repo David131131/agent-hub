@@ -1,6 +1,6 @@
 import { runAppServer } from '../workSessions/native/appServer.js';
 import { codexReceipt, isCodexWork, steeringListener } from '../workSessions/native/codex.js';
-import { execUsage } from '../workSessions/native/codexUsage.js';
+import { execUsage, isCodexConsultation } from '../workSessions/native/codexUsage.js';
 import { codexEvents } from './usage.js';
 import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
@@ -103,7 +103,7 @@ export class CodexAdapter extends CliAdapter {
     if (this.cfg.effort) args.push('-c', `model_reasoning_effort=${JSON.stringify(this.cfg.effort)}`);
     if (files.schema) args.push('--output-schema', files.schema);
     if (opts.mode === 'worker' && !opts.isolatedMedia && !workerAccess(opts)) args.push(...this.cfg.extraArgs);
-    if (isCodexWork(opts) && opts.resumeId) args.push('resume', opts.resumeId);
+    if ((isCodexWork(opts) || isCodexConsultation(opts)) && opts.resumeId) args.push('resume', opts.resumeId);
     for (const image of opts.images ?? []) args.push('--image', image);
     args.push('--');
     // codex exec has no system-prompt flag; put extra instructions in front of the task.
@@ -140,7 +140,8 @@ export class CodexAdapter extends CliAdapter {
       const args = this.buildArgs(prompt, opts, files);
       // Windows limits the entire command line to 32K UTF-16 characters.
       const input = process.platform === 'win32' ? args.splice(-1, 1, '-')[0] : undefined;
-      const receipt = isCodexWork(opts) ? codexReceipt(opts.resumeId) : undefined;
+      const consultation = isCodexConsultation(opts);
+      const receipt = isCodexWork(opts) || consultation ? codexReceipt(opts.resumeId) : undefined;
       const stream = codexEvents(opts.onOutput, receipt?.observe);
       const exec = await runCommand(this.bin, args, {
         input,
@@ -170,7 +171,7 @@ export class CodexAdapter extends CliAdapter {
           (succeeded && (receipt.contradicted() || (opts.resumeId && sessionId !== opts.resumeId))));
       const ok = succeeded && !mismatch && !!text && (!opts.schema || !!structured);
       const error = mismatch
-        ? 'Codex 未能核对原生线程或结束状态，已停止本次执行。'
+        ? consultation ? 'Codex 未能核对原生会话或结束状态，没有自动重试。' : 'Codex 未能核对原生线程或结束状态，已停止本次执行。'
         : succeeded
           ? 'Codex 返回格式异常或内容为空'
           : this.failure(exec, 'Codex 运行失败');
