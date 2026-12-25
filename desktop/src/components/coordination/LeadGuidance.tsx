@@ -66,13 +66,41 @@ function stateText(state:Criterion['state']) {
   }[state];
 }
 
-export function LeadGuidance({record,stale,evidence}:{record:CoordinationRecord;stale:boolean;evidence:(taskId?:string)=>void}) {
+interface GuidanceProps {
+  record: CoordinationRecord;
+  stale: boolean;
+  evidence: (taskId?: string)=>void;
+  assist: (runId: string)=>void;
+  work: (sessionId: string)=>void;
+}
+
+function nextAction(signal: LeadSignal, {record,evidence,assist,work}: GuidanceProps) {
+  const task=record.tasks.find(t=>t.taskId===signal.taskId);
+  const runId=task?.round?.id;
+  const session=task?.sessionId;
+  if (signal.kind==='waiting' && task?.phase==='waiting' && runId)
+    return {label:tr("处理协助"), run:()=>assist(runId)};
+  if (signal.kind==='failed' && runId)
+    return {label:tr("查看失败依据"), run:()=>evidence(signal.taskId)};
+  if (record.combination && (signal.kind==='conflict' || (signal.kind==='failed' && !signal.taskId)))
+    return {label:tr("核对证据"), run:()=>evidence()};
+  if (session && ['quiet','blocked','deliveryUnknown','draft','stopped','interrupted','noChange'].includes(signal.kind))
+    return {label:tr("定位原会话"), run:()=>work(session)};
+}
+
+export function LeadGuidance(props: GuidanceProps) {
+  const {record,stale,evidence}=props;
   const {advice,grant}=record;
   if (!advice) return null;
   if (stale) return <p className="text-warn">{tr("进度未能核实，请刷新后再核对验收结论。")}</p>;
   const [first,...more]=advice.signals;
   const pending=advice.signals.filter(s=>needsAttention(s.kind)).length;
-  const owner=(s:LeadSignal)=>grant.tasks.find(t=>t.taskId===s.taskId)?.label;
+  const action=first && nextAction(first,props);
+  const owner=(s:LeadSignal)=>{
+    const item=grant.tasks.find(t=>t.taskId===s.taskId);
+    if (!item) return;
+    return grant.tasks.some(t=>t!==item && t.label===item.label) ? item.label+' · '+item.title : item.label;
+  };
   return <div className="space-y-2 py-1" data-lead-advice="">
     {first && <div className="flex gap-2 items-start">
       <span className={'inline-flex items-center gap-1 shrink-0 font-semibold '+(needsAttention(first.kind)?'text-warn':'text-ink')}>
@@ -87,7 +115,11 @@ export function LeadGuidance({record,stale,evidence}:{record:CoordinationRecord;
           </div>)}
         </details>}
       </div>
-      {!!pending && <span className="ml-auto rounded-md px-2 py-0.5 shrink-0 bg-warn-soft text-warn">{tr("需我处理 {0} 项",pending)}</span>}
+      <div className="ml-auto shrink-0 flex flex-col items-end gap-1">
+        {!!pending && <span className="rounded-md px-2 py-0.5 bg-warn-soft text-warn">{tr("需我处理 {0} 项",pending)}</span>}
+        {action && <button type="button" className="px-2 py-0.5 cursor-pointer rounded-md underline underline-offset-2 hover:bg-hover"
+          onClick={action.run}>{action.label}</button>}
+      </div>
     </div>}
     {!!advice.criteria.length && <details className="rounded-lg bg-canvas px-3 py-2" data-criteria="">
       <summary className="cursor-pointer font-medium">
@@ -107,7 +139,7 @@ export function LeadGuidance({record,stale,evidence}:{record:CoordinationRecord;
               <span className={state==='failed'?'text-err':['unchecked','outdated','manual'].includes(state)?'text-warn':''}>
                 {stateText(state)}
               </span>
-              {row.total>0 && state!=='outdated' && state!=='unchecked' && <span>{tr("检查通过 {0}/{1}",row.passed,row.total)}</span>}
+              {row.total>0 && !['planned','waiting','outdated','unchecked'].includes(state) && <span>{tr("{0}/{1} 项通过",row.passed,row.total)}</span>}
               {row.head ? <code className="select-text" title={row.head}>{combo?tr("组合版本"):tr("版本")} · {row.head.slice(0,10)}</code> :
                 <span>{tr("未记录版本")}</span>}
               {linked && <button type="button" className="cursor-pointer ml-auto underline underline-offset-2"
