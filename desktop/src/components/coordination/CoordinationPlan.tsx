@@ -1,0 +1,200 @@
+import { useLayoutEffect, useState } from 'react';
+import { FilePenLine, ListChecks, Pencil, RefreshCw, ShieldCheck, Undo2, X } from 'lucide-react';
+import type { CoordinationChoice, CoordinationProps, CoordinationSetup, TaskChoice } from '../../shared/coordination';
+import type { AgentId } from '../../shared/types';
+import { Button } from '../ui/Button';
+import { AgentDot } from '../ui/Icons';
+import { GroupSurface } from '../workSessions/GroupSurface';
+import { changes, initialChoice, problem, required } from './model';
+
+type PlanProps = CoordinationProps & {
+  setup: CoordinationSetup; pending: string; stale: boolean; refresh: () => void;
+  submit: (type:'draft'|'start', choice: CoordinationChoice) => void;
+};
+const field = 'block mt-1 w-full min-w-0 rounded-lg px-2.5 py-2 bg-canvas border border-line text-ink text-[13px]';
+const hint = 'text-xs text-ink-secondary leading-relaxed';
+const input = 'flex items-center gap-2 cursor-pointer';
+const sessionLabel = (s:CoordinationSetup['sessions'][number]) => s.title + ' · ' + s.id.slice(0,8);
+function materials(plan: CoordinationProps['plan'], item: TaskChoice) {
+  const task = plan.tasks.find(row=>row.id === item.taskId);
+  return <div className="space-y-1.5 whitespace-pre-wrap select-text">
+    <p>{task?.instructions || '未提供任务说明'}</p>
+    <p><span className="text-ink-muted">验收要求　</span>{task?.acceptance || '原计划未列出验收条件'}</p>
+  </div>;
+}
+
+export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack}:PlanProps) {
+  const [choice, update] = useState(()=>initialChoice(setup));
+  const [screen, show] = useState<'edit'|'start'|'draft'>();
+  const [original, reset] = useState(setup.suggested);
+  const busy = !!pending;
+  const pair = choice.tasks.length === 2;
+  const diff = changes(setup,choice);
+  const issue = problem(plan,setup,choice);
+  const budget = setup.remaining != null && setup.remaining < choice.tasks.length;
+  const dependency = pair && (setup.forcedSequence || (plan.tasks.some(t=>t.dependsOn.length) ? '原计划包含前置任务' : ''));
+  const blocked = busy || stale || !!issue;
+  const close = () => show(undefined);
+  useLayoutEffect(() => {
+    close();
+    // Retain user edits, but never transfer a stale confirmation to another preflight.
+    if (original !== setup.suggested) {
+      if (!changes({...setup,suggested:original},choice).length) update(initialChoice(setup));
+      reset(setup.suggested);
+    }
+  }, [setup,stale]);
+  function edit(task: TaskChoice, change: Partial<TaskChoice>) {
+    update({...choice,tasks:choice.tasks.map(t=>t.taskId === task.taskId ? {...t,...change} : t)});
+  }
+  function send(type:'start'|'draft') {
+    if (blocked || (budget && type==='start')) return;
+    close();
+    submit(type,{...choice,tasks:choice.tasks.map(item=>({...item,title:item.title.trim()}))});
+  }
+  const calls = <span className="tabular-nums">
+    预计至少新增 {choice.tasks.length} 次调用 · 上限 {choice.callLimit || '待填'} 次
+    {setup.remaining != null && ' · 今日剩余 ' + setup.remaining + ' 次'}
+  </span>;
+  const strategy = !pair ? '单人执行' : (choice.afterFirst ? '依次执行' : '允许并行') + (choice.combine ? ' · 组合检查' : ' · 分别审阅');
+  const rows = choice.tasks.map((task,i)=>{
+    const member = setup.members.find(m=>m.id===task.member);
+    const session = setup.sessions.find(s=>s.id===task.sessionId && s.member===task.member);
+    const suggested = setup.suggested.tasks.find(t=>t.taskId===task.taskId);
+    const reason = suggested?.member===task.member ? setup.reasons[task.taskId] : '已手动指定负责人';
+    return <div key={task.taskId} className="py-2.5 space-y-1.5">
+      <div className="flex items-center gap-2">
+        <span className="rounded-md bg-hover px-1.5 text-ink-secondary">{i+1}</span>
+        <strong className="flex-1 min-w-0 text-[13px]">{task.title || '待填写标题'}</strong>
+        <span className="inline-flex gap-1.5 items-center max-w-[45%] text-ink-secondary">
+          {member && <AgentDot agent={member.id}/>}<span className="truncate">{member?.label || task.member}</span>
+        </span>
+      </div>
+      <div className={hint}>
+        <p>{reason || '分工理由未提供'}</p>
+        <p>{task.sessionId ? (session ? '复用 ' + sessionLabel(session) : '工作会话已变化') : '新建独立工作会话'}
+          {task.liveInput && ' · 申请实时补充'}</p>
+      </div>
+      <details className={hint}>
+        <summary className="cursor-pointer hover:text-ink">任务范围与验收条件</summary>
+        <div className="mt-2 bg-hover p-2.5 rounded-xl">{materials(plan,task)}</div>
+      </details>
+    </div>;
+  });
+  return <>
+    <header className="flex gap-2 items-start px-4 pt-3">
+      <div className="min-w-0 flex-1">
+        <p className="flex items-center gap-2 text-ink-secondary"><ListChecks size={14}/>Lead 协调计划 · {strategy}</p>
+        <h4 className="mt-1 font-semibold text-[14px]">{plan.goal || plan.summary}</h4>
+        {plan.summary && plan.summary!==plan.goal && <p className="text-ink-secondary mt-1">{plan.summary}</p>}
+      </div>
+      <Button variant="ghost" size="sm" disabled={busy} aria-label="重新检查协调条件" onClick={refresh}><RefreshCw size={14}/></Button>
+    </header>
+    <div className="px-4 divide-y divide-line">{rows}</div>
+    <div className="px-4 pb-3 space-y-1 text-ink-secondary">
+      <p>{calls} · {choice.minutes || '待填'} 分钟</p>
+      <p>在隔离副本工作。追加、协助和 Hub 工具调用也会计量，采纳前保留原项目。</p>
+      {!!diff.length && <details>
+        <summary className="cursor-pointer text-ink">已调整 {diff.length} 项</summary>
+        {diff.map((line,i)=><p key={i}>{line}</p>)}
+      </details>}
+      {issue && <p role="alert" className="text-warn">{issue}</p>}
+      {budget && <p role="status" className="text-warn">今日剩余额度不足，可仅生成草稿。</p>}
+    </div>
+    <footer className="px-3 py-2.5 bg-canvas border-t border-line flex flex-wrap gap-2 items-center">
+      <Button size="sm" variant="ghost" disabled={busy} onClick={onBack}>返回原计划</Button>
+      <Button size="sm" variant="ghost" disabled={busy || stale} onClick={()=>show('edit')}><Pencil size={13}/>调整分工</Button>
+      <Button size="sm" disabled={blocked} className="ml-auto" onClick={()=>show('draft')}><FilePenLine size={13}/>仅生成草稿</Button>
+      <Button size="sm" variant="primary" disabled={blocked || budget} onClick={()=>show('start')}>
+        <ShieldCheck size={14}/>{busy ? '核对中…' : '核对授权'}
+      </Button>
+    </footer>
+
+    {screen==='edit' && <GroupSurface title="调整分工" close={close} footer={<>
+      <Button size="sm" variant="ghost" onClick={()=>update(initialChoice(setup))}><Undo2 size={14}/>恢复建议</Button>
+      <Button className="ml-auto" variant="primary" onClick={close}>返回计划</Button>
+    </>}>
+      <p className={hint}>调整仅保留在此计划中。更换负责人后，请重新选择会话。未确认前不会派发。</p>
+      {choice.tasks.map((task,index)=>{
+        const member = setup.members.find(m=>m.id===task.member);
+        const sessions = setup.sessions.filter(s=>s.member===task.member);
+        const selected = sessions.find(s=>s.id===task.sessionId);
+        const needed = required(plan,choice,task);
+        return <fieldset key={task.taskId} className="min-w-0 space-y-3 p-3 rounded-xl bg-surface border border-line">
+          <div className="flex items-center justify-between">
+            <strong>任务 {index + 1}</strong>
+            {pair && <Button size="sm" variant="ghost" disabled={needed} title={needed?'其他任务依赖此项':undefined}
+              aria-label={'移除任务 ' + (index+1)} onClick={()=>update({...choice,tasks:choice.tasks.filter(t=>t!==task),combine:false,afterFirst:false})}>
+              <X size={13}/>移除</Button>}
+          </div>
+          <label className="block">标题<input aria-label={'任务标题 ' + (index+1)} maxLength={120} className={field} value={task.title}
+            onChange={e=>edit(task,{title:e.target.value})}/></label>
+          <label className="block">负责人<select aria-label={'负责人 ' + (index+1)} className={field} value={task.member}
+            onChange={e=>edit(task,{member:e.target.value as AgentId,sessionId:undefined,liveInput:undefined})}>
+            {!member && <option value={task.member} disabled>请重新选择负责人</option>}
+            {setup.members.map(m=><option key={m.id} value={m.id} disabled={!!m.blocked}>
+              {m.label} · {m.id}{m.blocked && ' · '+m.blocked}</option>)}
+          </select></label>
+          <label className="block">工作会话<select aria-label={'工作会话 ' + (index+1)} className={field} value={task.sessionId ?? ''}
+            onChange={e=>edit(task,{sessionId:e.target.value || undefined})}>
+            <option value="">新建独立工作会话</option>
+            {task.sessionId && !selected && <option disabled value={task.sessionId}>原会话已失效</option>}
+            {sessions.map(s=>{
+              const taken = choice.tasks.some(t=>t!==task && t.sessionId===s.id);
+              const occupied = index === 1 && choice.afterFirst && !!(s.lastId || s.candidateId);
+              return <option key={s.id} disabled={!!s.blocked || taken || occupied} value={s.id}>{sessionLabel(s)}
+                {taken ? ' · 已选用' : occupied ? ' · 依赖任务需要空会话' : s.blocked ? ' · ' + s.blocked : ''}</option>;
+            })}
+          </select></label>
+          {selected && <p className={hint}>沿用原会话上下文 · {selected.lastId ? '上轮 ' + selected.lastId : '暂无历史轮次'}
+            {selected.candidateId ? ' · 候选 ' + selected.candidateId : ' · 无保留候选'}</p>}
+          {member?.liveInput && <label className={input}><input type="checkbox" checked={!!task.liveInput}
+            aria-label={'实时补充 ' + (index+1)} onChange={e=>edit(task,{liveInput:e.target.checked || undefined})}/>
+            本轮允许实时补充，另需确认并可能计量</label>}
+          <details className={hint}><summary className="cursor-pointer">原任务说明与验收</summary>{materials(plan,task)}</details>
+        </fieldset>;
+      })}
+      {pair && <div className="space-y-2">
+        <label className={input}><input type="checkbox" disabled={!!dependency} checked={choice.afterFirst}
+          onChange={e=>update({...choice,afterFirst:e.target.checked})}/>第二项等待第一项产出新候选</label>
+        {dependency && <p className="text-xs text-warn">{dependency}</p>}
+        <label className={input}><input type="checkbox" checked={choice.combine}
+          onChange={e=>update({...choice,combine:e.target.checked})}/>组合两个候选并检查</label>
+      </div>}
+      <div className="grid grid-cols-2 gap-3">
+        <label>调用上限<input type="number" min={choice.tasks.length} max={12} className={field} aria-label="调用上限"
+          value={choice.callLimit || ''} onChange={e=>update({...choice,callLimit:Number(e.target.value)})}/></label>
+        <label>授权时长（分钟）<input type="number" min={5} max={180} className={field} aria-label="授权分钟"
+          value={choice.minutes || ''} onChange={e=>update({...choice,minutes:Number(e.target.value)})}/></label>
+      </div>
+      {issue && <p role="alert" className="text-warn">{issue}</p>}
+    </GroupSurface>}
+
+    {(screen==='start' || screen==='draft') && <GroupSurface
+      title={screen==='draft'?'核对分工草稿':'核对本次授权'} close={close} footer={<>
+        <Button variant="ghost" onClick={close}>取消</Button>
+        <Button variant="primary" className="ml-auto" disabled={blocked || (screen==='start' && budget)}
+          onClick={()=>send(screen)}>{screen==='start'?'按此计划协调':'确认生成草稿'}</Button>
+      </>}>
+      <h3 className="font-semibold">{plan.goal}</h3>
+      <div className="rounded-xl border border-line p-3 bg-surface space-y-1 text-xs">
+        <p>{setup.ref || '当前分支'} · <code className="select-text">{setup.base}</code></p>
+        <p>{strategy} · {setup.permission}</p>
+        {screen==='draft' ? <p>只将分工放入对应会话，保留已有草稿。不会发送或调用模型。</p> :
+          <><p>{calls} · 授权 {choice.minutes} 分钟</p>
+            <p>授权仅限以下分工和项目基线。每次客户端调用可能包含多个模型请求。额外权限、登录及采纳仍需另行确认。</p></>}
+      </div>
+      {!!diff.length && <div className={hint}><strong>与建议相比</strong>{diff.map((line,i)=><p key={i}>{line}</p>)}</div>}
+      {choice.tasks.map(task=>{
+        const member = setup.members.find(m=>m.id===task.member);
+        const session = setup.sessions.find(s=>s.id===task.sessionId);
+        return <div key={task.taskId} className="space-y-2">
+          <strong>{task.title}</strong>
+          <p>{member?.label} · {task.member} · {session ? sessionLabel(session) : '新建独立工作会话'}</p>
+          {session && <p className={hint}>将复用已有上下文。上轮 {session.lastId ?? '无'} · 候选 {session.candidateId ?? '无'}</p>}
+          {task.liveInput && <p>本轮申请实时补充，实际可用性取决于原生成员。</p>}
+          <div className={hint}>{materials(plan,task)}</div>
+        </div>;
+      })}
+    </GroupSurface>}
+  </>;
+}

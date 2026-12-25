@@ -1,0 +1,133 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Loader2, RefreshCw } from 'lucide-react';
+import type {
+  CoordinationAction, CoordinationProps, CoordinationRecord, CoordinationSetup,
+} from '../../shared/coordination';
+import { Button } from '../ui/Button';
+import { matchesRecord } from './model';
+import { CoordinationPlan } from './CoordinationPlan';
+import { CoordinationProgress } from './CoordinationProgress';
+
+export function CoordinationCard(props: CoordinationProps) {
+  const {dir, conversationId, messageId, coordinationId} = props;
+  return <Card key={JSON.stringify([dir,conversationId,messageId,coordinationId])} {...props}/>;
+}
+
+function Card(props: CoordinationProps) {
+  const { client,dir,conversationId,messageId,coordinationId,onBack } = props;
+  const [setup, setSetup] = useState<CoordinationSetup>();
+  const [record, setRecord] = useState<CoordinationRecord>();
+  const [pending, wait] = useState('');
+  const [error, fail] = useState('');
+  const [stale, invalidate] = useState(false);
+  const id = useRef(coordinationId);
+  const project = useRef<string | undefined>(undefined);
+  const version = useRef(0);
+  const mounted = useRef(false);
+  const latest = useRef(props);
+  const writing = useRef(false);
+  const dirty = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useLayoutEffect(() => { latest.current = props; });
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      ++version.current;
+      clearTimeout(timer.current);
+    };
+  }, []);
+
+  // Event-driven reads only. A control action takes precedence over any pending read.
+  function schedule() {
+    if (!mounted.current || !id.current) return;
+    if (writing.current) { dirty.current = true; return; }
+    if (timer.current !== undefined) return;
+    timer.current = setTimeout(() => {
+      timer.current = undefined;
+      if (mounted.current) void refresh(true);
+    }, 150);
+  }
+  function refresh(quiet = false) {
+    const command: CoordinationAction = id.current ? {type:'status',id:id.current} : {type:'prepare'};
+    return perform(command, quiet);
+  }
+  async function perform(command: CoordinationAction, quiet = false) {
+    if (!mounted.current || writing.current) {
+      if (command.type === 'status') dirty.current = true;
+      return;
+    }
+    const read = command.type === 'prepare' || command.type === 'status';
+    if (!read) writing.current = true;
+    const ticket = ++version.current;
+    const valid = () => mounted.current && version.current === ticket;
+    if (!quiet) { wait(command.type); fail(''); }
+    try {
+      const result = await latest.current.client.coordinate(dir,conversationId,messageId,command);
+      if (!valid()) return;
+      if ('grant' in result) {
+        if (!matchesRecord(result,latest.current,id.current,project.current))
+          throw Error('该记录不属于当前计划或项目，请重新打开对话。');
+        id.current = result.grant.id;
+        project.current = result.grant.projectKey;
+        setRecord(result);
+        setSetup(undefined);
+      } else {
+        if (command.type !== 'prepare' || id.current || (project.current && result.projectKey !== project.current))
+          throw Error('项目或计划已变化，请重新打开对话。');
+        project.current = result.projectKey;
+        setSetup(result);
+      }
+      fail('');
+      invalidate(false);
+      return result;
+    } catch (e) {
+      if (valid()) {
+        invalidate(true);
+        fail(e instanceof Error ? e.message : '未能核对协调记录，请手动刷新。');
+      }
+    } finally {
+      if (valid()) {
+        writing.current = false;
+        wait('');
+        if (dirty.current) { dirty.current = false; schedule(); }
+      }
+    }
+  }
+
+  useEffect(() => {
+    // Avoid dispatching even a read twice on development Strict Mode remount.
+    let live = true;
+    void Promise.resolve().then(() => { if (live) void refresh(); });
+    return () => { live = false; };
+  }, []);
+  useEffect(() => client.onWorkSessions(path => {
+    if (path === dir && (id.current || writing.current)) {
+      if (writing.current) dirty.current = true;
+      else schedule();
+    }
+  }), [dir,client]);
+
+  const busy = !!pending;
+  return <section data-coordination="" aria-label="Lead 协调"
+    className="app-no-drag surface-card rounded-2xl overflow-hidden mt-3 text-xs text-ink leading-relaxed [overflow-wrap:anywhere]">
+    {error && <div className="px-4 py-3 bg-warn-soft text-warn flex items-start gap-2">
+      <div role="alert" className="flex-1 min-w-0">{error}
+        <p>{id.current ? '显示上次读取的记录。刷新只核对进度，不会重复派发。' : '请重新核对计划和已有会话。不会自动重试。'}</p>
+      </div>
+      <Button size="sm" disabled={busy} onClick={()=>void refresh()}><RefreshCw size={13}/>重新核对</Button>
+      {!id.current && !setup && <Button size="sm" disabled={busy} onClick={onBack}>返回原计划</Button>}
+    </div>}
+    {!record && !setup && !error && <p className="flex items-center gap-2 text-ink-secondary p-4" role="status">
+      <Loader2 size={14} className="animate-spin"/>{id.current ? '读取协调记录…' : '核对成员、会话与项目基线…'}
+    </p>}
+    {setup && <CoordinationPlan {...props} setup={setup} pending={pending} stale={stale}
+      refresh={()=>void refresh()} submit={(type,choice)=>void perform({type,choice,revision:setup.revision})}/>}
+    {record && <CoordinationProgress {...props} record={record} pending={pending} stale={stale}
+      refresh={()=>void refresh()} act={async command => {
+        const result = await perform(command);
+        return result && 'grant' in result ? result : undefined;
+      }}/>}
+  </section>;
+}
