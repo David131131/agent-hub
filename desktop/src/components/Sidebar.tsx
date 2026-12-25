@@ -626,7 +626,7 @@ export function Sidebar({
                       onSelectTab('chat');
                     }} className="flex gap-2 items-center cursor-pointer hover:bg-hover rounded-lg text-left w-full px-2 py-1.5"
                       title={[entry.member,entry.title,entry.status].filter(Boolean).join(' · ')}>
-                      <span className="shrink-0 text-ink-muted text-[10px]">{{lead:'主线',work:'工作',consult:'问问'}[entry.kind]}</span>
+                      <span className="shrink-0 text-ink-muted text-[10px]">{entry.kind==='lead' && entry.member==='历史主线' ? '历史' : {lead:'主线',work:'工作',consult:'问问'}[entry.kind]}</span>
                       <span className="truncate">{entry.title}</span>
                     </button>)}
                   </div>}

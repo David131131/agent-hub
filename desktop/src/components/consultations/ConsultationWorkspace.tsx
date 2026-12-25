@@ -90,12 +90,19 @@ function Project(props: WorkspaceProps) {
   const shell=useWorkbench();
   const visibleTopic=state?.topics.find(t=>t.id===selectedId);
   const latest=resolved?.rounds.at(-1);
-  useWorkbenchTarget(!shell || !state ? undefined :
+  useWorkbenchTarget(!shell || (!state && !working) ? undefined :
     working && resolved ? workTarget(dir,resolved,latest) :
       {dir,kind:page,id:working?'':open ? visibleTopic?.id ?? '' : workspace.conversationId});
   const tab = (active: boolean) => 'shrink-0 rounded-lg px-3 h-7 inline-flex items-center gap-1.5 font-medium cursor-pointer ' +
     (active ? 'bg-active text-ink' : 'text-ink-secondary hover:bg-hover');
-  return <PageContext.Provider value={shell && (state || !error) ? page : null}>
+  const switcher=state && <SessionSwitcher key={'sessions:'+state.projectKey} dock={props.sessionDock} workspace={workspace}
+        state={state} work={channel.state} hasWork={!!work} waitingForWork={!!work && !channel.state && !channel.error} current={current} intent={intent}
+        ready={!error && (!work || channel.ready)} open={entry => {
+          if (entry.page === 'work') { pickWork(entry.id); showWork(); }
+          else if (entry.page === 'consult') go(entry.id);
+          else navigate(false);
+        }}/>;
+  return <PageContext.Provider value={shell && (state || !error || open || working) ? page : null}>
   <div className="h-full min-h-0 flex flex-col text-ink" data-consultations="">
     {!shell && <nav aria-label="对话工作区" className="app-no-drag shrink-0 flex items-center gap-1 px-3 py-1.5 border-b border-line text-xs">
       <button className={tab(!open && !working)} aria-pressed={!open && !working} onClick={() => navigate(false)}>
@@ -107,20 +114,21 @@ function Project(props: WorkspaceProps) {
       {work && <button className={tab(working)} aria-pressed={working} onClick={showWork}>
         <BriefcaseBusiness size={14}/>工作会话
       </button>}
-    </nav>}
-    {state && <SessionSwitcher key={'sessions:'+state.projectKey} dock={props.sessionDock} workspace={workspace}
-        state={state} work={channel.state} hasWork={!!work} current={current} intent={intent}
-        ready={!error && (!work || channel.ready)} open={entry => {
-          if (entry.page === 'work') { pickWork(entry.id); showWork(); }
-          else if (entry.page === 'consult') go(entry.id);
-          else navigate(false);
-        }}/>}
-    {!shell && (running || !!tasks.length) && <div className="flex gap-2 items-center text-xs px-3">
+      {switcher}
+      {(running || !!tasks.length) && <div className="flex gap-2 items-center text-xs px-3">
       {running && <button className="truncate text-activity cursor-pointer hover:underline px-1"
         onClick={() => go(running.id)}>{running.member.name} · {phaseLabel[running.phase]}</button>}
       {!!tasks.length && <Button className="ml-auto shrink-0" variant="ghost" size="sm" onClick={onBoard}>
         <ListTodo size={14}/>原任务 · {tasks.length}<ArrowUpRight size={13}/>
       </Button>}
+    </div>}
+    </nav>}
+    {shell && switcher}
+    {shell && !state && error && <div role="alert" className="px-4 py-2 text-xs bg-warn-soft text-warn">
+      暂时无法读取会话。{error}
+      <Button size="sm" variant="ghost" onClick={refresh}>重新读取</Button>
+      {working || open ? <Button size="sm" onClick={()=>navigate(false)}>回主线</Button> :
+        work && <Button size="sm" onClick={showWork}>打开工作会话</Button>}
     </div>}
     {shell && ((working && !resolved) || (open && !visibleTopic)) && <TitleSlot>
       <span className="text-ink-muted">{working?'工作':'问问'}</span>

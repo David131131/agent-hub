@@ -224,6 +224,7 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
   },[shell?.command,page]);
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(title);
+  useLayoutEffect(()=>{setEditing(false);setOpen(false);},[page,id,shell?.dir]);
   useEffect(() => {
     if (shell && page) return;
     const keyboard = (e: KeyboardEvent) => {
@@ -254,7 +255,7 @@ export function ConversationBar({ id, title, busy, canCreate, list, select, crea
             className="flex items-center gap-1 min-w-0 flex-1"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!value.trim()) return;
+              if (!value.trim() || busy) return;
               if (value.trim() !== title) rename(value.trim());
               setEditing(false);
             }}
