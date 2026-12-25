@@ -8,11 +8,22 @@ import { Panel } from '../deliverables/Panel';
 import { RichText } from '../ui/RichText';
 import { AgentDot } from '../ui/Icons';
 import { attribution, binding, busy, checkFiles, memberDetail, phaseLabel, taskSources, textLimit } from './model';
+import { ReviewReturn } from './ReviewReturn';
+import type { Channel } from '../workSessions/useWorkState';
 import { Excerpt, type Source } from './Excerpt';
 import type { Drafts } from './useDrafts';
 import type { useConsultations } from './useConsultations';
 
+function failureNote(name:string, note:string|undefined, question:boolean) {
+  const detail=note?.replace(/^咨询失败[，。]?/,'').replace(/(?:没有|未)自动重试。?$/,'');
+  const reason=!detail || /检查连接和本机日志|未能完成咨询，请检查接收方和连接/.test(detail)?'':detail;
+  return ['这次没拿到 '+name+' 的回复。',reason,question?'原问题还在，未自动重发。':'未自动重发。'].filter(Boolean).join('');
+}
+
 type Props = Pick<ConsultationProps, 'workspace' | 'onBringBack'> & {
+  visible?: boolean;
+  workChannel?: Channel;
+  onOpenWork?: (id: string)=>void;
   state: ConsultationState;
   topic: ConsultationTopic;
   session: ReturnType<typeof useConsultations>;
@@ -26,7 +37,7 @@ type Props = Pick<ConsultationProps, 'workspace' | 'onBringBack'> & {
   jump: (id: string) => void;
 };
 
-export function TopicView({ state, topic, session, drafts, workspace, act, pending, stopping, onDeleted, onBringBack, create, creating, jump }: Props) {
+export function TopicView({ visible=true, workChannel, onOpenWork, state, topic, session, drafts, workspace, act, pending, stopping, onDeleted, onBringBack, create, creating, jump }: Props) {
   const { id, member: recipient, messages, requestId, phase } = topic;
   const { projectKey } = state;
   const { change } = session;
@@ -52,9 +63,10 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
   const close = () => modal(undefined);
 
   useLayoutEffect(() => {
-    live.current = true;
+    live.current = visible;
+    if(!visible) close();
     return () => { live.current = false; };
-  }, []);
+  }, [visible]);
 
   useLayoutEffect(() => {
     const box = feed.current!;
@@ -113,13 +125,25 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
     .map(m => ({ id: 'message-' + m.id, name: m.role === 'user' ? '我' : m.role === 'lead' ? 'Lead' : '评审', text: m.content })) : [];
   if (dialog === 'quote') leadSources.push(...taskSources(workspace));
   const separator = text ? '\n\n' : '';
-  const note = [phaseLabel[phase], phase === 'failed' ? topic.note?.replace(/^咨询失败[，。]?/, '') : topic.note]
-    .filter(Boolean).join(' · ');
   const failedQuestion = phase === 'failed' && messages.at(-1)?.role === 'user' ? messages.at(-1) : undefined;
+  const note = phase==='failed' ? failureNote(recipient.name,topic.note,!!failedQuestion)
+    : [phaseLabel[phase],topic.note].filter(Boolean).join(' · ');
+  const leadName='负责人 · '+(workspace.conversationTitle || '当前主对话');
+  const canReturn=()=>{
+    const latest=session.current.current;
+    return live.current && latest?.projectKey===projectKey && !!latest.topics.find(t=>t.id===id &&
+      t.member.fingerprint===recipient.fingerprint && t.messages.some(m=>m.id===source?.id &&
+        m.role==='assistant' && m.text===source.text));
+  };
+  function bringBack(part:string) {
+    if(!canReturn())return;
+    close();
+    onBringBack(part);
+  }
   return <section className="flex flex-col min-h-0 flex-1" aria-label="独立话题">
     <TitleSlot>
     <div className={shell?'flex items-center min-w-0 gap-1.5 w-full':'flex items-center gap-1 px-4 py-2.5 border-b border-line shrink-0'}>
-      {shell && <span className="shrink-0 text-ink-muted">问问</span>}
+      {shell && <span className="shrink-0 text-ink-muted">单独讨论</span>}
       <div className={shell?'flex-1 flex items-center gap-2 min-w-0':'flex-1 min-w-0'}>
         <button className="truncate font-medium text-[13px] cursor-pointer disabled:cursor-default" title={topic.title}
           disabled={!!pending || active || obsolete} onClick={()=>{rename(topic.title);modal('rename');}}>{topic.title}</button>
@@ -143,8 +167,8 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
           previousHeight.current = feed.current!.scrollHeight; show(count + 30);
         }}>查看更早的消息</Button>}
         {!messages.length && <div className="py-4 text-ink-secondary leading-relaxed">
-          <h3 className="font-medium text-ink text-[14px] mb-1 break-all">单独问问 {recipient.name}</h3>
-          本话题不接入原任务，也不会自动带入主对话。可选择一段主对话或添加附件作为参考。
+          <h3 className="font-medium text-ink text-[14px] mb-1 break-all">与 {recipient.name} 单独讨论</h3>
+          不会改文件，也不会自动带入主对话。可选取文字或添加附件。
         </div>}
         {messages.slice(-count).map(m => m.role === 'user' ?
           <div key={m.id} className="ml-auto w-fit max-w-[92%] bg-hover px-3.5 py-2.5 rounded-2xl whitespace-pre-wrap break-all text-[13px] leading-relaxed select-text">
@@ -163,7 +187,7 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
                   select(part && m.text.includes(part) ? part : '');
                   choose({ id: m.id, name: recipient.name + ' · ' + topic.title, text: m.text });
                   modal('return');
-                }}><Quote size={12}/>选段带回 Lead</Button>
+                }}><Quote size={12}/>{topic.reviewSource?'带回复核意见':'选段带给负责人'}</Button>
             </div>
             <div data-reply="" className="select-text"><RichText text={m.text}/></div>
           </article>)}
@@ -177,7 +201,7 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
           <Button variant="secondary" size="sm" disabled={!!pending || !!session.error} onClick={() => {
             if (!drafts.text(topic) && !drafts.files.has(id)) drafts.update(id, failedQuestion.text);
           }}>恢复问题到草稿</Button>
-          <span className="text-ink-muted">{!!failedQuestion.files?.length && '请重新选择附件。'}不会自动发送。</span>
+          {!!failedQuestion.files?.length && <span className="text-ink-muted">请重新选择附件。</span>}
         </div>}
         {reason && <div className="bg-warn-soft text-warn p-2 rounded-lg break-all">
           {reason}
@@ -229,8 +253,9 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
           </div>
         </div>}
         <div className="flex gap-x-2 gap-y-1 flex-wrap justify-between text-[11px] text-ink-secondary px-1">
-          <span>{recipient.engine === 'native' ? '独立只读 · 可按权限查看当前项目' : recipient.engine === 'api' ? '云端只读 · 发送本话题与所选材料' : '本地只读 · 本话题与所选材料'} · 不进入原任务会话</span>
-          <span>{topic.calls} 次调用 · {topic.tokens == null ? 'Token 未上报' : topic.tokens.toLocaleString() + ' Token'}</span>
+          <span>{recipient.engine === 'native' ? '只读 · 可按权限查看当前项目' : recipient.engine === 'api' ? '云端只读 · 发送本话题与所选材料' : '本机只读 · 本话题与所选材料'}</span>
+          <details className="text-right"><summary className="cursor-pointer">用量</summary>
+            {topic.calls} 次调用 · {topic.tokens == null ? 'Token 未上报' : topic.tokens.toLocaleString() + ' Token'}</details>
         </div>
       </div>
     </footer>
@@ -247,8 +272,11 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
     {dialog === 'quote' && !obsolete && <Excerpt sources={leadSources} recipient={recipient.name}
       limit={Math.max(0, textLimit - text.length - separator.length)} close={close}
       accept={part => { drafts.update(id, text + separator + part); close(); }}/>}
-    {dialog === 'return' && source && <Excerpt sources={[source]} initial={selection} credit={attribution(recipient, session.dir)}
-      recipient={'Lead · ' + (workspace.conversationTitle || '当前主对话')} limit={textLimit} close={close}
-      accept={part => { close(); onBringBack(part); }}/>}
+    {dialog === 'return' && visible && source && (topic.reviewSource ?
+      <ReviewReturn topic={topic} origin={topic.reviewSource} initial={selection} source={source} close={close}
+        recipient={leadName} lead={bringBack} live={canReturn} channel={workChannel} onOpenWork={onOpenWork}
+        blocked={session.error || reason || (topic.reviewSource.projectKey!==projectKey?'项目已变化，请重新选择。':undefined)}/> :
+      <Excerpt sources={[source]} initial={selection} credit={attribution(recipient, session.dir)}
+        recipient={leadName} limit={textLimit} close={close} accept={bringBack}/>)}
   </section>;
 }
