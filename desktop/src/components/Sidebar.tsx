@@ -557,12 +557,12 @@ export function Sidebar({
                     }`}
                   >
                     {shell && <button aria-label={'展开项目 '+proj.name} className="shrink-0 text-ink-muted cursor-pointer"
-                      aria-expanded={isCurrent && activeTab==='chat' && !folded} onClick={()=>{
+                      aria-expanded={isCurrent && (activeTab==='chat' || !!shell.quick.length) && !folded} onClick={()=>{
                         if (isCurrent && (activeTab==='chat' || shell.quick.length)) fold(!folded);
                         else if (isCurrent) onSelectTab('chat');
                         else onSelectProject(proj.path);
                       }}>
-                      {isCurrent && activeTab==='chat' && !folded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
+                      {isCurrent && (activeTab==='chat' || !!shell.quick.length) && !folded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
                     </button>}
                     <button
                       type="button"
