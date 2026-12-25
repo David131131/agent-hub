@@ -1,4 +1,7 @@
 import { useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { RoundActions } from '../inspection/RoundActions';
+import { TitleSlot, useWorkbench, workTarget, type WorkbenchTarget } from '../workbench';
+import { Square } from 'lucide-react';
 import { ArrowRight, FolderPlus, PanelRight, Pencil, RefreshCw, Search } from 'lucide-react';
 import type { WorkMember, WorkSession, WorkSessionProps, WorkState } from '../../shared/workSessions';
 import { AgentDot } from '../ui/Icons';
@@ -47,6 +50,8 @@ export function WorkSessionWorkspace(props: Props) {
 
 function Desk({ visible, selected, select, compact, state, channel, focus, onReview, onAssistance, reviewers, onConsultDraft, onLeadDraft, onPreview, evidence, onClearEvidence }: Props & {state:WorkState}) {
   const { sessions, projectKey } = state;
+  const shell=useWorkbench();
+  useLayoutEffect(()=>{if(shell)showScene(false);},[shell?.inspectOpen,selected]);
   const [dock, setDock] = useState<HTMLDivElement | null>(null);
   const drafts = useWorkDrafts(projectKey,channel.change);
   const [wide, setWide] = useState(() => window.innerWidth >= 1360);
@@ -58,7 +63,7 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
     media.addEventListener('change', resize);
     return () => media.removeEventListener('change', resize);
   }, []);
-  const opened = scene ?? wide;
+  const opened = shell ? !!scene && !shell.inspectOpen : scene ?? wide;
   const [query, search] = useState('');
   const [error, fail] = useState('');
   const locks = useRef(new Set<string>()).current;
@@ -159,7 +164,7 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
   }
 
   return <div data-work-sessions="" className="app-no-drag flex flex-1 min-h-0 min-w-0 text-xs text-ink">
-    {(!compact || list) && <aside className="w-[clamp(174px,19vw,252px)] flex flex-col shrink-0 p-2.5 gap-2 bg-sidebar border-r border-line">
+    {!shell && (!compact || list) && <aside className="w-[clamp(174px,19vw,252px)] flex flex-col shrink-0 p-2.5 gap-2 bg-sidebar border-r border-line">
       <Button onClick={() => go('')}><FolderPlus size={14}/>新建工作会话</Button>
       <label className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-ink-muted focus-within:bg-surface">
         <Search size={14} className="shrink-0"/>
@@ -186,7 +191,7 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
       </div>
     </aside>}
     <section className="flex-1 flex flex-col min-w-0 min-h-0">
-      {compact && <div className="flex gap-1 items-center text-ink-secondary px-3 pt-1.5 shrink-0">
+      {!shell && compact && <div className="flex gap-1 items-center text-ink-secondary px-3 pt-1.5 shrink-0">
         <Button size="sm" variant="ghost" aria-pressed={list} onClick={() => showList(!list)}><Search size={13}/>会话列表</Button>
         <Button variant="ghost" size="sm" onClick={() => go('')}><FolderPlus size={13}/>新建工作会话</Button>
         <span className="ml-auto truncate">{state.remaining != null ? '今日剩余 ' + state.remaining + ' 次' :
@@ -195,10 +200,19 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
       </div>}
       {error && <p role="alert" className="shrink-0 max-h-16 overflow-auto text-err break-all px-4 py-2">{error}</p>}
       {session ? <div className="flex flex-col flex-1 min-h-0" key={session.id}>
-        <SessionHeader session={session} files={<ProjectFiles member={session.member.label} disabled={!channel.ready || !!pending}
+        <TitleSlot><SessionHeader session={session} files={<ProjectFiles member={session.member.label} disabled={!channel.ready || !!pending}
           draft={drafts.text(session)} update={value=>drafts.update(session.id,value)}/>} opened={opened} toggle={() => showScene(!opened)} disabled={!!pending || !channel.ready} rename={title => act(session.id,async () => {
           await channel.change({type:'rename',projectKey,id:session.id,title});
         })}/>
+          {shell && <Button size="sm" variant="ghost" aria-label="刷新工作会话"
+            title={state.remaining!=null?'今日剩余 '+state.remaining+' 次':'刷新工作会话'} onClick={channel.refresh}>
+            <RefreshCw size={13}/></Button>}
+          {shell && active(session.rounds.at(-1)) && <Button variant="danger" size="sm" className="shrink-0"
+            disabled={stopping || session.rounds.at(-1)?.phase==='stopping'} aria-label="停止当前工作"
+            onClick={()=>act(session.id,async()=>{
+              await channel.change({type:'stop',projectKey,id:session.id,requestId:session.rounds.at(-1)!.id});
+            },true)}><Square size={11}/>停止</Button>}
+        </TitleSlot>
         <GroupBar key={groupOf(state,session.id)?.id ?? 'solo'} {...{session,state,channel,drafts,go,review,
           reviewers,onConsultDraft,onLeadDraft,onPreview,focus,dock,act,stoppingRound}} actionError={error}/>
         {session.forkedFrom && <div className="px-4 py-1.5 flex items-center gap-2 text-ink-secondary bg-hover">
@@ -236,7 +250,7 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
       </div>}
     </section>
     <div ref={setDock} data-group-dock="" className="peer empty:hidden w-[390px] min-h-0 shrink-0 border-l border-line bg-canvas"/>
-    {session && opened && <WorkScene key={session.id} session={session} channel={channel} wide={wide}
+    {session && opened && <WorkScene key={session.id} session={session} channel={channel} wide={!shell && wide}
       close={() => showScene(false)} review={review} preview={onPreview}/>}
 
   </div>;
@@ -270,19 +284,33 @@ function SessionHeader({session,disabled,rename,opened,toggle,files}:{
   const [editing, set] = useState(false);
   const [title, update] = useState('');
   const {member} = session;
-  return <header className="px-4 py-2.5 border-b border-line flex items-center gap-2 shrink-0">
+  const shell=useWorkbench();
+  return <div className={shell?'flex-1 flex items-center min-w-0 gap-1':'px-4 py-2.5 border-b border-line flex items-center gap-2 shrink-0'}>
+    {shell ? <>
+      <span className="shrink-0 text-ink-muted">工作</span>
+      <button type="button" title={session.title} aria-label="重命名工作会话" disabled={disabled}
+        className="group min-w-0 flex flex-1 items-center gap-1 text-[13px] font-medium cursor-pointer"
+        onClick={()=>{update(session.title);set(true);}}>
+        <span className="truncate">{session.title}</span><Pencil size={12} className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"/>
+      </button>
+      <span className="bg-hover flex gap-1.5 items-center shrink-0 max-w-[46%] rounded-full px-2.5 py-1.5"
+        title={[member.label,modelLabel(member),member.note].filter(Boolean).join(' · ')}>
+        <AgentDot agent={member.id}/><span className="truncate">{member.label}</span><span className="shrink-0">· 修改副本</span>
+      </span>
+    </> :
     <div className="flex-1 min-w-0">
       <h2 className="truncate text-sm font-semibold" title={session.title}>{session.title}</h2>
       <div className="flex items-center gap-1.5 mt-1 text-ink-secondary" title={[member.label,modelLabel(member),member.note].filter(Boolean).join(' · ')}>
         <AgentDot agent={member.id} size="xs"/><span className="truncate">{member.label} · {modelLabel(member)}</span>
       </div>
-    </div>
+    </div>}
     {files}
-    <Button size="sm" variant="ghost" className="shrink-0" aria-expanded={opened} onClick={toggle}>
-      <PanelRight size={14}/>工作现场
-    </Button>
-    <Button size="sm" variant="ghost" aria-label="重命名工作会话" disabled={disabled}
-      onClick={() => { update(session.title); set(true); }}><Pencil size={14}/></Button>
+    {!shell?.inspectOpen && <Button size="sm" variant="ghost" className="shrink-0" aria-expanded={opened} onClick={toggle}
+      title="查看工具、文件与活动" aria-label="工作现场">
+      <PanelRight size={14}/>{!shell && '工作现场'}
+    </Button>}
+    {!shell && <Button size="sm" variant="ghost" aria-label="重命名工作会话" disabled={disabled}
+      onClick={() => { update(session.title); set(true); }}><Pencil size={14}/></Button>}
     {editing && <Panel title="重命名工作会话" close={() => set(false)}>
       <input value={title} autoFocus aria-label="工作会话名称" maxLength={80} onChange={e => update(e.target.value)}
         className="rounded-lg p-2 bg-canvas border border-line"/>
@@ -291,7 +319,7 @@ function SessionHeader({session,disabled,rename,opened,toggle,files}:{
         <Button variant="primary" disabled={!title.trim() || disabled} onClick={() => { set(false); rename(title.trim()); }}>保存名称</Button>
       </div>
     </Panel>}
-  </header>;
+  </div>;
 }
 
 function History({session,review,disabled,recheck,rechecking,single,consult,draft,update}:{
@@ -299,6 +327,7 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
   session:WorkSession; review:(id:string)=>void; disabled:boolean; recheck:(id:string,head:string,exact?:boolean)=>void;
   single:boolean; consult:React.ReactNode; draft:string; update:(text:string)=>void;
 }) {
+  const shell=useWorkbench();
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const [limit, show] = useState(8);
@@ -334,20 +363,9 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
     observer.observe(node.firstElementChild!);
     return () => observer.disconnect();
   }, []);
-  return <div ref={scroll} onScroll={event => {
-    const node = event.currentTarget;
-    if (node.clientHeight) follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 40;
-  }} className="overflow-auto flex-1 min-h-0 px-4 py-3">
-    <div className="mx-auto max-w-3xl space-y-3">
-      {!rounds.length && <div className="space-y-2 pt-3 text-ink-secondary leading-relaxed break-all">
-        <h3 className="text-[14px] font-medium text-ink">由 {session.member.label} 执行</h3>
-        {session.forkedFrom && <p>已生成接续草稿，尚未发送。请核对候选来源和草稿。</p>}
-        <p>只交给这位成员。先在隔离环境修改并检查，审阅后再决定是否采纳。</p>
-        {session.member.note && <p>{session.member.note}</p>}
-      </div>}
-      {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>查看更早轮次</Button>}
-      {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round} member={session.member.label}
-        index={Math.max(0, rounds.length-limit)+i+1} current={last?.id === round.id} candidate={session.candidateId === round.id} review={review}/>)}
+  const checks=last?.head && last.ended && session.candidateId===last.id && last.canReview && last.phase==='pending';
+  const runningCheck=rechecking?.candidateId===last?.id && !!rechecking;
+  const actions=<>
       {source && <div className="flex items-center gap-2 flex-wrap text-xs text-ink-secondary">
         <Button size="sm" disabled={disabled || !restored} onClick={()=>restored && update(restored)}>
           {retry ? (draft?'追加原指令到草稿':'恢复原指令到草稿') : '生成修复草稿'}
@@ -373,12 +391,37 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
                   <span>重新检查在副本中逐项确认，不调用模型，不更改采纳条件。</span>
                 </>}
           </div>
-          <RecheckResults round={last}/>
+
           {fix && single && !rechecking && (last.checkPlan ? <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" disabled={disabled} onClick={()=>startCheck(true)}>按原计划重新验收</Button>
             <span>本地重跑原检查，全部通过后另建待审阅记录。保留首次结果，不自动采纳。</span>
           </div> : <p>这份旧记录缺少原检查参数，只能补充复验或继续修改。</p>)}
         </div>}
+  </>;
+  return <div ref={scroll} onScroll={event => {
+    const node = event.currentTarget;
+    if (node.clientHeight) follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 40;
+  }} className="overflow-auto flex-1 min-h-0 px-4 py-3">
+    <div className="mx-auto max-w-3xl space-y-3">
+      {!rounds.length && <div className="space-y-2 pt-3 text-ink-secondary leading-relaxed break-all">
+        <h3 className="text-[14px] font-medium text-ink">由 {session.member.label} 执行</h3>
+        {session.forkedFrom && <p>已生成接续草稿，尚未发送。请核对候选来源和草稿。</p>}
+        <p>只交给这位成员。先在隔离环境修改并检查，审阅后再决定是否采纳。</p>
+        {session.member.note && <p>{session.member.note}</p>}
+      </div>}
+      {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>查看更早轮次</Button>}
+      {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round} member={session.member.label}
+        {...(shell?.onInspect && shell.dir ? {onInspect:(tab:NonNullable<WorkbenchTarget['tab']>)=>
+          shell.onInspect?.({...workTarget(shell.dir!,session,round),tab})} : {})}
+        index={Math.max(0, rounds.length-limit)+i+1} current={last?.id === round.id} candidate={session.candidateId === round.id} review={review}/>)}
+      {last && (source || checks) && <RoundActions sessionId={session.id} runId={last.id} head={last.head}>
+        {shell && !runningCheck ? <details key={last.id} className="rounded-xl border border-line px-3 py-2 text-xs">
+          <summary className="cursor-pointer font-medium">检查选项{fix?' · 可生成修复草稿':retry?' · 可恢复指令':''}</summary>
+          <div className="space-y-2 mt-2">{actions}</div>
+        </details> : actions}
+      </RoundActions>}
+      {last && checks && <RecheckResults round={last}/>}
+
     </div>
   </div>;
 }

@@ -1,3 +1,5 @@
+import { useWorkbench } from './workbench';
+import { Settings, ChevronRight, ChevronDown } from 'lucide-react';
 import { shortcut } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
 import { providerId } from '../shared/types';
@@ -38,6 +40,7 @@ const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
 import { workingCount, quotaPercent, lowestQuota } from '../shared/activity';
 import { Signal } from './LiveActivity';
 interface SidebarProps {
+  projectTools?:React.ReactNode;
   onSessionDock?: (node: HTMLDivElement | null) => void;
   updateBlocker: string;
   activeTab: NavTab;
@@ -346,6 +349,7 @@ function TeamSummary({
 }
 
 export function Sidebar({
+  projectTools,
   onSessionDock,
   updateBlocker,
   activeTab,
@@ -373,6 +377,48 @@ export function Sidebar({
   onCycleMascotMode,
   isElectron,
 }: SidebarProps) {
+  const shell=useWorkbench();
+  const [menu,showMenu]=useState(false);
+  const [folded,fold]=useState(false);
+  const settings=useRef<HTMLDivElement>(null);
+  const trigger=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{fold(false);showMenu(false);},[currentProject?.path,activeTab]);
+  useEffect(()=>{
+    if (!menu) return;
+    const outside=(e:PointerEvent)=>{
+      if (!settings.current?.contains(e.target as Node)) showMenu(false);
+    };
+    const escape=(e:KeyboardEvent)=>{
+      if (e.key==='Escape' && !document.querySelector('dialog[open]')) {
+        showMenu(false);
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown',outside);
+    document.addEventListener('keydown',escape);
+    return ()=>{
+      document.removeEventListener('pointerdown',outside);
+      document.removeEventListener('keydown',escape);
+    };
+  },[menu]);
+  const showSessions=(type:'new'|'search')=>{
+    setSearch('');
+    fold(false);
+    if (activeTab!=='chat') onSelectTab('chat');
+    shell?.request(type);
+  };
+  useEffect(()=>{
+    if (!shell || !currentProject || activeTab==='chat') return;
+    const keys=(e:KeyboardEvent)=>{
+      if ((!e.ctrlKey && !e.metaKey) || e.code!=='KeyK' || e.isComposing || e.defaultPrevented || e.repeat ||
+          document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      onSelectTab('chat');
+      shell.request(e.shiftKey?'last':e.altKey?'history':'search');
+    };
+    window.addEventListener('keydown',keys);
+    return ()=>window.removeEventListener('keydown',keys);
+  },[activeTab,shell,currentProject,onSelectTab]);
   const background = Object.values(sessions).filter(
     (s) => s.activity !== 'idle' && s.path !== currentProject?.path,
   ).length;
@@ -399,7 +445,7 @@ export function Sidebar({
 
       {/* Primary navigation */}
       <nav className="px-2.5 shrink-0 space-y-0.5" aria-label="主导航">
-        {NAV_ITEMS.map((item) => {
+        {(shell ? NAV_ITEMS.slice(0,2) : NAV_ITEMS).map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
@@ -411,7 +457,7 @@ export function Sidebar({
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" strokeWidth={active ? 2 : 1.75} />
-              <span>{item.label}</span>
+              <span>{shell?(item.id==='chat'?'工作台':'总览'):item.label}</span>
               {item.id === 'board' && runningCount > 0 ? (
                 <span
                   className="ml-auto inline-flex items-center gap-1 text-[10px] font-mono font-medium px-1.5 py-0.5 rounded-full tabular-nums"
@@ -429,20 +475,24 @@ export function Sidebar({
             </button>
           );
         })}
+        {shell && currentProject && <button type="button" onClick={()=>showSessions('search')}
+          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] text-ink-secondary hover:bg-hover cursor-pointer">
+          <Search size={16}/>搜索会话<span className="ml-auto text-[10px] font-mono text-ink-muted">{shortcut}K</span>
+        </button>}
       </nav>
       <div className="pt-4 px-3 flex flex-col flex-1 min-h-0">
         <div className="flex items-center justify-between mb-1.5 px-1.5">
-          <span className="text-[10px] font-medium uppercase tracking-[0.06em] text-ink-muted">
+          <button type="button" onClick={()=>onSelectTab('projects')} title="项目管理" className="cursor-pointer text-[11px] font-medium text-ink-muted hover:text-ink">
             我的项目
             {!!background && <span className="ml-2 text-activity">后台 {background}</span>}
-          </span>
+          </button>
           <button
             type="button"
             onClick={onNewProject}
             title="新建或导入项目"
             className="app-no-drag p-1 -mr-1 rounded text-ink-muted hover:text-ink hover:bg-hover transition-colors cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <span className="flex items-center gap-1 text-[11px]"><Plus className="w-3.5 h-3.5" />{shell && '新项目'}</span>
           </button>
         </div>
         {projects.length === 0 ? (
@@ -506,9 +556,17 @@ export function Sidebar({
                         : 'text-ink-secondary hover:bg-hover hover:text-ink'
                     }`}
                   >
+                    {shell && <button aria-label={'展开项目 '+proj.name} className="shrink-0 text-ink-muted cursor-pointer"
+                      aria-expanded={isCurrent && activeTab==='chat' && !folded} onClick={()=>{
+                        if (isCurrent && (activeTab==='chat' || shell.quick.length)) fold(!folded);
+                        else if (isCurrent) onSelectTab('chat');
+                        else onSelectProject(proj.path);
+                      }}>
+                      {isCurrent && activeTab==='chat' && !folded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
+                    </button>}
                     <button
                       type="button"
-                      onClick={() => onSelectProject(proj.path)}
+                      onClick={() => {if (isCurrent) fold(false);onSelectProject(proj.path);}}
                       title={isWorking ? [proj.path, ws.phase, ws.runTitle].filter(Boolean).join('\n') : proj.path}
                       className="app-no-drag flex items-center gap-2 flex-1 min-w-0 py-0.5 text-left cursor-pointer"
                     >
@@ -519,7 +577,7 @@ export function Sidebar({
                           title={ACTIVITY_LABEL[activity]}
                         />
                       ) : (
-                        <Folder className={`w-3.5 h-3.5 shrink-0 ${isCurrent ? 'text-ink' : 'text-ink-muted'}`} />
+                        !shell && <Folder className={`w-3.5 h-3.5 shrink-0 ${isCurrent ? 'text-ink' : 'text-ink-muted'}`} />
                       )}
                       <span className="truncate flex-1">{proj.name}</span>
                       {request && ws.requests ? (
@@ -548,6 +606,10 @@ export function Sidebar({
                         </span>
                       ) : null}
                     </button>
+                    {isCurrent && shell && <button type="button" title="新建会话" aria-label="新建会话"
+                      className="shrink-0 rounded p-1 hover:bg-hover text-ink-secondary cursor-pointer" onClick={()=>showSessions('new')}>
+                      <Plus size={15}/>
+                    </button>}
                     <ProjectActionsMenu
                       project={proj}
                       isElectron={isElectron}
@@ -557,7 +619,17 @@ export function Sidebar({
                       onRemoveRequest={onRemoveProjectRequest}
                     />
                   </div>
-                  {isCurrent && activeTab === 'chat' && onSessionDock && <div ref={onSessionDock}/>}
+                  {isCurrent && activeTab === 'chat' && onSessionDock && <div hidden={folded} ref={onSessionDock}/>}
+                  {isCurrent && activeTab!=='chat' && shell && !folded && <div className="py-1 pl-2 text-xs">
+                    {shell.quick.map(entry=><button key={entry.key} type="button" onClick={()=>{
+                      shell.request('jump',entry.key);
+                      onSelectTab('chat');
+                    }} className="flex gap-2 items-center cursor-pointer hover:bg-hover rounded-lg text-left w-full px-2 py-1.5"
+                      title={[entry.member,entry.title,entry.status].filter(Boolean).join(' · ')}>
+                      <span className="shrink-0 text-ink-muted text-[10px]">{{lead:'主线',work:'工作',consult:'问问'}[entry.kind]}</span>
+                      <span className="truncate">{entry.title}</span>
+                    </button>)}
+                  </div>}
                   </div>
                 );
               })}
@@ -602,6 +674,29 @@ export function Sidebar({
             >
               {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
             </button>
+            {shell && <div ref={settings} className="relative">
+              <button ref={trigger} type="button" aria-label="设置" aria-expanded={menu}
+                className="size-7 rounded-lg hover:bg-hover text-ink-secondary cursor-pointer inline-flex items-center justify-center"
+                onClick={()=>showMenu(!menu)}><Settings size={15}/></button>
+              <div data-project-tools="" className={'absolute bottom-9 -right-1 z-40 w-[240px] text-xs rounded-xl p-2 border border-line elevated-panel shadow-xl '+
+                (menu?'':'invisible pointer-events-none [&_dialog]:visible [&_dialog]:pointer-events-auto')}>
+                <p className="px-2 py-1.5 text-ink-muted">应用</p>
+                {NAV_ITEMS.slice(2).filter(item=>item.id!=='deliverables').map(({id,icon:Icon,shortcut:keys})=>
+                  <button key={id} className="flex items-center gap-2 w-full p-2 hover:bg-hover rounded-lg cursor-pointer"
+                    onClick={()=>{showMenu(false);onSelectTab(id);}}>
+                    <Icon size={14}/>{id==='projects'?'项目管理':id==='accounts'?'账号与工具':'路由与配置'}
+                    <span className="ml-auto text-ink-muted text-[10px]">{keys}</span>
+                  </button>)}
+                {currentProject && <p className="border-t border-line mt-1 pt-2 px-2 text-ink-muted truncate">当前项目 · {currentProject.name}</p>}
+                <button type="button" className="flex items-center gap-2 w-full p-2 hover:bg-hover rounded-lg cursor-pointer"
+                  onClick={()=>{showMenu(false);onSelectTab('deliverables');}}>
+                  <PackageOpen size={14}/>成果与历史<span className="ml-auto text-ink-muted text-[10px]">{shortcut}6</span>
+                </button>
+                <div className="flex items-center gap-0.5 flex-wrap" onClick={e=>{
+                  if ((e.target as Element).closest('button') && !(e.target as Element).closest('dialog')) showMenu(false);
+                }}>{projectTools}</div>
+              </div>
+            </div>}
           </div>
         </div>
       </div>
