@@ -1,6 +1,6 @@
 import { appendSelection, draftChanged, reviewDestination, sourceChanged, type ReviewAppend } from '../../src/shared/reviewTransfer.js';
 import { sessionTitle } from '../../src/shared/sessionTitle.js';
-import type { CoordinationGrant, CoordinationRecord } from '../../src/shared/coordination.js';
+import type { CoordinationGrant, CoordinationRecord, Reassignment } from '../../src/shared/coordination.js';
 import { Coordinations, type Binding, type CoordinationHooks } from './coordination.js';
 import { checkAgain, pinCandidate } from './recheck.js';
 import { checkFiles } from '../../../src/core/attachments.js';
@@ -130,6 +130,9 @@ export class WorkCenter {
   }
   async coordinationStatus(dir: string, id: string): Promise<CoordinationRecord> {
     return this.coordination.status(dir, id);
+  }
+  async reassignCoordination(dir: string, input: Reassignment): Promise<CoordinationRecord> {
+    return this.coordination.reassign(dir, input);
   }
   async stopCoordination(dir: string, id: string, taskId?: string): Promise<CoordinationRecord> {
     return this.coordination.stop(dir, id, taskId);

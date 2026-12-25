@@ -6,6 +6,7 @@ import { atomicJson } from '../../../src/core/configFiles.js';
 import { objectId } from '../../../src/core/review.js';
 import type { CoordinationRecord } from '../../src/shared/coordination.js';
 import type { WorkState } from '../../src/shared/workSessions.js';
+import { verifySnapshot } from './coordinationEvidence.js';
 import { combination, type WorkBook } from './store.js';
 
 const count = z.number().int().safe().nonnegative();
@@ -73,6 +74,8 @@ const schema = z.object({
         taskId: name,
         sessionId: id.optional(),
         roundId: run.optional(),
+        resultHead: hash.optional(),
+        reassigned: z.object({ sessionId: id, member: agentIdSchema }).optional(),
         phase: z.enum(['queued', 'stopped', 'blocked']),
         message: z.string().max(1000),
       }),
@@ -129,6 +132,19 @@ export function readLedger(book: WorkBook, token: string): Ledger {
     r.calls > r.grant.callLimit
   )
     throw invalid();
+  // The draft and its backlink share one atomic file. A crash before the
+  // second write must neither hide the draft nor allow duplicate creation.
+  for (const { reassignedFrom: origin, session } of book.entries.values()) {
+    if (origin?.id !== token) continue;
+    const task = r.tasks.find((t) => t.taskId === origin.taskId);
+    if (
+      !task ||
+      task.sessionId === session.id ||
+      (task.reassigned && (task.reassigned.sessionId !== session.id || task.reassigned.member !== session.member.id))
+    )
+      throw invalid();
+    task.reassigned = { sessionId: session.id, member: session.member.id };
+  }
   // A different process may still own this file. Never turn a read into
   // a write, a retry, or a claim on someone else's running operation.
   if (r.phase === 'running' || r.phase === 'combining') {
@@ -137,32 +153,30 @@ export function readLedger(book: WorkBook, token: string): Ledger {
   }
   return r;
 }
-export function snapshot(ledger: Ledger, view: WorkState): CoordinationRecord {
+export function snapshot(ledger: Ledger, view: WorkState, book: WorkBook): Promise<CoordinationRecord> {
   const result: CoordinationRecord = {
     ...ledger,
-    tasks: ledger.tasks.map(({ roundId, ...t }, i) => {
+    tasks: ledger.tasks.map(({ roundId, resultHead, ...t }, i) => {
       const s = view.sessions.find((s) => s.id === t.sessionId);
       const task = ledger.grant.tasks[i];
-      const round = s?.rounds.find((r) => r.id === roundId);
+      const index = s?.rounds.findIndex((r) => r.id === roundId) ?? -1;
+      const round = s?.rounds[index];
+      const previous = s?.rounds[index - 1];
       if (
         (t.sessionId && (!s || s.member.id !== task.member || s.member.fingerprint !== task.fingerprint)) ||
-        (roundId && (!round || round.prompt !== task.prompt))
+        (roundId && (!round || round.prompt !== task.prompt || previous?.id !== task.lastId))
       )
-        return { ...t, phase: 'blocked', message: '未能核对原工作会话或轮次。' };
+        return {
+          ...t,
+          phase: 'blocked',
+          evidence: resultHead || round?.head ? 'unknown' : undefined,
+          message: '未能核对原工作会话或轮次。',
+        };
       if (round) return { ...t, round, phase: round.phase, message: round.message };
       if (ledger.phase === 'interrupted' && t.phase === 'queued')
         return { ...t, phase: 'blocked', message: '上次协调中断，未重新派发。' };
       return t;
     }),
   };
-  const combo = ledger.combination;
-  if (combo) {
-    const current = view.groups?.find((g) => g.combination?.id === combo.id)?.combination;
-    result.combination =
-      current && current.inputs.every((v, i) => v === combo.inputs[i] && current.heads[i] === combo.heads[i])
-        ? current
-        : { ...combo, canReview: false, stale: true, message: '组合已改变，请在工作会话中核对。' };
-  }
-  if (result.combination?.stale) result.combination = { ...result.combination, canReview: false };
-  return structuredClone(result);
+  return verifySnapshot(ledger, view, book, structuredClone(result));
 }

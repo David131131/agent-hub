@@ -143,6 +143,7 @@ const group = z.object({
   combination: combination.optional(),
 });
 const stored = z.object({
+  reassignedFrom: z.object({ id: uuid, taskId: z.string().min(1).max(256) }).optional(),
   group: group.optional(),
   projectKey: key,
   session: z.object({
