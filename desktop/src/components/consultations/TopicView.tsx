@@ -15,7 +15,7 @@ import type { Drafts } from './useDrafts';
 import type { useConsultations } from './useConsultations';
 
 function failureNote(name:string, note:string|undefined, question:boolean) {
-  const detail=note?.replace(/^咨询失败[，。]?/,'').replace(/(?:没有|未)自动重试。?$/,'');
+  const detail=note?.replace(/^(?:咨询失败[，。]?|未收到有效答复。)/,'').replace(/(?:没有|未)自动重试。?$/,'');
   const reason=!detail || /检查连接和本机日志|未能完成咨询，请检查接收方和连接/.test(detail)?'':detail;
   return ['这次没拿到 '+name+' 的回复。',reason,question?'原问题还在，未自动重发。':'未自动重发。'].filter(Boolean).join('');
 }
@@ -133,7 +133,7 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
     const latest=session.current.current;
     return live.current && latest?.projectKey===projectKey && !!latest.topics.find(t=>t.id===id &&
       t.member.fingerprint===recipient.fingerprint && t.messages.some(m=>m.id===source?.id &&
-        m.role==='assistant' && m.text===source.text));
+        m.role==='assistant' && m.text.replace(/\r\n?/g,'\n')===source.text));
   };
   function bringBack(part:string) {
     if(!canReturn())return;
@@ -184,8 +184,9 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
                   const range = window.getSelection();
                   const container = e.currentTarget.closest('article')?.querySelector('[data-reply]');
                   const part = range && container?.contains(range.anchorNode) && container.contains(range.focusNode) ? range.toString() : '';
-                  select(part && m.text.includes(part) ? part : '');
-                  choose({ id: m.id, name: recipient.name + ' · ' + topic.title, text: m.text });
+                  const original=m.text.replace(/\r\n?/g,'\n');
+                  select(part && original.includes(part) ? part : '');
+                  choose({ id: m.id, name: recipient.name + ' · ' + topic.title, text: original });
                   modal('return');
                 }}><Quote size={12}/>{topic.reviewSource?'带回复核意见':'选段带给负责人'}</Button>
             </div>
@@ -197,10 +198,10 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
       <div className="mx-auto max-w-3xl space-y-2">
         {note && <p role="status" className={'px-1 break-all max-h-14 overflow-auto ' +
           (phase === 'failed' || phase === 'interrupted' ? 'text-err' : 'text-activity')}>{note}</p>}
-        {failedQuestion && !text && !attachments.length && !obsolete && <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" disabled={!!pending || !!session.error} onClick={() => {
+        {failedQuestion && !attachments.length && !obsolete && (!text || !!failedQuestion.files?.length) && <div className="flex flex-wrap items-center gap-2">
+          {!text && <Button variant="secondary" size="sm" disabled={!!pending || !!session.error} onClick={() => {
             if (!drafts.text(topic) && !drafts.files.has(id)) drafts.update(id, failedQuestion.text);
-          }}>恢复问题到草稿</Button>
+          }}>恢复问题到草稿</Button>}
           {!!failedQuestion.files?.length && <span className="text-ink-muted">请重新选择附件。</span>}
         </div>}
         {reason && <div className="bg-warn-soft text-warn p-2 rounded-lg break-all">
@@ -275,6 +276,10 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
     {dialog === 'return' && visible && source && (topic.reviewSource ?
       <ReviewReturn topic={topic} origin={topic.reviewSource} initial={selection} source={source} close={close}
         recipient={leadName} lead={bringBack} live={canReturn} channel={workChannel} onOpenWork={onOpenWork}
+        verifyLead={async part=>{
+          await change({type:'verifyReviewQuote',projectKey,id,messageId:source.id,text:part});
+          if(!canReturn())throw Error('原讨论或项目已变化，请重新选取。');
+        }}
         blocked={session.error || reason || (topic.reviewSource.projectKey!==projectKey?'项目已变化，请重新选择。':undefined)}/> :
       <Excerpt sources={[source]} initial={selection} credit={attribution(recipient, session.dir)}
         recipient={leadName} limit={textLimit} close={close} accept={bringBack}/>)}

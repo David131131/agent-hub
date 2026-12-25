@@ -54,6 +54,7 @@ export type ConsultationCommand =
   | {type:'list'}
   | ({ projectKey: string } & (
     | {type:'create'; member:AgentId; fingerprint:string; reviewSource?:ReviewSource}
+    | {type:'verifyReviewQuote'; id:string; messageId:string; text:string}
     | {type:'rename'; id:string; title:string}
     | {type:'delete'; id:string}
     | {type:'draft'; id:string; text:string}

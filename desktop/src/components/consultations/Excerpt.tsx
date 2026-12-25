@@ -129,6 +129,7 @@ export function Excerpt({
               <Button
                 size="sm"
                 variant="ghost"
+                disabled={work?.pending}
                 onClick={() => {
                   ref.current?.focus();
                   ref.current?.select();
