@@ -3,6 +3,7 @@ import { Check, Plus, UsersRound, X } from 'lucide-react';
 import {
   AGENT_IDS,
   TASK_TYPES,
+  isLocalAgent,
   isProvider,
   memberId,
   modelSettings,
@@ -16,6 +17,7 @@ import {
   type TeamSettings,
 } from '../shared/types';
 import { agentMeta, TASK_TYPE_LABELS } from '../shared/routing';
+import { useUsage } from './UsageControls';
 import { AgentDot } from './ui/Icons';
 import { Button } from './ui/Button';
 import { EngineBadge, EnginePanel } from './engines/EnginePanel';
@@ -75,6 +77,18 @@ export function TeamPicker({
   const [source, setSource] = useState<ProviderId>(AGENT_IDS[0]);
   const [label, setLabel] = useState('');
   const members = roster(draft.enabledAgents, draft.agents);
+  const disabledProviders = new Set(statuses.filter(s => s.disabled).map(s => providerId(s.id)));
+  const accountDisabled = (id: AgentId) => disabledProviders.has(providerId(id));
+  const optionLabel = (id: AgentId) => agentMeta(id).name + (accountDisabled(id) ? ' · 账号已关闭' : '');
+  const statusFor = (id: AgentId) => statuses.find(s => s.id === id) ?? statuses.find(s => s.id === providerId(id));
+  const connected = (id: AgentId) => {
+    const s = statusFor(id);
+    // Local aliases can reference a different model from the provider's default.
+    return !accountDisabled(id) && s?.installed && s.auth === 'ok' && (!isLocalAgent(id) || s.id === id);
+  };
+  const localOnly = useUsage()?.settings.mode === 'local-only' || config.workMode === 'local-only';
+  const showLeadOptions = !localOnly && accountDisabled(saved.lead);
+  const connectedLeads = showLeadOptions ? draft.enabledAgents.filter(id => supportsRole(id, 'lead') && connected(id)) : [];
   const dirty = (adding && !!label.trim()) || (!!edits && teamSignature(draft) !== teamSignature(saved));
   const locked = busy || saving || !!pending;
   const workers = draft.enabledAgents.filter(id => canExecute(id, engines));
@@ -134,6 +148,10 @@ export function TeamPicker({
     }
   };
   const toggle = (id: AgentId, remove = false) => {
+    if (showLeadOptions && id === draft.lead) {
+      setError('请先选择其他负责人，再移除当前负责人。');
+      return;
+    }
     const enabled = draft.enabledAgents.includes(id);
     const next = members.filter((a) => (a === id ? !enabled && !remove : draft.enabledAgents.includes(a)));
     if (!next.length) {
@@ -210,6 +228,30 @@ export function TeamPicker({
           </p>
         )}
         <fieldset disabled={locked} className="min-w-0 space-y-4 disabled:opacity-65">
+          {showLeadOptions && (
+            <div className="rounded-xl bg-hover p-3 text-xs space-y-2">
+              <p className="text-warn">{agentMeta(saved.lead).name} 账号已关闭</p>
+              {connectedLeads.length ? (
+                <>
+                  <p>选择已连接的负责人，再点「保存团队」生效。</p>
+                  <div role="group" aria-label="已连接的负责人" className="flex flex-wrap gap-2">
+                    {connectedLeads.map(id => (
+                      <Button key={id} type="button" size="sm" aria-pressed={draft.lead === id}
+                        variant={draft.lead === id ? 'primary' : 'secondary'}
+                        onClick={() => {
+                          setDraft({ ...draft, lead: id });
+                          setError('');
+                        }}>
+                        {agentMeta(id).name}
+                      </Button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <p>团队中暂无已连接的负责人。请在下方勾选已连接的成员，或先到「模型与连接」连接账号。</p>
+              )}
+            </div>
+          )}
           {engines && onHubEngine && (
             <EnginePanel engines={engines} saved={saved} enabled={draft.enabledAgents}
               dirty={dirty} pending={pending} change={id => void changeEngine(id)}/>
@@ -239,7 +281,7 @@ export function TeamPicker({
                 >
                   {AGENT_IDS.map((id) => (
                     <option value={id} key={id}>
-                      {agentMeta(id).name}
+                      {optionLabel(id)}
                     </option>
                   ))}
                 </select>
@@ -269,7 +311,8 @@ export function TeamPicker({
           <div className="grid grid-cols-2 gap-2">
             {members.map((id) => {
               const selected = draft.enabledAgents.includes(id);
-              const s = statuses.find(a => a.id === id) ?? statuses.find(a => a.id === providerId(id));
+              const disabled = accountDisabled(id);
+              const s = statusFor(id);
               const custom = !isProvider(id);
               const engine = engines && memberEngine(id, engines);
               return (
@@ -294,7 +337,8 @@ export function TeamPicker({
                     </div>
                     <div className="text-[11px] text-ink-muted truncate">
                       {custom && agentMeta(providerId(id)).shortName + ' · '}
-                      {!selected
+                      {showLeadOptions && !selected && connected(id) && '已连接 · '}
+                      {disabled ? <span className="text-warn">账号已关闭</span> : !selected
                         ? (providerId(id) === 'dsh' || agentMeta(id).connection === 'api')
                           ? '未启用 · API 单独计费'
                           : '未启用'
@@ -304,7 +348,7 @@ export function TeamPicker({
                             ? agentMeta(id).connection ? '尚未连接' : '未登录'
                             : engine?.model || modelSettings(config.agents, id).model || (agentMeta(id).connection ? '连接默认模型' : 'CLI 默认模型')}
                     </div>
-                    {selected && s?.pingTarget && s.auth === 'ok' && (
+                    {selected && !disabled && s?.pingTarget && s.auth === 'ok' && (
                       <div className="text-[11px] text-ink-secondary mt-0.5 truncate">
                         {s.pingPassed && s.pingTarget === id
                           ? '已验证 · ' + (s.pingModel || modelSettings(config.agents, id).model || '默认模型')
@@ -314,7 +358,7 @@ export function TeamPicker({
                     {!engines && !supportsRole(id, 'worker') && (
                       <div className="text-[11px] text-ink-secondary mt-0.5">只读 · 规划与评审</div>
                     )}
-                    {selected && engine?.reason && engine.kind !== 'candidate' && engine.kind !== 'hub' && (
+                    {selected && !disabled && engine?.reason && engine.kind !== 'candidate' && engine.kind !== 'hub' && (
                       <div className="text-[11px] text-ink-secondary mt-0.5 break-all line-clamp-2" title={engine.reason}>
                         {engine.reason}
                       </div>
@@ -345,6 +389,7 @@ export function TeamPicker({
                   value={role === 'reviewer' && !draft.review ? '' : draft[role]}
                   onChange={(e) => {
                     const value = e.target.value as AgentId;
+                    setError('');
                     setDraft({
                       ...draft,
                       [role]: value || draft.lead,
@@ -356,8 +401,8 @@ export function TeamPicker({
                   {draft.enabledAgents
                     .filter((id) => supportsRole(id, role === 'lead' ? 'lead' : 'review'))
                     .map((id) => (
-                      <option key={id} value={id}>
-                        {agentMeta(id).name}
+                      <option key={id} value={id} disabled={accountDisabled(id)}>
+                        {optionLabel(id)}
                       </option>
                     ))}
                   {role === 'reviewer' && <option value="">关闭模型总结</option>}
@@ -399,7 +444,7 @@ export function TeamPicker({
                       )}
                       {workers.map((id) => (
                         <option value={id} key={id}>
-                          {agentMeta(id).name}{memberEngine(id, engines).kind === 'hub' ? ' · Hub' : ''}
+                          {optionLabel(id)}{memberEngine(id, engines).kind === 'hub' ? ' · Hub' : ''}
                         </option>
                       ))}
                     </select>

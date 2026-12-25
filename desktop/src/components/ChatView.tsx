@@ -141,7 +141,8 @@ export function ChatView({
   onHighlightTeam,
 }: ChatViewProps) {
   const usage = useUsage();
-  const ready = availableAgentSet(statuses);
+  const disabledProviders = new Set(statuses.filter(s => s.disabled).map(s => providerId(s.id)));
+  const ready = availableAgentSet(statuses.filter(s => !disabledProviders.has(providerId(s.id))));
   if (usage) config = applyUsageSettings(config, usage.settings, ready);
   else if (config.workMode === 'local-only') {
     // A restored plan can render before the usage provider is available.
@@ -149,9 +150,10 @@ export function ChatView({
   }
   // Apply the saved usage mode before checking the account. A project can have
   // a paused default cloud lead and still use its enabled local lead.
-  if (statuses.some(s => s.disabled && providerId(s.id) === providerId(config.lead))) {
+  const leadDisabled = disabledProviders.has(providerId(config.lead));
+  if (leadDisabled) {
     leadReady = false;
-    leadError = '负责人已关闭，请在「模型与连接」中启用，或在「项目团队」中更换负责人。';
+    leadError = '负责人账号已关闭。请在「项目团队」选择已连接的负责人，或在「模型与连接」中重新启用账号。';
   }
   const localOnly = config.workMode === 'local-only';
   if (localOnly && !config.enabledAgents.some(id=>ready.has(id))) {
@@ -320,17 +322,24 @@ export function ChatView({
           )}
           {!leadReady && mode === 'chat' ? (
             <div
-              className="rounded-xl px-4 py-3 flex items-start gap-3 text-[13px]"
+              className="rounded-xl px-4 py-3 flex flex-wrap items-start gap-3 text-[13px]"
               style={{ color: 'var(--status-warn)', backgroundColor: 'var(--status-warn-soft)' }}
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <div className="flex-1">
+              <div className="flex-1 min-w-48">
                 <div className="font-medium mb-0.5">{setupRequired?'完成连接后即可开始对话':<>Lead（{agentMeta(config.lead).name}）暂未就绪</>}</div>
                 <p className="m-0 opacity-90">{setupRequired?'选择一个 Agent，完成安装、登录与测试。':leadError ?? '请在项目团队切换负责人，或先安装并登录。'}</p>
               </div>
-              <Button variant="secondary" size="sm" onClick={onOpenAccounts}>
-                打开连接向导
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {!setupRequired && !localOnly && onOpenTeam && (
+                  <Button type="button" variant="primary" size="sm" onClick={onOpenTeam}>
+                    更换负责人
+                  </Button>
+                )}
+                <Button variant="secondary" size="sm" onClick={onOpenAccounts}>
+                  打开连接向导
+                </Button>
+              </div>
             </div>
           ) : null}
 
@@ -423,11 +432,13 @@ export function ChatView({
               ) : null}
               <h2 className="text-[24px] font-semibold tracking-[-0.025em] text-ink mb-2">直接说你想做什么</h2>
               <p className="text-[14px] text-ink-muted max-w-[460px] mx-auto leading-relaxed mb-5">
-                {canExecute
-                  ? <>{agentMeta(config.lead).shortName} 会先拆分任务，等你确认计划后再执行。</>
-                  : workers.length
-                    ? '暂时没有可用的执行成员，可以先讨论方案或检查团队连接与额度。'
-                    : '当前团队只读，可以分析资料、拟大纲和总结。'}
+                {leadDisabled && !setupRequired && !localOnly
+                  ? '选好负责人并保存团队后，再发送消息。'
+                  : canExecute
+                    ? <>{agentMeta(config.lead).shortName} 会先拆分任务，等你确认计划后再执行。</>
+                    : workers.length
+                      ? '暂时没有可用的执行成员，可以先讨论方案或检查团队连接与额度。'
+                      : '当前团队只读，可以分析资料、拟大纲和总结。'}
               </p>
 
               {mode === 'chat' && !assistance && (
