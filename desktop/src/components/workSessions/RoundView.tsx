@@ -4,7 +4,7 @@ import { ChevronRight, FileDiff, ListChecks } from 'lucide-react';
 import type { WorkRound } from '../../shared/workSessions';
 import { receipts } from './guidance';
 import { Button } from '../ui/Button';
-import { WorkReply, EvidenceBrief } from '../briefs/Brief';
+import { WorkPrompt, WorkReply, EvidenceBrief } from '../briefs/Brief';
 import { roundNext } from '../briefs/model';
 import { active, checkName, continuityName, phaseName, usage, verificationName } from './model';
 
@@ -23,7 +23,7 @@ export function RoundView({ round, index, current, candidate, review, member }: 
   const [expanded, setExpanded] = useState(false);
   const details = (current || expanded) && <div className="space-y-2.5 text-xs leading-relaxed [overflow-wrap:anywhere]">
     <div className="ml-auto w-fit max-w-[94%] px-3 py-2 rounded-2xl bg-hover text-[13px] whitespace-pre-wrap select-text">
-      {round.prompt}
+      <WorkPrompt key={round.id} text={round.prompt}/>
     </div>
     <div className="flex items-center gap-2 flex-wrap">
       <strong>第 {index} 轮</strong>
@@ -91,9 +91,9 @@ export function RoundView({ round, index, current, candidate, review, member }: 
         {' · 进度以应用记录为准'}
       </p>
       {round.answerTruncated && <p className="text-warn">回复已截断，只能查看本机保留的部分。</p>}
-      {round.answerTruncated===undefined && round.answer.length>=600 && round.answer.length<=601 &&
+      {round.answerTruncated===undefined && round.answer.length===600 &&
         <p className="text-warn">旧版记录可能不完整，请核对实际检查结果。</p>}
-      <WorkReply text={round.answer} alwaysShow={inProgress || phase==='failed' || phase==='interrupted' || !files.length}/>
+      <WorkReply text={round.answer} alwaysShow={inProgress || (!files.length && phase!=='failed' && phase!=='interrupted')}/>
     </div>}
     {current && candidate && round.head && round.canReview && ['pending','failed'].includes(phase) && (
       <div data-inline-candidate={round.id} className="empty:hidden"><InlineResults key={round.phase} runId={round.id} /></div>

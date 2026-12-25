@@ -7,7 +7,7 @@ export function validAlert(value:number) {
 export function alertLabel(amount?:number) {
   return amount ? amount.toLocaleString('zh-CN') + ' Token 提醒' : 'Token 提醒关闭';
 }
-export const alertNote='按本次委托所有成员已报告的 Token 合计。达到提醒值后，在下次可控派发前确认。已发出的调用仍会消耗额度，单轮无法硬性封顶。';
+export const alertNote='按本次委托所有成员已报告的 Token 合计。达到提醒值后，后续每次可控派发前确认。已发出的调用仍会消耗额度，单轮无法硬性封顶。';
 
 export function hasDetails(row:UsageRecord) {
   const d=row.tokenUsage;
