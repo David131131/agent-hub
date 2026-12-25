@@ -35,6 +35,7 @@ export function GlobalResults({api, query, search, close, opening, setOpening}:P
   const [response,show]=useState<Response>();
   const [problem,fail]=useState('');
   const trimmed=query.trim();
+  const previousQuery=useRef(trimmed);
   const request=useMemo(()=>searchRequest(trimmed,filters,offset),[trimmed,filters,offset,generation]);
   const current=response?.request===request ? response : undefined;
   const result=current?.result;
@@ -51,6 +52,9 @@ export function GlobalResults({api, query, search, close, opening, setOpening}:P
   },[]);
   useEffect(()=>{
     let valid=true;
+    // Only typing is debounced. Scope, filter, retry and page changes can use a hot index immediately.
+    const delay=request.query && request.query!==previousQuery.current ? 75 : 0;
+    previousQuery.current=request.query;
     const timer=window.setTimeout(async()=>{
       try {
         const data=await latest.current.search(request);
@@ -64,7 +68,7 @@ export function GlobalResults({api, query, search, close, opening, setOpening}:P
       } catch(e) {
         if(valid) show({request,error:e instanceof Error && e.message || tr("暂时无法搜索，请重试。")});
       }
-    },trimmed ? 75 : 0);
+    },delay);
     return ()=>{valid=false;window.clearTimeout(timer);};
   },[request]);
   useEffect(()=>{selected.current?.scrollIntoView({block:'nearest'});},[cursor,result]);
@@ -139,11 +143,12 @@ export function GlobalResults({api, query, search, close, opening, setOpening}:P
     </div>
     {(problem || current?.error) && <div role="alert" className="text-xs text-err max-h-20 overflow-auto break-words">
       {problem || current?.error}
-      {current?.error && <button type="button" className="ml-2 underline cursor-pointer" onClick={()=>retry(n=>n+1)}>{tr("重试")}</button>}
+      {current?.error && <button type="button" className="ml-2 underline cursor-pointer" onClick={()=>{input.current?.focus();retry(n=>n+1);}}>{tr("重试")}</button>}
     </div>}
     {result?.incomplete && <p className="text-xs text-warn">{tr("部分项目未能完整搜索，结果可能不全。")}</p>}
     <div role="listbox" id={list} aria-label={tr("跨项目搜索结果")} aria-busy={!current}
-      className="min-h-0 max-h-[39vh] overflow-y-auto space-y-1">
+      className={'min-h-0 max-h-[39vh] overflow-y-auto space-y-1 '+
+        (!current && (response?.result?.rows.length ?? 0)>3 ? 'h-[39vh]' : '')}>
       {rows.map((hit,i)=>{
         const Icon=icons[hit.kind];
         const date=hit.updatedAt>0 ? new Date(hit.updatedAt) : null;

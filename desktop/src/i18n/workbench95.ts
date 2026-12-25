@@ -25,5 +25,6 @@ export const workbench95: Readonly<Record<string, string>> = {
   "查看团队动态": "View team activity",
   "动态": "Activity",
   "团队动态": "Team activity",
-  "当前没有进行中的任务或讨论": "No tasks or discussions are active."
+  "当前没有进行中的任务或讨论": "No tasks or discussions are active.",
+  "点击成员名称定位，空闲时可新建会话": "Select a name to open its task or start a session when idle"
 };

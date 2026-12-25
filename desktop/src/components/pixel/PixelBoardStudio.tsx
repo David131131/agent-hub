@@ -259,7 +259,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
   return (
     <section
       aria-label={tr("像素工位")}
-      className="rounded-2xl bg-surface/70 border border-line overflow-hidden"
+      className="@container rounded-2xl bg-surface/70 border border-line overflow-hidden"
     >
       <div className="px-4 py-2 flex items-center gap-2 text-[11.5px]">
         <button
@@ -281,8 +281,8 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
             <PixelHandoffCue fromAgent={latestHandoff.fromAgent} toAgent={latestHandoff.toAgent} size={24} />
           </div>
         ) : null}
-        {!collapsed && !compact && <span className="ml-auto text-[10.5px] text-ink-muted truncate hidden sm:inline">
-          {team ? tr("点击角色互动 · 选择成员名称开始会话") : tr("点击角色互动")}
+        {!collapsed && !compact && <span className={'ml-auto text-[10.5px] text-ink-muted truncate hidden '+(team?'@[820px]:inline':'sm:inline')}>
+          {team ? tr("点击成员名称定位，空闲时可新建会话") : tr("点击角色互动")}
         </span>}
         {team && <StudioActivities team={team}/>}
       </div>
