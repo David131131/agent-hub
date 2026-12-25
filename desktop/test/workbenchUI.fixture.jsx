@@ -1,0 +1,157 @@
+// Local fake host with durable state across React remounts, no real account or network.
+import { createRoot } from 'react-dom/client';
+import { ConsultationWorkspace } from '../src/components/consultations';
+import {useState} from 'react';
+import {WorkbenchProvider} from '../src/components/workbench';
+import {Sidebar} from '../src/components/Sidebar';
+import {TitleBar} from '../src/components/TitleBar';
+import {ConversationBar} from '../src/components/ConversationBar';
+import {ModelPickerBar} from '../src/components/ModelPickerBar';
+import {ActionContext} from '../src/components/inspection/RoundActions';
+
+const root = createRoot(document.getElementById('root'));
+const actions = [], delayed = [], flags = {};
+const all = type => actions.filter(e=>e.type===type);
+const el = selector=>document.querySelector(selector);
+const btn = text=>[...(el('dialog[open]')||document).querySelectorAll('button')].find(b=>
+  b.checkVisibility({visibilityProperty:true}) && [b.ariaLabel,b.title,b.textContent.trim()].includes(text));
+const field = label=>el('[aria-label="'+label+'"]');
+const has = text=>document.body.innerText.includes(text);
+function change(label,value){
+  const node=field(label);
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node),'value').set.call(node,value);
+  node.dispatchEvent(new Event(node.nodeName==='SELECT'?'change':'input',{bubbles:true}));
+}
+const codex = {id:'codex',label:'Codex',engine:'native',resume:'native',fingerprint:'codex-a',liveInput:true};
+const claude = {...codex,id:'claude',label:'Claude',fingerprint:'claude-a',liveInput:false};
+const gemini = {id:'gemini',name:'Gemini',engine:'native',continuation:'native',fingerprint:'gemini-a',images:true};
+const first = {id:'run-1',taskId:'filter-1',phase:'pending',message:'候选版本已保存，等待你审阅。',
+  prompt:'给项目列表加一个「只看活跃项目」开关，刷新页面后保留我的选择。',ended:1751100001000,started:1751100000000,from:'a2345678d654654',head:'a94d2536bc759fc',
+  answer:'已在项目列表顶部添加筛选开关。开启后只显示正在执行或等待协助的项目，刷新页面时会沿用上次选择。',
+  activity:['读取项目列表','修改侧边栏','运行筛选回归测试'],files:['src/ProjectList.tsx','test/projectFilter.test.ts'],
+  checks:[{name:'项目筛选回归',state:'passed',durationMs:32,detail:'4 项断言全部通过'}],verification:'passed',calls:1,tokens:842,canReview:true};
+const work={projectKey:'project-a',revision:1,members:[codex,claude],remaining:8,sessions:[
+  {id:'filter',member:{...codex,liveInput:undefined},title:'只看活跃项目',draft:'',updated:4,candidateId:first.id,rounds:[first]},
+  {id:'search',member:claude,title:'搜索快捷键',draft:'',updated:1,rounds:[]},
+]};
+const consult={projectKey:'project-a',revision:1,members:[gemini],topics:[
+  {id:'design',member:gemini,title:'空白页引导',draft:'',phase:'idle',updated:3,calls:1,messages:[
+    {id:'a1',role:'assistant',text:'建议只保留一个主按钮，其他操作放在次要位置。',at:1751100000100}]},
+]};
+const wsListeners=new Set(), topicListeners=new Set();
+const last=()=>work.sessions[0].rounds.at(-1);
+function patch(fn){fn(last(),work);work.revision++;wsListeners.forEach(fn=>fn('A'));}
+function reply(){
+  consult.topics[0].messages.push({id:'a2',role:'assistant',at:Date.now(),text:'可以增加简短提示。'});
+  consult.revision++;
+  topicListeners.forEach(fn=>fn('A'));
+}
+
+const client = {
+  onWorkSessions(fn){wsListeners.add(fn);return ()=>wsListeners.delete(fn);},
+  onConsultations(fn){topicListeners.add(fn);return ()=>topicListeners.delete(fn);},
+  async consultations(path,command) {
+    if(path!=='A')return {...consult,projectKey:'project-b',topics:[]};
+    if(command.type==='send'){actions.push(command);throw Error('Unexpected live send');}
+    if(command.type==='list' && flags.unavailable)throw Error('暂时离线');
+    if(command.type==='list' && flags.delayLoad){
+      delete flags.delayLoad;
+      await new Promise(resolve=>delayed.push(resolve));
+    }
+    if(command.type==='create'){
+      actions.push({...command,type:'create-topic'});
+      const member=consult.members.find(m=>m.id===command.member);
+      consult.topics.unshift({id:'new-topic',member,title:'新问题',messages:[],draft:'',phase:'idle',updated:8,calls:0});
+      consult.revision++;
+    }
+    if(command.type==='stop'){
+      actions.push({...command,type:'stop-consult'});
+      Object.assign(consult.topics[0],{phase:'idle',requestId:undefined});
+      consult.revision++;
+    }
+    if(command.type==='draft'){consult.topics.find(t=>t.id===command.id).draft=command.text;consult.revision++;}
+    return structuredClone(consult);
+  },
+  async workSessions(path,c) {
+    if(path!=='A')return {...work,projectKey:'project-b',sessions:[]};
+    if(c.type==='list')return structuredClone(work);
+    if(c.projectKey!==work.projectKey)throw Error('旧项目');
+    actions.push(c);
+    const session=work.sessions.find(s=>s.id===c.id);
+    if(c.type==='draft'){
+      session.draft=c.text;
+    }
+    if(c.type==='create'){
+      const member=work.members.find(m=>m.id===c.member);
+      work.sessions.unshift({id:'new-work',member,title:'新工作',rounds:[],draft:'',updated:7});
+    }
+    if(c.type==='rename')session.title=c.title;
+    if(c.type==='stop')Object.assign(session.rounds.at(-1),{phase:'stopped',canSteer:false,message:'本轮已停止'});
+    work.revision++;
+    return structuredClone(work);
+  },
+};
+
+const projects=[{name:'项目管理工具',path:'A',isGit:true,isClean:true},{name:'工作日志',path:'B',isGit:true}];
+const histories=[
+  {id:'lead-A',title:'产品规划',snippet:'请检查搜索体验。',count:8,matchId:'m-8'},
+  {id:'past',title:'产品规划',snippet:'减少重复授权，支持键盘导航',count:3,matchId:'m-2',pendingAssistance:1},
+  {id:'other',title:'设计评审',snippet:'修改建议',count:1,matchId:'m-3'},
+].map(e=>({...e,updatedAt:'2026-01-05T12:00:00Z'}));
+const config={enabledAgents:['codex','claude'],lead:'codex',reviewer:'claude',review:true,agents:{codex:{},claude:{}}};
+function Host(){
+  const [dock,setDock]=useState(null),[slot,setSlot]=useState(null);
+  const [tab,to]=useState('chat'),[dir,move]=useState('A');
+  const [theme,setTheme]=useState('light'),[lead,select]=useState(histories[0]);
+  const [meeting,toggle]=useState(false);
+  const project=projects.find(p=>p.path===dir);
+  const workspace={path:dir,conversationId:dir==='A'?lead.id:'lead-B',conversationTitle:dir==='A'?lead.title:'工作日志',
+    activity:'idle',liveTasks:[],messages:[],requests:[],permissionMode:'ask',config};
+  const props={dir,client,workspace,statuses:[]};
+  const options={...props,onReview:id=>actions.push({id,type:'review'}),
+    onPreview:id=>actions.push({id,type:'preview'}),onAssistance:()=>{}};
+  const [panel,inspect]=useState(null);
+  const controls={
+    id:workspace.conversationId,title:workspace.conversationTitle,canCreate:true,
+    async list(q){
+      if(q==='大量历史')return Array.from({length:3000},(_,i)=>({...histories[2],title:'历史 '+i,id:'old-'+i}));
+      if(q==='读取失败')throw Error('不可用');
+      if(q==='旧查询')await new Promise(resolve=>delayed.push(resolve));
+      return dir==='B'?[]:histories.filter(e=>(e.title+e.snippet).includes(q||''));
+    },
+    select:r=>{actions.push({type:'select',...r});select(r);},
+    rename:title=>{lead.title=title;select({...lead});},
+    create:()=>actions.push({type:'newLead'}),
+  };
+  Object.assign(window,{to,move,inspect,theme:v=>{setTheme(v);document.documentElement.dataset.theme=v;}});
+  return <WorkbenchProvider dir={dir} onInspect={r=>{actions.push({type:'inspect',...r});inspect(panel?null:r);}}
+    inspectOpen={!!panel} onTargetChange={r=>window.target=r}>
+    <div className="h-full flex bg-canvas text-ink">
+      <Sidebar activeTab={tab} onSelectTab={to} currentProject={project} projects={projects} projectActivities={{}}
+        sessions={{[dir]:workspace}} onSelectProject={p=>{move(p);to('chat');}} updateBlocker="" opening=""
+        onSessionDock={setDock} projectTools={<><button onClick={()=>el('#team').showModal()}>项目团队</button><dialog id="team">团队设置</dialog></>}
+        quotas={[]} runningCount={0} totalCostUsd={0} theme={theme} mascotMode="auto"/>
+      <main className="flex-1 flex flex-col min-h-0 min-w-0">
+        <TitleBar project={project} activeTab={tab} projectActivity="idle" helpLabel="" />
+        {tab==='chat'?<div className="flex flex-1 min-h-0">
+          <div className="flex-1 min-w-0">
+            <ActionContext.Provider value={panel && slot?{node:slot,runId:panel.runId,sessionId:panel.id,head:panel.head}:null}>
+              <ConsultationWorkspace {...props} sessionDock={dock} work={options} onBringBack={()=>{}} onBoard={()=>{}}>
+                <ConversationBar {...controls}/>
+                <div className="p-4">主线正文</div>
+                <ModelPickerBar config={config} catalogs={[]} meetingEnabled={meeting}
+                  onToggleMeeting={()=>toggle(!meeting)} onUpdateAgent={async id=>actions.push({type:'model',id})}/>
+              </ConsultationWorkspace>
+            </ActionContext.Provider>
+          </div>
+          {panel && <div id="slot" className="w-[280px]" ref={setSlot}/>}
+        </div>:<div data-secondary="">{tab}</div>}
+      </main>
+    </div>
+  </WorkbenchProvider>;
+}
+Object.assign(window,{all,el,btn,field,change,has,actions,flags,delayed,work,patch,last,reply,consult,
+  key:(key,options={})=>(document.activeElement||window).dispatchEvent(new KeyboardEvent('keydown',
+    {key,code:key==='k'?'KeyK':key,bubbles:true,cancelable:true,...options})),
+  row:name=>[...document.querySelectorAll('aside button')].find(b=>b.innerText.includes(name))});
+root.render(<Host/>);
