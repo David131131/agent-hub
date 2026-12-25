@@ -99,7 +99,7 @@ const round = z.object({
   })).max(16).optional(),
   canReview: z.boolean().optional(),
 });
-const combination = z.object({
+export const combination = z.object({
   id: runId,
   inputs: z.tuple([runId, runId]),
   heads: z.tuple([hash, hash]),
@@ -119,6 +119,7 @@ const group = z.object({
   tasks,
   starting: versions,
   afterFirst: z.boolean(),
+  independent: z.boolean().optional(),
   transfer: z.object({ from: uuid, text: excerpt, accepted: z.boolean(), candidateId: runId }).optional(),
   combination: combination.optional(),
 });
@@ -167,7 +168,7 @@ export class WorkBook {
   ) {
     this.folder = workspacePaths(dir).workSessions;
     if (!existsSync(this.folder)) return;
-    this.checkFolder();
+    this.storageFolder();
     for (const name of readdirSync(this.folder)) {
       if (!name.endsWith('.json')) continue;
       try {
@@ -247,15 +248,16 @@ export class WorkBook {
       }
     }
   }
-  private checkFolder() {
+  storageFolder() {
     const parent = dirname(this.folder);
     mkdirSync(parent, { recursive: true, mode: 0o700 });
     if (!lstatSync(parent).isDirectory()) throw Error('会话存储目录已改变。');
     mkdirSync(this.folder, { recursive: true, mode: 0o700 });
     if (!lstatSync(this.folder).isDirectory()) throw Error('会话存储目录已改变。');
+    return this.folder;
   }
   save(row: StoredWork) {
-    this.checkFolder();
+    this.storageFolder();
     const data = stored.parse(row);
     if (data.projectKey !== this.projectKey || Buffer.byteLength(JSON.stringify(data, null, 2)) >= maxBytes)
       throw Error('会话过长或项目已经改变。');

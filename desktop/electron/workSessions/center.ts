@@ -1,3 +1,5 @@
+import type { CoordinationGrant, CoordinationRecord } from '../../src/shared/coordination.js';
+import { Coordinations, type Binding, type CoordinationHooks } from './coordination.js';
 import { checkFiles } from '../../../src/core/attachments.js';
 import { combine, prepareCombination } from './combine.js';
 import { checkTransfer, editGroup, groupOwner, groupView, inheritedSource } from './groups.js';
@@ -69,13 +71,40 @@ function reconcile(book: WorkBook, row: StoredWork, fresh = false) {
   return { ...s, rounds, blocked };
 }
 export class WorkCenter {
+  private readonly coordination: Coordinations;
   private books = new Map<string, WorkBook>();
   private jobs = new Map<string, Live>();
   onChange?: (dir: string, completed?: WorkSession) => void;
   constructor(
     private readonly projects: ProjectSessions,
     private readonly confirm: Confirm,
-  ) {}
+  ) {
+    this.coordination = new Coordinations({
+      projects,
+      book: (key) => {
+        const book = this.books.get(key);
+        if (!book) throw stale();
+        return book;
+      },
+      execute: (dir, action, binding) => this.execute(dir, action, binding),
+      notify: (dir) => this.notify(dir),
+    });
+  }
+  isCoordinating(dir: string) {
+    return this.coordination.has(dir);
+  }
+  startCoordination(dir: string, grant: CoordinationGrant, hooks: CoordinationHooks, draft = false): Promise<CoordinationRecord> {
+    return this.coordination.start(dir, grant, hooks, draft);
+  }
+  async coordinationStatus(dir: string, id: string): Promise<CoordinationRecord> {
+    return this.coordination.status(dir, id);
+  }
+  async stopCoordination(dir: string, id: string, taskId?: string): Promise<CoordinationRecord> {
+    return this.coordination.stop(dir, id, taskId);
+  }
+  stopAllCoordinations() {
+    this.coordination.stopAll();
+  }
   progress() {
     const live: Record<string, WorkProgress> = {};
     for (const [requestId, { dir, id, session, combination, role }] of this.jobs) {
@@ -100,7 +129,7 @@ export class WorkCenter {
   }
   forget(dir: string) {
     for (const [key, book] of this.books)
-      if (book.dir === dir && !this.projects.hasWorkSession(dir)) this.books.delete(key);
+      if (book.dir === dir && !this.isCoordinating(dir) && !this.projects.hasWorkSession(dir)) this.books.delete(key);
   }
   async request(dir: string, input: WorkCommand): Promise<WorkState> {
     if (input.type === 'steer') {
@@ -136,7 +165,13 @@ export class WorkCenter {
   }
 
   command(dir: string, input: WorkCommand): WorkState {
+    return this.execute(dir, input);
+  }
+
+  private execute(dir: string, input: WorkCommand, binding?: Binding): WorkState {
     const action = workCommand.parse(input);
+    if (!binding && this.isCoordinating(dir) && (action.type === 'run' || 'versions' in action))
+      throw Error('请先等待当前委托结束，或停止委托后再操作。');
     if (action.type === 'steer') throw stale(); // async requests only
     if (action.type === 'stop') {
       const job = this.jobs.get(action.requestId);
@@ -216,12 +251,13 @@ export class WorkCenter {
           ),
         (owner, group) => {
           const { combo, inputs } = prepareCombination(book, group);
-          const controller = new AbortController();
+          const controller = binding?.controller ?? new AbortController();
           if (this.jobs.has(combo.id)) throw stale();
           const claim = this.projects.claimWork(dir, controller);
           const before = group.combination;
           group.combination = combo;
           try {
+            binding?.combination(combo);
             book.save(owner);
           } catch (e) {
             group.combination = before;
@@ -241,7 +277,7 @@ export class WorkCenter {
             this.notify(dir);
           };
           notify();
-          void combine(this.projects, book, owner, claim.conversationId, controller.signal, combo, inputs, notify)
+          const done = combine(this.projects, book, owner, claim.conversationId, controller.signal, combo, inputs, notify, binding)
             .catch((error) => {
               combo.message = controller.signal.aborted
                 ? '已停止组合，成员候选未改变。'
@@ -264,7 +300,9 @@ export class WorkCenter {
               claim.release();
               notify();
             });
+          if (binding) binding.done = done;
         },
+        !!binding,
       );
       this.notify(dir);
       return state();
@@ -307,7 +345,7 @@ export class WorkCenter {
       if (s.rounds.length >= 100 || Buffer.byteLength(JSON.stringify(row, null, 2)) > 6 * 1024 * 1024)
         throw Error('工作会话已满，请另建会话。');
       checkBudget(dir);
-      const controller = new AbortController();
+      const controller = binding?.controller ?? new AbortController();
       const round: WorkRound = {
         id: newRunId(),
         taskId: 'work',
@@ -329,8 +367,9 @@ export class WorkCenter {
           s.title = round.prompt.split(/\r?\n/, 1)[0].replace(/\s+/g, ' ').slice(0, 45);
         }
         s.updated = round.started;
-        s.draft = '';
+        if (!binding) s.draft = '';
         s.rounds = [...s.rounds, round];
+        binding?.round(round);
         book.save(row);
       } catch (error) {
         Object.assign(s, before);
@@ -347,7 +386,8 @@ export class WorkCenter {
         role: pair ? (s.id === pair.ids[0] ? 'A' : 'B') : undefined,
       });
       this.notify(dir);
-      void this.run(book, row, round, target, controller.signal, claim, pair, inherited, action.evidence);
+      const done = this.run(book, row, round, target, controller.signal, claim, pair, inherited, action.evidence, binding);
+      if (binding) binding.done = done;
     } else {
       const before = { title: s.title, draft: s.draft, updated: s.updated };
       if (action.type === 'rename') {
@@ -378,6 +418,7 @@ export class WorkCenter {
     pair?: StoredWork['group'],
     inherited?: ReturnType<typeof inheritedSource>,
     evidence?: { runId: string; head: string; bytes: Uint8Array },
+    binding?: Binding,
   ) {
     const { dir } = book;
     const s = item.session;
@@ -398,7 +439,9 @@ export class WorkCenter {
         inherited,
         grouped: this.jobs.get(round.id)?.role,
         evidence,
+        binding,
         validateGroup: (source) => {
+          binding?.checkSource(source);
           if (!pair) return;
           const peer = book.entries.get(pair.ids.find((id) => id !== s.id)!);
           if (

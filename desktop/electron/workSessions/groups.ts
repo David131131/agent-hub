@@ -97,7 +97,7 @@ export function inheritedSource(book: WorkBook, group: Group | undefined, s: Wor
     owner = group.transfer.from;
     runId = group.transfer.candidateId;
   } else {
-    if (s.id !== group.ids[1]) return;
+    if (s.id !== group.ids[1] || group.independent) return;
     if (group.afterFirst) runId = book.entries.get(owner)?.session.candidateId ?? null;
   }
   if (!runId) return;
@@ -133,6 +133,7 @@ export function editGroup(
   sessions: WorkSession[],
   ready: (s: WorkSession) => boolean,
   combine: (owner: StoredWork, group: Group) => void,
+  coordinated = false,
 ) {
   const origin = book.entries.get(action.id);
   if (!origin) throw changed();
@@ -172,6 +173,7 @@ export function editGroup(
       tasks: action.tasks,
       starting: action.versions,
       afterFirst: action.afterFirst,
+      ...(coordinated && !action.afterFirst ? { independent: true } : {}),
     });
     return;
   }
