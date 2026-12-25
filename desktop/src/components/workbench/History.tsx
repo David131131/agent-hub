@@ -74,7 +74,7 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
           ref={offset+i===index?scroll:undefined} aria-current={e.key===active?'true':undefined}
           disabled={disabled(rows[offset+i])} onFocus={()=>move(offset+i)} onClick={()=>open(rows[offset+i])}>
           <span className="flex items-center gap-2">
-            <span className="text-ink-muted text-[11px] shrink-0">{h && h.id!==leadId ? '历史主线' : labels[e.page]}</span>
+            <span className="text-ink-muted text-[11px] shrink-0">{h && h.id!==leadId ? '历史主线' : shell.config && e.page==='consult' ? '单独讨论' : labels[e.page]}</span>
             <span className="truncate font-medium"><Highlight text={e.title} query={q}/></span>
             {e.key===active && <span className="text-[11px] text-ok shrink-0">当前</span>}
             <span className="text-[11px] text-ink-muted ml-auto max-w-[36%] truncate shrink-0">{h?dateLabel(h.updatedAt):e.member}</span>
