@@ -124,7 +124,7 @@ module.exports = async ({ win, step, check, button, click, capture, layout }) =>
   await check(`!document.querySelector('button[title^="选择 Claude"]')`);
   await step('agentHub.getConnections=async()=>structuredClone(savedCloud);agentHub.testAgent=async()=>{throw Error("unexpected cloud test")}');
   await button('账号');
-  await check("btn('官方 CLI').getAttribute('aria-pressed')==='true'");
+  await check("btn('官方 Agent').getAttribute('aria-pressed')==='true'");
   await button('云端 API', 200);
   await check("btn('测试已保存的连接').disabled && btn('测试已保存的连接').title.includes('仅本地')");
   await step('Object.assign(agentHub,savedConnections)');

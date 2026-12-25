@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { TextDecoder } from 'node:util';
+import { isDeepStrictEqual, parseEnv, TextDecoder } from 'node:util';
 import { dshKeyFile } from '../../src/core/adapters/dsh.js';
 
 // This file belongs to the user's official DSH installation. Never read a project .env,
@@ -36,13 +36,22 @@ export function saveDshKey(key: string) {
     throw Error('DSH 配置过于复杂，请先核对现有密钥设置。');
   const next = matches ? content.replace(pattern,line) :
     content + (content && !content.endsWith('\n') ? ending : '') + line + ending;
+  // A line that looks like a key can also be part of an unrelated multiline value.
+  // Keep the original formatting, but require that only the intended setting changes.
+  const original = parseEnv(content);
+  if (Buffer.byteLength(next) > 1024 * 1024 ||
+      (!matches && Object.hasOwn(original, 'DEEPSEEK_API_KEY')) ||
+      !isDeepStrictEqual(parseEnv(next), { ...original, DEEPSEEK_API_KEY: key }))
+    throw Error('DSH 配置过于复杂，请先核对现有密钥设置。');
   if (!current) {
     writeFileSync(file,next,{mode:0o600,flag:'wx',flush:true});
     return;
   }
   const tmp = file + '.' + randomUUID() + '.tmp';
-  writeFileSync(tmp,next,{mode:0o600,flag:'wx',flush:true});
+  const fd = openSync(tmp,'wx',0o600);
   try {
+    try { writeFileSync(fd,next,{flush:true}); }
+    finally { closeSync(fd); }
     const before = lstatSync(file);
     if (!valid(before) || before.dev !== current.dev || before.ino !== current.ino ||
         before.ctimeMs !== current.ctimeMs || before.size !== current.size) throw Error('DSH 配置已变化。');

@@ -59,6 +59,7 @@ writeFileSync(
   `#!/bin/sh
 case "$1" in
   --version) echo 'agy 1.6.3' ;;
+  login) [ "$#" = 2 ] && [ "$2" = '--status' ] || exit 3 ;;
   usage) echo '{"status":"success"}' ;;
   -p|--prompt) echo REVIEW_DISPATCHED >> "$AGENT_HUB_HOME/calls"; exit 1 ;;
   *) echo "$1" >> "$AGENT_HUB_HOME/probes"; exit 1 ;;

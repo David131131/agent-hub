@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { requireConnection } from '../providerAccess.js';
 import { isQuotaOrRateLimitError } from '../quota.js';
 import { runCommand, type ExecResult } from '../exec.js';
 import type { AgentId, AgentRunOptions, AgentRunResult, AgentStatus, AuthState, CommandSpec } from '../types.js';
@@ -44,13 +48,18 @@ export abstract class CliAdapter implements AgentAdapter {
     const version = (v.stdout.trim() || v.stderr.trim()).split('\n')[0];
     let { auth, detail } = await this.checkAuth(version);
     if (opts.ping) {
-      const r = await this.run('Reply with exactly the word OK and nothing else.', {
-        cwd: process.cwd(),
-        mode: 'readonly',
-        timeoutMs: 120_000,
-      });
-      auth = r.ok ? 'ok' : 'missing';
-      detail = r.ok ? '测试调用成功' : (r.error ?? '测试调用失败');
+      // Never load project instructions or attach a work session for a connection test.
+      const cwd = await mkdtemp(join(tmpdir(), 'agent-hub-ping-'));
+      try {
+        requireConnection(this.id);
+        const r = await this.run('Reply with exactly the word OK and nothing else.', {
+          cwd, mode: 'readonly', timeoutMs: 120_000,
+        });
+        auth = r.ok ? 'ok' : 'missing';
+        detail = r.ok ? '测试调用成功' : (r.error ?? '测试调用失败');
+      } finally {
+        await rm(cwd, { recursive: true, force: true, maxRetries: 2 });
+      }
     }
     return { id: this.id, name: this.name, installed: true, version, auth, detail };
   }

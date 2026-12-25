@@ -5,6 +5,7 @@ import { runCommand } from '../exec.js';
 import { PROVIDERS, KIMI_PACKAGE } from '../registry.js';
 import type { AgentRunOptions, AgentRunResult, AgentStatus } from '../types.js';
 import { CliAdapter } from './base.js';
+import { requireConnection } from '../providerAccess.js';
 import { canSendText, failedText, modelInstructions, readOnlyHint, textAnswer } from './text.js';
 import { reportedTokens } from './usage.js';
 
@@ -40,6 +41,7 @@ export class KimiAdapter extends CliAdapter {
     if (!state.installed)
       return { ...base, auth: 'unknown', detail: state.version ? upgrade : '未找到兼容的 Kimi Code CLI。' };
     if (opts.ping) {
+      requireConnection(this.id);
       const test = await this.run('Reply with OK.', { mode: 'readonly', cwd: tmpdir(), timeoutMs: 60000 });
       return { ...base, auth: test.ok ? 'ok' : 'missing', detail: test.ok ? '测试调用成功' : test.error };
     }

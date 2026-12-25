@@ -144,11 +144,8 @@ export function App() {
   const [quotaRevision, setQuotaRevision] = useState(0);
   const [configSnap, setConfigSnap] = useState<ConfigSnapshot | null>(null);
   const [runs, setRuns] = useState<HistoryRow[]>([]);
-  const [ready, setLeadReady] = useState(true);
-  const [leadIssue, setLeadError] = useState<string | undefined>();
-  const leadDisabled = configSnap && statuses.some(s => s.disabled && s.id === providerId(configSnap.effective.lead));
-  const leadReady = ready && !leadDisabled;
-  const leadError = leadDisabled ? '负责人已关闭，请在「模型与连接」中启用，或在「项目团队」中更换负责人。' : leadIssue;
+  const [leadReady, setLeadReady] = useState(true);
+  const [leadError, setLeadError] = useState<string | undefined>();
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [focusTask, setFocusTask] = useState<{path: string; runId?: string; taskId: string}>();
   const [newProjectOpen, setNewProjectOpen] = useState(false);

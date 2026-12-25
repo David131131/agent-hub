@@ -13,6 +13,7 @@ import { isQuotaOrRateLimitError } from '../quota.js';
 import { DSH_MODELS, DSH_PACKAGE, PROVIDERS } from '../registry.js';
 import type { AgentRunOptions, AgentRunResult, AgentStatus } from '../types.js';
 import { CliAdapter } from './base.js';
+import { requireConnection } from '../providerAccess.js';
 
 type DshConfig = HubConfig['agents']['dsh'];
 const sessionPattern = /^session-[a-z0-9-]{1,100}$/i;
@@ -203,6 +204,7 @@ export class DshAdapter extends CliAdapter {
     base.installed = true;
     if (!keyConfigured()) return { ...base, auth: 'missing', detail: keyHint };
     if (!opts.ping) return { ...base, detail: '已配置 DeepSeek API Key，尚未验证。按 API 用量计费。' };
+    requireConnection(this.id);
     const dir = mkdtempSync(join(tmpdir(), 'agent-hub-dsh-ping-'));
     try {
       const ping = await this.run('Reply only OK.', { cwd: dir, mode: 'readonly', timeoutMs: 120000 });

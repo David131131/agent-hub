@@ -270,7 +270,8 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   await step(`window.el=s=>document.querySelector(s);
     window.btn=t=>[...document.querySelectorAll('dialog[open] button')].find(b=>b.innerText.startsWith(t));
     btn('Codex').click()`);
-  await button('测试连接', 900);
+  await button('测试连接');
+  await button('开始测试', 900);
   await button('进入对话');
   await check(`${summary}.includes('Codex') && !${summary}.includes('Claude') && !${summary}.includes('Gemini')`);
   await check(`el('${strip}').innerText.includes('Codex') && el('${strip}').innerText.includes('43%')`);
@@ -289,8 +290,10 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   await step('agentHub.detectAgents=originalDetect');
   await button('重新检测', 550);
   await check(`${summary}.includes('Codex') && !${summary}.includes('Claude')`);
-  await button('重新登录');
-  await button('重新检测', 550);
+  await step("document.querySelector('#connection-claude [role=switch]').click()");
+  await button('确认关闭', 550);
+  await check("document.querySelector('#connection-claude [role=switch]').ariaChecked==='false'");
+  await step("document.querySelector('#connection-claude [role=switch]').click()", 550);
   await check(`${summary}.includes('Claude') && ${summary}.includes('Codex') && !${summary}.includes('Gemini')`);
   console.log('PASS sidebar quota bindings, setup, reload, logout and reconnect');
   await step("localStorage.setItem('agent-hub-setup','pending')");
@@ -301,18 +304,18 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   await button('重新检测', 640);
   await check("localStorage.getItem('agent-hub-setup')==='pending'");
   await step(`window.freeDetect=agentHub.detectAgents;
-    agentHub.detectAgents=async ()=>(await freeDetect(false)).map(s=>({...s, pingPassed:false}))`);
-  await button('测试连接 (Ping)', 620);
-  await check("localStorage.getItem('agent-hub-setup')==='pending'");
-  await step(`agentHub.detectAgents=async (...args)=>(await freeDetect(...args)).map(s=>({
-    ...s, pingPassed:args[0] && s.id==='codex', pingTarget:'claude'
-  }))`);
-  await button('测试连接 (Ping)', 1150);
-  await check("localStorage.getItem('agent-hub-setup')==='pending'");
-  await step(`agentHub.detectAgents=async (...args)=>(await freeDetect(...args)).map(s=>({
-    ...s, pingPassed:args[0] && s.id==='codex', pingTarget:s.id
-  }))`);
-  await button('测试连接 (Ping)', 1150);
+    window.testedNative=[];
+    agentHub.testAgent=async id=>{
+      testedNative.push(id);
+      return {...(await freeDetect(false)).find(s=>s.id===id),
+        pingPassed:testedNative.length>1,pingTarget:testedNative.length===2?'claude':id};
+    }`);
+  for (let attempt=1;attempt<=3;attempt++) {
+    await step("[...document.querySelectorAll('#connection-codex button')].find(b=>b.innerText==='测试连接').click()");
+    await button('开始测试', 640);
+    await check("testedNative.length==="+attempt+" && testedNative.every(id=>id==='codex')");
+    if (attempt<3) await check("localStorage.getItem('agent-hub-setup')==='pending'");
+  }
   await check("localStorage.getItem('agent-hub-setup')==='done' && localStorage.getItem('agent-hub-quota-providers')===JSON.stringify(['codex'])");
   await button('对话');
   await check("document.querySelector('textarea:not(:disabled)')");

@@ -7,6 +7,7 @@ import { listLocalModels } from '../../src/core/localModels/index.js';
 import { KimiAdapter } from '../../src/core/adapters/kimi.js';
 import { isLocalAgent, type ApiProvider } from '../../src/core/registry.js';
 import { runCommand } from '../../src/core/exec.js';
+import { providerPaused } from '../../src/core/providerAccess.js';
 import type { AgentModelCatalog, ModelOption } from '../src/shared/types.js';
 
 const CACHE_MS = 5 * 60_000;
@@ -57,8 +58,6 @@ async function readGemini(bin: string): Promise<ModelOption[]> {
   }
   return models;
 }
-
-import { providerPaused } from '../../src/core/providerAccess.js';
 
 export async function listModelCatalogs(projectDir?: string): Promise<AgentModelCatalog[]> {
   const cfg = loadConfig(projectDir);

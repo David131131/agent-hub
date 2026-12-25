@@ -456,7 +456,10 @@ function createWindow() {
     closeTrials('主窗口正在重新加载');
   });
   win.webContents.once('destroyed', () => cancelSetup?.());
-  win.webContents.on('render-process-gone', () => closeTrials('主窗口进程已退出'));
+  win.webContents.on('render-process-gone', () => {
+    cancelSetup?.();
+    closeTrials('主窗口进程已退出');
+  });
   mainWindow.on('closed', () => {
     closeTrials('主窗口已关闭');
     mainWindow = null;

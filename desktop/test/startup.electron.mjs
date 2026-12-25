@@ -77,6 +77,11 @@ app.once('browser-window-created', (_, win) => {
         const { workspace } = await run('agentHub.openProject(' + JSON.stringify(dir) + ')');
         assert.equal(workspace.messages.filter((m) => m.delivery?.outcome === 'reverted').length, 1);
         assert.equal(existsSync(join(dir, 'bridge.txt')), false);
+        assert.ok((await run("agentHub.detectAgents(false)")).find(s=>s.id==='codex').disabled);
+        assert.equal(await run("agentHub.connectionProgress('codex')"),null);
+        assert.equal(await run("agentHub.connectionAction('codex','enable').then(r=>r.ok)"),true);
+        assert.equal((await run('agentHub.openProject('+JSON.stringify(dir)+')')).leadReady,true);
+        console.log('PASS restart remembers the global pause and reuses the original sign-in when enabled');
         console.log('PASS cold restart reopened the saved project and preserved the undo');
         clearTimeout(timeout);
         app.exit(0);
@@ -112,9 +117,15 @@ app.once('browser-window-created', (_, win) => {
       await run(
         "window.button=t=>[...document.querySelectorAll('button')].find(b=>b.innerText.startsWith(t));button('稍后设置').click()",
       );
-      await until("button('测试连接 (Ping)')");
+      const testCodex = "[...document.querySelectorAll('#connection-codex button')].find(b=>b.innerText==='测试连接' && !b.disabled)";
+      await until(testCodex);
+      assert.equal(await run("document.querySelector('#connection-codex [role=switch]').ariaChecked"), 'true');
+      assert.doesNotMatch(await run("document.body.innerText"), /npm (?:i|install) |codex login|claude auth|agy login/);
       assert.equal(await run("localStorage.getItem('agent-hub-setup')"), 'pending');
-      await run("button('测试连接 (Ping)').click()");
+      await run(testCodex + '.click()');
+      await until("button('开始测试')");
+      assert.equal(await run("localStorage.getItem('agent-hub-setup')"), 'pending');
+      await run("button('开始测试').click()");
       await until("localStorage.getItem('agent-hub-setup')==='done'");
       assert.deepEqual(JSON.parse(await run("localStorage.getItem('agent-hub-quota-providers')")), ['codex']);
       await run("button('对话').click()");
@@ -260,6 +271,16 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(afterShot.messages.length, prior.messages.length);
       assert.equal(afterShot.activity, 'idle');
       console.log('PASS real preview capture attached to the active draft without sending');
+      await run("window.button=t=>[...document.querySelectorAll('button')].find(b=>b.innerText.startsWith(t));button('账号').click()");
+      const toggle = "document.querySelector('#connection-codex [role=switch]')";
+      await until(toggle + "?.ariaChecked==='true'");
+      await run(toggle + '.click()');
+      await until("button('确认关闭')");
+      await run("button('确认关闭').click()");
+      await until(toggle + "?.ariaChecked==='false' && !"+toggle+".disabled");
+      assert.equal((await open()).leadReady, false);
+      assert.equal(await run('agentHub.getQuotas(true,'+target+',["codex"]).then(q=>q.length)'),0);
+      console.log('PASS official switch pauses the lead and subscription reads');
       session.defaultSession.flushStorageData();
       console.log('PASS real IPC plan, isolated edit, diff, acceptance, undo, reload');
       clearTimeout(timeout);

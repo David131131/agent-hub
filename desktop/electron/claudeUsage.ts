@@ -40,6 +40,14 @@ let resultCache: { at: number; value: AgentQuota } | undefined;
 let grant: AbortController | undefined;
 export function setClaudeQuotaConsent(enabled: boolean) {
   if (enabled === !!grant) return;
+  resetClaudeQuota(enabled);
+}
+
+export function invalidateClaudeQuota() {
+  resetClaudeQuota(!!grant);
+}
+
+function resetClaudeQuota(enabled: boolean) {
   grant?.abort();
   grant = enabled ? new AbortController() : undefined;
   tokenCache = resultCache = cooldown = pending = undefined;

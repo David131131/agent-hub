@@ -95,7 +95,8 @@ export function ConnectionDialog({ controls: c, config, id, localOnly }: Connect
           if (value) void c.act('dshKey', value);
         }}>
           <p>密钥将以<strong className="text-warn">明文</strong>保存到本机 DSH 用户配置文件，替换原有密钥。调用可能单独计费。</p>
-          <input ref={key} aria-label="DeepSeek API 密钥" type="password" autoComplete="off" required maxLength={4096}
+          <input ref={key} aria-label="DeepSeek API 密钥" type="password" autoComplete="off" required
+            pattern="\s*[A-Za-z0-9._\-]{1,1024}\s*" title="请检查密钥格式和长度"
             placeholder="DeepSeek API 密钥" className="w-full bg-canvas border border-line text-ink rounded-lg p-2.5"/>
           <div className={footer}><Button type="button" variant="ghost" onClick={close}>取消</Button>
             <Button type="submit" variant="primary">保存并启用</Button></div>

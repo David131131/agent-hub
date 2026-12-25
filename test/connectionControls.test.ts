@@ -115,7 +115,9 @@ it('no credentials or raw subprocess errors survive cancellation or a failed att
   }});
   const login=c.action('kimi','login');
   expect(c.progress('kimi')?.code).toBe('DEMO-ONLY');
-  await c.action('kimi','cancel');
+  const cancellation=c.action('kimi','cancel');
+  expect(c.progress('kimi')).toBeNull();
+  await cancellation;
   expect(await login).toEqual({ok:false,message:'已取消。'});
   expect(c.progress('kimi')).toBeNull();
 });
@@ -144,6 +146,16 @@ it('limits DSH writes to the user file and preserves its other entries and line 
   expect(readFileSync(file,'utf8')).toBe('# original\r\nOTHER=untouched\r\nDEEPSEEK_API_KEY=key2\r\n');
   if(process.platform!=='win32')expect(statSync(file).mode&0o777).toBe(0o600);
   expect(existsSync(join(project,'.env'))).toBe(false);
+});
+it('never edits an apparent DSH setting inside another multiline value',()=>{
+  mkdirSync(dsh);
+  const file=join(dsh,'.env');
+  for (const contents of ['OTHER="line one\nDEEPSEEK_API_KEY=old\nlast line"\n',
+    'DEEPSEEK_API_KEY=first\nDEEPSEEK_API_KEY=second\n']) {
+    writeFileSync(file,contents);
+    expect(()=>saveDshKey('new-key')).toThrow();
+    expect(readFileSync(file,'utf8')).toBe(contents);
+  }
 });
 it.skipIf(process.platform==='win32')('rejects linked and readonly DSH files without damaging them',()=>{
   mkdirSync(dsh);

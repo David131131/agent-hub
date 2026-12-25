@@ -145,6 +145,12 @@ export function ChatView({
     // A restored plan can render before the usage provider is available.
     config = applyUsageSettings(config, { ...DEFAULT_USAGE, mode: 'local-only' }, ready);
   }
+  // Apply the saved usage mode before checking the account. A project can have
+  // a paused default cloud lead and still use its enabled local lead.
+  if (statuses.some(s => s.disabled && providerId(s.id) === providerId(config.lead))) {
+    leadReady = false;
+    leadError = '负责人已关闭，请在「模型与连接」中启用，或在「项目团队」中更换负责人。';
+  }
   const localOnly = config.workMode === 'local-only';
   if (localOnly && !config.enabledAgents.some(id=>ready.has(id))) {
     leadReady = false;

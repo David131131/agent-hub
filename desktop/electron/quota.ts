@@ -4,7 +4,7 @@ import { providerPaused } from '../../src/core/providerAccess.js';
 import { extractJson } from '../../src/core/json.js';
 import type { AgentQuota, QuotaBucket } from '../src/shared/types.js';
 import { fetchCodexQuota, stopQuotaServers } from './codexUsage.js';
-import { claudeQuotaGrant, disabledClaudeQuota, fetchClaudeQuota, setClaudeQuotaConsent } from './claudeUsage.js';
+import { claudeQuotaGrant, disabledClaudeQuota, fetchClaudeQuota, invalidateClaudeQuota } from './claudeUsage.js';
 
 interface AgyUsageBucket {
   id?: string;
@@ -50,10 +50,7 @@ export function resetProviderQuota(id: ProviderId) {
     geminiCache = undefined;
   }
   // Invalidate in-flight reads without granting consent or changing saved preferences.
-  if (id === 'claude' && claudeQuotaGrant()) {
-    setClaudeQuotaConsent(false);
-    setClaudeQuotaConsent(true);
-  }
+  if (id === 'claude') invalidateClaudeQuota();
 }
 export function fetchGeminiQuota(bin: string, force = false): Promise<AgentQuota> {
   const existing = pendingGemini.get(bin);

@@ -23,6 +23,8 @@ Object.assign(process.env, { HOME: root, AGENT_HUB_HOME: data, npm_config_offlin
 globalThis.fetch = async () => {
   throw Error('测试禁止使用外部连接');
 };
+// The default-name login path must always select our isolated fixture.
+process.env.PATH = root + ':' + process.env.PATH;
 mkdirSync(data);
 writeFileSync(join(data, 'config.json'), JSON.stringify({ agents, projectsDir }));
 registerHooks({
@@ -87,6 +89,7 @@ case "$1" in
   --version) echo 'codex-cli 1.0' ;;
   login) echo 'Logged in using fixture' ;;
   exec)
+    case "$PWD" in */agent-hub-ping-*) ;; *) exit 25 ;; esac
     cat >/dev/null
     while [ "$#" -gt 1 ]; do
       if [ "$1" = "-o" ]; then echo 'OK' > "$2"; exit 0; fi
@@ -131,6 +134,50 @@ esac
       assert.deepEqual(changes,[['codex',true],['codex',false]]);
       assert.equal((await invoke('testAgent','codex',path)).pingTarget,'codex');
     } finally { sender.send = original; }
+  });
+  await check('原生连接使用独立目录，取消不启用，成功后仅复查、不自动测试', async () => {
+    const config = join(data, 'config.json');
+    const original = readFileSync(config, 'utf8');
+    assert.equal(process.env.PATH.split(':')[0], root);
+    writeFileSync(join(root,'codex'), `#!/bin/sh
+case "$*" in
+  --version) echo 'codex-cli 1.0' ;;
+  'login status')
+    if [ -f "$HOME/signed-in" ]; then echo 'Logged in'; else echo 'Not logged in'; exit 1; fi ;;
+  login)
+    case "$PWD" in */hub-connect-*) ;; *) exit 3 ;; esac
+    echo 'https://invalid.test/?secret=fixture' >&2
+    echo "$PWD" > "$HOME/login-at"
+    if [ ! -f "$HOME/allow" ]; then exec /bin/sleep 30; fi
+    touch "$HOME/signed-in" ;;
+  *) touch "$HOME/unexpected"; exit 5 ;;
+esac
+`,{mode:0o700});
+    writeFileSync(config,JSON.stringify({agents:{...agents,codex:{bin:'codex'}},projectsDir}));
+    const act = action => invoke('connectionAction','codex',action);
+    try {
+      assert.equal((await act('disable')).ok,true);
+      assert.equal((await act('inspect')).status.auth,'missing');
+      const pending=act('login');
+      const marker=join(root,'login-at');
+      for(let tries=0; tries<150 && !existsSync(marker); tries++)
+        await new Promise(resolve=>setTimeout(resolve,20));
+      const progress = await invoke('connectionProgress','codex');
+      await act('cancel');
+      assert.equal((await pending).ok,false);
+      assert.ok(existsSync(marker));
+      assert.ok(progress?.message);
+      assert.doesNotMatch(JSON.stringify(progress), /invalid|secret|fixture|https:/);
+      assert.equal(existsSync(readFileSync(marker,'utf8').trim()),false);
+      assert.equal((await act('enable')).ok,false);
+      writeFileSync(join(root,'allow'),'');
+      const result=await act('login');
+      assert.ok(result.ok);
+      assert.doesNotMatch(JSON.stringify(result),/invalid|secret|fixture|https:/);
+      assert.equal(await invoke('connectionProgress','codex'),null);
+      assert.equal((await act('enable')).status.auth,'ok');
+      assert.equal(existsSync(join(root,'unexpected')),false);
+    } finally { writeFileSync(config,original); }
   });
   await check('Git 初始化中断后允许原目录续建一次，保留用户内容与团队', async () => {
     const previousPath = process.env.PATH;

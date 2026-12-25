@@ -40,7 +40,10 @@ export class ConnectionControls {
     }
   }
   disabled(id: ProviderId) { return this.paused.has(id); }
-  progress(id: ProviderId) { return this.jobs.get(id)?.progress ?? null; }
+  progress(id: ProviderId) {
+    const job = this.jobs.get(id);
+    return job && !job.controller.signal.aborted ? job.progress : null;
+  }
   cancelAll() { for (const job of this.jobs.values()) job.controller.abort(); }
 
   private set(id: ProviderId, disabled: boolean) {
