@@ -151,6 +151,7 @@ export function App() {
   const [configSnap, setConfigSnap] = useState<ConfigSnapshot | null>(null);
   const [runs, setRuns] = useState<HistoryRow[]>([]);
   const [leadReady, setLeadReady] = useState(true);
+  const [teamProbe, setTeamProbe] = useState<number>();
   const [leadError, setLeadError] = useState<string | undefined>();
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [focusTask, setFocusTask] = useState<{path: string; runId?: string; taskId: string}>();
@@ -746,6 +747,7 @@ export function App() {
       !isLocalAgent(s.id) || (configSnap && statuses.some(old => old.id === s.id) &&
         modelSettings(configSnap.effective.agents, s.id).model === modelSettings(next.effective.agents, s.id).model));
     setStatuses(known);
+    setTeamProbe(request);
     setLeadReady(leadReady && known.some(s => enabledAgents.includes(s.id) && s.installed && s.auth !== 'missing'));
     setLeadError(undefined);
     // A slow or unreachable CLI must not hold the saved dialog open.
@@ -758,6 +760,8 @@ export function App() {
     }).catch(err => {
       if (request === detection.current && currentPath.current === path)
         reportError(new Error('团队已保存，连接状态刷新失败。' + (err instanceof Error ? err.message : String(err))));
+    }).finally(() => {
+      setTeamProbe(current => current === request ? undefined : current);
     });
   };
 
@@ -1232,6 +1236,7 @@ export function App() {
               catalogs={catalogs}
               statuses={statuses}
               leadReady={leadReady&&!setupRequired}
+              checkingTeam={teamProbe !== undefined && teamProbe === detection.current}
               setupRequired={setupRequired}
               leadError={leadError}
               isThinking={isThinking}

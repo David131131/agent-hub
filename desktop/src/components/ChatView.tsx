@@ -38,6 +38,7 @@ interface ChatViewProps {
   catalogs: AgentModelCatalog[];
   statuses: AgentSnapshot[];
   leadReady: boolean;
+  checkingTeam?: boolean;
   setupRequired?:boolean;
   leadError?: string;
   isThinking: boolean;
@@ -109,6 +110,7 @@ export function ChatView({
   catalogs,
   statuses,
   leadReady,
+  checkingTeam,
   setupRequired,
   leadError,
   isThinking,
@@ -320,7 +322,12 @@ export function ChatView({
               </Button>
             </div>
           )}
-          {!leadReady && mode === 'chat' ? (
+          {!leadReady && mode === 'chat' && checkingTeam && !setupRequired && !leadDisabled ? (
+            <p role="status" className="flex items-center gap-2 py-2 text-[13px] text-ink-secondary">
+              <Loader2 size={14} className="motion-safe:animate-spin" />
+              团队已保存，正在核对 {agentMeta(config.lead).shortName} 的连接…
+            </p>
+          ) : !leadReady && mode === 'chat' ? (
             <div
               className="rounded-xl px-4 py-3 flex flex-wrap items-start gap-3 text-[13px]"
               style={{ color: 'var(--status-warn)', backgroundColor: 'var(--status-warn-soft)' }}
