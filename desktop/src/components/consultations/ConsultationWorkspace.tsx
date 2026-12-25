@@ -5,6 +5,7 @@ import { ArrowUpRight, BriefcaseBusiness, ChevronRight, ListTodo, MessageCircle,
 import type { ConsultationMember, ConsultationProps, ConsultationState, ConsultationTopic } from '../../shared/consultations';
 import type { WorkSessionProps } from '../../shared/workSessions';
 import { boundTo, matchesRoute, type Route } from '../workbench/members';
+import { TeamStudio } from '../workbench/TeamStudio';
 import { SessionSwitcher } from './SessionSwitcher';
 import { active, findWork } from '../workSessions/model';
 import { useWorkState, type Channel } from '../workSessions/useWorkState';
@@ -136,7 +137,8 @@ function Project(props: WorkspaceProps) {
           else if (entry.page === 'consult') go(entry.id);
           else navigate(false);
         }}/>;
-  return <PageContext.Provider value={shell && (state || !error || open || working || unavailablePicker) ? page : null}>
+  const memberPage = shell && (state || !error || open || working || unavailablePicker) ? page : null;
+  return <PageContext.Provider value={memberPage}>
   <div className="h-full min-h-0 flex flex-col text-ink" data-consultations="">
     {!shell && <nav aria-label="对话工作区" className="app-no-drag shrink-0 flex items-center gap-1 px-3 py-1.5 border-b border-line text-xs">
       <button className={tab(!open && !working)} aria-pressed={!open && !working} onClick={() => navigate(false)}>
@@ -158,6 +160,15 @@ function Project(props: WorkspaceProps) {
     </div>}
     </nav>}
     {shell && switcher}
+    {memberPage && <TeamStudio workspace={workspace} sessions={sessions} topics={state?.topics}
+      compact={shell?.inspectOpen} onOpen={target => {
+        switch (target.kind) {
+          case 'lead': navigate(false); break;
+          case 'board': onBoard(); break;
+          case 'consult': go(target.id); break;
+          case 'work': pickWork(target.id); showWork(); break;
+        }
+      }}/>}
     {shell && !state && error && <div role="alert" className="px-4 py-2 text-xs bg-warn-soft text-warn">
       暂时无法读取会话。{error}
       <Button size="sm" variant="ghost" onClick={refresh}>重新读取</Button>

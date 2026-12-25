@@ -3,10 +3,10 @@ import { requestStatus, statusColor, toneClass } from '../assistance/displayStat
 import { formatDuration, agentMeta } from '../../shared/routing';
 import { AgentSprite } from './AgentSprite';
 import { getMascotProfile, type MascotVisualState } from './registry';
-import type { StudioSlot } from './studioState';
+import type { DeskSlot } from './studioState';
 
 interface PixelDeskProps {
-  slot: StudioSlot;
+  slot: DeskSlot;
   bubble?: string;
   bubbleAlign?: 'left' | 'center' | 'right';
   celebrating: boolean;
@@ -64,17 +64,17 @@ export function PixelDesk({
           ? 'translate(18px, 4px)'
           : 'translate(22px, 4px)';
 
-  const elapsedMs = isRunning && task.startedAt !== undefined ? Math.max(0, now - task.startedAt) : undefined;
+  const elapsedMs = isRunning && task?.startedAt !== undefined ? Math.max(0, now - task.startedAt) : undefined;
   const elapsed =
     elapsedMs !== undefined
       ? elapsedMs < 1000
         ? '0s'
         : formatDuration(elapsedMs)
-      : isDone && task.durationMs !== undefined
+      : isDone && task?.durationMs !== undefined
         ? formatDuration(task.durationMs)
         : undefined;
 
-  const statusTag = slot.waitLabel || (isQuiet ? '长时静默' : help ? (slot.requestCount!>1 ? slot.requestCount+' 项请求' : help.label) : isRunning
+  const statusTag = !slot.task ? slot.label : slot.waitLabel || (isQuiet ? '长时静默' : help ? (slot.requestCount!>1 ? slot.requestCount+' 项请求' : help.label) : isRunning
     ? elapsed
       ? `${elapsed}`
       : '工作中'
@@ -111,9 +111,9 @@ export function PixelDesk({
 
   const tooltip = [
     `${name} · ${persona}`,
-    `${task.task.id} · ${task.task.title}`,
+    task && `${task.task.id} · ${task.task.title}`,
     waitingText || (isQuiet ? `${Math.floor((quietSeconds ?? 0) / 60)} 分钟无输出` : statusTag),
-    help ? '点击查看协助请求' : slot.waitLabel ? '点击查看日志' : '点击角色互动，点击下方标签看日志',
+    !task ? '点击名字打开会话' : help ? '点击查看协助请求' : slot.waitLabel ? '点击查看日志' : '点击角色互动，点击下方标签看日志',
   ]
     .filter(Boolean)
     .join('\n');
@@ -260,6 +260,7 @@ export function PixelDesk({
       <button
         type="button"
         onClick={onOpenTask}
+        aria-label={task ? undefined : '找 ' + agentMeta(agent).name}
         title={tooltip}
         className="mt-1.5 max-w-full inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-hover text-[11px] transition-colors cursor-pointer"
       >
@@ -278,8 +279,8 @@ export function PixelDesk({
         <span className="font-medium text-ink truncate">{name}</span>
         <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0">{help && slot.requestCount===1 ? '查看请求' : statusTag}</span>
       </button>
-      <div title={waitingText ?? task.steps?.at(-1)?.label} className="text-[10px] text-ink-muted truncate max-w-[126px] leading-tight">
-        {waitingText
+      <div title={waitingText ?? task?.steps?.at(-1)?.label} className="text-[10px] text-ink-muted truncate max-w-[126px] leading-tight">
+        {!task ? waitingText || persona : waitingText
           ? waitingText
           : isRunning
             ? isQuiet ? Math.floor(quietSeconds! / 60) + ' 分钟无输出' : task.steps?.at(-1)?.label || task.task.id

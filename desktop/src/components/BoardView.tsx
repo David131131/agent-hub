@@ -20,6 +20,7 @@ import { shouldShowMascot, useMascotMode } from './pixel/registry';
 type GroupMode = 'waves' | 'status' | 'agent';
 
 interface BoardViewProps {
+  emptyStudio?: React.ReactNode;
   onInspect?: (tab:'changes'|'checks'|'preview')=>void;
 
   renderTaskControls?: RenderTaskControls;
@@ -42,6 +43,7 @@ interface BoardViewProps {
 }
 
 export function BoardView({
+  emptyStudio,
   onInspect,
   renderTaskControls,
   focusTask,
@@ -93,18 +95,21 @@ export function BoardView({
 
   if (!tasks.length) {
     return (
-      <div className="h-full flex items-center justify-center">
-        <EmptyState
-          icon={<KanbanSquare className="w-5 h-5" />}
-          title="还没有正在执行或完成的任务"
-          description="主线计划开始执行后，这里会显示各项任务的进度。"
-          action={
-            <Button variant="primary" size="sm" onClick={onGoChat}>
-              <MessageSquare className="w-3.5 h-3.5" />
-              前往对话
-            </Button>
-          }
-        />
+      <div className="h-full flex flex-col overflow-y-auto">
+        {emptyStudio}
+        <div className="my-auto">
+          <EmptyState
+            icon={<KanbanSquare className="w-5 h-5" />}
+            title="还没有正在执行或完成的任务"
+            description="主线计划开始执行后，这里会显示各项任务的进度。"
+            action={
+              <Button variant="primary" size="sm" onClick={onGoChat}>
+                <MessageSquare className="w-3.5 h-3.5" />
+                前往对话
+              </Button>
+            }
+          />
+        </div>
       </div>
     );
   }

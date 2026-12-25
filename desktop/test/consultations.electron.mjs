@@ -134,6 +134,22 @@ app.once('browser-window-created', (_, win) => {
         await js('[...document.querySelectorAll("aside button")].find(b=>b.ariaLabel===' + JSON.stringify(label) + ').click()');
         await click(action);
       };
+      const desks = "document.querySelector('section[aria-label=像素工位]')";
+      const toggleDesks = "document.querySelector('button[aria-label^=切换像素工位显示]')";
+      await until(desks + "?.querySelectorAll('.studio-character').length===2");
+      await js(toggleDesks + ".click()");
+      await until('!' + desks); // Only while running.
+      await js(toggleDesks + ".click()");
+      await until(toggleDesks + ".ariaLabel.endsWith('关')");
+      await js(toggleDesks + ".click()");
+      await until(desks + "?.querySelector('.studio-character') != null");
+      await js("[...document.querySelectorAll('nav button')].find(b=>b.innerText.startsWith('总览')).click()");
+      await until(visible('前往对话'));
+      await until(desks + "?.querySelectorAll('.studio-character').length===2");
+      await js(desks + ".querySelector('button[aria-expanded]').click()");
+      await click('前往对话');
+      await until("!!document.querySelector('[data-consultations]')");
+      await until(desks + "?.querySelector('button[aria-expanded=false]')!=null");
       await toggleProject('gamma', '置顶项目');
       await checkOrder('gamma,alpha,beta', 'alpha,beta,gamma');
       const reload = async () => {
@@ -145,6 +161,11 @@ app.once('browser-window-created', (_, win) => {
       await reload();
       assert.equal(await js('localStorage.getItem("agent-hub-last-project")'), beta);
       await checkOrder('gamma,alpha,beta', 'alpha,beta,gamma');
+      await until(desks + "?.querySelector('button[aria-expanded=false]')!=null");
+      await js(desks + ".querySelector('button[aria-expanded]').click()");
+      await until(desks + "?.querySelectorAll('.studio-character').length===2");
+      assert.ok(!existsSync(trace), 'desk display and navigation must not invoke a model');
+      console.log('PASS pixel team on an empty board, visibility modes and collapsed state across reload');
       console.log('PASS selecting or restoring a project leaves both lists in place');
       await js('window.fixtureDir=' + JSON.stringify(beta));
       const list = "agentHub.consultations(fixtureDir,{type:'list'})";
@@ -154,6 +175,12 @@ app.once('browser-window-created', (_, win) => {
       await input('保留草稿', '[data-consultations] textarea');
       await js(`void (window.primary=agentHub.chat(fixtureDir,'分析项目',undefined,${JSON.stringify(cid)}))`);
       await until(ws + ".then(s=>s.activity==='thinking')");
+      await js(toggleDesks + ".click()");
+      await until(desks + "?.innerText.includes('1 位工作中')");
+      await js(toggleDesks + ".click()");
+      await until('!' + desks);
+      await js(toggleDesks + ".click()");
+      await until(desks + "?.innerText.includes('1 位工作中')");
       for (let i = 0; i < 150 && !existsSync(trace); i++) await wait(30);
       assert.ok(existsSync(trace));
       await js("document.querySelector('button[aria-label=新建会话]').click()");
@@ -203,18 +230,22 @@ app.once('browser-window-created', (_, win) => {
       await input('DELAY');
       await click('发送给 Claude Code');
       await until(visible('停止咨询'));
+      await until(desks + "?.innerText.includes('2 位工作中')");
+      await capture('parallel', 'dark');
       assert.ok(!await js(visible('停止主对话')), 'only the active session can be stopped from its header');
       for (let i = 0; i < 150 && !readFileSync(trace, 'utf8').includes('continued'); i++) await wait(20);
       assert.match(readFileSync(trace, 'utf8'), /continued/);
       await click('停止咨询');
       await until(list + ".then(s=>s.topics[0].phase==='stopped')");
       assert.equal((await js(ws)).activity, 'thinking');
+      await until(desks + "?.innerText.includes('1 位工作中')");
       console.log('PASS isolated resume, stop and unsent Lead excerpt');
       await input('未发送的咨询草稿');
       await until(list + ".then(s=>s.topics[0].draft==='未发送的咨询草稿')");
       writeFileSync(join(data, 'release'), 'ok');
       await js('window.primary');
       assert.equal((await js(ws)).activity, 'idle');
+      await until(desks + " && !" + desks + ".innerText.includes('位工作中')");
       const ledger = await js('agentHub.getUsage(fixtureDir)');
       assert.deepEqual(
         ledger.records.map((r) => r.kind),

@@ -704,7 +704,8 @@ export function Sidebar({
             <button
               type="button"
               onClick={onCycleMascotMode}
-              title="切换像素角色显示：常驻 / 仅运行时 / 关闭"
+              aria-label={'切换像素工位显示，当前' + MASCOT_MODE_LABELS[mascotMode]}
+              title="切换像素角色显示 · 工位常驻 / 仅运行时 / 关闭"
               className="inline-flex items-center gap-1 px-1.5 h-7 rounded-lg text-[10.5px] text-ink-muted hover:text-ink hover:bg-hover transition-colors cursor-pointer whitespace-nowrap"
             >
               <Sparkles className="w-3 h-3 shrink-0" />

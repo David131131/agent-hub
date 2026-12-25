@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { AGENT_IDS, memberId, type HelpCard, type LiveTaskRecord } from '../desktop/src/shared/types.js';
+import { teamDesks, type DeskContext, type DeskTarget } from '../desktop/src/components/pixel/teamDesks.js';
+import type { HubConfig, WorkspaceState } from '../desktop/src/shared/types.js';
+import type { WorkSession } from '../desktop/src/shared/workSessions.js';
+import type { ConsultationTopic } from '../desktop/src/shared/consultations.js';
 import { getMascotProfile, MASCOT_REGISTRY } from '../desktop/src/components/pixel/profiles.js';
 import { pickDialogue } from '../desktop/src/components/pixel/dialogue.js';
 import {
@@ -27,6 +31,59 @@ function makeTask(id: string, agent: LiveTaskRecord['agent'], status: LiveTaskRe
     ...extra,
   };
 }
+
+describe('Project team desks', () => {
+  const second = memberId('codex', '测试');
+  const config: Pick<HubConfig, 'lead' | 'reviewer' | 'enabledAgents'> = {
+    lead: 'claude', reviewer: 'gemini', enabledAgents: ['codex', 'claude', second, 'gemini'],
+  };
+  function render(snapshot: Partial<WorkspaceState>, extra: Partial<DeskContext> = {}) {
+    const opened: DeskTarget[] = [];
+    const workspace = {activity:'idle', liveTasks:[], messages:[], ...snapshot} as WorkspaceState;
+    const desks = teamDesks(config, {workspace, onOpen: target => opened.push(target), ...extra});
+    return {desks, opened};
+  }
+
+  it('shows only the configured members, lead first, and ignores old plan activity', () => {
+    const {desks, opened} = render({liveTasks:[makeTask('old', 'codex', 'running')], activeAgent:'claude'});
+    expect(desks.map(s => s.agent)).toEqual(['claude','codex',second,'gemini']);
+    expect(desks.every(s => !s.task && s.status === 'idle' && !s.seated)).toBe(true);
+    desks[2].open();
+    expect(opened).toEqual([{kind:'member', agent:second}]);
+  });
+
+  it('links concurrent jobs, discussions and the lead to their exact destinations', () => {
+    const sessions = [
+      {id:'prior', member:{id:'codex'}, rounds:[{phase:'pending'}]},
+      {id:'work', member:{id:second}, rounds:[{phase:'running'}]},
+      {id:'removed', member:{id:'kimi'}, rounds:[{phase:'running'}]},
+    ] as WorkSession[];
+    const topics = [{id:'chat', member:{id:'gemini'}, phase:'running'}] as ConsultationTopic[];
+    const {desks, opened} = render({activity:'thinking', activeAgent:'claude'}, {sessions,topics});
+    expect(desks.map(d => d.label)).toEqual(['思考中','待命','执行中','回答中']);
+    for (const desk of desks) desk.open();
+    expect(opened).toEqual([{kind:'lead'}, {kind:'member',agent:'codex'}, {kind:'work',id:'work'}, {kind:'consult',id:'chat'}]);
+  });
+
+  it('keeps paused plan tasks, waiting workers and queued questions out of the typing count', () => {
+    const paused = makeTask('paused', 'claude', 'running');
+    paused.control = {phase:'paused'} as LiveTaskRecord['control'];
+    const {desks, opened} = render({activity:'running', liveTasks:[paused,makeTask('go','codex','running')]}, {
+      sessions: [{id:'worker',member:{id:second},rounds:[{phase:'waiting'}]}] as WorkSession[],
+      topics: [{id:'topic',member:{id:'gemini'},phase:'queued'}] as ConsultationTopic[],
+    });
+    expect(desks.map(d => d.label)).toEqual(['已暂停','执行中','等待中','排队中']);
+    expect(desks.filter(d => d.seated || d.activeCount).map(d => d.agent)).toEqual(['codex']);
+    desks[0].open();
+    expect(opened).toEqual([{kind:'board'}]);
+  });
+
+  it('tracks only active speakers in a meeting and the reviewing agent afterwards', () => {
+    const messages = [{meetingLive:{speaking:[second,'gemini'], synthesizing:false}}] as WorkspaceState['messages'];
+    expect(render({activity:'meeting',messages}).desks.filter(d=>d.activeCount).map(d=>d.agent)).toEqual([second,'gemini']);
+    expect(render({activity:'reviewing',messages}).desks.filter(d=>d.activeCount).map(d=>d.agent)).toEqual(['gemini']);
+  });
+});
 
 describe('PixelBoardStudio state derivation', () => {
   it('groups tasks per agent and seats only running workers behind the desk', () => {

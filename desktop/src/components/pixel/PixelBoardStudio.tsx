@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Sparkles } from 'lucide-react';
-import type { AgentId, LiveTaskRecord, LiveTaskStatus } from '../../shared/types';
+import type { AgentId, LiveTaskRecord } from '../../shared/types';
 import { isWaiting, quietAfterMs } from '../taskProgress';
 import { requestSummary, type Card } from '../assistance/displayState';
 import { pickDialogue } from './dialogue';
+import { AgentSprite } from './AgentSprite';
 import { PixelDesk } from './PixelDesk';
 import { PixelHandoffCue } from './PixelStage';
-import { findNewlyCompletedAgents, findNewlyStartedAgents, studioSlotsForTasks } from './studioState';
+import { findNewlyCompletedAgents, findNewlyStartedAgents, studioSlotsForTasks, type DeskSlot, type MemberDesk } from './studioState';
 
 const COLLAPSED_KEY = 'agent-hub-studio-collapsed';
 const MAX_BUBBLES = 2;
@@ -16,6 +17,7 @@ interface BubbleEntry {
   at: number;
   expiresAt: number;
   priority: number;
+  status?: DeskSlot['status'];
 }
 
 interface PokeEntry {
@@ -24,57 +26,61 @@ interface PokeEntry {
   until: number;
 }
 
-function loadCollapsed(): boolean {
-  try {
-    return localStorage.getItem(COLLAPSED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export function PixelBoardStudio({
-  tasks,
-  requests,
-  waitReason,
-  onSelectTask,
-}: {
+type StudioProps = {
   tasks: LiveTaskRecord[];
   requests?: Map<string,Card>;
   waitReason?: (task: LiveTaskRecord) => string | undefined;
   onSelectTask: (taskId: string) => void;
-}) {
-  const [collapsed, setCollapsed] = useState<boolean>(loadCollapsed);
+  team?: never;
+  compact?: never;
+} | {
+  team: MemberDesk[];
+  compact?: boolean;
+  tasks?: never;
+  requests?: never;
+  waitReason?: never;
+  onSelectTask?: never;
+};
+
+const emptyTasks: LiveTaskRecord[] = [];
+
+export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSelectTask, team, compact}: StudioProps) {
+  const key = team ? 'agent-hub-team-studio-collapsed' : COLLAPSED_KEY;
+  const [preference, setPreference] = useState<boolean | null>(() => {
+    try {
+      const saved = localStorage.getItem(key);
+      return saved === null ? null : saved === '1';
+    } catch { return null; }
+  });
+  const collapsed = preference ?? !!compact;
+  function toggle() {
+    setPreference(!collapsed);
+    try { localStorage.setItem(key, collapsed ? '0' : '1'); } catch { /* In-memory preference. */ }
+  }
   const [now, setNow] = useState(Date.now);
   const [bubbles, setBubbles] = useState<Record<string, BubbleEntry>>({});
   const [celebrating, setCelebrating] = useState<Record<string, number>>({});
   const [pokes, setPokes] = useState<Record<string, PokeEntry>>({});
-  const prevStatusesRef = useRef<Map<AgentId, LiveTaskStatus> | null>(null);
+  const prevStatusesRef = useRef<Map<AgentId, DeskSlot['status']> | null>(null);
   const lastBubbleTextRef = useRef<Map<AgentId, string>>(new Map());
   const pokeTimesRef = useRef<Map<AgentId, number[]>>(new Map());
   const lastPokeAtRef = useRef<Map<AgentId, number>>(new Map());
   const mutterCursorRef = useRef(0);
-  const slotsRef = useRef<ReturnType<typeof studioSlotsForTasks>>([]);
+  const slotsRef = useRef<DeskSlot[]>([]);
   const bubblesRef = useRef<Record<string, BubbleEntry>>({});
 
-  const slots = useMemo(() => studioSlotsForTasks(tasks, now, waitReason,requests), [tasks, now, waitReason,requests]);
+  const slots = useMemo<DeskSlot[]>(() => team ?? studioSlotsForTasks(tasks, now, waitReason, requests),
+    [team, tasks, now, waitReason, requests]);
   slotsRef.current = slots;
   bubblesRef.current = bubbles;
 
-  const anyRunning = slots.some((s) => s.status === 'running' || s.status === 'merging');
+  const anyRunning = !team && !collapsed && slots.some((s) => s.status === 'running' || s.status === 'merging');
   const activeWorkersCount = slots.filter(s => s.activeCount>0).length;
   const controlled = tasks.filter(task => !requests?.has(task.task.id) && isWaiting(task)).length;
   const attention = [requestSummary([...new Set(requests?.values())]), controlled ? controlled + ' 项暂停或等待' : ''].filter(Boolean).join(' · ');
   const doneWorkersCount = slots.filter((s) => s.status === 'done').length;
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0');
-    } catch {
-      // Ignore storage errors.
-    }
-  }, [collapsed]);
-
-  // 1s clock while tasks are active or transient bubbles/celebrations exist
+  // A team desk has no elapsed clock. Only tick while an animation needs cleanup.
   const hasTransient =
     Object.keys(bubbles).length > 0 || Object.keys(celebrating).length > 0 || Object.keys(pokes).length > 0;
   useEffect(() => {
@@ -84,13 +90,14 @@ export function PixelBoardStudio({
   }, [anyRunning, hasTransient]);
 
   const pushBubble = (agent: AgentId, text: string, durationMs: number, ts = Date.now(), priority = 1) => {
+    const status = slotsRef.current.find(s => s.agent === agent)?.status;
     lastBubbleTextRef.current.set(agent, text);
     setBubbles((prev) => {
       const next: Record<string, BubbleEntry> = {};
       for (const [k, v] of Object.entries(prev)) {
         if (v.expiresAt > ts && k !== agent) next[k] = v;
       }
-      next[agent] = { text, at: ts, expiresAt: ts + durationMs, priority };
+      next[agent] = { text, status, at: ts, expiresAt: ts + durationMs, priority };
       const entries = Object.entries(next)
         .sort((a, b) => b[1].priority - a[1].priority || b[1].at - a[1].at)
         .slice(0, MAX_BUBBLES);
@@ -102,6 +109,8 @@ export function PixelBoardStudio({
   useEffect(() => {
     const ts = Date.now();
     const prev = prevStatusesRef.current;
+    prevStatusesRef.current = new Map(slots.map((s) => [s.agent, s.status]));
+    if (collapsed) return;
     const newlyCompleted = findNewlyCompletedAgents(prev, slots);
     const newlyStarted = findNewlyStartedAgents(prev, slots);
 
@@ -123,9 +132,7 @@ export function PixelBoardStudio({
         pushBubble(id, line, 4500, ts + 1, 2);
       }
     }
-
-    prevStatusesRef.current = new Map(slots.map((s) => [s.agent, s.status]));
-  }, [slots]);
+  }, [slots, collapsed]);
 
   // Slow, cozy ambient muttering loop ("碎碎念"), priority 0 so pokes/done/start always win.
   useEffect(() => {
@@ -199,7 +206,7 @@ export function PixelBoardStudio({
     });
   }, [now, hasTransient]);
 
-  const handlePoke = (agent: AgentId, status: LiveTaskStatus) => {
+  const handlePoke = (agent: AgentId, status: DeskSlot['status']) => {
     const ts = Date.now();
     const last = lastPokeAtRef.current.get(agent) ?? 0;
     if (ts - last < 320) return;
@@ -238,7 +245,10 @@ export function PixelBoardStudio({
   if (!slots.length) return null;
 
   const latestHandoff = slots.find((s) => s.status === 'running' && s.lastHandoff)?.lastHandoff;
-  const headerSummary = activeWorkersCount
+  const headerSummary = team
+    ? [team.length + ' 位成员', activeWorkersCount && activeWorkersCount + ' 位工作中',
+       team.some(s => s.status === 'queued') && '有成员等待中'].filter(Boolean).join(' · ')
+    : activeWorkersCount
     ? `${activeWorkersCount} 位正在工位工作`
     : doneWorkersCount === slots.length
       ? '全员已完成'
@@ -252,13 +262,16 @@ export function PixelBoardStudio({
       <div className="px-4 py-2 flex items-center gap-2 text-[11.5px]">
         <button
           type="button"
-          onClick={() => setCollapsed((v) => !v)}
+          onClick={toggle}
           aria-expanded={!collapsed}
           className="inline-flex items-center gap-1.5 font-medium text-ink hover:opacity-80 cursor-pointer"
         >
           <ChevronDown size={14} className={`text-ink-muted transition-transform ${collapsed ? '-rotate-90' : ''}`} />
           <Sparkles className="w-3.5 h-3.5 text-ink-muted" />
-          <span>像素工位</span>
+          <span className="whitespace-nowrap">像素工位</span>
+          {collapsed && team && <span className="flex items-center gap-1" aria-hidden="true">
+            {team.slice(0, 6).map(s => <AgentSprite key={s.agent} agent={s.agent} state={s.visualState} size={22}/>)}
+          </span>}
         </button>
         <span className="text-ink-muted truncate">{attention ? [attention, activeWorkersCount ? headerSummary : ''].filter(Boolean).join(' · ') : headerSummary}</span>
         {latestHandoff && !collapsed ? (
@@ -266,11 +279,14 @@ export function PixelBoardStudio({
             <PixelHandoffCue fromAgent={latestHandoff.fromAgent} toAgent={latestHandoff.toAgent} size={24} />
           </div>
         ) : null}
-        <span className="ml-auto text-[10.5px] text-ink-muted hidden sm:inline">轻戳角色互动</span>
+        {!collapsed && <span className="ml-auto text-[10.5px] text-ink-muted hidden sm:inline">
+          {team ? '戳小人互动 · 点名字找成员' : '轻戳角色互动'}
+        </span>}
       </div>
 
       {!collapsed && (
-        <div className="px-4 pt-3 pb-3 border-t border-line/70 flex items-end [justify-content:safe_center] gap-4 sm:gap-6 overflow-x-auto">
+        <div className={'border-t border-line/70 flex items-end [justify-content:safe_center] overflow-x-auto ' +
+          (team ? 'px-3 pt-2 pb-2 gap-3 [@media(max-height:720px)]:[zoom:0.85]' : 'px-4 pt-3 pb-3 gap-4 sm:gap-6')}>
           {slots.map((slot, idx) => {
             const align: 'left' | 'center' | 'right' =
               slots.length > 1 && idx === 0
@@ -283,14 +299,15 @@ export function PixelBoardStudio({
               <PixelDesk
                 key={slot.agent}
                 slot={slot}
-                bubble={bubbles[slot.agent]?.text}
+                bubble={bubbles[slot.agent]?.status === slot.status ? bubbles[slot.agent]?.text : undefined}
                 bubbleAlign={align}
                 celebrating={!!celebrating[slot.agent]}
                 pokeKind={activePoke?.kind}
                 pokeNonce={activePoke?.nonce ?? 0}
                 now={now}
-                onPoke={() => slot.request || slot.waitLabel ? onSelectTask(slot.task.task.id) : handlePoke(slot.agent, slot.status)}
-                onOpenTask={() => onSelectTask(slot.task.task.id)}
+                onPoke={() => slot.task && (slot.request || slot.waitLabel)
+                  ? onSelectTask?.(slot.task.task.id) : handlePoke(slot.agent, slot.status)}
+                onOpenTask={() => slot.task ? onSelectTask?.(slot.task.task.id) : slot.open()}
               />
             );
           })}

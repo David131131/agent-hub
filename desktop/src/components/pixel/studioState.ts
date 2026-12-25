@@ -29,6 +29,16 @@ export interface StudioSlot {
   lastHandoff?: { fromAgent: AgentId; toAgent: AgentId };
 }
 
+// Project members have a desk even when they have no plan task. Never invent
+// a task ID, progress, or a log entry to render an idle member.
+export type MemberDesk = Omit<StudioSlot, 'task' | 'status'> & {
+  task?: undefined;
+  status: 'idle' | 'running' | 'queued';
+  label: string;
+  open: () => void;
+};
+export type DeskSlot = StudioSlot | MemberDesk;
+
 const STATUS_PRIORITY: Record<LiveTaskStatus, number> = {
   running: 0,
   merging: 1,
@@ -144,7 +154,7 @@ export function studioSlotsForTasks(
  * into `done` between two renders so we never spam celebration bubbles when
  * opening an already-finished historical run.
  */
-export function findNewlyCompletedAgents(prev: Map<AgentId, LiveTaskStatus> | null, slots: StudioSlot[]): AgentId[] {
+export function findNewlyCompletedAgents(prev: ReadonlyMap<AgentId, DeskSlot['status']> | null, slots: DeskSlot[]): AgentId[] {
   if (!prev) return [];
   const celebrated: AgentId[] = [];
   for (const slot of slots) {
@@ -165,7 +175,7 @@ export function findNewlyCompletedAgents(prev: Map<AgentId, LiveTaskStatus> | nu
 /**
  * Detect agents that just stepped into `running` for the first time from `queued`.
  */
-export function findNewlyStartedAgents(prev: Map<AgentId, LiveTaskStatus> | null, slots: StudioSlot[]): AgentId[] {
+export function findNewlyStartedAgents(prev: ReadonlyMap<AgentId, DeskSlot['status']> | null, slots: DeskSlot[]): AgentId[] {
   if (!prev) return [];
   const started: AgentId[] = [];
   for (const slot of slots) {

@@ -7,7 +7,6 @@ import {Sidebar} from '../src/components/Sidebar';
 import {TitleBar} from '../src/components/TitleBar';
 import {ConversationBar} from '../src/components/ConversationBar';
 import {ModelPickerBar} from '../src/components/ModelPickerBar';
-import {MemberWelcome} from '../src/components/workbench/MemberWelcome';
 import {MemberModel} from '../src/components/workbench/MemberModel';
 
 const root = createRoot(document.getElementById('root'));
@@ -128,7 +127,7 @@ function Host(){
       <Sidebar activeTab={tab} onSelectTab={to} currentProject={project} projects={projects} projectActivities={{}}
         sessions={{[dir]:workspace}} onSelectProject={p=>{move(p);to('chat');}} updateBlocker="" opening=""
         onSessionDock={setDock}
-        quotas={[]} runningCount={0} totalCostUsd={0} theme={theme} mascotMode="auto"/>
+        quotas={[]} runningCount={0} totalCostUsd={0} theme={theme} mascotMode="always"/>
       <main className="flex-1 flex flex-col min-h-0 min-w-0">
         <TitleBar project={project} activeTab={tab} projectActivity="idle" helpLabel="" />
         {tab==='chat'?<div className="flex flex-1 min-h-0">
@@ -137,7 +136,6 @@ function Host(){
               <ConsultationWorkspace {...props} sessionDock={dock} work={options} onBringBack={()=>{}} onBoard={()=>{}}>
                 <ConversationBar {...controls}/>
                 <div className="p-6 text-center">
-                  <MemberWelcome agents={config.enabledAgents}/>
                   <h2 className="text-2xl font-semibold">直接说你想做什么</h2>
                   <p className="mt-2 text-sm text-ink-secondary">Claude 会先和你讨论，确认计划后再动手。</p>
                 </div>

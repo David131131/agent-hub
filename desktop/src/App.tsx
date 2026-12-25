@@ -1,6 +1,7 @@
 import { ActivityContext } from './components/workSessions/WorkScene';
 import { useProjectPins } from './components/useProjectPins';
 import { OpeningProject, useProjectStatus } from './components/ProjectStartup';
+import { TeamStudio } from './components/workbench/TeamStudio';
 import { WorkbenchProvider, type WorkbenchTarget } from './components/workbench';
 import { Inspector } from './components/inspection/Inspector';
 import { DraftContext } from './components/inspection/ContinueHere';
@@ -1407,6 +1408,10 @@ export function App() {
             </div>
             <div className="flex-1 min-h-0">
             <BoardView
+              emptyStudio={path && <TeamStudio workspace={active} progress={single} onOpen={target=>{
+                if (target.kind==='work') showChat(path,target.id,true);
+                setActiveTab('chat');
+              }}/>}
               onInspect={runId && delivery && client.listArtifacts ? tab=>inspectLead(runId,tab,delivery.comparison?.head) : undefined}
               renderTaskControls={renderTaskControls}
               focusTask={focusTask?.path === path && focusTask?.runId === (runId ?? undefined) ? focusTask : undefined}

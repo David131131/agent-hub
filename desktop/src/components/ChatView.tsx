@@ -1,6 +1,6 @@
 import { pairedReviews } from './inspection/chatResults';
 import { DirectAction } from './DirectAction';
-import { useWorkbench } from './workbench';
+import { PageContext, useWorkbench } from './workbench';
 import { pageSize, transcriptPage } from '../shared/desktop';
 import { CoordinationContext, LeadPlan } from './LeadPlan';
 import { useMemo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -28,7 +28,6 @@ import { AgentDot } from './ui/Icons';
 import { WorkReply } from './briefs/Brief';
 import { RichText } from './ui/RichText';
 import { AgentSprite } from './pixel/AgentSprite';
-import { MemberWelcome } from './workbench/MemberWelcome';
 import { PixelWelcomeRow } from './pixel/PixelStage';
 import { shouldShowMascot, useMascotMode } from './pixel/registry';
 
@@ -152,6 +151,7 @@ export function ChatView({
 }: ChatViewProps) {
   const usage = useUsage();
   const desk = useWorkbench();
+  const memberPage = useContext(PageContext);
   const disabledProviders = new Set(statuses.filter(s => s.disabled).map(s => providerId(s.id)));
   const ready = availableAgentSet(statuses.filter(s => !disabledProviders.has(providerId(s.id))));
   if (usage) config = applyUsageSettings(config, usage.settings, ready);
@@ -373,7 +373,7 @@ export function ChatView({
 
           {messages.length === 0 ? (
             <div className="pt-6 pb-4 text-center animate-fade-up">
-              {mascotMode === 'always' ? desk ? <MemberWelcome agents={config.enabledAgents}/> : (
+              {mascotMode === 'always' && (!memberPage || !desk?.config) ? (
                 <PixelWelcomeRow
                   agents={config.enabledAgents.filter(
                     (id) => config.enabledAgents.length <= 4 || id === config.lead || (config.review && id === config.reviewer),
