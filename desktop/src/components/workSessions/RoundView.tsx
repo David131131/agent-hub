@@ -4,7 +4,8 @@ import { ChevronRight, FileDiff, ListChecks } from 'lucide-react';
 import type { WorkRound } from '../../shared/workSessions';
 import { receipts } from './guidance';
 import { Button } from '../ui/Button';
-import { RichText } from '../ui/RichText';
+import { WorkReply, EvidenceBrief } from '../briefs/Brief';
+import { roundNext } from '../briefs/model';
 import { active, checkName, continuityName, phaseName, usage, verificationName } from './model';
 
 export function Phase({ round }: { round?: WorkRound }) {
@@ -14,8 +15,8 @@ export function Phase({ round }: { round?: WorkRound }) {
   return <span className={'shrink-0 font-medium ' + tone}>{round ? phaseName[round.phase] : '未开始'}</span>;
 }
 
-export function RoundView({ round, index, current, candidate, review }: {
-  round: WorkRound; index: number; current: boolean; candidate?: boolean; review: (id: string) => void;
+export function RoundView({ round, index, current, candidate, review, member }: {
+  member?:string; round: WorkRound; index: number; current: boolean; candidate?: boolean; review: (id: string) => void;
 }) {
   const { phase, activity, checks, files, verification } = round;
   const inProgress = active(round);
@@ -45,10 +46,6 @@ export function RoundView({ round, index, current, candidate, review }: {
         </li>)}
       </ol>
     </details>}
-    {round.answer && <div className="select-text"><RichText text={round.answer}/></div>}
-    {current && candidate && round.head && round.canReview && (
-      <div data-inline-candidate={round.id} className="empty:hidden"><InlineResults key={round.phase} runId={round.id} /></div>
-    )}
     {inProgress && !!activity.length && <div className="border-l-2 border-line pl-3 space-y-1">
       {activity.slice(-3).map((label, i, list) => <div key={i}
         className={i === list.length - 1 ? 'text-ink' : 'text-ink-muted'}>{label}</div>)}
@@ -61,6 +58,8 @@ export function RoundView({ round, index, current, candidate, review }: {
         </span>
         {round.canReview && <Button size="sm" className="ml-auto" onClick={() => review(round.id)}>查看差异与审阅</Button>}
       </div>
+      {phase==='checking' && <p role="status">成员已结束，应用检查中。请以实际检查结果为准。</p>}
+      {!inProgress && <EvidenceBrief files={files} checks={checks} next={roundNext(round,!!candidate)}/>}
       <details className="group text-ink-secondary" onToggle={e => {
         if (e.currentTarget.open) e.currentTarget.scrollIntoView({block:'nearest'});
       }}>
@@ -86,6 +85,19 @@ export function RoundView({ round, index, current, candidate, review }: {
         </div>
       </details>
     </div>
+    {round.answer && <div className="select-text space-y-1">
+      <p className="text-ink-muted text-[11px]">{member || '成员'} 留言
+        {round.ended ? ' · 本轮结束于 ' + new Date(round.ended).toLocaleString() : ''}
+        {' · 进度以应用记录为准'}
+      </p>
+      {round.answerTruncated && <p className="text-warn">回复已截断，只能查看本机保留的部分。</p>}
+      {round.answerTruncated===undefined && round.answer.length>=600 && round.answer.length<=601 &&
+        <p className="text-warn">旧版记录可能不完整，请核对实际检查结果。</p>}
+      <WorkReply text={round.answer} alwaysShow={inProgress || phase==='failed' || phase==='interrupted' || !files.length}/>
+    </div>}
+    {current && candidate && round.head && round.canReview && ['pending','failed'].includes(phase) && (
+      <div data-inline-candidate={round.id} className="empty:hidden"><InlineResults key={round.phase} runId={round.id} /></div>
+    )}
     <p className="text-ink-muted text-[11px]">{usage(round)}</p>
   </div>;
   if (current) return details;

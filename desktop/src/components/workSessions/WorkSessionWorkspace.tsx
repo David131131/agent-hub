@@ -285,7 +285,7 @@ function History({session,review}:{session:WorkSession;review:(id:string)=>void}
         {session.member.note && <p>{session.member.note}</p>}
       </div>}
       {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>查看更早轮次</Button>}
-      {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round}
+      {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round} member={session.member.label}
         index={Math.max(0, rounds.length-limit)+i+1} current={last?.id === round.id} candidate={session.candidateId === round.id} review={review}/>)}
     </div>
   </div>;
