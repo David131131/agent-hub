@@ -2,8 +2,12 @@ import { caution, checkCounts, excerpt } from '../briefs/model.js';
 import { tr } from '../../i18n/index.js';
 import type { WorkRound, WorkSession } from '../../shared/workSessions.js';
 import { reviewText, safeReviewFile, sensitiveReviewText } from './recovery.js';
+import { patchSelections, type PatchCoverage, type PatchMode } from './patchContext.js';
+export type { PatchMode } from './patchContext.js';
 
 export type Material = {
+  coverage?: PatchCoverage;
+  edited?: boolean;
   id: string;
   title: string;
   text: string;
@@ -66,37 +70,23 @@ export function availableMaterials(session: WorkSession, round: WorkRound): Mate
 export const fileLimit = 3;
 export const fileId = (name: string) => 'file:' + name;
 
-export function compactPatch(name: string, patch: { text: string; truncated: boolean }): Material {
-  const id = fileId(name);
-  // No file headers, surrounding unchanged lines, binary data or partial final lines.
-  const unavailable = { id, title: name, text: '' };
-  if (!safeReviewFile(name) || sensitiveReviewText(patch.text))
-    return { ...unavailable, issue: filtered() };
-  const lines = patch.text.split(/\r?\n/);
-  if (patch.truncated) lines.pop();
-  const changes: string[] = [];
-  let hunk = '';
-  let inHunk = false;
-  let size = 0;
-  let shortened = patch.truncated;
-  for (const line of lines) {
-    if (line.startsWith('@@ ')) {
-      inHunk = true;
-      hunk = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.exec(line)?.[0] || '';
-      continue;
-    }
-    if (!/^[+-]/.test(line) || (!inHunk && /^(?:---|\+\+\+) /.test(line))) continue;
-    const change = hunk ? hunk + '\n' + line : line;
-    if (size + change.length > 1200) {
-      shortened = true;
-      break;
-    }
-    changes.push(change);
-    size += change.length + 1;
-    hunk = '';
+type Patch = { text: string; truncated: boolean };
+
+export function patchMaterials(name: string, patch: Patch): Record<PatchMode, Material> {
+  const base = { id:fileId(name), title:name, text:'' };
+  function unavailable(issue: string) {
+    const material = {...base,issue};
+    return {changes:material,context:material};
   }
-  return changes.length ? { id, title: name, text: changes.join('\n'), shortened }
-    : { ...unavailable, issue: tr("没有可精简的文本差异，请手动选段。") };
+  // Screen the complete source once, including discarded lines, before either excerpt.
+  if (!safeReviewFile(name) || sensitiveReviewText(patch.text)) return unavailable(filtered());
+  const {changes, context}=patchSelections(patch.text,patch.truncated);
+  if (!changes.text) return unavailable(tr("没有可精简的文本差异，请手动选段。"));
+  return {changes:{...base,...changes},context:{...base,...context}};
+}
+
+export function compactPatch(name: string, patch: Patch, mode: PatchMode = 'context'): Material {
+  return patchMaterials(name,patch)[mode];
 }
 
 export function handoffText(round: WorkRound, question: string, excerpt: string, parts: Material[]) {
