@@ -81,10 +81,11 @@ export function discoverChecks(dir: string, settings: Settings, options?: { exte
     const scripts = manifest(dir);
     const pm = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : has('bun.lock') ? 'bun' : 'npm';
     for (const key of ['typecheck', 'test', 'build']) {
-      if (typeof scripts[key] === 'string' && scripts[key].trim() && !/no test specified/i.test(scripts[key]))
+      if (typeof scripts[key] === 'string' && scripts[key].trim() && !/no test specified/i.test(scripts[key])) {
         if (options?.extendedTests && key === 'test' && pm === 'npm' && /^vitest\s+run$/.test(scripts[key].trim())) {
           add(pm, 'run', key, '--', '--testTimeout=60000');
         } else add(pm, 'run', key);
+      }
     }
     if (typeof scripts['test:smoke'] === 'string') add(pm, 'run', 'test:smoke');
     else if (typeof scripts.start === 'string') {
@@ -162,6 +163,7 @@ export class FileChecks {
 }
 
 function inspectFiles(dir: string, files: string[], cache?: FileChecks): Check {
+  const hitsBefore = cache?.hits ?? 0;
   const problems: string[] = [];
   for (const file of files) {
     const path = join(dir, file);
@@ -196,7 +198,8 @@ function inspectFiles(dir: string, files: string[], cache?: FileChecks): Check {
   return {
     name: '文件完整性',
     state: problems.length ? 'failed' : 'passed',
-    detail: problems.slice(0, 8).join('\n') || `检查改动清单 · ${files.length} 个文件`,
+    detail: problems.slice(0, 8).join('\n') || '检查改动清单 · ' + files.length + ' 个文件' +
+      (cache && cache.hits > hitsBefore ? ' · 同路径同内容复用 ' + (cache.hits - hitsBefore) + ' 项' : ''),
   };
 }
 
@@ -263,6 +266,7 @@ async function runCheck(dir: string, command: CheckCommand, settings: Settings, 
 
 export async function verify(opts: {
   batchChecks?: boolean;
+  candidateHead?: string;
   dir: string;
   original: string;
   commands: CheckCommand[];
@@ -293,6 +297,7 @@ export async function verify(opts: {
       // Only group one stage in one disposable directory. Keep the individual
       // path for custom commands and long lists. No cross-version command cache.
       const queued = commands.map(c => ({ ...c, argv: [...c.argv] }));
+      const prefix = opts.candidateHead ? '候选 ' + opts.candidateHead.slice(0, 10) + ' · ' : '';
       let batch: boolean | undefined;
       const approvedScripts = JSON.stringify(manifest(temp));
       if (opts.batchChecks && opts.permissions?.mode === 'ask' && queued.length > 1 &&
@@ -302,7 +307,7 @@ export async function verify(opts: {
         if (detail.length <= 580) {
           let individual = false;
           const allowed = await opts.permissions.approve({
-            kind: 'check', title: '验收 · ' + queued.length + ' 项检查', cwd: temp, detail,
+            kind: 'check', title: prefix + '验收 · ' + queued.length + ' 项检查', cwd: temp, detail,
             askSeparately: () => { individual = true; },
           }, signal);
           if (!individual) batch = allowed;
@@ -315,7 +320,7 @@ export async function verify(opts: {
         if (opts.permissions?.mode === 'ask') {
           const detail = cmd.smokeEntry || JSON.stringify(cmd.argv);
           if (batch && JSON.stringify(manifest(temp)) !== approvedScripts) batch = undefined;
-          const allowed = batch ?? await opts.permissions.approve({ kind: 'check', title, detail, cwd: temp }, signal);
+          const allowed = batch ?? await opts.permissions.approve({ kind: 'check', title: prefix + title, detail, cwd: temp }, signal);
           if (signal?.aborted) break;
           if (!allowed) {
             checks.push({ name: cmd.name, state: 'skipped', detail: '你已拒绝运行这项检查' });

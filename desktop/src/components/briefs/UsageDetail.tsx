@@ -35,8 +35,9 @@ function Call({row,stage}:{row:UsageRecord;stage:string}) {
             {note && <span className="ml-2 text-ink-muted">{note}</span>}</dd>
         </div>)}
       </dl>
-      {chars && <p>Hub 传入的字符数 · {(Object.keys(categories) as (keyof typeof categories)[])
-        .filter(k=>chars[k]!==undefined).map(k=>categories[k]+' '+amount(chars[k])).join(' · ') || '未报告'}</p>}
+      {d?.scope==='unknown' && <p className="text-warn">这是原始报告，可能含前几轮的用量，不能据此判断本轮新增量。</p>}
+      {chars && <p>Hub 传入的内容 · {(Object.keys(categories) as (keyof typeof categories)[])
+        .filter(k=>chars[k]!==undefined).map(k=>categories[k]+' '+amount(chars[k])+(k==='attachments'?' 个':' 字符')).join(' · ') || '未报告'}</p>}
       <p className="text-[11px] text-ink-muted">总数沿用服务商报告。各项可能重叠，字符数不能直接换算为 Token 或费用。</p>
     </div>
   </details>;

@@ -285,7 +285,7 @@ export function PlanForecast({
         </span>
       </div>
       <p className="mt-1 text-[11px] text-ink-muted">
-        按近 30 天同类调用估算，至少需要 3 个样本。时长与 Token 不含等待、额外复核和修复。
+        只参考近 30 天同一成员和模型的新任务，至少需要 3 个同类样本。时长与 Token 不含等待、额外复核和修复。
       </p>
       {left !== undefined && left < estimate.calls[1] && (
         <p className="mt-1 text-warn" role="alert">
@@ -636,7 +636,7 @@ function UsageDialog({
               <span>暂无可比较的用量</span>}
             <span>有分项数据 {detailed} / {rows.length} 次</span>
           </p>}
-          <Statistics key={period} dir={dir} projects={report.projects} records={rows} />
+          <Statistics key={dir} dir={dir} projects={report.projects} records={rows} />
           {repeated.calls > 0 && (
             <p className="text-[11px] text-ink-muted">
               同一任务追加调用 {repeated.calls} 次 · 已报告 {number(repeated.tokens)}{' '}
@@ -651,6 +651,7 @@ function UsageDialog({
           <Budget config={applyUsageSettings(config, settings)} />
           <p className="text-[11px] leading-relaxed text-ink-muted">
             每次派发计 1 次。Hub 工具验证和执行按模型请求逐轮计数，达到上限后不再发起下一轮。普通连接测试、额度查询和独立媒体 API 不计入。Token
+            {rows.some(row=>row.tokenUsage?.scope==='unknown') && <span className="text-warn">部分原始报告范围不明，可能含此前用量。 </span>}
             仅合计成员返回的数据，* 表示部分有数据，— 表示未报告或无法计算占比。订阅额度见侧栏。
           </p>
         </div>

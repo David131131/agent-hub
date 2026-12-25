@@ -89,7 +89,7 @@ export function PlanCard({
   const estimate = decision === 'pending' && forecastPlan(
     waves, slots,
     id => preview.get(id)?.noneAvailable ? undefined : preview.get(id)?.agent,
-    usage?.report?.records ?? [], runtime, adaptive && !inPlace,
+    usage?.report?.records ?? [], runtime, adaptive && !inPlace, usage?.report?.modelKeys ?? {},
   );
   const hubCount = [...preview.values()].filter(a => !a.noneAvailable && canHostHub(a.agent)).length;
   const minimumCalls = plan.tasks.length + hubCount;

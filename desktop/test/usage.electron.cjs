@@ -10,8 +10,9 @@ module.exports = async ({ win, step, check, button, click, capture }) => {
       }
       for (let i=0;i<12;i++) demo.progress(demo.other);
     };
+    const modelKeys={claude:'a'.repeat(64),codex:'b'.repeat(64),gemini:'c'.repeat(64)};
     for(let i=0;i<4;i++){
-      const common={start:now,runId:'20261220-10000'+i+'-abcd',result:'ok'};
+      const common={continuation:'fresh',start:now,runId:'20261220-10000'+i+'-abcd',result:'ok'};
       records.push({...common,kind:'task',taskType:'frontend',taskId:'page',agent:'claude',tokens:7800+800*i,duration:92000+i*18000});
       records.push({...common,kind:'task',taskType:'backend',taskId:'api',agent:'codex',tokens:10800+900*i,duration:117000+i*16000});
       records.push({...common,kind:'review',agent:'gemini',tokens:640+200*i,duration:15000+i*3000});
@@ -21,7 +22,7 @@ module.exports = async ({ win, step, check, button, click, capture }) => {
     agentHub.getUsage=async(dir,period)=>{
       const report=await realUsage(dir,period);
       if(dir!==demo.other)return report;
-      return {...report,records:records.slice(),today:records.length,projects:[
+      return {...report,modelKeys,records:records.map(row=>({...row,modelKey:modelKeys[row.agent]})),today:records.length,projects:[
         {path:demo.other,calls:records.length,reported:records.length-1,tokens:records.reduce((n,r)=>n+(r.tokens||0),0)},
         {path:demo.home,calls:period==='week'?29:2,reported:2,tokens:4000}
       ]};

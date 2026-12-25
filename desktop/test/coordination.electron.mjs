@@ -105,8 +105,14 @@ async function search() {
   }
 }
 let approved = 0;
+let reminders = 0;
 dialog.showMessageBox = async (...args) => {
   const { buttons, message, detail } = args.at(-1);
+  if (buttons[1] === '仅继续一次') {
+    assert.match(detail, /26 Token/);
+    reminders++;
+    return {response:1};
+  }
   if (buttons[1] === '授权并开始') {
     assert.ok(detail.includes('搜索午餐') && detail.includes('第二位成员'));
     approved++;
@@ -155,6 +161,12 @@ app.once('browser-window-created', (_, win) => {
       await js('agentHub.chat(' + JSON.stringify(dir) + ',"修复搜索明细",undefined,' + JSON.stringify(cid) + ')');
       await click('交给 Lead 协调');
       await until("document.body.innerText.includes('核对授权')");
+      await click('调整分工');
+      await until("!!document.querySelector('input[aria-label=\"本次委托 Token 提醒\"]')");
+      // Exercise the real input, renderer, preload and approval boundary.
+      await js("(()=>{const el=document.querySelector('input[aria-label=\"本次委托 Token 提醒\"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'25'); el.dispatchEvent(new Event('input',{bubbles:true}));})()");
+      await click('返回计划');
+      await until("document.body.innerText.includes('25 Token 提醒')");
       await capture('plan');
       await click('核对授权');
       await click('按此计划协调');
@@ -167,6 +179,20 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(record.phase, 'completed', JSON.stringify(record));
       assert.equal(record.calls, 2);
       assert.equal(approved, 1);
+      assert.equal(reminders, 1);
+      assert.equal(record.grant.tokenAlert, 25);
+      assert.equal(record.reportedTokens, 52);
+      const usage = 'agentHub.getUsage(' + JSON.stringify(dir) + ')';
+      const ledger = await js(usage);
+      const rows = ledger.records.filter(r => r.grantId === id);
+      assert.equal(rows.length, 2);
+      assert.ok(rows.every(r => r.tokens === 26 && r.contextChars.prompt > 0 && r.tokenUsage.input === 18));
+      const member = record.tasks[1];
+      const again = {type:'recheck', projectKey:record.grant.projectKey, id:member.sessionId, candidateId:member.round.id,head:member.round.head};
+      const sessions = await js('agentHub.workSessions(...'+JSON.stringify([dir,again])+')');
+      const rechecked = sessions.sessions.find(s => s.id===member.sessionId).rounds.at(-1);
+      assert.equal(rechecked.recheck.head, member.round.head);
+      assert.equal((await js(usage)).records.length,ledger.records.length);
       assert.equal(record.tasks[1].round.from, record.tasks[0].round.head);
       const combo = record.combination;
       assert.equal(combo.phase, 'pending');

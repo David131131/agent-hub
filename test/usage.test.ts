@@ -266,3 +266,19 @@ it('applies meeting policy on refresh without replacing the team or losing the f
   expect(codex.calls).toHaveLength(1);
   expect((await usageReport(dir)).today).toBe(5);
 });
+
+it('desktop estimates ignore unknown model identity, continuations and unrelated workers', () => {
+  const keys = {claude: 'a'.repeat(64)};
+  const sample: UsageRecord = {
+    start:Date.now(), agent:'claude', modelKey:keys.claude, kind:'task', taskType:task.type,
+    continuation:'fresh',tokens:200,result:'ok',
+  };
+  const estimate=(extra:Partial<UsageRecord>,models:typeof keys | {}=keys)=>
+    forecastPlan([[task]],1,()=> 'claude',[sample,sample,{...sample,...extra}],config,false,models).tokens;
+  expect(estimate({})).toEqual([200,200]);
+  expect(estimate({},{})).toBeUndefined();
+  for(const row of [
+    {continuation:'native'}, {continuation:'steer'}, {continuation:'history'}, {continuation:undefined},
+    {modelKey:undefined}, {modelKey:'b'.repeat(64)}, {tokenUsage:{scope:'unknown'}}, {agent:'gemini'}, {grantId:'prior'},
+  ] as Partial<UsageRecord>[]) expect(estimate(row)).toBeUndefined();
+});

@@ -84,3 +84,31 @@ it('retains only compact distinct prior versions for history reconstruction and 
     contextChars: { attachments: 0, summary: 0, references: 0 },
   });
 });
+
+it('measures the Hub request against the 0.9.0 three-round format without changing the current user input',()=>{
+  const previous=['a','b','c'].map(id=>({
+    ...round('保留查找和清空操作。'.repeat(41),id.repeat(40)),
+    id, answer:'检查记录。'.repeat(115)+'\n未验证移动端。',
+  }));
+  const next=round('请修复空查询的旧测试，保留所有原有断言。');
+  // Original work session envelope from main 47dc914, same stored source rows.
+  const original=(resume:boolean)=>[
+    '按本轮要求在当前隔离工作目录实现变更。保留已有成果，不操作其他工作树、不自行发布、切换分支或安装依赖。说明改动及未验证事项。需要用户操作时请提出协助请求。',
+    ...(!resume?['此前已完成轮次的摘要，仅供参考', ...previous.map(r=>JSON.stringify({
+      request:r.prompt.slice(0,1000), answer:r.answer.slice(0,1000), files:r.files.slice(0,12),
+    }))]:[]),
+    '本轮要求',next.prompt,
+  ].join('\n');
+  for(const resume of [false,true]){
+    const result=workPrompt(next,previous,resume?'thread':undefined);
+    expect(result.prompt.endsWith(next.prompt)).toBe(true);
+    if(resume) expect(result.tag.contextChars?.summary).toBe(0);
+    else {
+      expect(result.prompt.length).toBeLessThan(original(false).length/2);
+      expect(result.prompt).toContain('未验证移动端。');
+      expect(result.prompt).toContain(previous[0].prompt);
+    }
+    if(process.env.AGENT_HUB_MEASURE_PROMPTS)
+      console.log(resume?'native':'history',original(resume).length,'=>',result.prompt.length);
+  }
+});

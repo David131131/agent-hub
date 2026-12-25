@@ -212,6 +212,7 @@ export async function perform(input: Input) {
         const commands = discoverChecks(targetDir, settings);
         const checks = await verify({
           fileChecks: input.binding?.fileChecks,
+          candidateHead: head,
           batchChecks: mode !== 'ask',
           dir: targetDir,
           original: dir,

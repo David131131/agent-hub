@@ -38,6 +38,8 @@ interface ProjectTeamChoiceProps {
 
 export function ProjectTeamChoice({ options, choice, onChange, onManageAgents }: ProjectTeamChoiceProps) {
   const { members, verified } = options;
+  const leads = members.filter(id => supportsRole(id,'lead'));
+  const onlyLead = !verified && leads.length === 1 ? leads[0] : undefined;
   const custom = choice?.source === 'custom';
   const selected = custom ? choice.members : [];
   const toggle = (id: AgentId) => {
@@ -51,7 +53,7 @@ export function ProjectTeamChoice({ options, choice, onChange, onManageAgents }:
     <fieldset className="min-w-0 space-y-2 text-xs text-ink-secondary">
       <legend className="mb-1.5 font-medium text-ink">项目团队</legend>
       <div className="flex flex-wrap gap-x-4 gap-y-2">
-        {verified && (
+        {verified && supportsRole(verified,'lead') && (
           <label className={optionStyle}>
             <input type="radio" name="team" value="verified" className="accent-current"
               checked={choice?.source === 'verified' && choice.lead === verified}
@@ -71,6 +73,15 @@ export function ProjectTeamChoice({ options, choice, onChange, onManageAgents }:
           稍后设置
         </label>
       </div>
+      {!choice && onlyLead && (
+        <button type="button" className="flex items-center gap-1.5 hover:underline cursor-pointer"
+          onClick={()=>onChange({source:'custom', members:[onlyLead], lead:onlyLead})}>
+          <AgentDot agent={onlyLead} size="xs"/> 选择 {agentMeta(onlyLead).shortName} 担任本项目负责人
+        </button>
+      )}
+      {!choice && !verified && !leads.length && (
+        <p>暂时没有可用负责人。可以先创建项目，连接并选好负责人后再发送任务。</p>
+      )}
       {custom && (
         <div className="space-y-2 p-3 rounded-xl bg-hover">
           <div className="flex items-center justify-between gap-2">

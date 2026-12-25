@@ -83,8 +83,8 @@ export function bindTasks(plan: Plan, setup: CoordinationSetup, choice: Coordina
     const task = selected[i];
     const prompt = [
       '目标：' + plan.goal,
-      '本项：' + item.title,
-      task.instructions,
+      item.title !== plan.goal ? '本项：' + item.title : '',
+      task.instructions !== plan.goal && task.instructions !== item.title ? task.instructions : '',
       task.acceptance ? '验收条件：' + task.acceptance : '',
       '只处理这项分工，说明实际改动、验证结果与未验证项。不要发布或采纳改动。',
     ]

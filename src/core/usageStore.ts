@@ -1,4 +1,6 @@
-import { isLocalAgent, supportsRole } from './registry.js';
+import { createHash } from 'node:crypto';
+import type { HubConfig } from './config.js';
+import { isLocalAgent, supportsRole, modelSettings } from './registry.js';
 import { workerSlot } from './consultationSlots.js';
 import { requireConnection, pausedStatus, providerPaused } from './providerAccess.js';
 import { projectKey, assertProject } from './projectIdentity.js';
@@ -38,6 +40,7 @@ const tokenDetails = z.object({
   cacheInInput: z.boolean().optional(), reasoningInOutput: z.boolean().optional(),
 });
 const recordSchema = z.object({
+  modelKey: z.string().regex(/^[a-f0-9]{64}$/).optional().catch(undefined),
   grantId: z.string().uuid().optional(),
   continuation: z.enum(['native', 'history', 'fresh', 'steer']).optional(),
   tokenUsage: tokenDetails.optional().catch(undefined),
@@ -247,7 +250,18 @@ async function dispatch<T extends AgentRunResult>(
 }
 
 const original = new WeakMap<AgentAdapter, AgentAdapter>();
-export function meteredAdapters(dir: string, adapters: AdapterMap): AdapterMap {
+// An unpinned default can change outside Hub. Its historical usage remains
+// visible but is not used for a prediction. Do not read provider credentials.
+export function usageModelKeys(config: HubConfig) {
+  const keys: Partial<Record<AgentId, string>> = {};
+  for (const id of config.enabledAgents) {
+    const { model, effort } = modelSettings(config.agents, id);
+    if (model) keys[id] = createHash('sha256').update(JSON.stringify([id, model, effort])).digest('hex');
+  }
+  return keys;
+}
+export function meteredAdapters(dir: string, adapters: AdapterMap, config?: HubConfig): AdapterMap {
+  const modelKeys = config && usageModelKeys(config);
   const identity = projectKey(dir);
   const wrapped: AdapterMap = {};
   for (const [key, input] of Object.entries(adapters)) {
@@ -270,7 +284,7 @@ export function meteredAdapters(dir: string, adapters: AdapterMap): AdapterMap {
           ...tag.contextChars, prompt: prompt.length, system: opts.systemPrompt?.length, attachments: opts.images?.length,
         };
         return meterTurn(dir, key, {
-          ...tag, contextChars, continuation: tag.continuation ?? (opts.resumeId ? 'native' : undefined),
+          ...tag, contextChars, modelKey: modelKeys?.[key], continuation: tag.continuation ?? (opts.resumeId ? 'native' : 'fresh'),
         }, opts.signal, () => base.run(prompt, opts), opts.recheckAfterQueue);
       },
     };

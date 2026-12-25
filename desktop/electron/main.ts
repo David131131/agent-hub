@@ -55,7 +55,7 @@ import { writeFile } from 'node:fs/promises';
 import { MODES, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
 import { notificationIsCurrent, notificationKey, taskNotice, type NotificationTarget } from '../src/shared/notifications.js';
 import { resolveCommand, system32, windows } from '../../src/core/commands.js';
-import { usageReport, saveUsageSettings, usageSettings } from '../../src/core/usageStore.js';
+import { usageReport, saveUsageSettings, usageSettings, usageModelKeys } from '../../src/core/usageStore.js';
 import type { UsagePeriod, UsageSettings } from '../../src/core/usage.js';
 import { app, Menu, Tray, Notification, BrowserWindow, dialog, ipcMain, shell, protocol } from 'electron';
 import {
@@ -1204,10 +1204,13 @@ function registerIpc() {
       return shell.trashItem(file);
     }));
   });
-  handle('hub:getUsage', (_e, dir: string, period?: UsagePeriod) => {
+  handle('hub:getUsage', async (_e, dir: string, period?: UsagePeriod) => {
     assertOpenProject(dir);
     sessions.previewRoot(dir);
-    return usageReport(dir, period, period ? knownProjectPaths() : []);
+    const report = await usageReport(dir, period, period ? knownProjectPaths() : []);
+    try { report.modelKeys = usageModelKeys(loadConfig(dir)); }
+    catch { report.modelKeys = {}; } // An invalid model selection cannot suppress past usage.
+    return report;
   });
   handle('hub:saveUsage', async (_e, dir: string, settings: UsageSettings) => {
     assertOpenProject(dir);

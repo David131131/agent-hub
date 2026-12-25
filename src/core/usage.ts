@@ -1,4 +1,4 @@
-import { HUB_TURN_LIMIT, isLocalAgent, providerId, type AgentId } from './registry.js';
+import { HUB_TURN_LIMIT, isLocalAgent, type AgentId } from './registry.js';
 import type { HubConfig } from './config.js';
 import type { PlannedTask, TaskType } from './types.js';
 
@@ -39,6 +39,8 @@ export const USAGE_KINDS = [
 export type UsageKind = (typeof USAGE_KINDS)[number];
 export type UsagePeriod = 'today' | 'week' | 'month';
 export interface UsageTag {
+  /** Opaque comparison key for a specifically configured model, never a credential. */
+  modelKey?: string;
   grantId?: string;
   continuation?: 'native' | 'history' | 'fresh' | 'steer';
   contextChars?: { prompt?: number; system?: number; summary?: number; references?: number; instructions?: number; attachments?: number };
@@ -58,6 +60,7 @@ export interface UsageRecord extends UsageTag {
   result: 'started' | 'ok' | 'failed' | 'cancelled';
 }
 export interface UsageReport {
+  modelKeys?: Partial<Record<AgentId, string>>;
   settings: UsageSettings;
   records: UsageRecord[];
   projects: { path: string; calls: number; tokens?: number; reported: number }[];
@@ -164,6 +167,7 @@ export function forecastPlan(
   records: UsageRecord[],
   config: HubConfig,
   adaptive: boolean,
+  modelKeys?: Partial<Record<AgentId, string>>,
 ): Forecast {
   // This is a baseline for the pending work, excluding retries, external checks and human wait time.
   // A successful Hub task needs at least a tool request and a final model reply.
@@ -187,7 +191,10 @@ export function forecastPlan(
         r.kind === kind &&
         r.taskType === type &&
         agent &&
-        providerId(r.agent) === providerId(agent) &&
+        r.agent === agent &&
+        (!modelKeys || (!!modelKeys[agent] && r.modelKey === modelKeys[agent] && r.continuation === 'fresh')) &&
+        r.tokenUsage?.scope !== 'unknown' &&
+        !r.grantId &&
         !r.retry &&
         !r.handoff,
     );

@@ -106,7 +106,7 @@ export class Hub {
     const members = statuses.filter((s) => selected.enabledAgents.includes(s.id));
     if (!members.some((s) => s.installed && s.auth !== 'missing'))
       throw new TeamUnavailableError(members, mode.mode === 'local-only');
-    return new Hub(cwd, config, meteredAdapters(cwd, adapters), statuses);
+    return new Hub(cwd, config, meteredAdapters(cwd, adapters, config), statuses);
   }
 
   static async detect(
@@ -237,7 +237,7 @@ export class Hub {
     );
     this.inputConfig = config;
     if (adapters || changed) {
-      (this as { adapters: AdapterMap }).adapters = meteredAdapters(this.cwd, adapters ?? createAdapters(config));
+      (this as { adapters: AdapterMap }).adapters = meteredAdapters(this.cwd, adapters ?? createAdapters(config), config);
     }
     const nextLead = this.createLeadSession();
     nextLead.restoreSession(prev);
