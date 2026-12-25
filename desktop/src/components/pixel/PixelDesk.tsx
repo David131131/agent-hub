@@ -114,7 +114,7 @@ export function PixelDesk({
     `${name} · ${persona}`,
     task && `${task.task.id} · ${task.task.title}`,
     waitingText || (isQuiet ? tr("{0} 分钟无输出", Math.floor((quietSeconds ?? 0) / 60)) : statusTag),
-    !task ? tr("点击名字打开会话") : help ? tr("点击查看协助请求") : slot.waitLabel ? tr("点击查看日志") : tr("点击角色互动，点击下方标签看日志"),
+    !task && slot.status==='queued' ? tr("定位 {0} 的等待事项",name) : !task ? tr("点击名字打开会话") : help ? tr("点击查看协助请求") : slot.waitLabel ? tr("点击查看日志") : tr("点击角色互动，点击下方标签看日志"),
   ]
     .filter(Boolean)
     .join('\n');
@@ -164,7 +164,7 @@ export function PixelDesk({
           type="button"
           onClick={onPoke}
           title={tooltip}
-          aria-label={help ? tr("处理 ")+name+tr(" 的协助请求") : slot.waitLabel ? tr("查看 ") + name + tr(" 的任务日志") : tr("与 {0}（{1}）互动", name, persona)}
+          aria-label={!task && slot.status==='queued' ? tr("定位 {0} 的等待事项", name) : help ? tr("处理 ")+name+tr(" 的协助请求") : slot.waitLabel ? tr("查看 ") + name + tr(" 的任务日志") : tr("与 {0}（{1}）互动", name, persona)}
           className={`studio-character absolute bottom-[6px] left-1/2 -ml-[32px] cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-line-strong ${
             seated ? 'z-10' : 'z-30'
           }`}
@@ -278,7 +278,7 @@ export function PixelDesk({
           }}
         />
         <span className="font-medium text-ink truncate">{name}</span>
-        <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0">{help && slot.requestCount===1 ? tr("查看请求") : statusTag}</span>
+        <span className="font-mono text-[10px] text-ink-muted tabular-nums shrink-0 max-w-[90px] truncate">{help && slot.requestCount===1 ? tr("查看请求") : statusTag}</span>
       </button>
       <div title={waitingText ?? task?.steps?.at(-1)?.label} className="text-[10px] text-ink-muted truncate max-w-[126px] leading-tight">
         {!task ? waitingText || persona : waitingText

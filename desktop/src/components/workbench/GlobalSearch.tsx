@@ -64,7 +64,7 @@ export function GlobalResults({api, query, search, close, opening, setOpening}:P
       } catch(e) {
         if(valid) show({request,error:e instanceof Error && e.message || tr("暂时无法搜索，请重试。")});
       }
-    },trimmed ? 180 : 0);
+    },trimmed ? 75 : 0);
     return ()=>{valid=false;window.clearTimeout(timer);};
   },[request]);
   useEffect(()=>{selected.current?.scrollIntoView({block:'nearest'});},[cursor,result]);
@@ -104,7 +104,7 @@ export function GlobalResults({api, query, search, close, opening, setOpening}:P
   return <div className="flex flex-col gap-3 min-h-0" data-global-results="">
     <label className="rounded-xl border border-line px-3 py-2 flex items-center gap-2 focus-within:border-line-strong">
       <Search size={14} className="text-ink-muted shrink-0"/>
-      <input ref={input} autoComplete="off" type="search" aria-label={tr("搜索所有项目")}
+      <input ref={input} autoComplete="off" maxLength={512} type="search" aria-label={tr("搜索所有项目")}
         role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls={list}
         aria-activedescendant={rows.length ? list+'-'+cursor : undefined}
         placeholder={tr("搜索项目、会话或消息")} value={query} disabled={opening}

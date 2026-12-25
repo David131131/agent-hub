@@ -67,7 +67,7 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
         opening={opening} setOpening={setOpening}/> : <>
     <label className="rounded-xl border border-line px-3 py-2 flex gap-2 items-center focus-within:border-line-strong">
       <Search size={14} className="text-ink-muted"/>
-      <input ref={input} type="search" autoComplete="off" aria-label={tr("搜索项目会话")}
+      <input ref={input} type="search" maxLength={512} autoComplete="off" aria-label={tr("搜索项目会话")}
         placeholder={tr("搜索标题、成员或消息")} className="min-w-0 flex-1 outline-none"
         value={query} onChange={e=>{search(e.target.value);move(0);}}
         onKeyDown={e=>{

@@ -20,5 +20,10 @@ export const workbench95: Readonly<Record<string, string>> = {
   "搜索失败": "Search failed",
   "部分项目未能完整搜索，结果可能不全。": "Some projects could only be searched in part. Results may be incomplete.",
   "没有匹配的项目或会话": "No matching projects or chats",
-  "↑ ↓ 选择 · Enter 打开": "↑ ↓ Select · Enter Open"
+  "↑ ↓ 选择 · Enter 打开": "↑ ↓ Select · Enter Open",
+  "定位 {0} 的等待事项": "Show what {0} is waiting for",
+  "查看团队动态": "View team activity",
+  "动态": "Activity",
+  "团队动态": "Team activity",
+  "当前没有进行中的任务或讨论": "No tasks or discussions are active."
 };
