@@ -4,18 +4,17 @@ import { agentShortName } from '../shared/routing';
 import { useReviewRecovery } from './useReviewRecovery';
 import { ReviewDialog } from './ReviewDialog';
 import { Button } from './ui/Button';
-import { FileDiff, RotateCcw, Trash2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronDown, FileDiff, FolderOpen, RotateCcw, Trash2 } from 'lucide-react';
 import { createContext, useContext, useState } from 'react';
 import { BrowserReport } from './checks';
 import type { DeliverablesProps } from '../shared/artifacts';
+import { InlineResults } from './deliverables/InlineResults';
+import { ViewResults } from './ResultsGallery';
+import type { ChatMessage, Check, Delivery } from '../shared/types';
 
 export const CheckFeedback = createContext<Pick<DeliverablesProps, 'dir' | 'client' | 'onFeedback'> | undefined>(
   undefined,
 );
-import { AlertCircle, CheckCircle2, ChevronDown, FolderOpen } from 'lucide-react';
-import { InlineResults } from './deliverables/InlineResults';
-import { ViewResults } from './ResultsGallery';
-import type { ChatMessage, Check, Delivery } from '../shared/types';
 
 const outcome = {
   completed: '执行完成',
@@ -101,8 +100,8 @@ export function DeliveryReport({
   const tone = failed ? 'text-err' : ok ? 'text-ok' : 'text-warn';
   const Icon = ok ? CheckCircle2 : AlertCircle;
   const inspect = runId ? onInspect : undefined;
-  const preview = !recovery && (pending || applied) && (hasPreview || !!v.files.length);
-  const priority = !!recovery || failed || !!d.reviewTaskIds?.length;
+  const preview = !recovery && (pending || applied || d.outcome === 'partial') && (hasPreview || !!v.files.length);
+  const priority = !!recovery || failed || !!d.reviewTaskIds?.length || (pending && d.published);
   const reviewAction =
     d.comparison && runId && d.outcome !== 'discarded' && (inspect || window.agentHub?.changeList) ? (
       <Button
@@ -122,7 +121,7 @@ export function DeliveryReport({
   const checksAction =
     inspect && v.checks.length ? (
       <Button size="sm" variant={evidence.failed && !recovery ? 'primary' : 'ghost'} onClick={() => inspect('checks')}>
-        {evidence.failed ? '查看失败原因' : '查看检查'}
+        {evidence.failed ? '查看失败原因' : '检查详情'}
       </Button>
     ) : null;
   return (
@@ -130,7 +129,13 @@ export function DeliveryReport({
       <div className="flex items-center gap-x-2 gap-y-1 flex-wrap select-text">
         <Icon aria-hidden className={`w-4 h-4 ${tone}`} />
         <b className="text-[13px] text-ink">
-          {recovery ? '需要核对' : pending && incomplete ? '部分完成' : outcome[d.outcome]}
+          {recovery
+            ? '需要核对'
+            : evidence.failed && (d.outcome === 'completed' || pending)
+              ? '验收失败'
+              : pending && incomplete
+                ? '部分完成'
+                : outcome[d.outcome]}
         </b>
         <span className="text-ink-secondary">{deliveryImpact(d, !!recovery)}</span>
       </div>
@@ -170,13 +175,14 @@ export function DeliveryReport({
       )}
       {v.repairs.some((r) => !!r.error) && <p className="text-warn">有自动修复未成功，请核对修复记录。</p>}
       {d.comparison?.incomplete && <p className="text-warn">部分任务未完成，请核对可交付的改动。</p>}
-      <CheckSummary evidence={evidence} />
+      <CheckSummary evidence={evidence} historical={d.outcome === 'reverted' || d.outcome === 'discarded'} />
       {author && (
         <ResultReply
           key={author.id}
           text={author.content}
           author={author.reviewer ? agentShortName(author.reviewer) + ' 总结' : '成员总结'}
           restrictClaims={!ok}
+          verifiedCandidate={pending && !priority && !incomplete && evidence.passed}
         />
       )}
       <div className="flex gap-2 flex-wrap items-center">
@@ -184,10 +190,10 @@ export function DeliveryReport({
         {pending && reviewAction}
         {inspect && preview ? (
           <Button size="sm" variant={applied && !priority ? 'primary' : 'secondary'} onClick={() => inspect('preview')}>
-            {pending ? '预览效果' : '查看成果'}
+            {pending && hasPreview ? '预览效果' : '查看成果'}
           </Button>
         ) : (
-          !hasPreview && <ViewResults runId={runId} delivery={d} />
+          !inspect && !hasPreview && <ViewResults runId={runId} delivery={d} />
         )}
         {!pending && reviewAction}
         {!evidence.failed && checksAction}
@@ -211,7 +217,7 @@ export function DeliveryReport({
           )}
       </div>
       {inline && runId && (
-        <div className={hasPreview ? 'pt-4' : ''}>
+        <div className={hasPreview ? 'pt-4' : 'empty:hidden'}>
           <InlineResults runId={runId} delivery={d} onReady={setHasPreview} />
         </div>
       )}

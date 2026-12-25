@@ -3,7 +3,7 @@ import type { WorkRound } from '../../src/shared/workSessions.js';
 import { redactText } from '../runtime/process.js';
 
 const instructions =
-  '遵守项目规则和授权，保留已有成果，仅改当前隔离目录。不自行发布、切换分支或安装依赖。按需查文件。简述改动的影响、失败和未验证项，按要求详答。需用户操作时请求协助。';
+  '遵守项目规则和授权，保留已有成果，仅改当前隔离目录。不自行发布、切换分支或安装依赖。按需查文件。简述影响、失败和未验证项，按需详答。需用户操作时请求协助。';
 const clip = (value: string, limit: number) =>
   value.length <= limit ? value : value.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '') + '…';
 export function workReply(text: string) {
