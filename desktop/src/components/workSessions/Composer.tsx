@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, CircleHelp, Square } from 'lucide-react';
 import type { WorkSession, WorkState } from '../../shared/workSessions';
+import { guidanceProblem, liveRound, maxGuidance, receipts, steerCommand, supportsLive } from './guidance';
 import { EvidenceChip } from './EvidenceChip';
 import { groupOf, evidenceIssue, readEvidence, type Evidence } from './groups';
 import { Button } from '../ui/Button';
@@ -28,6 +29,19 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
   const error = drafts.error(id);
   const locked = actions.pending === id;
   const target = useRef(false);
+  const [optIn, requestLive] = useState(false);
+  const [notice, notify] = useState('');
+  const stopping = useRef(false);
+  const available = supportsLive(state, session);
+  const steering = available && liveRound(last);
+  const problem = last && steering ? guidanceProblem(last, text) : undefined;
+  const canSend = steering && !problem && !actions.stopping && !locked && channel.ready && !evidence;
+  useLayoutEffect(() => {
+    requestLive(false);
+    notify('');
+    stopping.current = false;
+  }, [last?.id, available]);
+  useLayoutEffect(() => { if (actions.stopping) stopping.current = true; }, [actions.stopping]);
   const latest = useRef(evidence);
   useLayoutEffect(()=>{ latest.current = evidence; },[evidence]);
   const issue = evidence && (evidenceIssue(state,session,evidence) || (!onClearEvidence ? '请重新打开项目以核对截图。' : undefined));
@@ -58,9 +72,34 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
         const problem = evidenceIssue(snapshot,current,evidence);
         if (problem) throw Error(problem);
       }
-      const result = await channel.change({...runCommand(snapshot, current, text),...(attachment ? { evidence:attachment } : {})});
+      if (optIn && !supportsLive(snapshot, current)) throw Error('实时补充能力已变化，请重新核对成员。');
+      const result = await channel.change({...runCommand(snapshot, current, text), ...(optIn ? { liveInput: true } : {}),...(attachment ? { evidence:attachment } : {})});
       const accepted = result.sessions.find(s=>s.id===id)?.rounds.at(-1);
       if (evidence && accepted && accepted.id!==last?.id) onClearEvidence?.(evidence.file);
+    });
+  }
+
+  function steer() {
+    if (!canSend || !last) return;
+    const guidanceId = crypto.randomUUID();
+    notify('');
+    actions.act(id, async () => {
+      await drafts.flush(id);
+      if (!target.current || stopping.current || latest.current) return;
+      if (drafts.error(id)) throw Error('草稿尚未保存，未发送补充。');
+      const snapshot = channel.current.current;
+      if (!snapshot) throw Error('请重新连接后核对本轮。');
+      const command = steerCommand(snapshot, session, state.projectKey, text, guidanceId);
+      try {
+        const result = await channel.change(command);
+        if (!target.current) return;
+        const receipt = result.sessions.find(s => s.id === id)?.rounds.find(r => r.id === last.id)
+          ?.guidance?.find(item => item.id === guidanceId);
+        if (!receipt) notify('没有收到本次回执，请核对本轮记录，不会自动重发。');
+      } catch (e) {
+        if (target.current) notify('请核对送达记录，不会自动重发。');
+        throw e;
+      }
     });
   }
 
@@ -80,11 +119,21 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
       {reason && <p role="status" className="px-1 text-warn break-all">{reason}</p>}
       {error && <div role="alert" className="text-err break-all">草稿未保存 · {error}
         <Button size="sm" onClick={() => void drafts.flush(id)}>重新保存</Button></div>}
+      {available && !working && <label className="inline-flex items-center gap-1.5 px-1 cursor-pointer text-ink-secondary">
+        <input type="checkbox" checked={optIn} disabled={locked || !channel.ready || !!reason}
+          onChange={e => requestLive(e.target.checked)}/>本轮允许实时补充
+        <span className="text-ink-muted">需再次确认，可能额外计量</span>
+      </label>}
+      {last?.guidance?.length ? <p role="status" className="text-ink-secondary px-1">
+        最近补充 · {receipts[last.guidance.at(-1)!.status]}
+        {last.guidance.at(-1)!.status === 'unknown' && '，请核对记录，不会自动重发'}
+      </p> : null}
+      {notice && <p role="status" className="px-1 text-warn">{notice}</p>}
       <div className="px-3 py-2 rounded-2xl border border-line bg-surface focus-within:border-line-strong">
         {evidence && <EvidenceChip evidence={evidence} issue={issue} disabled={locked} remove={onClearEvidence}/>}
         <textarea aria-label="工作草稿" maxLength={maxPrompt} rows={2}
           className="w-full resize-none block leading-relaxed bg-transparent outline-none text-[13px] text-ink"
-          placeholder={working ? '先记下下一轮要求…' : candidateId ? '在当前候选上继续修改…' : '说明要完成的修改和验收要求…'}
+          placeholder={steering ? '写下补充，默认保留到下一轮…' : working ? '先记下下一轮要求…' : candidateId ? '在当前候选上继续修改…' : '说明要完成的修改和验收要求…'}
           readOnly={locked} value={text} onBlur={() => void drafts.flush(id)}
           onChange={e => drafts.update(id,e.target.value)}
           onKeyDown={e => {
@@ -95,17 +144,22 @@ export function Composer({ session, state, channel, drafts, actions, review, ass
           }}/>
         <div className="flex gap-2 items-center mt-1">
           <span className="text-ink-secondary flex-1 min-w-0 text-[11px]">
-            {working ? '仅存下一轮草稿，本轮不会收到' : locked ? '等待处理…' :
+            {steering ? (evidence ? '附图仅供下一轮使用' :
+              (text.trim() && problem) || '默认存入下一轮 · 补充本轮需确认，可能额外计量')
+              : working ? '仅存下一轮草稿，本轮不会收到' : locked ? '等待处理…' :
               (candidateId ? '保留候选，修改后重新检查' : '在隔离环境执行，开始前需确认')}
-            {text.length > maxPrompt - 500 && ' · ' + text.length + '/' + maxPrompt}
+            {steering ? ' · ' + text.length + '/' + maxGuidance : text.length > maxPrompt - 500 && ' · ' + text.length + '/' + maxPrompt}
           </span>
           {last?.phase === 'waiting' && !/排队|等待名额|并发|前置任务/.test(last.message) && <Button size="sm" className="shrink-0" onClick={() => assist(last.id)}>
             <CircleHelp size={13}/>前往协助
           </Button>}
+          {steering && <Button size="sm" disabled={!canSend} className="shrink-0" title={problem} onClick={steer}>补充本轮</Button>}
           {working && last
             ? <Button variant="danger" size="sm" className="shrink-0" disabled={actions.stopping || last.phase === 'stopping'}
               onClick={() => actions.act(id,async () => {
-                await channel.change({type:'stop',projectKey:state.projectKey,id,requestId:last.id});
+                stopping.current = true;
+                try { await channel.change({type:'stop',projectKey:state.projectKey,id,requestId:last.id}); }
+                finally { stopping.current = false; }
               },true)}><Square size={11}/>{last.phase === 'stopping' ? '正在停止' : last.phase === 'waiting' && /排队|等待名额|并发/.test(last.message) ? '取消排队' : '停止本轮'}</Button>
             : <Button size="sm" variant="primary" className="shrink-0" disabled={!allowed} title="⌘ / Ctrl + Enter" onClick={run}>
               {candidateId ? '继续修改' : '开始工作'}<ArrowUp size={14}/>

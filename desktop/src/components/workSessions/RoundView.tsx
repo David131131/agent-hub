@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronRight, FileDiff, ListChecks } from 'lucide-react';
 import type { WorkRound } from '../../shared/workSessions';
+import { receipts } from './guidance';
 import { Button } from '../ui/Button';
 import { RichText } from '../ui/RichText';
 import { active, checkName, continuityName, phaseName, usage, verificationName } from './model';
@@ -12,8 +13,8 @@ export function Phase({ round }: { round?: WorkRound }) {
   return <span className={'shrink-0 font-medium ' + tone}>{round ? phaseName[round.phase] : '未开始'}</span>;
 }
 
-export function RoundView({ round, index, current, review }: {
-  round: WorkRound; index: number; current: boolean; review: (id: string) => void;
+export function RoundView({ round, index, current, candidate, review }: {
+  round: WorkRound; index: number; current: boolean; candidate?: boolean; review: (id: string) => void;
 }) {
   const { phase, activity, checks, files, verification } = round;
   const inProgress = active(round);
@@ -33,6 +34,16 @@ export function RoundView({ round, index, current, review }: {
       {round.message}
     </p>}
     {phase === 'interrupted' && <p className="text-warn">已找回工作记录，本轮不会自动重试。</p>}
+    {!!round.guidance?.length && <details className="rounded-xl bg-hover px-3 py-2">
+      <summary className="cursor-pointer">本轮补充 · {round.guidance.length} 条</summary>
+      <ol className="mt-2 space-y-2">
+        {round.guidance.map(item => <li key={item.id} className="border-t border-line pt-1">
+          <span className={item.status === 'received' ? 'text-ok' : 'text-warn'}>{receipts[item.status]}</span>
+          <time className="ml-2 text-ink-muted">{new Date(item.at).toLocaleTimeString()}</time>
+          <p className="whitespace-pre-wrap select-text">{item.text}</p>
+        </li>)}
+      </ol>
+    </details>}
     {round.answer && <div className="select-text"><RichText text={round.answer}/></div>}
     {inProgress && !!activity.length && <div className="border-l-2 border-line pl-3 space-y-1">
       {activity.slice(-3).map((label, i, list) => <div key={i}
@@ -71,6 +82,9 @@ export function RoundView({ round, index, current, review }: {
         </div>
       </details>
     </div>
+    {current && candidate && round.head && round.canReview && (
+      <div data-inline-candidate={round.id} className="empty:hidden">{/* <InlineResults runId={round.id} /> */}</div>
+    )}
     <p className="text-ink-muted text-[11px]">{usage(round)}</p>
   </div>;
   if (current) return details;

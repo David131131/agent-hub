@@ -1,5 +1,5 @@
 import { useLayoutEffect, useReducer, useRef, useState } from 'react';
-import { ArrowRight, FolderPlus, Pencil, RefreshCw, Search } from 'lucide-react';
+import { ArrowRight, FolderPlus, PanelRight, Pencil, RefreshCw, Search } from 'lucide-react';
 import type { WorkMember, WorkSession, WorkSessionProps, WorkState } from '../../shared/workSessions';
 import { AgentDot } from '../ui/Icons';
 import { Button } from '../ui/Button';
@@ -7,23 +7,26 @@ import { Panel } from '../deliverables/Panel';
 import { AgentSprite } from '../pixel/AgentSprite';
 import { shouldShowMascot, useMascotMode } from '../pixel/registry';
 import { active, findWork, matching, modelLabel } from './model';
-import { failure, useWorkState, type Channel } from './useWorkState';
+import { failure, type Channel } from './useWorkState';
 import { useWorkDrafts } from './useWorkDrafts';
 import { GroupBar } from './GroupBar';
 import { badge, groupOf } from './groups';
 import type { ConsultationMember } from '../../shared/consultations';
 import { Composer, type Actions } from './Composer';
+import { WorkScene } from './WorkScene';
 import { Phase, RoundView } from './RoundView';
 
-type Props = WorkSessionProps & { visible: boolean; reviewers?: ConsultationMember[] };
+type Props = WorkSessionProps & {
+  visible: boolean; reviewers?: ConsultationMember[]; channel: Channel;
+  selected: string; select: (id: string) => void; compact?: boolean;
+};
 
 export function WorkSessionWorkspace(props: Props) {
-  const { dir, client, visible, focus } = props;
-  const channel = useWorkState(dir,client,visible);
+  const { visible, focus, channel } = props;
   const { state, ready, error, refresh } = channel;
   useLayoutEffect(() => {
     if (focus && visible && ready) void refresh();
-  }, [focus?.nonce, focus?.id]);
+  }, [focus?.nonce, focus?.id, visible]);
 
   // Keep local edits mounted while avoiding a flash of stale work on re-entry.
   const show = visible && (ready || !!error);
@@ -37,11 +40,20 @@ export function WorkSessionWorkspace(props: Props) {
   </>;
 }
 
-function Desk({ visible, state, channel, focus, onReview, onAssistance, reviewers, onConsultDraft, onLeadDraft, onPreview, evidence, onClearEvidence }: Props & {state:WorkState; channel:Channel}) {
+function Desk({ visible, selected, select, compact, state, channel, focus, onReview, onAssistance, reviewers, onConsultDraft, onLeadDraft, onPreview, evidence, onClearEvidence }: Props & {state:WorkState}) {
   const { sessions, projectKey } = state;
   const [dock, setDock] = useState<HTMLDivElement | null>(null);
   const drafts = useWorkDrafts(projectKey,channel.change);
-  const [selected, select] = useState(() => focus?.id ?? (sessions.find(s => active(s.rounds.at(-1))) ?? sessions[0])?.id ?? '');
+  const [wide, setWide] = useState(() => window.innerWidth >= 1360);
+  const [scene, showScene] = useState<boolean | undefined>();
+  const [list, showList] = useState(false);
+  useLayoutEffect(() => {
+    const media = window.matchMedia('(min-width: 1360px)');
+    const resize = () => { setWide(media.matches); showScene(undefined); };
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, []);
+  const opened = scene ?? wide;
   const [query, search] = useState('');
   const [error, fail] = useState('');
   const locks = useRef(new Set<string>()).current;
@@ -52,12 +64,16 @@ function Desk({ visible, state, channel, focus, onReview, onAssistance, reviewer
     intent.current++;
     fail('');
     select(id);
+    showList(false);
     search('');
   }
 
   useLayoutEffect(() => {
-    if (focus) go(focus.id);
-  }, [focus?.id, focus?.nonce]);
+    intent.current++;
+    fail('');
+    search('');
+    if (!wide) showScene(false);
+  }, [selected, visible, wide]);
   useLayoutEffect(() => {
     return () => { intent.current++; };
   }, [visible]);
@@ -116,7 +132,7 @@ function Desk({ visible, state, channel, focus, onReview, onAssistance, reviewer
   }
 
   return <div data-work-sessions="" className="app-no-drag flex flex-1 min-h-0 min-w-0 text-xs text-ink">
-    <aside className="w-[clamp(174px,19vw,252px)] flex flex-col shrink-0 p-2.5 gap-2 bg-sidebar border-r border-line">
+    {(!compact || list) && <aside className="w-[clamp(174px,19vw,252px)] flex flex-col shrink-0 p-2.5 gap-2 bg-sidebar border-r border-line">
       <Button onClick={() => go('')}><FolderPlus size={14}/>新建工作会话</Button>
       <label className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-ink-muted focus-within:bg-surface">
         <Search size={14} className="shrink-0"/>
@@ -141,11 +157,18 @@ function Desk({ visible, state, channel, focus, onReview, onAssistance, reviewer
         <span className="flex-1">今日{state.remaining != null ? '剩余 ' + state.remaining + ' 次' : state.warning || !channel.ready ? '额度待核对' : '未设调用上限'}</span>
         <Button size="sm" variant="ghost" aria-label="刷新工作会话" onClick={channel.refresh}><RefreshCw size={13}/></Button>
       </div>
-    </aside>
+    </aside>}
     <section className="flex-1 flex flex-col min-w-0 min-h-0">
+      {compact && <div className="flex gap-1 items-center text-ink-secondary px-3 pt-1.5 shrink-0">
+        <Button size="sm" variant="ghost" aria-pressed={list} onClick={() => showList(!list)}><Search size={13}/>会话列表</Button>
+        <Button variant="ghost" size="sm" onClick={() => go('')}><FolderPlus size={13}/>新建工作会话</Button>
+        <span className="ml-auto truncate">{state.remaining != null ? '今日剩余 ' + state.remaining + ' 次' :
+          state.warning || !channel.ready ? '额度待核对' : '今日未设调用上限'}</span>
+        <Button size="sm" variant="ghost" aria-label="刷新工作会话" onClick={channel.refresh}><RefreshCw size={13}/></Button>
+      </div>}
       {error && <p role="alert" className="shrink-0 max-h-16 overflow-auto text-err break-all px-4 py-2">{error}</p>}
       {session ? <div className="flex flex-col flex-1 min-h-0" key={session.id}>
-        <SessionHeader session={session} disabled={!!pending || !channel.ready} rename={title => act(session.id,async () => {
+        <SessionHeader session={session} opened={opened} toggle={() => showScene(!opened)} disabled={!!pending || !channel.ready} rename={title => act(session.id,async () => {
           await channel.change({type:'rename',projectKey,id:session.id,title});
         })}/>
         <GroupBar key={groupOf(state,session.id)?.id ?? 'solo'} {...{session,state,channel,drafts,go,review,
@@ -171,7 +194,10 @@ function Desk({ visible, state, channel, focus, onReview, onAssistance, reviewer
         </div>
       </div>}
     </section>
-    <div ref={setDock} data-group-dock="" className="empty:hidden w-[390px] min-h-0 shrink-0 border-l border-line bg-canvas"/>
+    <div ref={setDock} data-group-dock="" className="peer empty:hidden w-[390px] min-h-0 shrink-0 border-l border-line bg-canvas"/>
+    {session && opened && <WorkScene key={session.id} session={session} channel={channel} wide={wide}
+      close={() => showScene(false)} review={review} preview={onPreview}/>}
+
   </div>;
 }
 
@@ -196,7 +222,9 @@ function Member({ member, running, disabled, open, create }: {
   </div>;
 }
 
-function SessionHeader({session,disabled,rename}:{session:WorkSession;disabled:boolean;rename:(title:string)=>void}) {
+function SessionHeader({session,disabled,rename,opened,toggle}:{
+  session: WorkSession; disabled: boolean; rename:(title:string)=>void; opened: boolean; toggle:()=>void;
+}) {
   const [editing, set] = useState(false);
   const [title, update] = useState('');
   const {member} = session;
@@ -207,6 +235,9 @@ function SessionHeader({session,disabled,rename}:{session:WorkSession;disabled:b
         <AgentDot agent={member.id} size="xs"/><span className="truncate">{member.label} · {modelLabel(member)}</span>
       </div>
     </div>
+    <Button size="sm" variant="ghost" className="shrink-0" aria-expanded={opened} onClick={toggle}>
+      <PanelRight size={14}/>工作现场
+    </Button>
     <Button size="sm" variant="ghost" aria-label="重命名工作会话" disabled={disabled}
       onClick={() => { update(session.title); set(true); }}><Pencil size={14}/></Button>
     {editing && <Panel title="重命名工作会话" close={() => set(false)}>
@@ -238,7 +269,7 @@ function History({session,review}:{session:WorkSession;review:(id:string)=>void}
       </div>}
       {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>查看更早轮次</Button>}
       {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round}
-        index={Math.max(0, rounds.length-limit)+i+1} current={last?.id === round.id} review={review}/>)}
+        index={Math.max(0, rounds.length-limit)+i+1} current={last?.id === round.id} candidate={session.candidateId === round.id} review={review}/>)}
     </div>
   </div>;
 }

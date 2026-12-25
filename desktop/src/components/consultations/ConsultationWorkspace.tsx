@@ -2,6 +2,9 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BriefcaseBusiness, ChevronRight, ListTodo, MessageCircle, MessageSquarePlus, Search, Users } from 'lucide-react';
 import type { ConsultationMember, ConsultationProps, ConsultationState, ConsultationTopic } from '../../shared/consultations';
 import type { WorkSessionProps } from '../../shared/workSessions';
+import { SessionSwitcher } from './SessionSwitcher';
+import { active, findWork } from '../workSessions/model';
+import { useWorkState } from '../workSessions/useWorkState';
 import { WorkSessionWorkspace } from '../workSessions/WorkSessionWorkspace';
 import { verifiedTarget } from '../../shared/setup';
 import { Button } from '../ui/Button';
@@ -24,6 +27,11 @@ function Project(props: WorkspaceProps) {
   const session = useConsultations(dir, client);
   const { state, error, refresh } = session;
   const work = props.work?.dir === dir ? props.work : undefined;
+  const channel = useWorkState(dir, work?.client);
+  const [workId, pickWork] = useState<string>();
+  const sessions = channel.state?.sessions ?? [];
+  const chosen = workId ?? (sessions.find(s => active(s.rounds.at(-1))) ?? sessions[0])?.id ?? '';
+  const resolved = findWork(sessions, chosen);
   const [page, setPage] = useState<'lead' | 'consult' | 'work'>('lead');
   const open = page === 'consult';
   const working = page === 'work' && !!work;
@@ -48,7 +56,14 @@ function Project(props: WorkspaceProps) {
     project.current = state.projectKey;
   }, [state?.projectKey]);
 
-  useLayoutEffect(() => { navigate(false); }, [workspace.conversationId]);
+  const conversation = useRef(workspace.conversationId);
+  useLayoutEffect(() => {
+    if (conversation.current !== workspace.conversationId) navigate(false);
+    conversation.current = workspace.conversationId;
+  }, [workspace.conversationId]);
+  useLayoutEffect(() => {
+    if (working && workId === undefined && channel.ready) pickWork(chosen);
+  }, [working, chosen, workId, channel.ready]);
 
   function showWork() {
     intent.current++;
@@ -57,7 +72,7 @@ function Project(props: WorkspaceProps) {
 
   // External chat focus wins if both notifications arrive together.
   useLayoutEffect(() => {
-    if (work?.focus) showWork();
+    if (work?.focus) { pickWork(work.focus.id); showWork(); }
   }, [work?.focus?.nonce, work?.focus?.id]);
 
   // A nonce is a single navigation request, never a persistent selected value.
@@ -69,6 +84,8 @@ function Project(props: WorkspaceProps) {
 
   function go(id: string) { navigate(true, id); }
   const selectedId = selected ?? running?.id ?? state?.topics[0]?.id ?? '';
+  const current = working ? 'work:' + (resolved?.id ?? chosen) :
+    open ? 'consult:' + selectedId : 'lead:' + workspace.conversationId;
   const tab = (active: boolean) => 'shrink-0 rounded-lg px-3 h-7 inline-flex items-center gap-1.5 font-medium cursor-pointer ' +
     (active ? 'bg-active text-ink' : 'text-ink-secondary hover:bg-hover');
   return <div className="h-full min-h-0 flex flex-col text-ink" data-consultations="">
@@ -82,6 +99,13 @@ function Project(props: WorkspaceProps) {
       {work && <button className={tab(working)} aria-pressed={working} onClick={showWork}>
         <BriefcaseBusiness size={14}/>工作会话
       </button>}
+      {state && <SessionSwitcher key={state.projectKey} dock={props.sessionDock} workspace={workspace}
+        state={state} work={channel.state} current={current} intent={intent}
+        ready={!error && (!work || channel.ready)} open={entry => {
+          if (entry.page === 'work') { pickWork(entry.id); showWork(); }
+          else if (entry.page === 'consult') go(entry.id);
+          else navigate(false);
+        }}/>}
       {running && <button className="truncate text-activity cursor-pointer hover:underline px-1"
         onClick={() => go(running.id)}>{running.member.name} · {phaseLabel[running.phase]}</button>}
       {!!tasks.length && <Button className="ml-auto shrink-0" variant="ghost" size="sm" onClick={onBoard}>
@@ -89,7 +113,7 @@ function Project(props: WorkspaceProps) {
       </Button>}
     </nav>
     <div className={open || working ? 'hidden' : 'flex-1 min-h-0'} inert={open || working}>{children}</div>
-    {work && <WorkSessionWorkspace {...work} visible={working}
+    {work && <WorkSessionWorkspace {...work} channel={channel} selected={chosen} select={pickWork} visible={working} compact={!!props.sessionDock}
       reviewers={error ? [] : state?.members}
       onAssistance={requestId => { navigate(false); work.onAssistance(requestId); }}/>}
     {open && (error || state?.warning || !state) && <div role="status"
@@ -107,9 +131,10 @@ type DeskProps = ConsultationProps & {
   selected: string; go: (id: string) => void; intent: {current: number}; lead: () => void;
 };
 
-function Topics({ state, session, intent, go, lead, open, selected, workspace, statuses, onBoard, onBringBack }: DeskProps) {
+function Topics({ state, session, intent, go, lead, open, selected, workspace, statuses, onBoard, onBringBack, sessionDock }: DeskProps) {
   const { projectKey, topics } = state;
   const drafts = useDrafts(projectKey, session.change);
+  const [listOpen, showList] = useState(false);
   const [query, search] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, fail] = useState('');
@@ -190,7 +215,7 @@ function Topics({ state, session, intent, go, lead, open, selected, workspace, s
   }
 
   return <div className="app-no-drag flex flex-1 min-h-0 text-xs" data-topics="">
-    <aside className="flex flex-col w-[clamp(172px,19vw,252px)] shrink-0 border-r border-line bg-sidebar p-2.5 gap-2">
+    {(!sessionDock || listOpen) && <aside className="flex flex-col w-[clamp(172px,19vw,252px)] shrink-0 border-r border-line bg-sidebar p-2.5 gap-2">
       <Button size="md" className="w-full" onClick={() => { search(''); go(''); }}>
         <MessageSquarePlus size={14}/>新话题
       </Button>
@@ -204,8 +229,12 @@ function Topics({ state, session, intent, go, lead, open, selected, workspace, s
           old={binding(t, state).badge} draft={!!drafts.text(t) || drafts.files.has(t.id)} />)}
         {!list.length && <p className="p-2 text-ink-muted">{topics.length ? '没有匹配的话题' : '暂无话题'}</p>}
       </div>
-    </aside>
+    </aside>}
     <div className="flex-1 min-w-0 flex flex-col">
+      {sessionDock && <div className="flex gap-1 px-3 pt-1.5 shrink-0">
+        <Button variant="ghost" size="sm" aria-pressed={listOpen} onClick={() => showList(!listOpen)}><Search size={13}/>话题列表</Button>
+        <Button variant="ghost" size="sm" onClick={() => { search(''); go(''); }}><MessageSquarePlus size={13}/>新话题</Button>
+      </div>}
       {error && <p role="alert" className="px-4 py-2 text-err break-all max-h-20 overflow-auto shrink-0">{error}</p>}
       {topic ? <TopicView key={topic.id} {...{ state, topic, session, drafts, workspace, create, creating, act, pending, stopping }}
         onDeleted={() => go('')} onBringBack={bringBack} jump={go}/>

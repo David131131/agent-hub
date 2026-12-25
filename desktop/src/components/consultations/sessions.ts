@@ -1,0 +1,101 @@
+import type { ConsultationState } from '../../shared/consultations.js';
+import type { WorkspaceState } from '../../shared/types.js';
+import type { WorkState } from '../../shared/workSessions.js';
+import { active, phaseName } from '../workSessions/model.js';
+import { busy, phaseLabel } from './model.js';
+
+export type Page = 'lead' | 'consult' | 'work';
+export type Entry = {
+  key: string; page: Page; id: string; title: string; member: string;
+  stamp: string; updated: number; status: string; live: boolean;
+};
+export type Preferences = {
+  pinned: string[]; recent: string[]; seen: Record<string,string>; collapsed: boolean;
+  conversation?: string; workProject?: string;
+};
+
+export function preferences(raw: string | null): Preferences {
+  const defaults = { pinned: [], recent: [], seen: {}, collapsed: false };
+  if (!raw) return defaults;
+  try {
+    const value = JSON.parse(raw);
+    const keys = (a: unknown) => Array.isArray(a) ? a.filter(k => typeof k === 'string') : [];
+    return {
+      pinned: keys(value.pinned), recent: keys(value.recent).slice(0,20),
+      seen: value.seen && typeof value.seen === 'object' ? value.seen : {},
+      collapsed: value.collapsed === true,
+      conversation: typeof value.conversation === 'string' ? value.conversation : undefined,
+      workProject: typeof value.workProject === 'string' ? value.workProject : undefined,
+    };
+  } catch { return defaults; }
+}
+
+// The key contains the type. A topic and a work session can have the same ID.
+// Persist only opaque ids and receipt markers, never drafts, answers or paths.
+export function directory(workspace: WorkspaceState, state: ConsultationState, work?: WorkState): Entry[] {
+  const lead = workspace.messages.at(-1);
+  const entries: Entry[] = [{
+    key: 'lead:' + workspace.conversationId, page: 'lead', id: workspace.conversationId,
+    title: workspace.conversationTitle || 'Lead 主对话', member: 'Lead', updated: 0,
+    live: workspace.activity !== 'idle', status: workspace.activity !== 'idle' ? workspace.phase || '进行中' : '',
+    stamp: lead && lead.role !== 'user' ? lead.id + ':' + workspace.activity : '',
+  }];
+  for (const topic of state.topics) {
+    const message = topic.messages.at(-1);
+    const failure = ['failed','interrupted','stopped'].includes(topic.phase);
+    entries.push({ key: 'consult:' + topic.id, page: 'consult', id: topic.id, title: topic.title,
+      member: topic.member.name, updated: topic.updated, live: busy(topic),
+      status: phaseLabel[topic.phase] || (topic.draft ? '草稿' : ''),
+      stamp: failure ? (message?.id ?? '') + ':' + topic.phase : message?.role === 'assistant' ? message.id : '' });
+  }
+  for (const session of work?.sessions ?? []) {
+    const last = session.rounds.at(-1);
+    const group = work?.groups?.find(g => g.ids.includes(session.id));
+    const transfer = group?.transfer;
+    const offer = transfer && !transfer.accepted && transfer.from !== session.id;
+    const combo = group?.combination;
+    entries.push({ key: 'work:' + session.id, page: 'work', id: session.id, title: session.title,
+      member: session.member.label, updated: session.updated, live: active(last),
+      status: offer ? '待接手' : last ? phaseName[last.phase] : session.draft ? '草稿' : '未开始',
+      stamp: [last && (!active(last) || last.phase === 'waiting') ? last.id + ':' + last.phase : '',
+        offer ? transfer.candidateId : '', combo && combo.phase !== 'checking' ? combo.id + ':' + combo.phase : '']
+        .filter(Boolean).join('|') });
+  }
+  return entries;
+}
+
+export function unread(entry: Entry, prefs: Preferences, current: string) {
+  return entry.key !== current && !!entry.stamp && entry.stamp !== prefs.seen[entry.key];
+}
+
+export function ordered(entries: Entry[], prefs: Preferences, current: string) {
+  const priority = (entry: Entry) => prefs.pinned.includes(entry.key) ? 0 :
+    unread(entry, prefs, current) ? 1 : entry.live ? 2 : 3;
+  const recency = (key: string) => prefs.recent.includes(key) ? prefs.recent.indexOf(key) : 99;
+  return [...entries].sort((a,b) => priority(a) - priority(b) ||
+    recency(a.key) - recency(b.key) || b.updated - a.updated);
+}
+
+export function visit(previous: Preferences, entries: Entry[], current: string, conversation: string,
+  workProject: string | undefined, first: boolean) {
+  const valid = new Set(entries.map(e => e.key));
+  const seen: Record<string,string> = {};
+  for (const entry of entries) {
+    seen[entry.key] = entry.key === current || first ? entry.stamp : previous.seen[entry.key] ?? '';
+  }
+  const recent = previous.recent.filter(k => valid.has(k));
+  if (valid.has(current) && recent[0] !== current) {
+    recent.unshift(current);
+    const duplicate = recent.indexOf(current,1);
+    if (duplicate > 0) recent.splice(duplicate,1);
+  }
+  return { ...previous, seen, conversation, workProject, recent: recent.slice(0,20),
+    pinned: previous.pinned.filter(k => valid.has(k)) };
+}
+
+export function restore(prefs: Preferences, entries: Entry[], conversation: string, workProject?: string) {
+  if (prefs.conversation !== conversation) return;
+  const found = entries.find(e => e.key === prefs.recent[0]);
+  if (found?.page === 'work' && prefs.workProject !== workProject) return;
+  return found;
+}
