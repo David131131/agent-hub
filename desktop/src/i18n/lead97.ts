@@ -33,7 +33,6 @@ export const lead97: Readonly<Record<string, string>> = {
   "其他提示": "Other notes",
   "需我处理 {0} 项": "Needs your attention · {0}",
   "验收清单": "Acceptance checklist",
-  "检查通过 {0}/{1}": "Checks passed {0}/{1}",
   "核对证据": "Inspect evidence",
   "调整分工草稿": "Reassign via draft",
   "分工或成员已变化，请刷新后重新确认。": "The assignment or member has changed. Refresh and confirm again.",
@@ -45,5 +44,15 @@ export const lead97: Readonly<Record<string, string>> = {
   "未确认新草稿的去向。请先刷新，避免重复创建。": "The destination of the new draft is unconfirmed. Refresh first to avoid duplicates.",
   "版本未核实，检查仅供参考": "Version unconfirmed. Checks are for reference only.",
   "打开独立草稿": "Open independent draft",
-  "验收": "Acceptance"
+  "验收": "Acceptance",
+  "处理协助": "Respond",
+  "查看失败依据": "See failure",
+  "定位原会话": "Go to session",
+  "1 个变更文件": "1 file changed",
+  "{0} 个变更文件": "{0} files changed",
+  "预计至少新增 1 次调用 · 上限 {0} 次": "At least 1 call · Limit {0}",
+  "预计至少新增 {0} 次调用 · 上限 {1} 次": "At least {0} calls · Limit {1}",
+  "{0}/{1} 项通过": "{0}/{1} passed",
+  " · 今日剩余 {0} 次": " · Remaining today {0}",
+  "已调用 {0} / {1} 次 ·": "Calls {0} / {1} ·"
 };

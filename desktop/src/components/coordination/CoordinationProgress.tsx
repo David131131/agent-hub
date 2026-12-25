@@ -12,7 +12,7 @@ import { Button } from '../ui/Button';
 import { GroupSurface } from '../workSessions/GroupSurface';
 import { usage } from '../workSessions/model';
 import { LeadGuidance } from './LeadGuidance';
-import { oldEvidence, offerFor } from './guidance';
+import { draftDestination, oldEvidence, offerFor } from './guidance';
 import { ReassignDraft } from './ReassignDraft';
 import { canRepair, combinationLabel, recordLabel, running, taskLabel } from './model';
 import { Consult, Evidence, outdated, verification } from './Details';
@@ -89,9 +89,10 @@ export function CoordinationProgress(props: ProgressProps) {
           <RefreshCw className={pending==='status'?'animate-spin':''} size={13}/>{tr("查看进度")}</Button>
       </div>
       <h4 className="font-semibold text-sm">{grant.goal}</h4>
-      <LeadGuidance record={record} stale={stale} evidence={id=>show({type:'evidence',taskId:id})}/>
+      <LeadGuidance record={record} stale={stale} assist={onAssistance} work={onOpenWork}
+        evidence={id=>show({type:'evidence',taskId:id})}/>
       <p className="text-ink-secondary">{record.message}</p>
-      <p className="text-ink-secondary tabular-nums">{tr("已调用 ")}{calls} / {grant.callLimit}{tr(" 次 ·")}
+      <p className="text-ink-secondary tabular-nums">{tr("已调用 {0} / {1} 次 ·",calls,grant.callLimit)}
         {phase==='draft'?tr(" 仅生成草稿，未派发"):tr(" 授权截止 ") + new Date(grant.expiresAt).toLocaleString()}</p>
       {phase!=='draft' && <p className="text-ink-secondary tabular-nums">
         {record.reportedTokens===undefined
@@ -103,7 +104,7 @@ export function CoordinationProgress(props: ProgressProps) {
       {!!grant.tokenAlert && (record.reportedTokens??0)>=grant.tokenAlert &&
         <p role="status" className="text-warn">{tr("已达到提醒值。")}{active && tr("下一次可控派发前需确认，已发出的请求仍可能产生用量。")}</p>}
       {phase==='interrupted' && <p className="text-warn">{tr("请到原会话核对已送达的任务和工作版本。不会自动重做。")}</p>}
-      {phase==='failed' && <p className="text-warn">{tr("请先核对失败项与检查记录。需要修改时，在对应会话确认后再执行。")}</p>}
+      {phase==='failed' && (stale || record.advice?.signals[0]?.kind!=='failed') && <p className="text-warn">{tr("请先核对失败项与检查记录。需要修改时，在对应会话确认后再执行。")}</p>}
       <details className="text-ink-secondary">
         <summary className="cursor-pointer">{tr("查看委托范围")}</summary>
         <div className="space-y-1.5 mt-2 select-text">
@@ -127,7 +128,7 @@ export function CoordinationProgress(props: ProgressProps) {
         const round = task?.round;
         const session = task?.sessionId;
         const offer=offerFor(record,item.taskId);
-        const receipt=task?.reassigned;
+        const receipt=draftDestination(record,item.taskId);
         const uncertain=oldEvidence(task);
         return <div key={item.taskId} className="space-y-1.5 py-3">
           <div className="flex items-center gap-2 flex-wrap">
@@ -145,7 +146,9 @@ export function CoordinationProgress(props: ProgressProps) {
             {!!round.activity.length && <p className="text-ink-secondary truncate" title={round.activity.at(-1)}>{tr("最近活动 · ")}{round.activity.at(-1)}</p>}
             <p className="flex gap-x-2 flex-wrap items-center text-ink-muted">
               {round.head && <code title={round.head}>{round.head.slice(0,10)}</code>}
-              <span>{round.files.length}{tr(" 个变更文件")}</span><span className={uncertain?'text-warn':''}>{uncertain ? tr("版本未核实，检查仅供参考") : verification(round)}</span><span>{usage(round)}</span>
+              <span>{round.files.length===1 ? tr("1 个变更文件") : tr("{0} 个变更文件",round.files.length)}</span>
+              <span className={uncertain?'text-warn':''}>{uncertain ? tr("版本未核实，检查仅供参考") : verification(round)}</span>
+              <span>{usage(round)}</span>
             </p>
           </>}
           <div className="flex flex-wrap items-center gap-1.5">

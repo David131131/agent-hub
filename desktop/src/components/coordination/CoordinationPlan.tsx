@@ -61,8 +61,9 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     }))});
   }
   const calls = <span className="tabular-nums">
-    {tr("预计至少新增 ")}{choice.tasks.length}{tr(" 次调用 · 上限 ")}{choice.callLimit || tr("待填")}{tr(" 次")}
-    {setup.remaining != null && tr(" · 今日剩余 ") + setup.remaining + tr(" 次")}
+    {choice.tasks.length===1 ? tr("预计至少新增 1 次调用 · 上限 {0} 次",choice.callLimit || tr("待填"))
+      : tr("预计至少新增 {0} 次调用 · 上限 {1} 次",choice.tasks.length,choice.callLimit || tr("待填"))}
+    {setup.remaining != null && tr(" · 今日剩余 {0} 次",setup.remaining)}
     <span className="text-ink-muted">{tr(" · Token 用量暂无法可靠预测")}</span>
   </span>;
   const strategy = !pair ? tr("单人执行") : (choice.afterFirst ? tr("依次执行") : tr("允许并行")) + (choice.combine ? tr(" · 组合检查") : tr(" · 分别审阅"));

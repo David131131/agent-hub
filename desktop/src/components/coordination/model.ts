@@ -5,6 +5,7 @@ import type {
 import type { Plan } from '../../shared/types.js';
 import { alertLabel, validAlert } from '../briefs/usage.js';
 import { phaseName, verificationName } from '../workSessions/model.js';
+import { oldEvidence } from './guidance.js';
 
 export const recordLabel = {
   get running() { return tr("协调中"); }, get combining() { return tr("正在组合"); }, get stopped() { return tr("已停止"); }, get interrupted() { return tr("已中断"); },
@@ -119,7 +120,8 @@ export function reviewText({grant,tasks,combination,phase}: CoordinationRecord) 
       return item.title + ' · ' + item.label + ' · ' + (!state ? tr("状态未记录") :
         phase==='draft' && state.phase==='queued' ? tr("草稿未发送") : taskLabel(state.phase)) +
         (state?.round?.head ? ' · ' + state.round.head : '') +
-        (state?.round?.verification ? ' · ' + verificationName[state.round.verification] : '');
+        (oldEvidence(state) ? ' · ' + tr("版本未核实，检查仅供参考") :
+          state?.round?.verification ? ' · ' + verificationName[state.round.verification] : '');
     }),
     combination && (tr("组合版本　") + (combination.head || tr("未生成")) + ' · ' +
       (combination.stale ? tr("已过期") : combinationLabel[combination.phase] +

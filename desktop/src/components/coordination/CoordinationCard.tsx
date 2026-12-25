@@ -141,7 +141,8 @@ function Card(props: CoordinationProps) {
     if (!heartbeat) return;
     let interval: number | undefined;
     function tick() {
-      if (!document.hidden && !reading.current && !writing.current) schedule();
+      if (!document.hidden && !reading.current && !writing.current && timer.current===undefined)
+        void refresh(true);
     }
     function visibility() {
       window.clearInterval(interval);
