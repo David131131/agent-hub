@@ -8,6 +8,7 @@ export interface WorkMember {
   fingerprint: string;
   resume: 'native' | 'history';
   images?: boolean;
+  liveInput?: boolean; // opt-in for a supported native worker
   note?: string;
   blocked?: string;
 }
@@ -44,6 +45,9 @@ export interface WorkRound {
   calls?: number;
   tokens?: number;
   canReview?: boolean;
+  liveInput?: boolean; // explicitly requested for this round
+  canSteer?: boolean; // ephemeral, only while the exact native turn is active
+  guidance?: { id: string; text: string; at: number; status: 'sending' | 'received' | 'unknown' | 'rejected' }[];
 }
 export interface WorkSession {
   id: string;
@@ -108,6 +112,7 @@ export type WorkCommand =
       | { type: 'rename'; id: string; title: string }
       | {
           type: 'run';
+          liveInput?: boolean;
           id: string;
           text: string;
           fingerprint: string;
@@ -116,6 +121,7 @@ export type WorkCommand =
           groupId?: string;
           evidence?: { runId: string; head: string; bytes: Uint8Array };
         }
+      | { type: 'steer'; id: string; requestId: string; text: string; guidanceId: string; fingerprint: string }
       | { type: 'stop'; id: string; requestId: string }
     ));
 export interface WorkProgress {
