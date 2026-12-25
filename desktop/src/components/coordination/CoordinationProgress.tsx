@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight, CheckCircle2, CircleHelp, FileDiff, RefreshCw, Square, Users } from 'lucide-react';
+import { ArrowUpRight, GitMerge, CircleHelp, FileDiff, RefreshCw, Square, Users } from 'lucide-react';
 import type { CoordinatedTask, CoordinationAction, CoordinationProps, CoordinationRecord } from '../../shared/coordination';
 import type { WorkRound, WorkCombination } from '../../shared/workSessions';
+import { InlineResults } from '../deliverables/InlineResults';
 import { AgentDot } from '../ui/Icons';
 import { Button } from '../ui/Button';
 import { GroupSurface } from '../workSessions/GroupSurface';
@@ -10,6 +11,7 @@ import { canRepair, combinationLabel, recordLabel, running, taskLabel } from './
 import { Consult, Evidence, outdated, verification } from './Details';
 
 interface ProgressProps extends CoordinationProps {
+  repairDrafts?: string[];
   record:CoordinationRecord; pending:string; stale:boolean; refresh:()=>void;
   act:(command:CoordinationAction)=>Promise<CoordinationRecord|undefined>;
 }
@@ -25,7 +27,8 @@ export function CoordinationProgress(props: ProgressProps) {
   const active = running(record);
   const locked = !!pending && pending!=='status';
   const [screen, show] = useState<Screen>();
-  const [repaired, mark] = useState<string[]>([]);
+  const [localDrafts, mark] = useState<string[]>([]);
+  const repaired = [...localDrafts,...(props.repairDrafts ?? [])];
   const mounted = useRef(false);
   const close = () => show(undefined);
   const taskId = screen && 'taskId' in screen ? screen.taskId : undefined;
@@ -33,18 +36,21 @@ export function CoordinationProgress(props: ProgressProps) {
   const selected = grant.tasks.find(t=>t.taskId===taskId);
   const result = taskId ? target?.round : combination;
   const stamp = JSON.stringify([grant.id,phase,tasks.map(t=>[t.taskId,t.sessionId,t.phase,t.round?.id,t.round?.head]),
-    combination?.id,combination?.phase,combination?.head,combination?.stale,stale]);
+    combination?.id,combination?.phase,combination?.head,combination?.stale,stale,props.repairDrafts]);
   useLayoutEffect(()=>{ close(); },[stamp]);
   useLayoutEffect(()=>{ mounted.current=true;return ()=>{mounted.current=false;}; },[]);
 
+  function previewable(output: WorkRound|WorkCombination) {
+    return !outdated(output) && !stale && !!output.head && ['pending','failed'].includes(output.phase) &&
+      ('inputs' in output || output.canReview);
+  }
   function buttons(output: WorkRound|WorkCombination, id?:string) {
     const live = !outdated(output) && !stale;
-    const hasPreview = !!output.head && ['pending','failed'].includes(output.phase) &&
-      ('inputs' in output || output.canReview);
+    const hasPreview = previewable(output);
     return <>
       <Button size="sm" variant="ghost" onClick={()=>show({type:'evidence',taskId:id})}><FileDiff size={13}/>查看证据</Button>
       {output.canReview && live && <Button size="sm" disabled={locked} onClick={()=>onReview(output.id)}>审阅候选</Button>}
-      {hasPreview && live && <Button size="sm" disabled={locked} onClick={()=>onPreview(output.id)}>预览版本</Button>}
+      {hasPreview && <Button size="sm" disabled={locked} onClick={()=>onPreview(output.id)}>预览版本</Button>}
     </>;
   }
 
@@ -79,7 +85,7 @@ export function CoordinationProgress(props: ProgressProps) {
       <details className="text-ink-secondary">
         <summary className="cursor-pointer">查看委托范围</summary>
         <div className="space-y-1.5 mt-2 select-text">
-          <p>{grant.ref} · 基线 {grant.base}</p>
+          <p>{grant.ref} · 基线 {grant.base || '未记录'}</p>
           <p>委托号　{grant.id} · 授权时长 {grant.minutes} 分钟</p>
           <p>{grant.tasks.length===1?'单人执行':grant.afterFirst?'依次执行':'允许并行'}{grant.combine && ' · 组合检查'}</p>
           {grant.tasks.map(row=><details key={row.taskId}>
@@ -98,7 +104,10 @@ export function CoordinationProgress(props: ProgressProps) {
         const session = task?.sessionId;
         return <div key={item.taskId} className="space-y-1.5 py-3">
           <div className="flex items-center gap-2 flex-wrap">
-            <AgentDot agent={item.member}/><strong>{item.label}</strong>
+            <AgentDot agent={item.member}/>
+            {session ? <button type="button" className="font-semibold hover:underline cursor-pointer"
+              aria-label={'打开工作会话 ' + item.label + ' ' + item.title} onClick={()=>onOpenWork(session)}>{item.label}</button>
+              : <strong>{item.label}</strong>}
             <span className="flex-1 min-w-0 text-[13px]">{item.title}</span>
             <span className={task && ['failed','blocked','waiting','interrupted'].includes(task.phase)?'text-warn':'text-ink-secondary'}>
               {task ? taskLabel[task.phase] : '尚无任务记录'}
@@ -122,12 +131,13 @@ export function CoordinationProgress(props: ProgressProps) {
               onClick={()=>show({type:'repair',taskId:item.taskId})}>
               {repaired.includes(item.taskId)?'已生成修复草稿':'起草修复'}</Button>}
           </div>
+          {round?.canReview && previewable(round) && <InlineResults runId={round.id}/>}
         </div>;
       })}
     </div>
     {grant.combine && <div className="border-t border-line px-4 py-3 space-y-1.5">
       <div className="flex items-center gap-2">
-        <CheckCircle2 size={14}/><strong>组合版本</strong>
+        <GitMerge size={14}/><strong>组合版本</strong>
         <span>{combination ? combinationLabel[combination.phase] : '未取得组合结果'}</span>
         {combination?.head && <code className="text-ink-muted" title={combination.head}>{combination.head.slice(0,10)}</code>}
       </div>
@@ -135,6 +145,7 @@ export function CoordinationProgress(props: ProgressProps) {
         <p className={combination.stale || combination.phase==='conflict' ? 'text-warn':'text-ink-secondary'}>
           {verification(combination)} · {combination.message}</p>
         <div className="flex flex-wrap gap-2">{buttons(combination)}</div>
+        {combination.canReview && previewable(combination) && <InlineResults runId={combination.id}/>}
       </> : <p className="text-ink-muted">个人检查不代表最终版本已通过验收。</p>}
     </div>}
     <footer className="px-4 py-2.5 bg-canvas border-t border-line flex flex-wrap items-center gap-2">

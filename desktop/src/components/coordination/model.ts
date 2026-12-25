@@ -2,7 +2,7 @@ import type {
   CoordinatedTask, CoordinationChoice, CoordinationProps, CoordinationRecord, CoordinationSetup, TaskChoice,
 } from '../../shared/coordination.js';
 import type { Plan } from '../../shared/types.js';
-import { phaseName } from '../workSessions/model.js';
+import { phaseName, verificationName } from '../workSessions/model.js';
 
 export const recordLabel = {
   running:'协调中', combining:'正在组合', stopped:'已停止', interrupted:'已中断',
@@ -14,11 +14,11 @@ export const combinationLabel = {
   published:'已采纳', discarded:'已放弃', reverted:'已撤销',
 };
 
-export function initialChoice(setup: CoordinationSetup): CoordinationChoice {
+export function initialChoice(setup: CoordinationSetup, plan?: Plan): CoordinationChoice {
   const { tasks, afterFirst, combine, callLimit, minutes } = setup.suggested;
   return { tasks: tasks.map(({taskId,title,member,sessionId}) => ({
     taskId, title, member, ...(sessionId ? {sessionId} : {}),
-  })), afterFirst: tasks.length === 2 && (!!setup.forcedSequence || afterFirst),
+  })), afterFirst: tasks.length === 2 && (!!setup.forcedSequence || afterFirst || !!plan?.tasks.some(t=>t.dependsOn.length)),
     combine: tasks.length === 2 && combine, callLimit, minutes };
 }
 
@@ -26,9 +26,13 @@ export function required(plan: Plan, choice: CoordinationChoice, task: TaskChoic
   return plan.tasks.some(t => t.dependsOn.includes(task.taskId) && choice.tasks.some(row => row.taskId === t.id));
 }
 
+export function draftOnly(setup: CoordinationSetup & {draftOnly?: boolean}) {
+  return setup.draftOnly === true;
+}
+
 export function problem(plan: Plan, setup: CoordinationSetup, choice: CoordinationChoice) {
-  if (setup.blocked) return setup.blocked;
-  if (!setup.revision || !setup.base || !setup.projectKey) return '缺少项目或基线信息，请重新核对。';
+  if (setup.blocked && !draftOnly(setup)) return setup.blocked;
+  if (!setup.revision || (!setup.base && !draftOnly(setup)) || !setup.projectKey) return '缺少项目或基线信息，请重新核对。';
   const {tasks,callLimit,minutes} = choice;
   if (plan.tasks.length > 2 || !tasks.length || tasks.length > 2) return '自动协调支持一到两项任务，请返回原计划调整。';
   if (!Number.isInteger(callLimit) || callLimit < tasks.length || callLimit > 12)
@@ -40,10 +44,11 @@ export function problem(plan: Plan, setup: CoordinationSetup, choice: Coordinati
   const previous = new Set<string>();
   let index = -1;
   for (const task of tasks) {
-    const position = plan.tasks.findIndex(t => t.id === task.taskId);
-    if (position <= index || previous.has(task.taskId)) return '任务或顺序已改变，请重新核对计划。';
+    // The host sorts by dependency before preparing the proposed order.
+    const position = setup.suggested.tasks.findIndex(t=>t.taskId===task.taskId);
+    const original = plan.tasks.find(t=>t.id===task.taskId);
+    if (!original || position <= index || previous.has(task.taskId)) return '任务或顺序已改变，请重新核对计划。';
     index = position;
-    const original = plan.tasks[position]!;
     if (!task.title.trim() || task.title.length > 120) return '每项任务的标题应为 1 至 120 字。';
     if (original.dependsOn.some(dep => !previous.has(dep)) || (original.dependsOn.length && !choice.afterFirst))
       return '请保留原有前置任务，并按顺序执行。';
@@ -86,8 +91,8 @@ export function changes(setup: CoordinationSetup, choice: CoordinationChoice) {
 export const running = (record: CoordinationRecord) => ['running','combining'].includes(record.phase);
 
 export function canRepair(record: CoordinationRecord, task: CoordinatedTask) {
-  return !running(record) && record.phase !== 'draft' && !!task.sessionId && !!task.round &&
-    (task.phase === 'failed' || task.round.phase === 'failed' || task.round.verification === 'failed');
+  return !!record.ended && !running(record) && record.phase !== 'draft' && !!task.sessionId && !!task.round &&
+    (task.round.phase === 'failed' || task.round.verification === 'failed');
 }
 
 export function matchesRecord(record: CoordinationRecord, props: Pick<CoordinationProps,'messageId'|'conversationId'>,
@@ -102,13 +107,15 @@ export function matchesRecord(record: CoordinationRecord, props: Pick<Coordinati
 export function reviewText({grant,tasks,combination}: CoordinationRecord) {
   return [
     '请独立评审以下分工与检查记录，指出风险和未验证项。原项目可能尚未采纳候选，请勿假定可以读取候选内容。',
-    '目标　' + grant.goal, '基线　' + grant.base,
+    '目标　' + grant.goal, '基线　' + (grant.base || '未记录'),
     ...grant.tasks.map(item => {
       const state = tasks.find(t => t.taskId === item.taskId);
       return item.title + ' · ' + item.label + ' · ' + (state ? taskLabel[state.phase] : '状态未记录') +
-        (state?.round?.head ? ' · ' + state.round.head : '');
+        (state?.round?.head ? ' · ' + state.round.head : '') +
+        (state?.round?.verification ? ' · ' + verificationName[state.round.verification] : '');
     }),
     combination && ('组合版本　' + (combination.head || '未生成') + ' · ' +
-      (combination.stale ? '已过期' : combinationLabel[combination.phase])),
+      (combination.stale ? '已过期' : combinationLabel[combination.phase] +
+        (combination.verification ? ' · ' + verificationName[combination.verification] : ''))),
   ].filter(Boolean).join('\n').slice(0,8000);
 }
