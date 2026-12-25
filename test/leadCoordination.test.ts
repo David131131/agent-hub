@@ -75,8 +75,8 @@ beforeEach(async () => {
         const source = readFileSync(path, 'utf8')
           .replace('  const [runFilter,', '  const [activeOnly, setActiveOnly]=useState(false);\n  const [runFilter,')
           .replace(
-            '{projects.map((proj) => {',
-            "{projects.filter(p=>!activeOnly || p.path===currentProject?.path || (projectActivities[p.path]??'idle')!=='idle' || sessions[p.path]?.requests?.length).map((proj) => {",
+            '{filteredProjects.map((proj) => {',
+            "{filteredProjects.filter(p=>!activeOnly || p.path===currentProject?.path || (projectActivities[p.path]??'idle')!=='idle' || sessions[p.path]?.requests?.length).map((proj) => {",
           )
           .replace(
             '项目工作区</h2>',
