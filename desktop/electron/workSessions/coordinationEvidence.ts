@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import { isClean, rootRevision } from '../../../src/core/git.js';
 import { projectKey } from '../../../src/core/projectIdentity.js';
 import { checkCandidate, reviewRecord } from '../../../src/core/review.js';
@@ -22,8 +21,20 @@ function invalidate(t: CoordinatedTask, evidence: 'unknown' | 'stale', message?:
   if (t.round) t.round.canReview = false;
 }
 
-function sameChecks(a: Version, b: Version) {
-  return a.verification === b.verification && isDeepStrictEqual(a.checks, b.checks);
+function sameChecks(a: Version['checks'], b: Version['checks']) {
+  // The in-memory worker can include optional keys set to undefined.
+  return (
+    a.length === b.length &&
+    a.every((c, i) => {
+      const other = b[i];
+      return (
+        c.name === other.name &&
+        c.state === other.state &&
+        c.durationMs === other.durationMs &&
+        c.detail === other.detail
+      );
+    })
+  );
 }
 
 // Only the original run may supply evidence. A recheck is informational, even
@@ -41,12 +52,15 @@ function matchesDelivery(version: Version, book: WorkBook, record: CoordinationR
     range.base !== grant.base ||
     range.head !== version.head ||
     plan.workSessionId !== owner ||
+    plan.desktopRepairSource?.key !== grant.projectKey ||
+    plan.desktopRepairSource.base !== grant.base ||
+    plan.desktopRepairSource.ref !== grant.ref ||
     !plan.workCandidateKey ||
     hasReviewIntent(run.logDir) ||
     d.error ||
     d.verification.status !== version.verification ||
     checkStatus(d.verification.checks) !== version.verification ||
-    !isDeepStrictEqual(d.verification.checks, JSON.parse(JSON.stringify(version.checks)))
+    !sameChecks(d.verification.checks, version.checks)
   )
     return;
   if ('inputs' in version) {
@@ -71,6 +85,7 @@ function matchesDelivery(version: Version, book: WorkBook, record: CoordinationR
       !row ||
       row.candidateKey !== plan.workCandidateKey ||
       plan.workInputs ||
+      plan.desktopRepairSource.head !== version.from ||
       part?.agent !== row.session.member.id ||
       part.mergedRange?.head !== version.head ||
       part.mergedRange?.base !== version.from
@@ -100,7 +115,8 @@ export async function verifySnapshot(ledger: Ledger, view: WorkState, book: Work
       !current ||
       current.stale ||
       current.head !== combo.head ||
-      !sameChecks(current, combo) ||
+      current.verification !== combo.verification ||
+      !sameChecks(current.checks, combo.checks) ||
       !grant.combine ||
       tasks.length !== 2 ||
       tasks.some(
@@ -118,6 +134,9 @@ export async function verifySnapshot(ledger: Ledger, view: WorkState, book: Work
       if (combo.phase === 'discarded' || combo.phase === 'reverted') staleCombo(combo);
     }
   }
+  // After acceptance the project points at the combined output. Keep the
+  // two inputs pinned and checked, but no longer offer them individually.
+  const applied = combo?.phase === 'published' && !combo.stale ? combo.head : undefined;
   // Read the project once per snapshot, and only when there are actual
   // candidates. Ordinary queued/running updates should never launch Git.
   let root: Promise<string | undefined> | undefined;
@@ -131,7 +150,7 @@ export async function verifySnapshot(ledger: Ledger, view: WorkState, book: Work
       const review = matchesDelivery(v, book, result, owner);
       if (!review) return 'unknown';
       const published = v.phase === 'published';
-      const expected = published ? v.head : grant.base;
+      const expected = published ? v.head : (applied ?? grant.base);
       if ((await revision()) !== expected) return 'stale';
       if (!published) {
         try {
@@ -151,12 +170,28 @@ export async function verifySnapshot(ledger: Ledger, view: WorkState, book: Work
   await Promise.all(
     tasks.map(async (t, i) => {
       const r = t.round;
-      if (!r?.head) return;
+      if (!r) return;
+      if (!r.head) {
+        if (ledger.tasks[i].resultHead || r.phase === 'pending' || r.phase === 'published') invalidate(t, 'unknown');
+        if (r.ended) {
+          // Checks observed before cancellation or a failed save are not a delivery.
+          r.checks = [];
+          delete r.verification;
+          delete r.recheck;
+          r.canReview = false;
+        }
+        return;
+      }
       if (r.recheck && r.recheck.head !== r.head) delete r.recheck;
-      const session = book.entries.get(t.sessionId!)?.session;
+      const fromPrevious = grant.tasks[i].candidateHead;
+      const expectedSource = grant.afterFirst && i === 1 ? tasks[0].round?.head : (fromPrevious ?? grant.base);
+      if (!expectedSource || r.from !== expectedSource) return invalidate(t, 'unknown');
       const member = grant.tasks[i];
       if (r.phase === 'discarded' || r.phase === 'reverted') return invalidate(t, 'stale', r.message);
-      const currentRound = () => session?.candidateId === r.id && session.rounds.at(-1)?.id === r.id;
+      const currentRound = () => {
+        const session = book.entries.get(t.sessionId!)?.session;
+        return session?.candidateId === r.id && session.rounds.at(-1)?.id === r.id;
+      };
       if (
         !currentRound() ||
         !view.members.some((m) => m.id === member.member && m.fingerprint === member.fingerprint && !m.blocked)
@@ -166,6 +201,7 @@ export async function verifySnapshot(ledger: Ledger, view: WorkState, book: Work
       const status = await prove(r, t.sessionId!);
       if (!currentRound()) return invalidate(t, 'stale');
       if (status !== 'current') return invalidate(t, status);
+      if (applied) r.canReview = false;
       t.evidence = 'current';
     }),
   );
@@ -175,5 +211,12 @@ export async function verifySnapshot(ledger: Ledger, view: WorkState, book: Work
     (tasks.some((t) => t.evidence !== 'current') || (combo.head && (await prove(combo, group!.id)) !== 'current'))
   )
     staleCombo(combo);
+  if (result.phase === 'completed') {
+    if (combo?.stale) result.message = combo.message;
+    else if (combo?.phase === 'published') result.message = combo.message;
+    else if (tasks.some((t) => t.evidence === 'stale' || t.evidence === 'unknown'))
+      result.message = '本次委托已结束，部分检查仅供历史参考，请核对当前版本。';
+    else if (tasks.every((t) => t.phase === 'published')) result.message = '已采纳到项目。';
+  }
   return result;
 }

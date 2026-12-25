@@ -163,8 +163,22 @@ it('binds combination evidence to the saved output as well as both inputs after 
   expect(first.combination).toMatchObject({ phase: 'pending', canReview: true });
   await open();
   expect((await status()).combination?.canReview).toBe(true);
+  const ledger = readFileSync(ledgerFile());
   edit(ledgerFile(), (x) => (x.combination.head = 'a'.repeat(40)));
   expect((await status()).combination).toMatchObject({ stale: true, canReview: false });
+  writeFileSync(ledgerFile(), ledger);
+  const combo = first.combination!;
+  const plan = join(reviewRecord(combo.id).run.logDir, 'plan.json');
+  const original = readFileSync(plan);
+  edit(plan, (x) => (x.workInputs[0].id = randomUUID()));
+  expect((await status()).combination).toMatchObject({ stale: true, canReview: false });
+  writeFileSync(plan, original);
+  await projects.decide(dir, combo.id, combo.head!, 'accept');
+  const published = (await status()).combination!;
+  expect(published).toMatchObject({ phase: 'published', canReview: true });
+  expect(published.stale).not.toBe(true);
+  await projects.decide(dir, combo.id, combo.head!, 'undo');
+  expect((await status()).combination).toMatchObject({ phase: 'reverted', canReview: false, stale: true });
   expect(codex.calls).toHaveLength(2);
 }, 60000);
 
@@ -270,5 +284,114 @@ it('rejects another project, stale or same recipient, unsafe text, unknown recei
   await expect(center.reassignCoordination(dir, input)).rejects.toThrow();
   await expect(center.reassignCoordination(dir, request('B'))).rejects.toThrow();
   expect(list().sessions).toHaveLength(2);
+  expect(claude.calls).toHaveLength(0);
+}, 60000);
+
+it('only considers an accepted report current at its published commit and respects undo', async () => {
+  await start();
+  const first = (await finish()).tasks[0];
+  const r = first.round!;
+  await expect(center.reassignCoordination(dir, request())).rejects.toThrow();
+  await projects.decide(dir, r.id, r.head!, 'accept');
+  await open();
+  expect((await status()).tasks[0]).toMatchObject({
+    phase: 'published',
+    evidence: 'current',
+    round: { canReview: true },
+  });
+  writeFileSync(join(dir, 'A.txt'), 'newer');
+  expect((await status()).tasks[0]).toMatchObject({ evidence: 'stale', round: { canReview: false } });
+  writeFileSync(join(dir, 'A.txt'), 'work A');
+  await projects.decide(dir, r.id, r.head!, 'undo');
+  expect((await status()).tasks[0]).toMatchObject({
+    phase: 'reverted',
+    evidence: 'stale',
+    round: { canReview: false },
+  });
+}, 60000);
+
+it('accepts a draft from a proven failed check only for unchanged versions, never including native IDs', async () => {
+  const thread = randomUUID();
+  handler = (_p, { cwd }) => {
+    writeFileSync(join(cwd, 'data.json'), '{');
+    return { sessionId: thread, text: 'done' };
+  };
+  await start();
+  const result = await finish();
+  const t = result.tasks[0];
+  expect(t).toMatchObject({ phase: 'pending', evidence: 'current', round: { verification: 'failed' } });
+  const input = request();
+  await expect(center.reassignCoordination(dir, { ...input, text: thread })).rejects.toThrow();
+  const path = join(reviewRecord(t.round!.id).target, 'data.json');
+  writeFileSync(path, '{}');
+  await expect(center.reassignCoordination(dir, input)).rejects.toThrow();
+  writeFileSync(path, '{');
+  const original = codex;
+  codex = new MockAdapter(
+    'codex',
+    () => {
+      throw Error('unexpected call');
+    },
+    { version: 'codex-cli 0.188.0' },
+  );
+  await open();
+  expect((await status()).tasks[0]).toMatchObject({ evidence: 'stale', round: { canReview: false } });
+  await expect(center.reassignCoordination(dir, input)).rejects.toThrow();
+  codex = original;
+  await open();
+  const next = await center.reassignCoordination(dir, input);
+  expect(next.tasks[0].reassigned?.member).toBe('claude');
+  expect(JSON.stringify(next)).not.toContain(thread);
+  expect(codex.calls).toHaveLength(1);
+  expect(claude.calls).toHaveLength(0);
+}, 60000);
+
+it('keeps the failed round separate when a new review passes on the same commit', async () => {
+  const flag = join(home, 'check-ok');
+  writeFileSync(
+    join(dir, 'check.cjs'),
+    "process.exit(require('node:fs').existsSync(" + JSON.stringify(flag) + ')?0:1)',
+  );
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node check.cjs' } }));
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-m', 'local test');
+  grant.base = git(dir, 'rev-parse', 'HEAD');
+  await start();
+  const first = (await finish()).tasks[0];
+  const r = first.round!;
+  expect(r.verification).toBe('failed');
+  const target = { projectKey: grant.projectKey, id: first.sessionId!, candidateId: r.id, head: r.head! };
+  writeFileSync(flag, 'ready');
+  await center.request(dir, { type: 'recheck', ...target });
+  const diagnostic = (await status()).tasks[0];
+  expect(diagnostic.round?.recheck?.checks.every((c) => c.state === 'passed')).toBe(true);
+  expect(diagnostic).toMatchObject({ evidence: 'current', round: { id: r.id, verification: 'failed' } });
+  await center.request(dir, { type: 'revalidate', ...target });
+  const newer = list().sessions[0].rounds.at(-1)!;
+  expect(newer).toMatchObject({ head: r.head, verification: 'passed', revalidatedFrom: r.id });
+  expect(newer.id).not.toBe(r.id);
+  await open();
+  expect((await status()).tasks[0]).toMatchObject({
+    evidence: 'stale',
+    round: { id: r.id, verification: 'failed', canReview: false },
+  });
+  await expect(center.reassignCoordination(dir, request())).rejects.toThrow();
+  expect(codex.calls).toHaveLength(1);
+  expect(claude.calls).toHaveLength(0);
+}, 60000);
+
+it('keeps source and destination pins during asynchronous checks and rejects work that has advanced', async () => {
+  failedPair();
+  await start();
+  const original = (await finish()).tasks[0];
+  const input = request();
+  const pending = center.reassignCoordination(dir, input);
+  center.command(dir, { type: 'draft', id: original.sessionId!, projectKey: grant.projectKey, text: 'new local edit' });
+  await expect(pending).rejects.toThrow();
+  expect(list().sessions.find((s) => s.id === original.sessionId)?.draft).toBe('new local edit');
+  writeFileSync(join(dir, 'README.md'), 'manual work');
+  await expect(center.reassignCoordination(dir, input)).rejects.toThrow();
+  expect(list().sessions).toHaveLength(2);
+  expect(codex.calls).toHaveLength(1);
   expect(claude.calls).toHaveLength(0);
 }, 60000);
