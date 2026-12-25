@@ -1,7 +1,7 @@
 import type { ConnectionSettings } from '../shared/connections.js';
 import { changeBook, emptyBook, type MemoryBook } from '../../../src/core/memory.js';
 import { DEFAULT_USAGE, type UsageSettings } from '../../../src/core/usage.js';
-import { ProjectWorkspace } from '../shared/workspace.js';
+import { hasNewReply, ProjectWorkspace } from '../shared/workspace.js';
 import type { HubClient } from '../shared/client.js';
 import { AGENT_IDS, DEFAULT_AGENT_IDS, DSH_MODELS, DSH_PACKAGE, KIMI_PACKAGE, agentMeta, effortOptions, memberStatuses, providerId } from '../shared/types.js';
 import { availableAgentSet, previewAssignments, groupPlanWaves, type RoutingSignals } from '../shared/routing.js';
@@ -384,7 +384,16 @@ export function createMockClient(): HubClient {
       let saved: PersistedWorkspace | null = null;
       try { saved = JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { /* optional demo data */ }
       const stored = (): Record<string, PersistedWorkspace> => JSON.parse(localStorage.getItem(archiveKey(dir)) ?? '{}');
-      ws = new ProjectWorkspace(dir, saved, update => listeners.forEach(cb => cb(update)), data => {
+      ws = new ProjectWorkspace(dir, saved, update => {
+        if (hasNewReply(update)) {
+          const index = projects.findIndex(p => p.path === dir);
+          if (index >= 0) {
+            const [project] = projects.splice(index, 1);
+            projects.unshift({ ...project!, lastOpenedAt: new Date().toISOString() });
+          }
+        }
+        listeners.forEach(cb => cb(update));
+      }, data => {
         localStorage.setItem(key, JSON.stringify(data));
       }, {
         write(data) {
@@ -578,8 +587,6 @@ export function createMockClient(): HubClient {
           source: 'recent',
         };
         projects.unshift(proj);
-      } else {
-        proj.lastOpenedAt = new Date().toISOString();
       }
       return {
         project: clone(proj),

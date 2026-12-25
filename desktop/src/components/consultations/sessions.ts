@@ -1,3 +1,4 @@
+import { pinnedFirst } from '../../shared/pins.js';
 import type { ConsultationState } from '../../shared/consultations.js';
 import type { WorkspaceState } from '../../shared/types.js';
 import type { WorkState } from '../../shared/workSessions.js';
@@ -87,11 +88,11 @@ export function unread(entry: Entry, prefs: Preferences, current: string) {
 }
 
 export function ordered(entries: Entry[], prefs: Preferences, current: string) {
-  const priority = (entry: Entry) => prefs.pinned.includes(entry.key) ? 0 :
-    unread(entry, prefs, current) ? 1 : entry.live ? 2 : 3;
+  const priority = (entry: Entry) => unread(entry, prefs, current) ? 1 : entry.live ? 2 : 3;
   const recency = (key: string) => prefs.recent.includes(key) ? prefs.recent.indexOf(key) : 99;
-  return [...entries].sort((a,b) => priority(a) - priority(b) ||
+  const rows = [...entries].sort((a,b) => priority(a) - priority(b) ||
     recency(a.key) - recency(b.key) || b.updated - a.updated);
+  return pinnedFirst(rows, prefs.pinned, entry => entry.key);
 }
 
 export function visit(previous: Preferences, entries: Entry[], current: string, conversation: string,

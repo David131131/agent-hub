@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { togglePin } from '../../shared/pins';
 import { useWorkbench } from '../workbench';
 import { agentMeta } from '../../shared/routing';
 import { SessionLabel } from '../workbench/SessionLabel';
@@ -7,7 +8,7 @@ import { SessionSearch } from '../workbench/History';
 import { historyEntry, labels, localMatches } from '../workbench/historyModel';
 import type { ConversationSummary } from '../../shared/types';
 import { createPortal } from 'react-dom';
-import { BriefcaseBusiness, ChevronDown, ChevronRight, History, ListFilter, MessageCircle, Search, Star, Users } from 'lucide-react';
+import { BriefcaseBusiness, ChevronDown, ChevronRight, History, ListFilter, MessageCircle, Search, Pin, Users } from 'lucide-react';
 import type { ConsultationState } from '../../shared/consultations';
 import type { WorkspaceState } from '../../shared/types';
 import type { WorkState } from '../../shared/workSessions';
@@ -148,9 +149,8 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
     } else list(request.type==='history');
   },[request,waitingForWork,loaded]);
   function pin(item: Entry) {
-    const pinned = prefs.pinned.includes(item.key)
-      ? prefs.pinned.filter(k => k !== item.key) : [...prefs.pinned,item.key];
-    save({...prefs, pinned});
+    hold([]);
+    save({...prefs, pinned: togglePin(prefs.pinned, item.key)});
   }
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
@@ -188,20 +188,25 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
         </>}
         {hasNew && <span className="size-1.5 rounded-full bg-activity shrink-0" aria-label="未读"/>}
       </button>
-      <button type="button" aria-label={(favorite ? '取消收藏 ' : '收藏 ') + entry.title} aria-pressed={favorite}
+      <button type="button" aria-label={(favorite ? '取消置顶 ' : '置顶 ') + entry.title} aria-pressed={favorite}
+        title={favorite ? '取消置顶聊天' : '置顶聊天'}
         className={'rounded-md cursor-pointer p-1 mr-0.5 hover:bg-hover ' +
-          (favorite ? 'text-warn' : compact ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100' : 'text-ink-muted')}
-        onClick={() => pin(entry)}><Star size={13} fill={favorite?'currentColor':'none'}/></button>
+          (favorite ? 'text-ink-secondary' : compact ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100' : 'text-ink-muted')}
+        onClick={() => pin(entry)}><Pin size={13} fill={favorite?'currentColor':'none'}/></button>
     </div>;
   }
 
   const urgent = shell ? sorted.filter(e=>e.live || /等你|待协助|待接手|待恢复|待确认/.test(e.status)) : [];
-  const priority=sorted.filter(e=>prefs.pinned.includes(e.key));
-  const liveOrder = [...new Set([entries[0], ...(selected ? [selected] : []), ...urgent, ...priority, ...sorted])].slice(0,shell?8:5);
+  const pinned = new Set(prefs.pinned);
+  const priority = sorted.filter(e => pinned.has(e.key));
+  const required = new Set([...priority, entries[0], ...(selected ? [selected] : [])]);
+  // Never trim an explicit pin, the current lead or the active conversation.
+  const limit = Math.max(shell ? 8 : 5, required.size);
+  const liveOrder = [...new Set([...required, ...urgent, ...sorted])].slice(0,limit);
   // Preserve the position of each hit target until the pointer leaves the list.
   const [held,hold]=useState<string[]>([]);
   const quick=held.length && held.includes(current)
-    ? [...new Set([...held.map(k=>entries.find(e=>e.key===k)).filter((e):e is Entry=>!!e), ...liveOrder])].slice(0,8)
+    ? [...new Set([...priority, ...held.map(k=>entries.find(e=>e.key===k)).filter((e):e is Entry=>!!e), ...liveOrder])].slice(0,limit)
     : liveOrder;
   const snapshot=JSON.stringify(quick.map(e=>({key:e.key,title:e.title,member:e.member,kind:e.page,
     live:e.live,status:e.status,unread:unread(e,prefs,current),favorite:prefs.pinned.includes(e.key)})));
@@ -273,7 +278,7 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
         {results.map(e=>row(e,false))}
         {!results.length && <p className="text-ink-muted py-3">没有匹配的会话</p>}
       </div>
-      <p className="text-xs text-ink-muted">收藏优先显示 · ⌘ / Ctrl + Shift + K 回到上次会话</p>
+      <p className="text-xs text-ink-muted">置顶聊天优先显示 · ⌘ / Ctrl + Shift + K 回到上次会话</p>
     </Panel>}
   </>;
 }

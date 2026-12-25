@@ -6,7 +6,7 @@ import { decideReview, deliveryRecord } from '../src/core/review.js';
 import { git, makeRepo, MockAdapter, tempDir } from './helpers.js';
 import { validateIpc } from '../desktop/electron/ipcValidation.js';
 import { previewFile } from '../desktop/electron/preview.js';
-import { emptyWorkspace } from '../desktop/src/shared/workspace.js';
+import { emptyWorkspace, hasNewReply } from '../desktop/src/shared/workspace.js';
 import { taskNotice } from '../desktop/src/shared/notifications.js';
 import { verifiedTarget, needsSetup, setupAgent, setupStep } from '../desktop/src/shared/setup.js';
 import { previewRank } from '../desktop/src/shared/previews.js';
@@ -116,6 +116,26 @@ it('does not back up a sensitive file or mistake a replaced symlink for a new fi
     expect(res.d.undoKey).toBeUndefined();
     expect(existsSync(res.file)).toBe(false);
   }
+});
+it('updates project order only when a new response finishes, never on a review decision or cancellation', () => {
+  const state = emptyWorkspace('/tmp/example');
+  state.notice = '新回复';
+  state.messages.push({id:'answer', role:'lead', content:'ok', timestamp:new Date().toISOString()});
+  const update: WorkspaceUpdate = { state, completedActivity:'thinking', reason:'finished' };
+  expect(hasNewReply(update)).toBe(true);
+  expect(hasNewReply({...update, reason:'change'})).toBe(false);
+  expect(hasNewReply({...update, completedActivity:undefined})).toBe(false);
+  expect(hasNewReply({...update, completedActivity:'running'})).toBe(false);
+  for (const notice of ['已取消','失败'] as const) {
+    expect(hasNewReply({...update, state:{...state,notice}})).toBe(false);
+  }
+  state.runId='same';
+  state.notice = '已完成';
+  state.messages.push({id:'summary',role:'review',runId:'same',content:'ok',timestamp:new Date().toISOString()});
+  expect(hasNewReply({...update, completedActivity:'reviewing'})).toBe(true);
+  expect(hasNewReply({...update, completedActivity:'running', state:{...state, notice:undefined}})).toBe(false);
+  state.runId='different';
+  expect(hasNewReply({...update, completedActivity:'running'})).toBe(false);
 });
 it('routes only new terminal job notices to the matching project and tab', () => {
   const state = emptyWorkspace('/tmp/example');

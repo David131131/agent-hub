@@ -76,12 +76,13 @@ app.whenReady().then(async()=>{
   await step("patch((_,s)=>s.sessions[0].title='只看活跃项目')");
   await wait('btn("'+session+'")');
   await step('el("#lead").value="保留 Lead 草稿"');
-  await click('收藏 只看活跃项目');
+  await click('置顶 只看活跃项目');
   await click(session);
   await wait('btn("继续修改") && '+live);
   await check('!'+live+'.checked && !actions.length && el("[data-inline-candidate]").dataset.inlineCandidate==="run-1"');
   await step('reply()');
   await wait('btn("'+topic+'，未读")');
+  await check('el("[data-session-dock] button[aria-label^=切换到]")===btn("'+session+'")');
   await shot('light');
   await click('工作现场');
   await wait('el("dialog[data-work-scene]") && has("项目筛选回归")');
@@ -117,7 +118,7 @@ app.whenReady().then(async()=>{
   await wait('field("工作草稿")?.value.includes("空状态")');
   await check('!btn("'+session+'") && !all("run").length');
   await click('项目会话');
-  await check('!!btn("取消收藏 只看活跃项目")');
+  await check('!!btn("取消置顶 只看活跃项目")');
   await step('move("B")');
   await wait('has("Lead 主会话") && !has("只看活跃项目")');
   await step('move("A")');

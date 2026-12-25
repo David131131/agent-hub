@@ -7,14 +7,18 @@ import {
   FolderOpen,
   MoreHorizontal,
   Pencil,
+  Pin,
+  PinOff,
   SlidersHorizontal,
   Trash2,
   XCircle,
 } from 'lucide-react';
+import type { ProjectPins } from './useProjectPins';
 import type { ProjectEntry } from '../shared/types';
 
 interface ProjectActionsMenuProps {
   project: ProjectEntry;
+  pins?: ProjectPins;
   isElectron: boolean;
   onEdit: (project: ProjectEntry) => void;
   onOpenConfig: (project: ProjectEntry) => void;
@@ -26,6 +30,7 @@ interface ProjectActionsMenuProps {
 
 export function ProjectActionsMenu({
   project,
+  pins,
   isElectron,
   onEdit,
   onOpenConfig,
@@ -33,6 +38,7 @@ export function ProjectActionsMenu({
   onRemoveRequest,
   alwaysVisible = false,
 }: ProjectActionsMenuProps) {
+  const pinned = pins?.has(project);
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
@@ -48,7 +54,7 @@ export function ProjectActionsMenu({
     const rect = btnRef.current?.getBoundingClientRect();
     if (rect) {
       const menuWidth = 200;
-      const menuHeight = 250;
+      const menuHeight = pins ? 285 : 250;
       const left = Math.min(window.innerWidth - menuWidth - 10, Math.max(10, rect.right - menuWidth + 160 > window.innerWidth ? rect.right - menuWidth : rect.left));
       const preferBelow = rect.bottom + 6 + menuHeight <= window.innerHeight;
       const top = preferBelow ? rect.bottom + 6 : Math.max(10, rect.top - menuHeight - 6);
@@ -117,6 +123,14 @@ export function ProjectActionsMenu({
               className="app-no-drag fixed z-[80] w-[200px] elevated-panel rounded-xl border border-line p-1 text-[12.5px] animate-fade-up"
               onClick={(e) => e.stopPropagation()}
             >
+              {pins && <button
+                type="button"
+                onClick={act(() => pins.toggle(project))}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-hover text-left cursor-pointer"
+              >
+                {pinned ? <PinOff size={14}/> : <Pin size={14}/>}
+                <span>{pinned ? '取消置顶项目' : '置顶项目'}</span>
+              </button>}
               <button
                 type="button"
                 onClick={act(() => onEdit(project))}

@@ -2,7 +2,7 @@ import { SessionLabel } from './workbench/SessionLabel';
 import { useWorkbench } from './workbench';
 import { Settings, ChevronRight, ChevronDown } from 'lucide-react';
 import { shortcut } from '../shared/platform';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { providerId } from '../shared/types';
 import { preferred, requestSummary, requestStatus, shortSummary, statusColor, toneClass } from './assistance/displayState';
 import { agentMeta } from '../shared/routing';
@@ -14,6 +14,7 @@ import {
   FolderKanban,
   KanbanSquare,
   PackageOpen,
+  Pin,
   MessageSquare,
   Moon,
   Plus,
@@ -28,6 +29,7 @@ import { AppUpdate } from './AppUpdate';
 import { MASCOT_MODE_LABELS, type MascotMode } from './pixel/registry';
 import { formatUsd } from '../shared/routing';
 import type { AgentQuota, NavTab, ProjectActivity, ProjectEntry, WorkspaceState } from '../shared/types';
+import type { ProjectPins } from './useProjectPins';
 import { ProjectActionsMenu } from './ProjectActionsMenu';
 import { AgentDot, HubLogo } from './ui/Icons';
 
@@ -40,13 +42,16 @@ const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
 
 import { workingCount, quotaPercent, lowestQuota } from '../shared/activity';
 import { Signal } from './LiveActivity';
+export type ProjectAnchor = { path: string; offset: number; search: string };
 interface SidebarProps {
+  projectAnchor?: { current: ProjectAnchor | null };
   projectTools?:React.ReactNode;
   onSessionDock?: (node: HTMLDivElement | null) => void;
   updateBlocker: string;
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   projects: ProjectEntry[];
+  pins?: ProjectPins;
   currentProject: ProjectEntry | null;
   onPermissionChange: (mode: WorkspaceState['permissionMode']) => Promise<void>;
   projectActivities: Record<string, ProjectActivity>;
@@ -350,12 +355,14 @@ function TeamSummary({
 }
 
 export function Sidebar({
+  projectAnchor,
   projectTools,
   onSessionDock,
   updateBlocker,
   activeTab,
   onSelectTab,
   projects,
+  pins,
   currentProject,
   onPermissionChange,
   projectActivities,
@@ -423,7 +430,39 @@ export function Sidebar({
   const background = Object.values(sessions).filter(
     (s) => s.activity !== 'idle' && s.path !== currentProject?.path,
   ).length;
-  const [search, setSearch] = useState('');
+  // Project-specific providers remount this sidebar. Keep the clicked row's
+  // viewport offset, not scrollTop: the old session tree above it may collapse.
+  const list = useRef<HTMLDivElement>(null);
+  const selectedRow = useRef<HTMLDivElement>(null);
+  const [search, setSearch] = useState(() => {
+    const anchor = projectAnchor?.current;
+    return anchor && anchor.path === currentProject?.path ? anchor.search : '';
+  });
+  const selectProject = (path: string, button: HTMLButtonElement) => {
+    if (projectAnchor && list.current && path !== currentProject?.path && path !== opening) {
+      projectAnchor.current = {
+        path, search, offset: (button.parentElement ?? button).getBoundingClientRect().top - list.current.getBoundingClientRect().top,
+      };
+    }
+    onSelectProject(path);
+  };
+  const selectedPath = currentProject?.path;
+  const previousIndex = useRef(-1);
+  useLayoutEffect(() => {
+    const index = projects.findIndex(p => p.path === selectedPath);
+    const anchor = projectAnchor?.current;
+    const row = selectedRow.current;
+    const container = list.current;
+    if (anchor && anchor.path === selectedPath && container && row) {
+      container.scrollTop += row.getBoundingClientRect().top - container.getBoundingClientRect().top - anchor.offset;
+    } else if (index >= 0 && index < previousIndex.current && row && container && !search) {
+      // A reply or an explicit pin promoted the active project above the viewport.
+      if (row.getBoundingClientRect().top < container.getBoundingClientRect().top)
+        row.scrollIntoView({ block: 'start' });
+    }
+    previousIndex.current = index;
+    if (projectAnchor && !opening) projectAnchor.current = null;
+  }, [projects, selectedPath, opening, projectAnchor, search]);
   const searchable = projects.length > 6;
   const query = searchable ? search.trim().toLowerCase() : '';
   const visible = projects.filter(
@@ -526,7 +565,7 @@ export function Sidebar({
                 )}
               </label>
             )}
-            <div className="space-y-0.5 min-h-0 flex-1 overflow-y-auto pb-2">
+            <div ref={list} className="space-y-0.5 min-h-0 flex-1 overflow-y-auto pb-2">
               {!visible.length && <p className="text-xs p-2 text-ink-muted">没有找到项目</p>}
               {visible.map((proj) => {
                 const isCurrent = currentProject?.path === proj.path;
@@ -550,7 +589,7 @@ export function Sidebar({
                         : 'text-warn bg-warn-soft';
                 return (
                   <div key={proj.path}>
-                  <div
+                  <div ref={isCurrent ? selectedRow : undefined}
                     className={`group/proj app-no-drag w-full flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-lg text-[12px] transition-colors ${
                       isCurrent
                         ? 'bg-surface text-ink font-medium shadow-xs'
@@ -558,16 +597,16 @@ export function Sidebar({
                     }`}
                   >
                     {shell && <button aria-label={'展开项目 '+proj.name} className="shrink-0 text-ink-muted cursor-pointer"
-                      aria-expanded={isCurrent && (activeTab==='chat' || !!shell.quick.length) && !folded} onClick={()=>{
+                      aria-expanded={isCurrent && (activeTab==='chat' || !!shell.quick.length) && !folded} onClick={e=>{
                         if (isCurrent && (activeTab==='chat' || shell.quick.length)) fold(!folded);
                         else if (isCurrent) onSelectTab('chat');
-                        else onSelectProject(proj.path);
+                        else selectProject(proj.path, e.currentTarget);
                       }}>
                       {isCurrent && (activeTab==='chat' || !!shell.quick.length) && !folded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
                     </button>}
                     <button
                       type="button"
-                      onClick={() => {if (isCurrent) fold(false);onSelectProject(proj.path);}}
+                      onClick={e => {if (isCurrent) fold(false);selectProject(proj.path, e.currentTarget);}}
                       title={isWorking ? [proj.path, ws.phase, ws.runTitle].filter(Boolean).join('\n') : proj.path}
                       className="app-no-drag flex items-center gap-2 flex-1 min-w-0 py-0.5 text-left cursor-pointer"
                     >
@@ -580,6 +619,7 @@ export function Sidebar({
                       ) : (
                         !shell && <Folder className={`w-3.5 h-3.5 shrink-0 ${isCurrent ? 'text-ink' : 'text-ink-muted'}`} />
                       )}
+                      {pins?.has(proj) && <Pin aria-label="已置顶" size={12} className="shrink-0 text-ink-secondary" fill="currentColor"/>}
                       <span className="truncate flex-1">{proj.name}</span>
                       {request && ws.requests ? (
                         <span title={requestSummary(ws.requests)} className={'shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium '+toneClass[requestStatus(request).tone]}>
@@ -613,6 +653,7 @@ export function Sidebar({
                     </button>}
                     <ProjectActionsMenu
                       project={proj}
+                      pins={pins}
                       isElectron={isElectron}
                       onEdit={onEditProject}
                       onOpenConfig={onOpenProjectConfig}
@@ -627,6 +668,7 @@ export function Sidebar({
                       onSelectTab('chat');
                     }} className="flex gap-2 items-center cursor-pointer hover:bg-hover rounded-lg text-left w-full px-2 py-1.5"
                       title={[entry.member,entry.title,entry.status].filter(Boolean).join(' · ')}>
+                      {entry.favorite && <Pin size={12} aria-label="已置顶" fill="currentColor" className="shrink-0"/>}
                       {shell.config ? <SessionLabel {...entry}/> : <><span className="shrink-0 text-ink-muted text-[10px]">{entry.kind==='lead' && entry.member==='历史主线' ? '历史' : {lead:'主线',work:'工作',consult:'问问'}[entry.kind]}</span>
                       <span className="truncate">{entry.title}</span></>}
                     </button>)}

@@ -31,7 +31,9 @@ writeFileSync(
 );
 const dir = join(projectsDir, 'alpha');
 mkdirSync(dir, { recursive: true });
-mkdirSync(join(projectsDir, 'beta'), { recursive: true });
+const beta = join(projectsDir, 'beta');
+mkdirSync(beta, { recursive: true });
+mkdirSync(join(projectsDir, 'gamma'));
 const trace = join(data, 'calls');
 const common = `#!/bin/sh
 case "$1" in
@@ -113,7 +115,38 @@ app.once('browser-window-created', (_, win) => {
   win.webContents.once('did-finish-load', async () => {
     try {
       await until("!!document.querySelector('button[aria-label=新建会话]')");
-      await js('window.fixtureDir=' + JSON.stringify(dir));
+      const order = '[...document.querySelectorAll("aside button[aria-label^=展开项目]")].map(b=>b.ariaLabel.slice(5)).join(",")';
+      const select = async (name, path) => {
+        await js('[...document.querySelectorAll("aside button")].find(b=>b.title===' + JSON.stringify(path) + ').click()');
+        await until('localStorage.getItem("agent-hub-last-project")===' + JSON.stringify(path));
+        assert.ok(await js('document.querySelector("button[aria-label=新建会话]").parentElement.innerText.includes(' + JSON.stringify(name) + ')'));
+      };
+      const checkOrder = async (expected, underlying = expected) => {
+        assert.equal(await js(order), expected);
+        assert.equal(await js("agentHub.projectIndex().then(rows=>rows.map(r=>r.name).join(','))"), underlying);
+        assert.equal(await js("agentHub.projectOverview().then(o=>o.projects.map(r=>r.name).join(','))"), underlying);
+      };
+      await checkOrder('alpha,beta,gamma');
+      await select('beta', beta);
+      await checkOrder('alpha,beta,gamma');
+      const toggleProject = async (name, action) => {
+        const label = '项目「' + name + '」更多操作';
+        await js('[...document.querySelectorAll("aside button")].find(b=>b.ariaLabel===' + JSON.stringify(label) + ').click()');
+        await click(action);
+      };
+      await toggleProject('gamma', '置顶项目');
+      await checkOrder('gamma,alpha,beta', 'alpha,beta,gamma');
+      const reload = async () => {
+        const loaded = new Promise(resolve => win.webContents.once('did-finish-load', resolve));
+        win.webContents.reload();
+        await loaded;
+        await until("!!document.querySelector('button[aria-label=新建会话]')");
+      };
+      await reload();
+      assert.equal(await js('localStorage.getItem("agent-hub-last-project")'), beta);
+      await checkOrder('gamma,alpha,beta', 'alpha,beta,gamma');
+      console.log('PASS selecting or restoring a project leaves both lists in place');
+      await js('window.fixtureDir=' + JSON.stringify(beta));
       const list = "agentHub.consultations(fixtureDir,{type:'list'})";
       const read = () => js(list);
       const ws = 'agentHub.getOpenWorkspaces().then(all=>all.find(s=>s.path===fixtureDir))';
@@ -134,13 +167,21 @@ app.once('browser-window-created', (_, win) => {
       };
       await until("!!document.querySelector('textarea[aria-label=独立咨询草稿]')");
       await input('切换项目时怎么避免跳动？');
+      await checkOrder('gamma,alpha,beta', 'alpha,beta,gamma');
       await click('发送给 Claude Code');
       await until(visible('建议保留当前项目'));
+      await until(order + "==='gamma,beta,alpha'");
+      await checkOrder('gamma,beta,alpha', 'beta,alpha,gamma');
+      await toggleProject('alpha', '置顶项目');
+      await checkOrder('alpha,gamma,beta', 'beta,alpha,gamma');
       const reply = await read();
       assert.equal(reply.topics[0].phase, 'idle');
       assert.equal(JSON.stringify(reply).includes('private-fixture'), false);
       assert.equal((await js(ws)).activity, 'thinking');
       console.log('PASS independent consultation with Lead still busy');
+      const pinnedTopic = "document.querySelector('[data-session-dock] button')?.innerText.includes('切换项目时')";
+      await js("document.querySelector('[data-session-dock] button[aria-label^=\"置顶 切换项目时\"]').click()");
+      await until(pinnedTopic);
       await capture('light', 'light');
       await capture('dark', 'dark');
       await click('选段带给负责人');
@@ -181,9 +222,15 @@ app.once('browser-window-created', (_, win) => {
       );
       assert.equal(ledger.records.at(-1).result, 'cancelled');
       assert.equal(readFileSync(trace, 'utf8'), 'codex\nclaude\ncontinued\n');
-      const loaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
-      win.webContents.reload();
-      await loaded;
+      await reload();
+      await checkOrder('alpha,gamma,beta', 'beta,alpha,gamma');
+      await until(pinnedTopic);
+      await js("document.querySelector('[data-session-dock] button[aria-label^=\"取消置顶 切换项目时\"]').click()");
+      await until("!" + pinnedTopic);
+      await toggleProject('gamma', '取消置顶项目');
+      await toggleProject('alpha', '取消置顶项目');
+      await checkOrder('beta,alpha,gamma');
+      console.log('PASS replies only promote below pins, multiple pins survive reload, unpin restores reply order');
       await until(
         "[...document.querySelectorAll('textarea')].some(t=>t.value.includes('保留草稿')&&t.value.includes('建议保留当前项目'))",
       );
@@ -191,7 +238,7 @@ app.once('browser-window-created', (_, win) => {
       await until("document.querySelector('textarea[aria-label=独立咨询草稿]')?.value==='未发送的咨询草稿'");
       console.log('PASS production IPC, metering, renderer restart and both drafts');
       await switchTo('主线');
-      const savedLead = 'agentHub.leadDraft(' + JSON.stringify(dir) + ',' + JSON.stringify(cid) + ')';
+      const savedLead = 'agentHub.leadDraft(' + JSON.stringify(beta) + ',' + JSON.stringify(cid) + ')';
       await input('', '[data-consultations] textarea');
       await until(savedLead + ".then(t=>t==='')");
       await input('普通草稿不写入咨询存储', '[data-consultations] textarea');
@@ -213,6 +260,42 @@ app.once('browser-window-created', (_, win) => {
       await until(visible('原成员已移除'));
       assert.equal(readFileSync(trace, 'utf8'), 'codex\nclaude\ncontinued\n');
       console.log('PASS real team update invalidates the old consultation without extra calls');
+      await select('alpha', dir);
+      await checkOrder('beta,alpha,gamma');
+      await js('window.fixtureDir=' + JSON.stringify(dir));
+      const lead = (await js(ws)).conversationId;
+      await js(`agentHub.chat(fixtureDir,'回复后再排到最前面',undefined,${JSON.stringify(lead)})`);
+      await until(order + "==='alpha,beta,gamma'");
+      await checkOrder('alpha,beta,gamma');
+      console.log('PASS a completed Lead reply moves the project up');
+
+      // When a previous project's expanded children disappear above the
+      // viewport the clicked project should remain in view, not jump to #1.
+      for (let i=10; i<40; i++) mkdirSync(join(projectsDir, 'project-'+i));
+      await reload();
+      await until("!!document.querySelector('[data-session-dock]')");
+      const target = "document.querySelector('button[aria-label=\"展开项目 project-30\"]')";
+      await js(target + ".scrollIntoView({block:'center'})");
+      await wait(100);
+      const top = () => js(target + '.getBoundingClientRect().top');
+      const beforeClick = await top();
+      const beforeOrder = await js(order);
+      await select('project-30', join(projectsDir, 'project-30'));
+      await until("!!document.querySelector('[data-session-dock]')");
+      await wait(150);
+      assert.equal(await js(order), beforeOrder);
+      const afterClick = await top();
+      console.log('Clicked row y', {beforeClick, afterClick});
+      assert.ok(Math.abs(afterClick-beforeClick)<2, 'preserved the clicked row on screen');
+      await js('window.fixtureDir=' + JSON.stringify(join(projectsDir, 'project-30')));
+      const longLead = (await js(ws)).conversationId;
+      await js('agentHub.chat(fixtureDir,"回复后再置顶",undefined,' + JSON.stringify(longLead) + ')');
+      await until(order + ".startsWith('project-30,')");
+      assert.ok(await top() < win.getContentSize()[1], 'reply brings the promoted project into view');
+      // Let the usual delayed usage refresh finish before deleting this fixture.
+      await wait(500);
+      assert.equal(await js('agentHub.getUsage(fixtureDir).then(r=>r.records.length)'), 1);
+      console.log('PASS scroll position in a long project list and promotion on reply');
       clearTimeout(timer);
       app.exit(0);
     } catch (error) {

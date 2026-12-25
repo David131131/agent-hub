@@ -1,3 +1,4 @@
+import { pinnedFirst, togglePin } from '../desktop/src/shared/pins.js';
 import { describe, expect, it } from 'vitest';
 import type { WorkRound, WorkSession, WorkState } from '../desktop/src/shared/workSessions.js';
 import type { WorkspaceState } from '../desktop/src/shared/types.js';
@@ -28,6 +29,23 @@ const entries = directory(lead,topics,state);
 const baseline = visit(preferences(null),entries,'lead:lead','lead',state.projectKey,true);
 
 describe('project conversation directory', () => {
+  it('keeps pinned chats in manual order across visits, replies and reloads, including legacy favorites', () => {
+    const first = preferences(JSON.stringify({...baseline, pinned:['consult:one']}));
+    const both = {...first, pinned:togglePin(first.pinned, 'work:one')};
+    const next = visit(both, entries, 'consult:one', 'lead', 'project', false);
+    const updated = entries.map(e => e.page === 'lead' ? {...e, stamp:'fresh', updated:99} : e);
+    const order = ordered(updated, preferences(JSON.stringify(next)), 'consult:one');
+    expect(order.map(e=>e.key)).toEqual(['work:one','consult:one','lead:lead']);
+    expect(togglePin(next.pinned,'work:one')).toEqual(['consult:one']);
+  });
+
+  it('keeps unpinned rows in their underlying order and never trims pins past the visible shortcut limit', () => {
+    const rows = Array.from({length:15}, (_,i)=>String(i));
+    const pins = rows.slice(4).reverse();
+    expect(pinnedFirst(rows, pins, key=>key)).toEqual([...pins,'0','1','2','3']);
+    expect(pinnedFirst(rows, [], key=>key)).toEqual(rows);
+  });
+
   it('keeps identical topic and work IDs separate and persists metadata only', () => {
     expect(entries.map(e=>e.key)).toEqual(['lead:lead','consult:one','work:one']);
     expect(JSON.stringify(baseline)).not.toMatch(/私密消息|仅修改这里|本轮工作目标|项目筛选|咨询成员/);

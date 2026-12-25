@@ -140,6 +140,11 @@ const api: HubClient = {
   listProjects: () => ipcRenderer.invoke('hub:listProjects'),
   openingDraft: (dir,key) => ipcRenderer.invoke('hub:openingDraft', dir, key),
   projectIndex: () => ipcRenderer.invoke('hub:projectIndex'),
+  onProjectReply: fn => {
+    const listener = (_event: Electron.IpcRendererEvent, dir: string) => fn(dir);
+    ipcRenderer.on('hub:projectReply', listener);
+    return () => ipcRenderer.removeListener('hub:projectReply', listener);
+  },
   projectStatus: (dir,key) => ipcRenderer.invoke('hub:projectStatus', dir, key),
   projectOverview: () => ipcRenderer.invoke('hub:projectOverview'),
   openProject: (dir, reuseOverview) => ipcRenderer.invoke('hub:openProject', dir, reuseOverview),

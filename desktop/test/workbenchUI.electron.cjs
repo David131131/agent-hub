@@ -123,11 +123,13 @@ app.whenReady().then(async()=>{
   await check("!el('dialog[open]').innerText.includes('空白页引导')");
   await click('全部');
   await step("change('搜索项目会话','其他操作放在')");
-  await wait("btn('收藏 空白页引导') && !has('正在查找')");
-  await click('收藏 空白页引导');
-  await check("!!btn('取消收藏 空白页引导')");
+  await wait("btn('置顶 空白页引导') && !has('正在查找')");
+  await click('置顶 空白页引导');
+  await check("!!btn('取消置顶 空白页引导')");
   await step("field('搜索项目会话').focus();key('Enter')");
   await wait("target?.kind==='consult' && !el('dialog[open]')");
+  const firstChat = "el('[data-session-dock] button')?.innerText.includes('空白页引导')";
+  await check(firstChat);
   // Jump back from a different page even if consultation loading is late.
   await step("to('board');flags.delayLoad=true");
   await wait("el('[data-secondary]') && row('只看活跃项目')");
@@ -136,6 +138,7 @@ app.whenReady().then(async()=>{
   await step("delayed.shift()()");
   await wait("target?.kind==='work' && target.id==='filter' && !el('dialog[open]')");
   await check("field('工作草稿').value==='继续保留当前筛选条件'");
+  await check(firstChat);
   await step("to('accounts')");
   await wait("row('设计评审')");
   await step("row('设计评审').click()");

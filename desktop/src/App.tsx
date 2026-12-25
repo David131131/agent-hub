@@ -1,4 +1,5 @@
 import { ActivityContext } from './components/workSessions/WorkScene';
+import { useProjectPins } from './components/useProjectPins';
 import { OpeningProject, useProjectStatus } from './components/ProjectStartup';
 import { WorkbenchProvider, type WorkbenchTarget } from './components/workbench';
 import { Inspector } from './components/inspection/Inspector';
@@ -63,7 +64,7 @@ import { ConfigView } from './components/ConfigView';
 import { NewProjectModal } from './components/NewProjectModal';
 import { DeleteProjectModal, EditProjectModal } from './components/ProjectModals';
 import { ProjectsView } from './components/ProjectsView';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, type ProjectAnchor } from './components/Sidebar';
 import { LiveActivity } from './components/LiveActivity';
 import { TeamPicker, projectSettings } from './components/TeamPicker';
 import {ProjectPreviewDialog} from './components/ProjectPreview';
@@ -147,7 +148,9 @@ export function App() {
   const [configScope,setConfigScope]=useState<'project'|'global'>('global');
   const [activeTab, setActiveTab] = useState<NavTab>('chat');
   const [meta, setMeta] = useState<DesktopMeta | null>(null);
-  const [projects, setProjects] = useState<ProjectEntry[]>([]);
+  const projectAnchor = useRef<ProjectAnchor | null>(null);
+  const [projectRows, setProjects] = useState<ProjectEntry[]>([]);
+  const { projects, pins } = useProjectPins(projectRows);
   const [currentProject, setCurrentProject] = useState<ProjectEntry | null>(null);
   const [statuses, setStatuses] = useState<AgentSnapshot[]>([]);
   const [catalogs, setCatalogs] = useState<AgentModelCatalog[]>([]);
@@ -521,9 +524,8 @@ export function App() {
         if (reuse) {
           setProjects(previous => {
             // History may have arrived while we were checking the selected member.
-            const row = previous.find(item => item.path === path && item.projectKey === project.projectKey);
-            const selected = row ? { ...project, runCount:row.runCount, lastRunAt:row.lastRunAt } : project;
-            return [selected, ...previous.filter(item => item.path !== path)];
+            return previous.map(row => row.path === path && row.projectKey === project.projectKey
+              ? { ...project, runCount: row.runCount, lastRunAt: row.lastRunAt } : row);
           });
         } else {
           if (overview?.path === path && overview.projectKey !== project.projectKey)
@@ -540,6 +542,14 @@ export function App() {
     },
     [client, isElectron, refreshProjectsAndRuns, refreshCatalogs, reportError, status.refresh],
   );
+
+  // Member replies can arrive without a full project/history refresh.
+  useEffect(() => client.onProjectReply?.(dir => {
+    setProjects(previous => {
+      const row = previous.find(item => item.path === dir);
+      return !row || row === previous[0] ? previous : [row, ...previous.filter(item => item !== row)];
+    });
+  }), [client]);
 
   useEffect(
     () =>
@@ -920,6 +930,7 @@ export function App() {
   const handleDeleteProjectConfirm = useCallback(
     async (project: ProjectEntry, moveToTrash: boolean) => {
       await client.deleteProject(project.path, moveToTrash);
+      pins.remove(project);
       setSessions((prev) => {
         const next = { ...prev };
         delete next[project.path];
@@ -944,7 +955,7 @@ export function App() {
         }
       }
     },
-    [client, openProjectDir, refreshProjectsAndRuns, refreshCatalogs],
+    [client, openProjectDir, refreshProjectsAndRuns, refreshCatalogs, pins],
   );
 
   const handleOpenProjectConfig = (project: ProjectEntry) => {
@@ -1108,7 +1119,9 @@ export function App() {
         client={client}
       >
       <Sidebar
-          projectTools={configSnap && path ?
+        projectAnchor={projectAnchor}
+        pins={pins}
+        projectTools={configSnap && path ?
             <><MemoryButton open={() => setMemory({ dir: path })} /><UsageButton /><TeamPicker
               key={path}
               snapshot={configSnap}
@@ -1436,6 +1449,7 @@ export function App() {
 
           {activeTab === 'projects' ? (
             <ProjectsView
+              pins={pins}
               projects={projects}
               currentProject={currentProject}
               projectActivities={projectActivities}

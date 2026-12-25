@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { tempDir } from './helpers.js';
 import { getHistoricalRunDetail, listHistoricalRuns } from '../desktop/electron/runs.js';
 import {
-  knownProjectPaths, listProjects, recordRecentProject, removeProjectEntry, updateProjectMeta,
+  knownProjectPaths, listProjects, recordRecentProject, registerProject, removeProjectEntry, updateProjectMeta,
 } from '../desktop/electron/projects.js';
 
 // Count reads at the filesystem boundary, including attempted reads of optional files.
@@ -61,6 +61,25 @@ function sample(n: number, text = 'ok') {
 }
 
 describe('desktop history and project lists', () => {
+  it('keeps both project lists stable through opening and loading history until a reply arrives', async () => {
+    const other = join(root, 'alpha');
+    mkdirSync(other);
+    sample(1);
+    expect(registerProject(project)).toBeUndefined();
+    const paths = async () => (await listProjects(listHistoricalRuns(), 'metadata')).map(p => p.path);
+    expect((await listProjects([], 'index')).map(p => p.path)).toEqual([other, project]);
+    expect(await paths()).toEqual([other, project]);
+    recordRecentProject(project);
+    const stamp = registerProject(project);
+    expect(stamp).toBeTruthy();
+    expect(await paths()).toEqual([project, other]);
+    registerProject(other);
+    expect(await paths()).toEqual([project, other]);
+    recordRecentProject(other);
+    expect(registerProject(project)).toBe(stamp);
+    expect(await paths()).toEqual([other, project]);
+  });
+
   it.each(['{}', '{', 'null', '{"ok":true,"results":[null]}', '{"ok":true,"results":[],"delivery":{}}'])(
     'isolates unreadable results and preserves their files (%s)', async raw => {
       recordRecentProject(project);

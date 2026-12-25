@@ -94,6 +94,19 @@ function projectPaths(data: DesktopState) {
   return [...paths].filter((p) => !hidden.has(p));
 }
 
+// Opening a folder only registers it. The last selected project is restored
+// independently of the ordering of completed conversations.
+export function registerProject(dir: string): string | undefined {
+  const normalized = resolve(expandHome(dir));
+  const state = readState();
+  const imported = state.imported.includes(normalized);
+  if (!imported || state.hidden.includes(normalized)) {
+    if (!imported) state.imported.push(normalized);
+    writeState({ ...state, hidden: state.hidden.filter(path => path !== normalized) });
+  }
+  return state.recent.find(row => row.path === normalized)?.lastOpenedAt;
+}
+
 export function recordRecentProject(dir: string): void {
   const normalized = resolve(expandHome(dir));
   const state = readState();
@@ -250,11 +263,11 @@ export async function listProjects(
     );
     entries.push(...await Promise.all(batch));
   }
-  entries.sort((a, b) => {
-    const ta = a.lastOpenedAt ?? a.lastRunAt ?? '';
-    const tb = b.lastOpenedAt ?? b.lastRunAt ?? '';
-    if (ta !== tb) return tb.localeCompare(ta);
-    return a.name.localeCompare(b.name);
-  });
+  // Use the same order for the initial index and later refreshes. A run
+  // starting (or loading its metadata) isn't a completed reply.
+  const position = new Map(state.recent.map((row, i) => [row.path, i]));
+  entries.sort((a, b) =>
+    (position.get(a.path) ?? position.size) - (position.get(b.path) ?? position.size) ||
+    a.name.localeCompare(b.name));
   return entries;
 }

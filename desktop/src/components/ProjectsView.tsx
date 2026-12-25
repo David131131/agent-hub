@@ -11,6 +11,7 @@ import {
   FolderOpen,
   History,
   Loader2,
+  Pin,
   Plus,
   RefreshCw,
   Search,
@@ -21,6 +22,7 @@ import { agentMeta, formatDuration, formatRelativeTime } from '../shared/routing
 import type { HistoryRow } from '../shared/history';
 import { filterProjects } from '../shared/projectSearch';
 import type { HistoricalRunDetail, ProjectActivity, ProjectEntry } from '../shared/types';
+import type { ProjectPins } from './useProjectPins';
 import { ProjectActionsMenu } from './ProjectActionsMenu';
 import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -36,6 +38,7 @@ const HISTORY_PAGE_SIZE = 40;
 
 interface ProjectsViewProps {
   projects: ProjectEntry[];
+  pins?: ProjectPins;
   currentProject: ProjectEntry | null;
   projectActivities: Record<string, ProjectActivity>;
   sessions: Record<string,WorkspaceState>;
@@ -58,6 +61,7 @@ interface ProjectsViewProps {
 
 export function ProjectsView({
   projects,
+  pins,
   currentProject,
   projectActivities,
   sessions,
@@ -279,6 +283,7 @@ export function ProjectsView({
                         aria-hidden="true"
                         className={`size-2 shrink-0 rounded-full ${requests ? 'bg-warn' : isWorking ? 'bg-activity animate-pulse-dot' : active ? 'bg-ok' : 'bg-ink-muted/40'}`}
                       />
+                      {pins?.has(proj) && <Pin aria-label="已置顶" size={13} className="shrink-0 text-ink-secondary" fill="currentColor"/>}
                       <span className="truncate text-[14px] font-semibold text-ink">{proj.name}</span>
                       {requests && <span className="text-warn text-[11px] shrink-0">{requests}</span>}
                     </span>
@@ -290,6 +295,7 @@ export function ProjectsView({
                   <div className="absolute top-3 right-3">
                     <ProjectActionsMenu
                       project={proj}
+                      pins={pins}
                       isElectron={isElectron}
                       alwaysVisible
                       onEdit={onEditProject}

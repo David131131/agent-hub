@@ -1,3 +1,4 @@
+import { hasNewReply } from '../src/shared/workspace.js';
 import { LeadCoordinator } from './coordination.js';
 import { ProjectStatus } from './projectStatus.js';
 import { projectKey } from '../../src/core/projectIdentity.js';
@@ -91,6 +92,7 @@ import {
   inspectProject,
   listProjects,
   recordRecentProject,
+  registerProject,
   removeProjectEntry,
   updateProjectMeta,
 } from './projects.js';
@@ -261,7 +263,19 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
   return result.finally(() => desktop?.approval(project, false));
 };
 
+function projectReplied(dir: string) {
+  // A sidebar preference must never turn a successful reply into a failed job.
+  try {
+    recordRecentProject(dir);
+    const view = mainWindow?.webContents;
+    if (!quitting && view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:projectReply', dir);
+  } catch {
+    console.warn('未能更新项目最近回复顺序。');
+  }
+}
+
 const sessions: ProjectSessions = new ProjectSessions((update) => {
+  if (hasNewReply(update)) projectReplied(update.state.path);
   taskbarProgress();
   desktop?.changed();
   if(update.reason==='finished')work.notify(update.state.path);
@@ -322,6 +336,7 @@ onUsageChanged(dir => {
   if (!quitting && view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:usageChanged', dir);
 });
 work.onChange=(dir,completed)=>{
+  if (completed?.rounds.at(-1)?.phase === 'pending') projectReplied(dir);
   if(quitting){if(!sessions.busy)setImmediate(()=>app.quit());return;}
   const view=mainWindow?.webContents;
   if(view&&!view.isDestroyed()&&!view.isCrashed())view.send('hub:workChanged',dir,work.progress()[dir]);
@@ -334,6 +349,7 @@ work.onChange=(dir,completed)=>{
   showAlert(target,completed.rounds.at(-1)?.phase==='pending'?'成员工作已完成，请审阅改动':'成员工作需要检查');
 };
 sessions.consultations.onChange = (dir, topic) => {
+  if (topic?.phase === 'idle' && topic.messages.at(-1)?.role === 'assistant') projectReplied(dir);
   work.notify(dir);
   const view = mainWindow?.webContents;
   if (quitting) {
@@ -706,7 +722,7 @@ function registerIpc() {
     sessions.updateContext(dir);
     const runs = listHistoricalRuns(dir);
     const runMap = new Map([[dir, { count: runs.length, lastRunAt: runs[0]?.startedAt }]]);
-    return inspectProject(dir, 'recent', new Date().toISOString(), runMap, undefined, 'metadata');
+    return inspectProject(dir, 'recent', undefined, runMap, undefined, 'metadata');
   });
 
   handle('hub:deleteProject', async (_e, dir: string, moveToTrash?: boolean) => {
@@ -742,7 +758,7 @@ function registerIpc() {
     await reviewConfig(resolved);
     if (quitting) throw new Error('正在退出。');
     const config = getConfigSnapshot(resolved);
-    recordRecentProject(resolved);
+    const lastOpenedAt = registerProject(resolved);
     picked.delete(resolved);
     const session = await openWithRecovery(mainWindow!, sessions, resolved);
     desktop?.changed();
@@ -754,7 +770,7 @@ function registerIpc() {
       : (session.hub?.statuses ?? (await sessions.detect(resolved)));
     const runs = reuseOverview ? [] : listHistoricalRuns(resolved);
     const runMap = new Map([[resolved, { count: runs.length, lastRunAt: runs[0]?.startedAt }]]);
-    const project = await inspectProject(resolved, 'recent', new Date().toISOString(), runMap, undefined, 'metadata');
+    const project = await inspectProject(resolved, 'recent', lastOpenedAt, runMap, undefined, 'metadata');
     sessions.previewRoot(resolved);
     return {
       project,

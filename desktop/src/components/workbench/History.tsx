@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, Star, History } from 'lucide-react';
+import { pinnedFirst } from '../../shared/pins';
+import { Search, Pin, History } from 'lucide-react';
 import type { ConversationSummary } from '../../shared/types';
 import type { Entry } from '../consultations/sessions';
 import { dateLabel, Highlight } from '../ConversationBar';
@@ -38,7 +39,8 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
     return ()=>{valid=false;window.clearTimeout(t);};
   },[q,leadId,lead]);
   const found=result?.query===q ? result : undefined;
-  const rows = mergeResults(items(q),found?.rows ?? [],leadId,onlyLead);
+  const rows = pinnedFirst(mergeResults(items(q),found?.rows ?? [],leadId,onlyLead), pinned, row=>row.entry.key);
+  const pinnedKeys = new Set(pinned);
   const index=Math.min(cursor,Math.max(rows.length-1,0));
   const offset=Math.floor(index/pageSize)*pageSize;
   const end=Math.min(offset+pageSize,rows.length);
@@ -88,9 +90,10 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
             {h && h.count+' 条 · '}<Highlight text={h?.snippet || e.status || (e.page==='consult'?'只读咨询':e.member) || '暂无消息'} query={q}/>
           </span>
         </button>
-        <button aria-label={(pinned.includes(e.key)?'取消收藏 ':'收藏 ')+e.title} aria-pressed={pinned.includes(e.key)}
-          className="p-1.5 text-ink-muted hover:text-warn cursor-pointer" onClick={()=>pin(e)}>
-          <Star size={14} fill={pinned.includes(e.key)?'currentColor':'none'}/></button>
+        <button aria-label={(pinnedKeys.has(e.key)?'取消置顶 ':'置顶 ')+e.title} aria-pressed={pinnedKeys.has(e.key)}
+          title={pinnedKeys.has(e.key)?'取消置顶聊天':'置顶聊天'}
+          className="p-1.5 text-ink-muted hover:text-ink cursor-pointer" onClick={()=>pin(e)}>
+          <Pin size={14} fill={pinnedKeys.has(e.key)?'currentColor':'none'}/></button>
       </div>)}
       {!rows.length && found && <p className="text-ink-muted py-3 text-center">没有匹配的会话</p>}
     </div>
@@ -100,6 +103,6 @@ export function SessionSearch({items,leadId,historyOnly,close,open,pin,pinned,ac
       <button className="cursor-pointer disabled:opacity-40" disabled={end===rows.length} onClick={()=>move(end)}>下一页</button>
     </div>}
     {lead.current?.busy && <p className="text-xs text-warn">当前任务结束后可切换其他主线。</p>}
-    <p className="text-xs text-ink-muted"><History size={13} className="inline mr-1"/>主线可定位正文。工作和问问只搜索已加载的消息。</p>
+    <p className="text-xs text-ink-muted"><History size={13} className="inline mr-1"/>主线可定位正文。工作和单独讨论只搜索已加载的消息。</p>
   </Panel>;
 }

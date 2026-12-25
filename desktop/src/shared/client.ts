@@ -80,6 +80,7 @@ export interface HubClient extends DevPreviewClient, ArtifactClient, Partial<imp
   listProjects(): Promise<ProjectEntry[]>;
   openingDraft?(dir:string, key:string): Promise<import('./types.js').OpeningDraft | undefined>;
   projectIndex?(): Promise<ProjectEntry[]>;
+  onProjectReply?(listener: (dir: string) => void): () => void;
   projectStatus?(dir:string, projectKey:string): Promise<import('./types.js').ProjectChanges>;
   projectOverview?(): Promise<{ projects: ProjectEntry[]; runs: HistoricalRun[] }>;
   /** The renderer supplies counts from its current projectOverview when restoring the last project. */

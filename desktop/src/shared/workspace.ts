@@ -25,6 +25,15 @@ import type {
   RunResult,
 } from './types.js';
 
+// Review decisions also emit "finished", without completing a new turn.
+export function hasNewReply({reason, completedActivity, state}: WorkspaceUpdate): boolean {
+  if (reason !== 'finished' || !state.notice || state.notice === '已取消' || state.notice === '失败') return false;
+  const last = state.messages.at(-1);
+  if (completedActivity === 'thinking' || completedActivity === 'meeting') return last?.role === 'lead';
+  return (completedActivity === 'running' || completedActivity === 'reviewing') &&
+    last?.role === 'review' && !!state.runId && last.runId === state.runId;
+}
+
 export interface JobContext<E> {
   signal: AbortSignal;
   emit: (event: E) => void;
