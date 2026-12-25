@@ -68,6 +68,13 @@ app.whenReady().then(async()=>{
   const live='el("[data-work-sessions] input[type=checkbox]")';
   const draft='field("工作草稿")';
   await wait('btn("项目会话") && btn("'+session+'")');
+  // A slow first read must not block the latest state or fan out 40 requests.
+  await step("flags.reads=0;flags.delay='list';for(let n=1;n<=40;n++)patch((_,s)=>s.sessions[0].title='进度 '+n)");
+  await wait('delayed.length===1 && flags.reads===2 && btn("切换到工作会话 · 进度 40")');
+  await step('delayed.shift()()');
+  await check('flags.reads===2 && btn("切换到工作会话 · 进度 40")');
+  await step("patch((_,s)=>s.sessions[0].title='只看活跃项目')");
+  await wait('btn("'+session+'")');
   await step('el("#lead").value="保留 Lead 草稿"');
   await click('收藏 只看活跃项目');
   await click(session);

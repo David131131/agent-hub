@@ -295,7 +295,7 @@ const sessions: ProjectSessions = new ProjectSessions((update) => {
 const work=new WorkCenter(sessions,async(dir,detail,signal)=>{
   if(quitting || signal.aborted || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())return false;
   const result=await dialog.showMessageBox(mainWindow,{
-    type:'question',message:'确认让这位成员独立工作？',detail:dir+'\n\n'+detail,
+    type:'question',message:detail.startsWith('实时补充 · ') ? '发送到正在执行的这一轮？' : '确认让这位成员独立工作？',detail:dir+'\n\n'+detail,
     buttons:['取消','确认执行'],defaultId:0,cancelId:0,signal
   });
   return !quitting && !signal.aborted && result.response===1;

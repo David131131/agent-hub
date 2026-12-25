@@ -187,12 +187,16 @@ app.whenReady().then(async()=>{
   await step('delayed.shift()()');
   await wait('has("工作版本已变化")');
   await check('all("run").length===3');
+  // Wait for the old snapshot to actually be in flight before publishing a
+  // new one. Progress events within a single refresh interval can coalesce.
   await step('flags.delay="list";notify()');
+  await wait('delayed.length===1');
   await step('patch(s=>s.warning="团队正在更新")');
   await wait('has("团队正在更新")');
   await step('delayed.shift()()');
   await check('has("团队正在更新") && '+draft+'.value==="第二稿"');
   await step('flags.delay="list";notify()');
+  await wait('delayed.length===1');
   await step('move("B")');
   await click('工作会话');
   await step('delayed.shift()()');

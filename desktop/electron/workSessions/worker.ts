@@ -14,11 +14,17 @@ import { agentMeta, canHostHub, providerId } from '../../../src/core/registry.js
 import { workRoot } from '../../../src/core/review.js';
 import { checkBudget } from '../../../src/core/usageStore.js';
 import { checkStatus, discoverChecks, verify } from '../../../src/core/verification.js';
-import { nativeCapabilities, runNativeTurn, withNativeSlot } from '../../../src/core/workSessions/native/index.js';
+import {
+  nativeCapabilities,
+  runNativeTurn,
+  withNativeSlot,
+  supportsNativeSteer,
+} from '../../../src/core/workSessions/native/index.js';
 import type { WorkMember, WorkRound } from '../../src/shared/workSessions.js';
 import { recipients, type Recipient } from '../desktopChecks/repairWorker.js';
 import { redact } from '../runtime/process.js';
 import type { ProjectSessions } from '../sessions.js';
+import { guidanceBridge, type Guide } from './guidance.js';
 import type { StoredWork } from './store.js';
 
 export type WorkTarget = { member: WorkMember; recipient: Recipient; version?: string };
@@ -44,7 +50,9 @@ export function targets(sessions: ProjectSessions, dir: string, cid: string): Wo
         engine: tools ? 'hub' : 'native',
         fingerprint,
         resume: cap?.resume ?? 'history',
-        note: cap?.note,
+        liveInput: !tools && supportsNativeSteer(id, version),
+        note:
+          !tools && supportsNativeSteer(id, version) ? '可按原生 ID 续接。开始前可选择启用本轮实时补充。' : cap?.note,
       },
     };
   });
@@ -66,7 +74,8 @@ type Input = {
   signal: AbortSignal;
   save: () => void;
   notify: () => void;
-  confirm: (details: string) => Promise<boolean>;
+  setGuide: (guide?: Guide) => void;
+  confirm: (details: string, signal?: AbortSignal) => Promise<boolean>;
 };
 
 function compare(source: RepairSource, item: StoredWork) {
@@ -146,6 +155,7 @@ export async function perform(input: Input) {
         ...(input.evidence
           ? ['包含一张组合版本 ' + input.evidence.head.slice(0, 10) + ' 的截图，仅作为本轮参考，可能传到所选厂商。']
           : []),
+        ...(round.liveInput ? ['已启用原生实时补充。每次追加都需单独确认，可能产生额外调用。'] : []),
         round.prompt.slice(0, 1200),
       ].join('\n\n'),
     ))
@@ -281,15 +291,42 @@ export async function perform(input: Input) {
             }
             if (options.resumeId) input.bindNative(options.resumeId);
             markDispatch();
-            const invoke = (images?: string[]) =>
-              runNativeTurn({
-                member: member.id,
-                requestId: round.id,
-                adapter: base,
-                options: images ? { ...options, images } : options,
-                prompt: current,
-                cliVersion: version,
-              });
+            const invoke = async (images?: string[]) => {
+              const bridge = round.liveInput
+                ? guidanceBridge({
+                    dir,
+                    session,
+                    round,
+                    signal,
+                    notify,
+                    save,
+                    confirm,
+                    setGuide: input.setGuide,
+                    check: async () => {
+                      await validate();
+                      guard();
+                      const head = await G.headSha(cwd);
+                      if (!head || !(await G.isAncestor(dir, source.head, head))) throw stale();
+                      await checkedTaskTree(dir, 'work', checkout.runId, head, dir);
+                      guard();
+                      checkMember();
+                    },
+                  })
+                : undefined;
+              try {
+                return await runNativeTurn({
+                  onSteer: bridge?.bind,
+                  member: member.id,
+                  requestId: round.id,
+                  adapter: base,
+                  options: images ? { ...options, images } : options,
+                  prompt: current,
+                  cliVersion: version,
+                });
+              } finally {
+                await bridge?.close();
+              }
+            };
             return input.evidence && calls === 1
               ? inMediaFolder([{ name: 'review.png', bytes: input.evidence.bytes }], (_dir, paths) => invoke(paths))
               : invoke();
@@ -304,6 +341,18 @@ export async function perform(input: Input) {
                 dispatch,
               )
             : await dispatch();
+          // A failed protocol handshake never opened a turn. Preserve the
+          // original binding only on a proven non-dispatch and unchanged tree.
+          if (round.liveInput && !response.ok && response.dispatched === false && calls === 1) {
+            guard();
+            await checkedTaskTree(dir, 'work', checkout.runId, source.head, dir);
+            if (!(await G.isClean(cwd))) throw stale();
+            guard();
+            checkout.nativeId = resumeId;
+            dispatched = false;
+            if (!session.draft) session.draft = round.prompt;
+            throw Error('实时补充通道未就绪，未派发本轮。请核对客户端，或关闭实时补充后重试。');
+          }
           if (response.sessionId) input.bindNative(response.sessionId);
           guard();
           round.continuity =

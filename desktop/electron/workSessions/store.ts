@@ -35,6 +35,7 @@ export const workCommand = z.discriminatedUnion('type', [
   z
     .object({
       type: z.literal('run'),
+      liveInput: z.boolean().optional(),
       ...scope,
       text: text.refine((t) => !!t.trim()),
       fingerprint: key,
@@ -47,6 +48,10 @@ export const workCommand = z.discriminatedUnion('type', [
       candidateId: runId.optional(),
     })
     .strict(),
+  z.object({
+    type: z.literal('steer'), ...scope, requestId: runId, fingerprint: key, guidanceId: uuid,
+    text: z.string().max(4000).refine(t => !!t.trim() && !t.includes('\0')),
+  }).strict(),
   z.object({ type: z.literal('stop'), ...scope, requestId: runId }).strict(),
 ]);
 const check = z.object({
@@ -87,6 +92,11 @@ const round = z.object({
   verification: z.enum(['passed', 'failed', 'unverified', 'cancelled']).optional(),
   calls: count.optional(),
   tokens: count.optional(),
+  liveInput: z.boolean().optional(),
+  guidance: z.array(z.object({
+    id: uuid, text: z.string().max(4000), at: count,
+    status: z.enum(['sending','received','unknown','rejected']),
+  })).max(16).optional(),
   canReview: z.boolean().optional(),
 });
 const combination = z.object({
@@ -125,6 +135,7 @@ const stored = z.object({
       resume: z.enum(['native', 'history']),
       note: z.string().optional(),
       images: z.boolean().optional(),
+      liveInput: z.boolean().optional(),
     }),
     title,
     draft: text,
@@ -171,6 +182,10 @@ export class WorkBook {
           (s.candidateId && !s.rounds.some((r) => r.id === s.candidateId && r.head))
         )
           throw Error();
+        // A receipt lost to a crash is not evidence of failure. Never send it again.
+        for (const r of s.rounds) for (const g of r.guidance ?? []) {
+          if (g.status === 'sending') g.status = 'unknown';
+        }
         const last = s.rounds.at(-1);
         if (last && active(last)) {
           // If delivery persistence won the race with shutdown, recover the exact

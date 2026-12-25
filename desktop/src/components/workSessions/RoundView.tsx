@@ -1,3 +1,4 @@
+import { InlineResults } from '../deliverables/InlineResults';
 import { useState } from 'react';
 import { ChevronRight, FileDiff, ListChecks } from 'lucide-react';
 import type { WorkRound } from '../../shared/workSessions';
@@ -45,6 +46,9 @@ export function RoundView({ round, index, current, candidate, review }: {
       </ol>
     </details>}
     {round.answer && <div className="select-text"><RichText text={round.answer}/></div>}
+    {current && candidate && round.head && round.canReview && (
+      <div data-inline-candidate={round.id} className="empty:hidden"><InlineResults key={round.phase} runId={round.id} /></div>
+    )}
     {inProgress && !!activity.length && <div className="border-l-2 border-line pl-3 space-y-1">
       {activity.slice(-3).map((label, i, list) => <div key={i}
         className={i === list.length - 1 ? 'text-ink' : 'text-ink-muted'}>{label}</div>)}
@@ -82,9 +86,6 @@ export function RoundView({ round, index, current, candidate, review }: {
         </div>
       </details>
     </div>
-    {current && candidate && round.head && round.canReview && (
-      <div data-inline-candidate={round.id} className="empty:hidden">{/* <InlineResults runId={round.id} /> */}</div>
-    )}
     <p className="text-ink-muted text-[11px]">{usage(round)}</p>
   </div>;
   if (current) return details;

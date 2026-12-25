@@ -1,4 +1,5 @@
 // Exercise the production renderer, bridge, permissions, CLI adapter and review path offline.
+import { fileURLToPath } from 'node:url';
 import { app, dialog } from 'electron';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -7,6 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { isolatedDesktop } from './isolatedDesktop.mjs';
 
+const live = process.platform === 'darwin' && process.argv.includes('--live');
 const { data, projectsDir, agents } = isolatedDesktop({ review: false });
 const config = join(data, 'config.json');
 writeFileSync(
@@ -27,12 +29,14 @@ git('add', '-A');
 git('commit', '-m', 'initial');
 const native = '0197ea63-4dc7-7b61-9480-f1370d996a80';
 const calls = join(data, 'calls');
+const fixture = fileURLToPath(new URL('./steerFixture.cjs', import.meta.url));
 writeFileSync(
   agents.codex.bin,
   `#!/bin/sh
 case "$1" in
  --version) echo 'codex-cli 0.179.0'; exit 0 ;;
  login) echo 'Logged in with fixture'; exit 0 ;;
+ app-server) exec node "${fixture}" ;;
  exec) ;;
  *) exit 1 ;;
 esac
@@ -87,7 +91,7 @@ app.once('browser-window-created', (_, win) => {
       el.dispatchEvent(new Event('input',{bubbles:true}))})()`);
   };
   const capture = async (name, theme) => {
-    const folder = process.argv[2];
+    const folder = process.argv[2] === '--live' ? undefined : process.argv[2];
     if (!folder) return;
     mkdirSync(folder, { recursive: true });
     if ((await js('document.documentElement.dataset.theme')) !== theme) {
@@ -119,16 +123,89 @@ app.once('browser-window-created', (_, win) => {
         assert.ok(!JSON.stringify(result).includes(native));
         const latest = result.at(-1);
         assert.equal(latest.phase, 'pending', latest.message);
-        assert.equal(latest.calls, 1);
+        assert.equal(latest.calls, live && n === 1 ? 2 : 1);
         assert.deepEqual(await js('agentHub.currentWork()'), {});
         return latest;
       };
       await input('给记账项目加一份每月收支汇总说明');
+      if (live) {
+        await js("document.querySelector('button[aria-label=项目文件]').click()");
+        await until("!!document.querySelector('[data-project-file]')");
+        await js("document.querySelector('[data-project-file]').click()");
+        await until("document.querySelector('dialog pre')?.textContent.includes('Ledger')");
+        await js(`(()=>{
+          const pre=document.querySelector('dialog pre');
+          const range=document.createRange();range.selectNodeContents(pre);
+          const s=window.getSelection(); s.removeAllRanges();s.addRange(range);
+          pre.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));
+        })()`);
+        await click('引用到草稿');
+        await until("document.querySelector('textarea[aria-label=工作草稿]').value.includes('# Ledger')");
+        assert.ok(!existsSync(calls));
+        console.log('PASS project source selection appends to draft, no dispatch');
+        await until(visible('本轮允许实时补充'));
+        await js(
+          "[...document.querySelectorAll('label')].find(l=>l.innerText.includes('本轮允许实时补充')).querySelector('input').click()",
+        );
+      }
       await click('开始工作');
+      if (live) {
+        await until(visible('补充本轮'));
+        await input('加上预算对照表');
+        await click('补充本轮');
+        await until(visible('本轮已收到'));
+        assert.equal(approvals.filter((t) => t.includes('正在执行的这一轮')).length, 1);
+      }
       const first = await done(1);
+      if (live) {
+        assert.equal(first.guidance[0].status, 'received');
+        assert.equal(first.canSteer, undefined);
+        assert.equal(first.tokens, 26);
+        assert.equal(await js(list + '.then(s=>s.sessions[0].title)'), '给记账项目加一份每月收支汇总说明');
+        assert.equal(await js(list + '.then(s=>s.sessions[0].draft)'), '');
+        await until("!!document.querySelector('[data-inline-result] article')");
+        assert.ok(await js("document.querySelector('[data-inline-result]').innerText.includes('预算对照表')"));
+        console.log('PASS live guidance, receipt, accounting and actual candidate in chat');
+      }
       assert.equal(first.continuity, 'new');
       await until(visible('已添加每月收支汇总说明'));
-      await capture('work-light', 'light');
+      if (live) {
+        win.setSize(1410, 900);
+        await wait(200);
+        await js("document.querySelector('[data-inline-result]').scrollIntoView({block:'center'})");
+        await capture('workspace-light', 'light');
+        await capture('workspace-dark', 'dark');
+        const timing = await js(`(async()=>{
+          const times=[];
+          for(let i=0;i<12;i++) {
+            const next=i%2?'工作会话':'Lead 主对话';
+            const b=[...document.querySelectorAll('nav button')].find(el=>el.innerText.trim()===next);
+            const start=performance.now();
+            b.click();
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            if (b.getAttribute('aria-pressed')!=='true') throw Error(next);
+            times.push(Math.round(performance.now()-start));
+          }
+          return times;
+        })()`);
+        console.log('Cached Lead/worker to second animation frame (ms)', JSON.stringify(timing));
+        await js(
+          "document.dispatchEvent(new KeyboardEvent('keydown',{key:'k',metaKey:true,bubbles:true,cancelable:true}))",
+        );
+        await until("!!document.querySelector('dialog[open] input[aria-label=搜索项目会话]')");
+        assert.equal(await js("document.querySelectorAll('dialog[open]').length"), 1);
+        await js("document.querySelector('dialog[open]').dispatchEvent(new Event('cancel'))");
+        await until("!document.querySelector('dialog[open]')");
+        await click('在成果中打开');
+        await until("!!document.querySelector('[data-file=\\'summary.md\\'][aria-pressed=true]')");
+        await until("document.querySelector('section[aria-label=成果中心] article')?.innerText.includes('预算对照表')");
+        await js("document.querySelector('nav[aria-label=主导航] button').click()");
+        await until(visible('工作会话'));
+        await click('工作会话');
+        await until("!!document.querySelector('[data-inline-result] article')");
+        console.log('PASS exact inline file opens in the results center and returns to work');
+        win.setSize(980, 640);
+      } else await capture('work-light', 'light');
       assert.ok(!existsSync(join(dir, 'summary.md')));
       console.log('PASS approved work created a pending candidate with an opaque native binding');
       await new Promise((resolve) => {
@@ -139,6 +216,7 @@ app.once('browser-window-created', (_, win) => {
       await js('window.fixtureDir=' + JSON.stringify(dir));
       await click('工作会话');
       await until(visible('已添加每月收支汇总说明'));
+      if (live) assert.equal((await rounds())[0].guidance[0].status, 'received');
       await input('再加一份净收入的计算说明，保留之前的内容');
       await click('继续修改');
       const second = await done(2);
@@ -163,9 +241,12 @@ app.once('browser-window-created', (_, win) => {
       await capture('work-review', 'dark');
       const decide = (action) =>
         js('agentHub.decideReview(' + [second.id, second.head, action].map((v) => JSON.stringify(v)).join(',') + ')');
+      if (live) await until("document.querySelector('[data-inline-result]')?.innerText.includes('待审阅版本')");
       await decide('accept');
+      if (live) await until("document.querySelector('[data-inline-result]')?.innerText.includes('交付快照')");
       assert.ok(existsSync(join(dir, 'summary.md')) && existsSync(join(dir, 'balance.md')));
       await decide('undo');
+      if (live) await until("!document.querySelector('[data-inline-result]')");
       assert.ok(!existsSync(join(dir, 'summary.md')) && !existsSync(join(dir, 'balance.md')));
       assert.equal(approvals.filter((t) => t.includes('独立工作')).length, 2);
       console.log('PASS full review, explicit acceptance and undo');

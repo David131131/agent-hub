@@ -3,7 +3,8 @@ import { DeliverablesView, OpenDeliverables } from './components/deliverables';
 import { CheckFeedback } from './components/DeliveryReport';
 import { ResultReview } from './components/ResultReview';
 import { feedbackText } from './shared/feedback';
-import type { ArtifactFeedbackDraft } from './shared/artifacts';
+import { InlineContext } from './components/deliverables/InlineResults';
+import type { ArtifactRef, ArtifactFeedbackDraft } from './shared/artifacts';
 import { TaskActions } from './components/TaskActions';
 import { AssistancePanel } from './components/AssistancePanel';
 import { useAssistance } from './components/assistance/useAssistance';
@@ -122,6 +123,8 @@ export function App() {
   const [teamHighlighted, setTeamHighlighted] = useState(false);
   const [teamFreshProjectPath, setTeamFreshProjectPath] = useState<string | null>(null);
 
+  const [sessionDock, setSessionDock] = useState<HTMLDivElement | null>(null);
+  const [inlineTarget, setInlineTarget] = useState<{key: string; item: ArtifactRef}>();
   const [resultSelection, selectResult] = useState<Record<string, string | undefined>>({});
   const [report, showReport] = useState<{key:string;id:string}>();
   const [resultVersion, reloadResults] = useState(0);
@@ -916,7 +919,8 @@ export function App() {
   );
   const selectedResult = Object.hasOwn(resultSelection, draftKey) ? resultSelection[draftKey] : projectRuns[0]?.runId;
   const selectRun = (id?: string) => selectResult((prev) => ({ ...prev, [draftKey]: id }));
-  const openResults = (id: string) => {
+  const openResults = (id: string, item?: ArtifactRef) => {
+    setInlineTarget(item ? { key: draftKey, item } : undefined);
     showReport(undefined);
     // The history drawer can show a run belonging to another project.
     const row = runs.find((r) => r.runId === id);
@@ -940,7 +944,7 @@ export function App() {
   );
   const resultTarget = useRef({ draftKey, activeTab, selectedResult, preview, report });
   resultTarget.current = { draftKey, activeTab, selectedResult, preview, report };
-  const feedback = async (draft: ArtifactFeedbackDraft, checkOnly = false) => {
+  const feedback = async (draft: ArtifactFeedbackDraft, checkOnly = false, inlineRun?: string) => {
     const { item, attachment } = draft;
     const check = () => {
       const dest = resultTarget.current;
@@ -949,11 +953,11 @@ export function App() {
         currentPath.current !== path ||
         dest.draftKey !== draftKey ||
         (checkOnly ? !!item || !!draft.attachItem || dest.activeTab !== activeTab ||
-          dest.preview !== preview || dest.report !== report : dest.activeTab !== 'deliverables') ||
+          dest.preview !== preview || dest.report !== report : inlineRun ? dest.activeTab !== 'chat' || item?.runId !== inlineRun || !['candidate','snapshot'].includes(item.source) : dest.activeTab !== 'deliverables') ||
         dest.selectedResult !== selectedResult ||
         (item &&
           (item.dir !== path ||
-            (item.runId && item.runId !== selectedResult) ||
+            (item.runId && item.runId !== (inlineRun ?? selectedResult)) ||
             (item.source === 'generated' && item.conversationId !== active.conversationId)))
       )
         throw Error('项目、版本或对话已切换，请重新选择成果。');
@@ -998,6 +1002,7 @@ export function App() {
     <MascotModeContext.Provider value={mascotMode}>
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
       <Sidebar
+        onSessionDock={setSessionDock}
         onPermissionChange={async (mode) => {
           if (path) await client.setPermissionMode(path, mode).catch(reportError);
         }}
@@ -1013,6 +1018,7 @@ export function App() {
         onSelectProject={(dir) => {
           if (dir === opening) return;
           if (dir === path && firstRequest) return openRequest();
+          if (dir === path) { showChat(dir); setActiveTab('chat'); return; }
           void openProjectDir(dir, undefined, projects.find(p => p.path === dir));
         }}
         onNewProject={() => setNewProjectOpen(true)}
@@ -1156,7 +1162,9 @@ export function App() {
             </div>
           )}
           {activeTab === 'chat' && configSnap && path ? (
-            <ChatWithMembers key={draftKey} client={consultationClient} dir={path} workspace={active}
+            <InlineContext.Provider value={{dir:path, conversationId:active.conversationId, client, agents:availableAgents,
+              open:openResults, feedback:(id,draft)=>feedback(draft,false,id)}}>
+            <ChatWithMembers sessionDock={sessionDock} key={draftKey} client={consultationClient} dir={path} workspace={active}
               statuses={statuses} onBringBack={bringBack} onBoard={()=>setActiveTab('board')}
               work={workClient?{dir:path,client:workClient,workspace:active,statuses,
                 focus:chatFocus?.path===path && chatFocus.work?chatFocus:undefined,
@@ -1239,6 +1247,7 @@ export function App() {
               onHighlightTeam={setTeamHighlighted}
             />
             </ChatWithMembers>
+            </InlineContext.Provider>
           ) : null}
 
           {activeTab === 'board' ? (
@@ -1266,7 +1275,8 @@ export function App() {
 
           {activeTab==='deliverables' && (path && client.listArtifacts ? (
             <DeliverablesView key={draftKey+'-'+resultVersion} dir={path} conversationId={active.conversationId}
-              runs={projectRuns} initialRunId={selectedResult} onSelectRun={selectRun}
+              runs={projectRuns} initialRunId={selectedResult} onSelectRun={id=>{setInlineTarget(undefined);selectRun(id);}}
+              initialArtifact={inlineTarget?.key===draftKey && inlineTarget.item.runId===selectedResult ? inlineTarget.item : undefined}
               assets={messages.flatMap(m=>m.artifact?[m.artifact]:[])}
               client={client} agents={availableAgents} onFeedback={feedback}
               onPreview={item=>{

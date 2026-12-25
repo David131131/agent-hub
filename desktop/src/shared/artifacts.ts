@@ -60,6 +60,7 @@ export interface DeliverablesProps {
   conversationId?: string;
   runs: HistoricalRun[];
   initialRunId?: string;
+  initialArtifact?: ArtifactRef;
   assets: Asset[];
   agents: AgentId[];
   client: ArtifactClient;

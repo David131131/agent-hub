@@ -13,6 +13,7 @@ import type { WorkCommand, WorkRound, WorkState, WorkSession } from '../../src/s
 import type { ProjectSessions } from '../sessions.js';
 import { redact } from '../runtime/process.js';
 import { active, WorkBook, workCommand, type StoredWork } from './store.js';
+import type { Guide } from './guidance.js';
 import { perform, targets, type WorkTarget } from './worker.js';
 
 type Confirm = (dir: string, detail: string, signal: AbortSignal) => Promise<boolean>;
@@ -22,6 +23,7 @@ type Live = {
   dir: string;
   controller: AbortController;
   session: WorkSession;
+  guide?: Guide;
   combination?: boolean;
   group?: string;
   role?: 'A' | 'B';
@@ -101,6 +103,16 @@ export class WorkCenter {
       if (book.dir === dir && !this.projects.hasWorkSession(dir)) this.books.delete(key);
   }
   async request(dir: string, input: WorkCommand): Promise<WorkState> {
+    if (input.type === 'steer') {
+      const action = workCommand.parse(input);
+      if (action.type !== 'steer') throw stale();
+      const live = this.jobs.get(action.requestId);
+      if (!live?.guide || live.id !== action.id || live.dir !== dir || live.key !== action.projectKey ||
+          live.key !== projectKey(this.projects.previewRoot(dir)) || live.controller.signal.aborted ||
+          live.session.member.fingerprint !== action.fingerprint) throw stale();
+      await live.guide(action);
+      return this.command(dir, { type: 'list' });
+    }
     if (input.type === 'offer' || (input.type === 'answer' && input.accept)) {
       const before = this.command(dir, { type: 'list' });
       const book = this.books.get(before.projectKey);
@@ -125,6 +137,7 @@ export class WorkCenter {
 
   command(dir: string, input: WorkCommand): WorkState {
     const action = workCommand.parse(input);
+    if (action.type === 'steer') throw stale(); // async requests only
     if (action.type === 'stop') {
       const job = this.jobs.get(action.requestId);
       if (job && job.dir === dir && job.id === action.id && job.key === action.projectKey) job.controller.abort();
@@ -276,6 +289,7 @@ export class WorkCenter {
       const target = members.find((t) => t.member.id === s.member.id && t.member.fingerprint === action.fingerprint);
       if (!target || target.member.blocked || target.member.fingerprint !== s.member.fingerprint)
         throw Error('成员、模型或权限改变，请重新选择工作成员。');
+      if (action.liveInput && !target.member.liveInput) throw Error('该成员当前不支持实时补充，请使用下一轮草稿。');
       if (action.evidence) {
         const c = view.groups?.find((g) => g.id === pair?.id)?.combination;
         if (
@@ -297,6 +311,7 @@ export class WorkCenter {
       const round: WorkRound = {
         id: newRunId(),
         taskId: 'work',
+        ...(action.liveInput ? { liveInput: true } : {}),
         prompt: action.text.trim(),
         phase: 'confirming',
         message: '正在核对来源，等待确认',
@@ -309,7 +324,10 @@ export class WorkCenter {
       const claim = this.projects.claimWork(dir, controller, pair ? { group: pair.id, id: s.id } : undefined);
       const before = { ...s };
       try {
-        if (!last && s.title === '新工作会话') s.title = round.prompt.replace(/\s+/g, ' ').slice(0, 45);
+        if (!last && s.title === '新工作会话') {
+          // Keep quoted file contents out of navigation and notifications.
+          s.title = round.prompt.split(/\r?\n/, 1)[0].replace(/\s+/g, ' ').slice(0, 45);
+        }
         s.updated = round.started;
         s.draft = '';
         s.rounds = [...s.rounds, round];
@@ -404,7 +422,14 @@ export class WorkCenter {
         signal,
         save: () => book.save(item),
         notify,
-        confirm: (detail) => this.confirm(dir, detail, signal),
+        setGuide: guide => {
+          const job = this.jobs.get(round.id);
+          if (!job || job.session !== s) return;
+          job.guide = guide;
+          round.canSteer = !!guide && !signal.aborted;
+          notify();
+        },
+        confirm: (detail, stop = signal) => this.confirm(dir, detail, stop),
       });
     } catch (error) {
       const reason = error instanceof Error ? redact(error.message).slice(0, 500) : '工作未完成。';
@@ -415,6 +440,7 @@ export class WorkCenter {
     } finally {
       // The request may be stopped while final usage is read. Do not expose
       // a terminal round until its progress entry and write claim can retire.
+      delete round.canSteer;
       const finalPhase = round.phase;
       if (finalPhase === 'stopped') round.phase = 'stopping';
       try {

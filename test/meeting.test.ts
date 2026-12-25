@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigSchema, Hub, type MeetingEvent } from '../src/core/index.js';
-import { MockAdapter, makeRepo } from './helpers.js';
+import { MockAdapter, makeRepo, tempDir } from './helpers.js';
+
+// The mock team must not inherit the desktop account switches, quota or usage ledger.
+beforeEach(() => vi.stubEnv('AGENT_HUB_HOME', tempDir()));
+afterEach(() => vi.unstubAllEnvs());
 
 describe('Kickoff meeting (chatWithMeeting)', () => {
   it('skips meeting when the lead only asks clarifying questions', async () => {

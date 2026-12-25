@@ -1,6 +1,8 @@
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { DeliverablesView, OpenDeliverables } from '../src/components/deliverables';
+import { InlineContext } from '../src/components/deliverables/InlineResults';
+import { DeliveryReport } from '../src/components/DeliveryReport';
 import { ViewResults } from '../src/components/ResultsGallery';
 
 const root = createRoot(document.getElementById('root'));
@@ -46,7 +48,7 @@ function item(name,type,source='candidate',extra={}) {
   return { dir, name, type, source, id:source+'-'+name, revision:'r1', availability:'available', size:15360, modified:time,
     change:source==='candidate'?'modified':undefined, agents:['codex','claude'], taskIds:['homepage'], ...extra };
 }
-const delivery = { outcome:'pending', verification:{ status:'passed',files:['index.html','notes.md','map.png','ridges.csv','theme.ts','data.json','src/entry.tsx','overview.pdf','terrain.obj','river.wav'] } };
+const delivery = { outcome:'pending', verification:{ status:'passed', checks:[],repairs:[],baseline:[],files:['index.html','notes.md','map.png','ridges.csv','theme.ts','data.json','src/entry.tsx','overview.pdf','terrain.obj','river.wav'] } };
 const client = {
   async listArtifacts(q) {
     events.push(['list',q]);
@@ -99,6 +101,20 @@ const client = {
 };
 const onFeedback = async draft => {events.push(['draft',draft]);};
 window.render=(key,params={})=>flushSync(()=>root.render(
+  params.inline ? <InlineContext.Provider value={{
+    client, dir, conversationId:'hike',agents:['claude','codex'], feedback:(runId,draft)=>onFeedback({...draft,runId}),
+    open:(id,ref)=>{events.push(['jump',ref]);window.render('selected',{initialArtifact:ref});},
+  }}>
+    <OpenDeliverables.Provider value={id=>events.push(['view',id])}>
+      <div className="h-full overflow-auto bg-canvas text-ink px-6 py-5">
+        <div className="max-w-3xl mx-auto flex flex-col gap-4">
+          <div className="self-end rounded-2xl bg-active px-4 py-2 text-sm">做一个周末徒步路线网站，再给首页配一张山景插图。</div>
+          <p className="text-sm">首页和插图已完成。可以先看下方预览，再决定是否采纳。</p>
+          <DeliveryReport inline key={key} runId={primary} delivery={delivery}/>
+        </div>
+      </div>
+    </OpenDeliverables.Provider>
+  </InlineContext.Provider> :
   params.legacy ? <OpenDeliverables.Provider value={id=>events.push(['view',id])}><ViewResults runId={primary} delivery={delivery}/></OpenDeliverables.Provider> :
   <DeliverablesView key={key} client={client} dir={dir} runs={runs} conversationId="hike" assets={[]}
     agents={['claude','codex']} onFeedback={onFeedback} initialRunId={primary} onSelectRun={id=>events.push(['run',id])}

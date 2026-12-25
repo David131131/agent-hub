@@ -13,6 +13,7 @@ import { GroupBar } from './GroupBar';
 import { badge, groupOf } from './groups';
 import type { ConsultationMember } from '../../shared/consultations';
 import { Composer, type Actions } from './Composer';
+import { ProjectFiles } from './ProjectFiles';
 import { WorkScene } from './WorkScene';
 import { Phase, RoundView } from './RoundView';
 
@@ -168,7 +169,8 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
       </div>}
       {error && <p role="alert" className="shrink-0 max-h-16 overflow-auto text-err break-all px-4 py-2">{error}</p>}
       {session ? <div className="flex flex-col flex-1 min-h-0" key={session.id}>
-        <SessionHeader session={session} opened={opened} toggle={() => showScene(!opened)} disabled={!!pending || !channel.ready} rename={title => act(session.id,async () => {
+        <SessionHeader session={session} files={<ProjectFiles member={session.member.label} disabled={!channel.ready || !!pending}
+          draft={drafts.text(session)} update={value=>drafts.update(session.id,value)}/>} opened={opened} toggle={() => showScene(!opened)} disabled={!!pending || !channel.ready} rename={title => act(session.id,async () => {
           await channel.change({type:'rename',projectKey,id:session.id,title});
         })}/>
         <GroupBar key={groupOf(state,session.id)?.id ?? 'solo'} {...{session,state,channel,drafts,go,review,
@@ -222,7 +224,8 @@ function Member({ member, running, disabled, open, create }: {
   </div>;
 }
 
-function SessionHeader({session,disabled,rename,opened,toggle}:{
+function SessionHeader({session,disabled,rename,opened,toggle,files}:{
+  files: React.ReactNode;
   session: WorkSession; disabled: boolean; rename:(title:string)=>void; opened: boolean; toggle:()=>void;
 }) {
   const [editing, set] = useState(false);
@@ -235,6 +238,7 @@ function SessionHeader({session,disabled,rename,opened,toggle}:{
         <AgentDot agent={member.id} size="xs"/><span className="truncate">{member.label} · {modelLabel(member)}</span>
       </div>
     </div>
+    {files}
     <Button size="sm" variant="ghost" className="shrink-0" aria-expanded={opened} onClick={toggle}>
       <PanelRight size={14}/>工作现场
     </Button>
@@ -253,14 +257,27 @@ function SessionHeader({session,disabled,rename,opened,toggle}:{
 
 function History({session,review}:{session:WorkSession;review:(id:string)=>void}) {
   const scroll = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
   const [limit, show] = useState(8);
   const {rounds} = session;
   const last = rounds.at(-1);
   useLayoutEffect(() => {
     const node = scroll.current!;
+    follow.current = true;
     node.scrollTop = node.scrollHeight;
   }, [last?.id]);
-  return <div ref={scroll} className="overflow-auto flex-1 min-h-0 px-4 py-3">
+  useLayoutEffect(() => {
+    const node = scroll.current!;
+    const observer = new ResizeObserver(() => {
+      if (follow.current && node.clientHeight && !node.querySelector('details[open]')) node.scrollTop = node.scrollHeight;
+    });
+    observer.observe(node.firstElementChild!);
+    return () => observer.disconnect();
+  }, []);
+  return <div ref={scroll} onScroll={event => {
+    const node = event.currentTarget;
+    if (node.clientHeight) follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 40;
+  }} className="overflow-auto flex-1 min-h-0 px-4 py-3">
     <div className="mx-auto max-w-3xl space-y-3">
       {!rounds.length && <div className="space-y-2 pt-3 text-ink-secondary leading-relaxed break-all">
         <h3 className="text-[14px] font-medium text-ink">由 {session.member.label} 执行</h3>

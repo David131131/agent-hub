@@ -1,6 +1,6 @@
 {
   "name": "agent-hub",
-  "version": "0.8.7",
+  "version": "0.8.8",
   "description": "Coordinate Claude Code, Codex, Gemini and DeepSeek Harness in local project teams.",
   "private": true,
   "type": "module",

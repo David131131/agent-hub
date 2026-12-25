@@ -108,7 +108,7 @@ export function SessionSwitcher({dock, workspace, state, work, current, ready, i
   const quick = [...new Set([entries[0], ...(selected ? [selected] : []), ...sorted])].slice(0,5);
   const results = dialog ? sorted.filter(e => [kinds[e.page].label,e.member,e.title,e.status].join(' ').toLowerCase().includes(query.trim().toLowerCase())) : [];
   return <>
-    <Button size="sm" variant="ghost" aria-label="切换会话" title="切换会话  ⌘ / Ctrl + K" onClick={list} className="shrink-0">
+    <Button size="sm" variant="ghost" data-session-switcher="" aria-label="切换会话" title="切换会话  ⌘ / Ctrl + K" onClick={list} className="shrink-0">
       <ListFilter size={14}/>切换{unreadCount > 0 && <span className="text-activity">{unreadCount}</span>}
     </Button>
     <Button size="sm" className="shrink-0 !px-1.5" variant="ghost" aria-label="上次会话"

@@ -172,6 +172,17 @@ export function ChatView({
   const visible = messages.slice(offset,end);
   const hitRef = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const followDelivery = useRef(true);
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    if (!node || !node.firstElementChild || target || page !== undefined || highlight) return;
+    const observer = new ResizeObserver(() => {
+      if (followDelivery.current && node.clientHeight && !pendingPlan.current && node.querySelector('[data-inline-result]'))
+        node.scrollTop = node.scrollHeight;
+    });
+    observer.observe(node.firstElementChild);
+    return () => observer.disconnect();
+  },[page, target, highlight]);
   const paging = useRef<'up'|'down' | undefined>(undefined);
   // A search jump wins over following the latest reply on mount.
   useLayoutEffect(() => {
@@ -281,7 +292,10 @@ export function ChatView({
     >
       <ConversationBar {...conversation} />
       {/* Scrollable conversation */}
-      <div ref={scroller} className="flex-1 min-h-0 overflow-y-auto px-6 py-6 [overflow-anchor:none]">
+      <div ref={scroller} onScroll={e=>{
+        const node=e.currentTarget;
+        if (node.clientHeight) followDelivery.current=node.scrollHeight-node.scrollTop-node.clientHeight<40;
+      }} className="flex-1 min-h-0 overflow-y-auto px-6 py-6 [overflow-anchor:none]">
         <div className="max-w-[780px] mx-auto space-y-6">
           {offset > 0 && (
             <div className="text-center">
@@ -453,7 +467,7 @@ export function ChatView({
 
               if (msg.artifact)
                 return <AssetCard key={msg.id} dir={dir} cid={conversation.id} asset={msg.artifact} again={reuse} enlarge={onPreview} />;
-              if (msg.delivery) return <DeliveryReport key={msg.id} delivery={msg.delivery} runId={msg.runId} />;
+              if (msg.delivery) return <DeliveryReport inline key={msg.id} delivery={msg.delivery} runId={msg.runId} />;
               const history = historyEntry(msg);
               if (history) return <AssistanceHistory key={msg.id} entry={history}/>;
               if (msg.role === 'system') {

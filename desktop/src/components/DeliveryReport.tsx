@@ -9,6 +9,7 @@ import type { DeliverablesProps } from '../shared/artifacts';
 
 export const CheckFeedback = createContext<Pick<DeliverablesProps, 'dir' | 'client' | 'onFeedback'> | undefined>(undefined);
 import { AlertCircle, CheckCircle2, ChevronDown, FolderOpen } from 'lucide-react';
+import { InlineResults } from './deliverables/InlineResults';
 import { ViewResults } from './ResultsGallery';
 import type { Check, Delivery } from '../shared/types';
 
@@ -49,12 +50,15 @@ export function DeliveryReport({
   delivery: d,
   runId,
   onChanged,
+  inline,
 }: {
   delivery: Delivery;
   runId?: string;
   onChanged?: () => void;
+  inline?: boolean;
 }) {
   const review = useContext(CheckFeedback);
+  const [hasPreview, setHasPreview] = useState(false);
   const [openError, setOpenError] = useState('');
   const [showDiff, setShowDiff] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -101,13 +105,14 @@ export function DeliveryReport({
     ) : null;
   return (
     <section className="surface-card rounded-xl p-4 space-y-2 text-[12px] min-w-0">
+      {inline && runId && <InlineResults runId={runId} delivery={d} onReady={setHasPreview}/>}
       <div className="flex items-center gap-2 flex-wrap">
         <Icon className={`w-4 h-4 ${tone}`} />
         <b className="text-[13px] text-ink">
           {outcome[d.outcome]} · {status[v.status]}
         </b>
         {pending && reviewAction}
-        <ViewResults runId={runId} delivery={d} />
+        {!hasPreview && <ViewResults runId={runId} delivery={d} />}
         {!pending && reviewAction}
         {(canUndo || pending) &&
           (!recovery || restore || recovery.actions.includes('discard')) &&
@@ -176,7 +181,7 @@ export function DeliveryReport({
             <span className="text-ok">+{v.added}</span> <span className="text-err">−{v.removed}</span>
           </span>
         )}
-        <span>自动修复 {v.repairs.length} 轮</span>
+        {v.repairs.length > 0 && <span>自动修复 {v.repairs.length} 轮</span>}
       </div>
       {!recovery && pending && d.comparison && (
         <p className="text-ink-secondary">

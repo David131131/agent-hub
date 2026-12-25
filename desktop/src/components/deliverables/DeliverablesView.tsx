@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, Box, Braces, ChevronLeft, ChevronRight, Columns2, Download, File, FileText, Film,
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { sameArtifact } from './highlights';
+import { Archive, Box, ChevronDown, Info, Braces, ChevronLeft, ChevronRight, Columns2, Download, File, FileText, Film,
   FolderOpen, Globe, Image, LayoutGrid, List, Maximize2, Minimize2, Monitor, Music, PencilLine,
   Play, RefreshCw, Search, Table2, Wrench } from 'lucide-react';
 import type { Artifact, ArtifactCollection, ArtifactQuery, ArtifactType, DeliverablesProps } from '../../shared/artifacts';
@@ -36,7 +37,9 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
   const [grid, layout] = useState(false);
   const [full, expand] = useState(false);
   const scopeKey = JSON.stringify(query);
-  const [key, choose] = useState(() => lastFile.get(scopeKey) ?? '');
+  const [key, choose] = useState<string>();
+  const [detailsOpen, showDetails] = useState(false);
+  const [includeSource, showSource] = useState(false);
   const [version, view] = useState('');
   const [compare, versus] = useState('');
   const [currentFile, setCurrentFile] = useState<Artifact>();
@@ -63,14 +66,24 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
   }, [client, query, nonce]);
   const groups = useMemo(() => groupFiles(collection?.items ?? [], pending), [collection, pending]);
   const visible = useMemo(() => filterFiles(groups, search, type, sort), [groups, search, type, sort]);
-  const index = Math.max(0, visible.findIndex(g => g.key === key));
-  const group = visible[index];
+  const requested = key === undefined ? props.initialArtifact : undefined;
+  const exact = requested && visible.find(g => g.versions.some(v => sameArtifact(v, requested)));
+  // An inline link is pinned to an exact version. A missing target must not
+  // silently open a remembered selection or the first file in the project.
+  const missingTarget = !!requested && !exact;
+  const selectedKey = key ?? exact?.key ?? lastFile.get(scopeKey);
+  const categorize = !search.trim() && !type && sort === 'default';
+  const firstSource = categorize ? visible.findIndex(g => ['code','other'].includes(g.file.type)) : -1;
+  const split = firstSource > 0 && visible.slice(firstSource).every(g => ['code','other','archive'].includes(g.file.type));
+  const index = Math.max(0, visible.findIndex(g => g.key === selectedKey));
+  const group = missingTarget ? undefined : visible[index];
   const selectedButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!full) selectedButton.current?.scrollIntoView({ block: 'nearest' });
   }, [group?.key, grid, full, sort]);
-  const item = group?.versions.find(f => f.id === version) ?? group?.file;
-  const alternatives = group?.versions.filter(f => f.id !== item.id && f.availability === 'available') ?? [];
+  const item = group?.versions.find(f => f.id === version) ??
+    (exact && requested && exact.versions.find(f => sameArtifact(f, requested))) ?? group?.file;
+  const alternatives = group?.versions.filter(f => f.id !== item?.id && f.availability === 'available') ?? [];
   const canCompareCurrent = runId && item && item.source !== 'current' &&
     !group?.versions.some(f => f.source === 'current') && !!client.listArtifacts;
   if (canCompareCurrent && currentFile?.name === item.name) alternatives.push(currentFile);
@@ -95,6 +108,7 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
     }
   };
   const select = (value: string) => {
+    if (split && visible.slice(firstSource).some(g => g.key === value)) showSource(true);
     if (value) {
       lastFile.set(scopeKey, value);
       if (lastFile.size > 40) lastFile.delete(lastFile.keys().next().value!);
@@ -134,7 +148,7 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
   if (delivery?.reviewTaskIds?.length) warnings.unshift('需人工核对任务 ' + delivery.reviewTaskIds.join('、'));
   else if (delivery?.comparison?.incomplete) warnings.unshift('部分任务未完成，请先核对交付范围。');
   return <section aria-label="成果中心" tabIndex={-1}
-    className={'app-no-drag flex flex-col text-ink min-h-0 gap-3 bg-canvas outline-none ' +
+    className={'app-no-drag flex flex-col text-ink min-h-0 gap-2 bg-canvas outline-none ' +
       (full ? 'fixed z-50 inset-0 p-4' : 'h-full px-4 py-3')}
     onKeyDown={e => {
       if (e.key === 'Escape' && full && !panel) { e.stopPropagation(); expand(false); return; }
@@ -144,44 +158,41 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
         if (e.key === 'ArrowLeft') prev(); else next();
       }
     }}>
-    <header className="flex flex-wrap gap-2 items-center">
-      <h2 className="mr-auto font-semibold text-base">{runId ? '交付记录' : '项目文件'}</h2>
-      {query.conversationId && <label className="flex items-center gap-1 text-xs text-ink-secondary cursor-pointer" title="只列出能确认属于本对话的历史运行">
-        <input type="checkbox" checked={only} onChange={e => toggle(e.target.checked)}/>仅本对话
-      </label>}
-      <select aria-label="历史版本" className={selectStyle + ' w-48'} value={runId ?? ''} disabled={busy}
+    {!full && <header className="flex items-center gap-1.5 min-w-0 flex-wrap">
+      <select aria-label="历史版本" title={run?.goal || '选择交付记录或当前项目'} className="min-w-0 flex-1 bg-transparent font-semibold text-[14px] truncate cursor-pointer py-1" value={runId ?? ''} disabled={busy}
         onChange={e => selectRun(e.target.value || undefined)}>
         <option value="">当前项目与对话</option>
         {runId && !run && <option value={runId}>{runId}</option>}
         {only && !runs.length && <option disabled>无关联运行</option>}
-        {runs.map(r => <option key={r.runId} value={r.runId}>{dateLabel(Date.parse(r.startedAt))} · {r.goal || r.runId}</option>)}
+        {runs.map(r => <option key={r.runId} value={r.runId}>{r.goal || r.runId} · {dateLabel(Date.parse(r.startedAt))}</option>)}
       </select>
-      <Button size="sm" aria-label="刷新成果" title="刷新成果" onClick={() => { ++compareSequence.current; setCurrentFile(undefined); versus(''); refresh(nonce + 1); warn(''); }}><RefreshCw size={13}/></Button>
-      {client.desktopRepairs && <Button size="sm" onClick={() => { pickRepair(undefined); open('repairs'); }}>
+      {runId && <span className={'text-xs ' + (warning ? 'text-warn' : verification==='passed' ? 'text-ok' : 'text-ink-secondary')}>
+        {[outcome && outcomes[outcome],verification ? checks[verification] : '验收未记录'].filter(Boolean).join(' · ')}
+      </span>}
+      {query.conversationId && <label className="flex items-center gap-1 text-xs text-ink-secondary cursor-pointer" title="只列出能确认属于本对话的历史运行">
+        <input type="checkbox" checked={only} onChange={e => toggle(e.target.checked)}/>仅本对话
+      </label>}
+      <Button size="sm" variant="ghost" aria-label="刷新成果" title="刷新成果" onClick={() => { ++compareSequence.current; setCurrentFile(undefined); versus(''); refresh(nonce + 1); warn(''); }}><RefreshCw size={13}/></Button>
+      {client.desktopRepairs && <Button size="sm" variant="ghost" onClick={() => { pickRepair(undefined); open('repairs'); }}>
         <Wrench size={13}/>修复记录
       </Button>}
-      {runnable && runtime && <Button size="sm" variant="primary" onClick={() => open('runtime')}>
+      {runId && <Button size="sm" variant={pending ? 'primary' : 'secondary'} onClick={()=>onReview(runId)}>{pending ? '审阅改动' : '验收报告'}</Button>}
+      {runnable && runtime && <Button size="sm" variant={pending ? 'secondary' : 'primary'} onClick={() => open('runtime')}>
         <Play size={13}/>{pending ? '试运行候选版本' : runId ? '运行当前项目' : '运行项目'}
       </Button>}
-    </header>
+    </header>}
     {!full && runId && <div className="flex gap-2 items-center min-w-0 text-xs text-ink-muted">
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2">
-          <h2 className="text-[14px] font-semibold text-ink truncate" title={run?.goal}>{run?.goal || runId}</h2>
-          <span className={'shrink-0 ' + (warning ? 'text-warn' : verification === 'passed' ? 'text-ok' : '')}>
-            {[outcome && outcomes[outcome], verification ? checks[verification] : '验收未记录'].filter(Boolean).join(' · ')}
-          </span>
-        </div>
-        <div className="mt-1 truncate" title={details}>{details}</div>
+        <div className="truncate" title={details}>{details}</div>
       </div>
       {client.exportArtifacts && !available && collection && <Button size="sm" onClick={() => open('export')}>导出报告</Button>}
-      <Button size="sm" onClick={() => onReview(runId)}>{pending ? '审阅改动' : '验收报告'}</Button>
+
     </div>}
-    {!!warnings.length && <div className="bg-warn-soft text-warn rounded-lg text-xs px-3 py-2 max-h-20 overflow-auto break-all">{warnings.join(' ')}</div>}
+    {!full && !!warnings.length && <div className="bg-warn-soft text-warn rounded-lg text-xs px-3 py-2 max-h-20 overflow-auto break-all">{warnings.join(' ')}</div>}
     {error || !collection ? <p role="status" className="m-auto p-5 text-[13px] text-ink-secondary break-all">{error || '正在读取成果…'}</p>
-      : <div className="surface-card flex-1 min-h-0 flex rounded-xl overflow-hidden text-xs">
-        {!full && <aside className="w-[29%] min-w-[214px] max-w-72 flex flex-col border-r border-line bg-sidebar/50">
-          <div className="flex flex-col gap-2 p-2.5 border-b border-line">
+      : <div className="flex-1 min-h-0 flex gap-3 text-xs">
+        {!full && <aside className="w-[29%] min-w-[214px] max-w-72 flex flex-col">
+          <div className="flex flex-col gap-2 py-2">
             <label className="flex items-center gap-2 bg-surface border border-line rounded-lg px-2 h-8 text-ink-muted focus-within:border-line-strong">
               <Search size={14}/><input type="search" className="min-w-0 flex-1 outline-none text-ink" aria-label="搜索成果" placeholder="搜索文件、成员或任务"
                 value={search} onChange={e => { find(e.target.value); select(''); }}/>
@@ -203,10 +214,17 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
             </div>
           </div>
           <div className={'flex-1 overflow-auto p-1.5 gap-1 ' + (grid ? 'grid grid-cols-2 auto-rows-min' : 'flex flex-col')}>
-            {visible.map(({file, key: k}) => {
+            {visible.map(({file, key: k}, i) => {
               const Icon = icons[file.type] ?? File;
               const selected = k === group?.key;
-              return <button key={k} type="button" data-file={file.name} ref={selected ? selectedButton : undefined} title={file.name} aria-pressed={selected} onClick={() => select(k)}
+              const hidden = split && i >= firstSource && !includeSource && index < firstSource;
+              return <Fragment key={k}>
+              {split && i===0 && <div className="col-span-full py-1 px-2 font-medium text-ink-muted">主要成果 · {firstSource}</div>}
+              {split && i===firstSource && <button className="col-span-full flex items-center gap-2 py-2 px-2 text-ink-muted hover:text-ink cursor-pointer" aria-expanded={!hidden}
+                onClick={()=>{if(index>=firstSource)select(visible[0].key);showSource(hidden);}}>
+                <ChevronDown size={13} className={hidden ? '-rotate-90' : ''}/>代码与其他 · {visible.length-firstSource}
+              </button>}
+              {!hidden && <button type="button" data-file={file.name} ref={selected ? selectedButton : undefined} title={file.name} aria-pressed={selected} onClick={() => select(k)}
                 className={'flex shrink-0 rounded-lg gap-2 p-2 min-w-0 items-center cursor-pointer ' +
                   (grid ? 'flex-col text-center' : 'text-left') + (selected ? ' bg-active text-ink' : ' hover:bg-hover text-ink-secondary')}>
                 {grid && file.type === 'image' ? <Thumbnail item={file} client={client}/> : <Icon className={file.type === 'image' ? 'text-gemini' : file.type === 'web' ? 'text-codex' : 'text-ink-muted'} size={grid ? 28 : 17}/>}
@@ -214,20 +232,23 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
                   <span className="block truncate font-medium">{file.name.split('/').at(-1)}</span>
                   <span className="block mt-0.5 truncate text-[11px] text-ink-muted">{file.change ? changes[file.change] + ' · ' : ''}{!grid && file.name.includes('/') ? file.name.slice(0, file.name.lastIndexOf('/')) : types[file.type]}{file.source === 'generated' && ' · 对话'}</span>
                 </span>
-              </button>;
+              </button>}</Fragment>;
             })}
           </div>
         </aside>}
-        <div className="flex flex-col min-w-0 flex-1">
+        <div className="surface-card rounded-xl overflow-hidden flex flex-col min-w-0 flex-1">
           {item && group ? <>
             <div className="flex items-center gap-1 p-2 border-b border-line">
               <Button size="sm" aria-label="上一个成果" variant="ghost" disabled={visible.length < 2} onClick={prev}><ChevronLeft size={14}/></Button>
               <span className="tabular-nums text-ink-muted">{index+1}/{visible.length}</span>
               <Button size="sm" aria-label="下一个成果" variant="ghost" disabled={visible.length < 2} onClick={next}><ChevronRight size={14}/></Button>
               <span className="truncate font-medium mr-auto" title={item.name}>{item.name}</span>
+              {(!!item.agents?.length || !!item.taskIds?.length) &&
+                <Button size="sm" variant="ghost" aria-label="文件详情" title="文件详情" aria-pressed={detailsOpen} onClick={()=>showDetails(!detailsOpen)}><Info size={14}/></Button>}
+              {group.versions.length===1 ? <span className="text-ink-muted px-1 shrink-0">{sources[item.source]}</span> :
               <select aria-label="文件版本" className={selectStyle} value={item.id} onChange={e => { view(e.target.value); void contrast(''); warn(''); }}>
                 {group.versions.map(v => <option key={v.id} value={v.id}>{sources[v.source]}</option>)}
-              </select>
+              </select>}
               {(!!alternatives.length || canCompareCurrent) && available && <Button size="sm" aria-pressed={!!other}
                 onClick={() => void contrast(other ? '' : alternatives.find(f=>f.source!=='current')?.id ?? 'current')}>
                 <Columns2 size={14}/>{other ? '退出对比' : alternatives.some(f=>f.source!=='current') ? '对比' : '对比当前'}
@@ -244,7 +265,7 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
                 {canCompareCurrent && <option value="current">当前项目</option>}
               </select> → {sources[item.source]}
             </div>}
-            {(!!item.agents?.length || !!item.taskIds?.length) && <div className="flex gap-2 py-1.5 px-3 text-[11px] border-b border-line bg-sidebar/40 text-ink-muted">
+            {detailsOpen && (!!item.agents?.length || !!item.taskIds?.length) && <div className="flex gap-2 py-1.5 px-3 text-[11px] border-b border-line bg-sidebar/40 text-ink-muted">
               <span className="truncate">{item.agents?.map(agentShortName).join('、')}</span>
               <span className="truncate font-mono" title={item.taskIds?.join('、')}>{item.taskIds?.join(' · ')}</span>
               <span className="ml-auto shrink-0">{item.change && changes[item.change]}</span>
@@ -259,12 +280,13 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
                   onClick={() => exportAs('reveal',[item])}><FolderOpen size={14}/></Button>}
                 <Button size="sm" disabled={busy} onClick={() => open('export')}><Download size={13}/>导出</Button>
               </>}
-              {available && <Button size="sm" variant="primary" onClick={() => open('edit')}><PencilLine size={13}/>继续修改</Button>}
+              {available && <Button size="sm" variant={pending || (runnable && runtime) ? 'secondary' : 'primary'} onClick={() => open('edit')}><PencilLine size={13}/>继续修改</Button>}
             </footer>
             {!panel && (actionError || notice) && <p role="status" className={'px-3 pb-2 break-all ' + (actionError ? 'text-err' : 'text-ok')}>{actionError || notice}</p>}
           </> : <div className="m-auto p-6 text-center space-y-3 text-ink-secondary">
             <Box size={28} className="mx-auto text-ink-muted"/>
-            <p>{search || type ? '没有匹配的成果' : runId ? '本次没有可查看的成果，请查看验收报告。' : '还没有成果。完成任务后可在这里查看。'}</p>
+            <p role="status">{missingTarget ? '聊天里的原版本已不可用。请从列表重新选择成果。' : search || type ? '没有匹配的成果' : runId ? '本次没有可查看的成果，请查看验收报告。' : '还没有成果。完成任务后可在这里查看。'}</p>
+            {full && <Button size="sm" onClick={() => expand(false)}>退出全屏</Button>}
             {(search || type) && <Button size="sm" onClick={() => { find(''); category(''); }}>清除筛选</Button>}
           </div>}
         </div>
@@ -277,7 +299,7 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
     {panel === 'edit' && item && <FeedbackPanel item={item} agents={props.agents} busy={busy} error={actionError}
       close={() => show(undefined)} submit={draft => actions(async () => { await props.onFeedback(draft); show(undefined); })}/>}
     {panel === 'export' && <ExportPanel item={available ? item : undefined}
-      files={visible.map(g => g === group ? item : g.file)} runId={runId} busy={busy} error={actionError}
+      files={visible.map(g => g === group && item ? item : g.file)} runId={runId} busy={busy} error={actionError}
       save={exportAs} close={() => show(undefined)}/>}
   </section>;
 }

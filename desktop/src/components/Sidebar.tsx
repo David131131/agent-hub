@@ -38,6 +38,7 @@ const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
 import { workingCount, quotaPercent, lowestQuota } from '../shared/activity';
 import { Signal } from './LiveActivity';
 interface SidebarProps {
+  onSessionDock?: (node: HTMLDivElement | null) => void;
   updateBlocker: string;
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
@@ -345,6 +346,7 @@ function TeamSummary({
 }
 
 export function Sidebar({
+  onSessionDock,
   updateBlocker,
   activeTab,
   onSelectTab,
@@ -496,8 +498,8 @@ export function Sidebar({
                         ? 'text-codex bg-codex-soft'
                         : 'text-warn bg-warn-soft';
                 return (
+                  <div key={proj.path}>
                   <div
-                    key={proj.path}
                     className={`group/proj app-no-drag w-full flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-lg text-[12px] transition-colors ${
                       isCurrent
                         ? 'bg-surface text-ink font-medium shadow-xs'
@@ -554,6 +556,8 @@ export function Sidebar({
                       onOpenFinder={onOpenProjectFinder}
                       onRemoveRequest={onRemoveProjectRequest}
                     />
+                  </div>
+                  {isCurrent && activeTab === 'chat' && onSessionDock && <div ref={onSessionDock}/>}
                   </div>
                 );
               })}

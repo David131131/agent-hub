@@ -52,10 +52,27 @@ export function useWorkState(dir: string, client: WorkClient | undefined) {
   useEffect(() => {
     if (!client) return;
     // One subscription feeds the work page and the project switcher.
-    const unsubscribe = client.onWorkSessions(path => { if (path === dir) void refresh(); });
+    // Read on the leading edge and at most once per interval thereafter.
+    // A slow earlier request must never block a newer team/permission update.
+    let timer: number | undefined;
+    let changed = false;
+    const sync = () => {
+      if (timer !== undefined) {
+        changed = true;
+        return;
+      }
+      changed = false;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (changed) sync();
+      }, 64);
+      void refresh();
+    };
+    const unsubscribe = client.onWorkSessions(path => { if (path === dir) sync(); });
     void refresh();
     window.addEventListener('focus', refresh);
     return () => {
+      window.clearTimeout(timer);
       connected.current = false;
       lastRead.current = 0;
       unsubscribe();

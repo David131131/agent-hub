@@ -55,7 +55,12 @@ const client = {
   },
   async workSessions(path,c) {
     if(path!=='A')return {...work,projectKey:'project-b',sessions:[]};
-    if(c.type==='list')return structuredClone(work);
+    if(c.type==='list') {
+      flags.reads=(flags.reads||0)+1;
+      const snapshot=structuredClone(work);
+      if(flags.delay==='list'){ delete flags.delay;await new Promise(resolve=>delayed.push(resolve)); }
+      return snapshot;
+    }
     if(c.projectKey!==work.projectKey)throw Error('旧项目');
     actions.push(c);
     const session=work.sessions.find(s=>s.id===c.id);
