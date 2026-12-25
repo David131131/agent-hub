@@ -40,6 +40,38 @@ const unavailable = '本轮无法继续追加，未发送。';
 const textInput = (text: string) => ({ type: 'text', text });
 const declined = (message = unavailable) => ({ ok: false, dispatched: false, message });
 
+// Server-initiated requests have a separate ID space, even when the IDs
+// happen to overlap our own requests. Never grant a new permission here.
+function deny(id: unknown, method: string) {
+  if (typeof id !== 'number' && typeof id !== 'string') throw Error('invalid server request id');
+  switch (method) {
+    case 'item/commandExecution/requestApproval':
+    case 'item/fileChange/requestApproval':
+      return { id, result: { decision: 'decline' } };
+    case 'item/permissions/requestApproval':
+      return { id, result: { permissions: {}, scope: 'turn' } };
+    case 'applyPatchApproval':
+    case 'execCommandApproval':
+      return { id, result: { decision: 'abort' } };
+    default:
+      return { id, error: { code: -32601, message: 'Request not supported' } };
+  }
+}
+
+function confirms(packet: Fields, thread: string, turn: string) {
+  if (!Object.keys(packet).every((key) => ['id', 'result', 'jsonrpc'].includes(key))) return false;
+  if ('jsonrpc' in packet && packet.jsonrpc !== '2.0') return false;
+  const ack = packet.result;
+  return (
+    !!ack &&
+    typeof ack === 'object' &&
+    'turnId' in ack &&
+    ack.turnId === turn &&
+    (!('threadId' in ack) || ack.threadId === thread) &&
+    Object.keys(ack).every((key) => key === 'threadId' || key === 'turnId')
+  );
+}
+
 // A single process and a single model turn. No shared socket or mutable
 // adapter state. Only the stdio peer can acknowledge an in-flight revision.
 export async function runAppServer(input: Launch): Promise<AgentRunResult> {
@@ -132,19 +164,45 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
         /* already gone */
       }
     }
-    function end() {
+    function end(interrupt = false) {
       ending = true;
       clearTimeout(startup);
       clearTimeout(deadline);
       revoke();
-      child.stdin.end();
-      force = setTimeout(kill, 2000);
+      // Ask the official host to interrupt its native tools before the
+      // process-group deadline. Reject any subsequent response immediately.
+      if (interrupt && turn && child.stdin.writable) {
+        child.stdin.end(
+          JSON.stringify({ id: ++sequence, method: 'turn/interrupt', params: { threadId: thread, turnId: turn } }) +
+            '\n',
+        );
+      } else child.stdin.end();
+      force = setTimeout(kill, interrupt ? 1000 : 2000);
+    }
+    let errorKind: AgentRunResult['errorKind'];
+    function failTurn(detail: unknown) {
+      const code =
+        detail && typeof detail === 'object' && 'codexErrorInfo' in detail ? detail.codexErrorInfo : undefined;
+      if (code === 'unauthorized') {
+        errorKind = 'auth';
+        return stop('登录已失效，请在官方客户端重新登录。');
+      }
+      if (
+        typeof code === 'string' &&
+        /^(?:usageLimitExceeded|rateLimitExceeded|(?:apiKey|project|organization|gateway)SpendLimitExceeded)$/.test(
+          code,
+        )
+      ) {
+        errorKind = 'rate-limit';
+        return stop('Codex 当前账号额度不足或达到速率限制，未切换成员。');
+      }
+      stop();
     }
     function stop(message = failed) {
       if (ending) return;
       error = message;
-      end();
-      kill();
+      end(true);
+      if (!turn) kill();
     }
     function abort() {
       stop('本轮已取消。');
@@ -189,12 +247,12 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
           pending = { id, resolve, timeout: setTimeout(revoke, 10000) };
         } catch {
           revoke();
-          resolve(declined());
+          resolve({ ok: false, dispatched: true, message: unknown });
         }
       });
     };
     function expose() {
-      if (!turn || !started) return;
+      if (!turn || !started || child.exitCode !== null || child.signalCode !== null) return;
       if (turn !== started) throw Error('turn mismatch');
       active = true;
       notify(steer);
@@ -211,20 +269,13 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
       const t = object(value);
       if (!uuid(t.id) || (resumeId && t.id !== resumeId) || typeof t.cwd !== 'string' || !isAbsolute(t.cwd))
         throw Error('thread mismatch');
+      if (t.status && object(t.status).type === 'active') throw Error('thread already active');
       assertProject(t.cwd, checkout);
       return t.id;
     }
     function response(packet: Fields) {
       if (pending && packet.id === pending.id) {
-        const ack = packet.result;
-        const ok =
-          !('error' in packet) &&
-          ack != null &&
-          typeof ack === 'object' &&
-          'turnId' in ack &&
-          ack.turnId === turn &&
-          (!('threadId' in ack) || ack.threadId === thread);
-        if (ok) settle(true);
+        if (confirms(packet, thread, turn)) settle(true);
         else revoke();
         return;
       }
@@ -249,7 +300,7 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
           typeof result.cwd !== 'string' ||
           !isAbsolute(result.cwd) ||
           (model && model !== result.model) ||
-          policy.networkAccess === true ||
+          (policy.type !== 'dangerFullAccess' && policy.networkAccess !== false) ||
           (policy.type === 'workspaceWrite' && (!Array.isArray(policy.writableRoots) || policy.writableRoots.length))
         )
           throw Error('permission mismatch');
@@ -260,7 +311,18 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
           threadId: thread,
           cwd,
           approvalPolicy: 'never',
-          sandboxPolicy: policy,
+          sandboxPolicy:
+            policy.type === 'workspaceWrite'
+              ? {
+                  type: 'workspaceWrite',
+                  writableRoots: [],
+                  networkAccess: false,
+                  excludeTmpdirEnvVar: policy.excludeTmpdirEnvVar === true,
+                  excludeSlashTmp: policy.excludeSlashTmp === true,
+                }
+              : policy.type === 'readOnly'
+                ? { type: 'readOnly', networkAccess: false }
+                : { type: 'dangerFullAccess' },
           model,
           effort,
           outputSchema: opts.schema,
@@ -292,15 +354,8 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
       }
       if (method === 'turn/completed') {
         const current = object(params.turn);
-        if (
-          !turn ||
-          started !== turn ||
-          current.id !== turn ||
-          current.status !== 'completed' ||
-          current.error ||
-          !answer.trim()
-        )
-          return stop();
+        if (!turn || started !== turn || current.id !== turn) return stop();
+        if (current.status !== 'completed' || current.error || !answer.trim()) return failTurn(current.error);
         completed = true;
         end();
         return;
@@ -329,14 +384,13 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
         const item = object(params.item);
         if (item.type === 'agentMessage' && item.phase !== 'commentary' && typeof item.text === 'string')
           answer = item.text;
-      } else if (method === 'error' && params.willRetry !== true) stop();
+      } else if (method === 'error' && params.willRetry !== true) failTurn(params.error);
     }
     function receive(line: string) {
       const packet = object(JSON.parse(line));
       if (typeof packet.method === 'string') {
         if ('id' in packet) {
-          // Never turn a server request into a client response or confer a permission.
-          write({ id: packet.id, error: { code: -32601, message: 'Request not supported' } });
+          write(deny(packet.id, packet.method));
         } else if (packet.params) event(packet.method, object(packet.params));
       } else if ('id' in packet) response(packet);
     }
@@ -360,6 +414,9 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
       }
     });
     child.stderr.resume();
+    child.once('exit', () => {
+      if (!ending) revoke();
+    });
     for (const emitter of [child, child.stdin, child.stdout, child.stderr]) emitter.on('error', () => stop());
     child.once('close', (code) => {
       closed = true;
@@ -375,6 +432,7 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
         ok,
         exitCode: code,
         dispatched: sent,
+        errorKind,
         tokens,
         ...(ok ? { sessionId: thread, text: answer.trim(), structured, error: undefined } : {}),
       });
