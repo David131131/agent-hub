@@ -34,6 +34,10 @@ export const workCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('revalidate'), ...scope, candidateId: runId, head: hash }).strict(),
   z.object({ type: z.literal('pinReview'), ...scope, candidateId: runId, head: hash }).strict(),
   z.object({ type: z.literal('fork'), ...scope, candidateId: runId, head: hash, fingerprint: key }).strict(),
+  z.object({
+    type: z.literal('appendReview'), ...scope, topicId: uuid, messageId: uuid, candidateId: runId,
+    head: hash, fingerprint: key, text: text.refine(t => !!t.trim() && !t.includes('\0')), expectedDraft: text,
+  }).strict(),
   z.object({ type: z.literal('draft'), ...scope, text }).strict(),
   z.object({ type: z.literal('rename'), ...scope, title }).strict(),
   z

@@ -6,6 +6,8 @@ import { agentIdSchema } from '../../src/core/agentSchema.js';
 import { workspacePaths } from './workspaces.js';
 import type { ConsultationTopic } from '../src/shared/consultations.js';
 
+import { objectId } from '../../src/core/review.js';
+
 const uuid = z.string().uuid();
 const fingerprint = z.string().regex(/^[0-9a-f]{64}$/);
 const id = uuid;
@@ -14,9 +16,14 @@ const text = z.string().max(16_000);
 const title = z.string().trim().min(1).max(80);
 const file = z.object({ name: z.string().min(1).max(255), bytes: z.instanceof(Uint8Array) }).strict();
 
+const reviewSource = z.object({
+  projectKey, sessionId: id, member: agentIdSchema, fingerprint,
+  candidateId: z.string().regex(/^\d{8}-\d{6}-[a-f0-9]{4}$/), head: z.string().regex(objectId),
+}).strict().optional();
+
 export const consultationCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('list') }).strict(),
-  z.object({ type: z.literal('create'), projectKey, member: agentIdSchema, fingerprint }).strict(),
+  z.object({ type: z.literal('create'), projectKey, member: agentIdSchema, fingerprint, reviewSource }).strict(),
   z.object({ type: z.literal('rename'), projectKey, id, title }).strict(),
   z.object({ type: z.literal('delete'), projectKey, id }).strict(),
   z.object({ type: z.literal('draft'), projectKey, id, text }).strict(),
@@ -38,7 +45,7 @@ const saved = z.object({
   projectKey,
   resumeId: z.string().min(1).max(256).optional(),
   topic: z.object({
-    id,
+    id, reviewSource,
     title,
     member: z.object({
       id: agentIdSchema,

@@ -1,3 +1,4 @@
+import { appendSelection, draftChanged, reviewDestination, sourceChanged, type ReviewAppend } from '../../src/shared/reviewTransfer.js';
 import { sessionTitle } from '../../src/shared/sessionTitle.js';
 import type { CoordinationGrant, CoordinationRecord } from '../../src/shared/coordination.js';
 import { Coordinations, type Binding, type CoordinationHooks } from './coordination.js';
@@ -104,6 +105,12 @@ export class WorkCenter {
     private readonly projects: ProjectSessions,
     private readonly confirm: Confirm,
   ) {
+    this.projects.consultations.checkReviewSource = (dir, source) => {
+      const state = this.command(dir, { type:'list' });
+      const session = reviewDestination(state, source);
+      if (session.rounds.at(-1)?.id !== source.candidateId || state.busy || this.isCoordinating(dir))
+        throw Error(sourceChanged);
+    };
     this.coordination = new Coordinations({
       projects,
       book: (key) => {
@@ -156,7 +163,44 @@ export class WorkCenter {
     for (const [key, book] of this.books)
       if (book.dir === dir && !this.isCoordinating(dir) && !this.projects.hasWorkSession(dir)) this.books.delete(key);
   }
+  private async appendReview(dir: string, action: ReviewAppend): Promise<WorkState> {
+    const validate = () => {
+      const source = this.projects.consultations.reviewSelection(dir, action);
+      const state = this.command(dir, { type: 'list' });
+      const book = this.books.get(action.projectKey);
+      const row = book?.entries.get(action.id);
+      if (!book || !row || book.dir !== dir) throw Error(sourceChanged);
+      // A running next round can retain its preceding candidate. Never write to
+      // that round's input or steering channel, even when live input is enabled.
+      const current = reconcile(book, row, true);
+      reviewDestination({ ...state, sessions: [current] }, source);
+      if (current.draft !== action.expectedDraft) throw Error(draftChanged);
+      return { book, row };
+    };
+    const { book, row } = validate();
+    const next = appendSelection(action.expectedDraft, action.text);
+    await pinCandidate(dir, row, action.candidateId, action.head);
+    // Git checks yield. Rebind the discussion, roster, proposal and draft before the atomic write.
+    const latest = validate();
+    if (latest.book !== book || latest.row !== row) throw Error(sourceChanged);
+    const s = row.session;
+    s.draft = next;
+    try {
+      book.save(row);
+    } catch (error) {
+      s.draft = action.expectedDraft;
+      throw error;
+    }
+    this.notify(dir);
+    return this.command(dir, { type: 'list' });
+  }
+
   async request(dir: string, input: WorkCommand): Promise<WorkState> {
+    if (input.type === 'appendReview') {
+      const action = workCommand.parse(input);
+      if (action.type !== 'appendReview') throw stale();
+      return this.appendReview(dir, action);
+    }
     if (input.type === 'recheck' || input.type === 'revalidate' || input.type === 'pinReview') {
       const action = workCommand.parse(input);
       const state = this.command(dir, { type: 'list' });
@@ -257,7 +301,7 @@ export class WorkCenter {
     if (!binding && this.isCoordinating(dir) && (action.type === 'run' || 'versions' in action))
       throw Error('请先等待当前委托结束，或停止委托后再操作。');
     if (action.type === 'steer' || action.type === 'recheck' ||
-        action.type === 'revalidate' || action.type === 'pinReview') throw stale(); // async requests only
+        action.type === 'revalidate' || action.type === 'pinReview' || action.type === 'appendReview') throw stale(); // async requests only
     if (action.type === 'stop') {
       const job = this.jobs.get(action.requestId);
       if (job && job.dir === dir && job.id === action.id && job.key === action.projectKey) job.controller.abort();

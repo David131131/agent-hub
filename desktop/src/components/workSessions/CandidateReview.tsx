@@ -41,13 +41,17 @@ export function CandidateReview({session, reviewers=[], channel, state, disabled
     for (const snapshot of [fresh, channel.current.current]) {
       const current = snapshot?.sessions.find(s => s.id === session.id);
       if (!alive.current || !snapshot || snapshot.busy || snapshot.projectKey !== state.projectKey ||
-          !current || !eligibleForReview(current,round)) throw Error('候选或项目已变化，请重新选择。');
+          !current || current.member.id !== session.member.id || current.member.fingerprint !== session.member.fingerprint ||
+          !eligibleForReview(current,round)) throw Error('候选或项目已变化，请重新选择。');
     }
   };
   const confirm = async () => {
     if (blocked || !recipient || !preview) return;
     await pin();
-    if (alive.current) await onConsultDraft(recipient.id, preview, recipient.fingerprint, state.projectKey);
+    if (alive.current) await onConsultDraft(recipient.id, preview, recipient.fingerprint, state.projectKey, {
+      projectKey: state.projectKey, sessionId: session.id, member: session.member.id,
+      fingerprint: session.member.fingerprint, candidateId: round.id, head: round.head!,
+    });
   };
   return <>
     <Button size="sm" variant="ghost" disabled={disabled || !files.length} onClick={()=>toggle(true)}>
@@ -60,7 +64,7 @@ export function CandidateReview({session, reviewers=[], channel, state, disabled
         {preview?'创建独立咨询草稿':'预览复核材料'}
       </Button>
     </>}>
-      <p className={hint}>候选 {round.head?.slice(0,10)} · 仅将确认的文字放入新话题，需手动发送。请先移除凭证和私人信息。</p>
+      <p className={hint}>候选 {round.head?.slice(0,10)} · 只把确认的文字放进新讨论，需手动发送。可选取回复带回原工作草稿。请先移除凭证和私人信息。</p>
       {preview ? <>
         <h3 className="font-semibold">给 {recipient?.name ?? '不可用成员'} · {recipient?.model || '默认模型'}</h3>
         <pre className="whitespace-pre-wrap break-all select-text text-xs bg-surface rounded-lg p-3">{preview}</pre>
