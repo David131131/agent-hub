@@ -1,4 +1,5 @@
 import { tr } from '../../i18n/index.js';
+import { RepeatNotice } from './RepeatNotice';
 import { ForkSession } from './ForkSession';
 import type { forkRequest } from './model';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -127,6 +128,8 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
         {candidate?.canReview && last?.id !== candidate.id &&
           <Button size="sm" variant="ghost" className="ml-auto shrink-0" onClick={() => review(candidate.id)}>{tr("审阅保留的候选")}</Button>}
       </div>}
+      {!working && !closed && !reason && !locked && !error && channel.ready &&
+        <RepeatNotice key={state.projectKey + ':' + id + ':' + last?.id} session={session} text={text} hasEvidence={!!evidence}/>}
       {reason && <p role="status" className="px-1 text-warn break-all">{reason}</p>}
       {error && <div role="alert" className="text-err break-all">{tr("草稿未保存 · ")}{error}
         <Button size="sm" onClick={() => void drafts.flush(id)}>{tr("重新保存")}</Button></div>}

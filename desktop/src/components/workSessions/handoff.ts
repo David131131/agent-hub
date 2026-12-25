@@ -1,0 +1,97 @@
+import { tr } from '../../i18n/index.js';
+import type { WorkRound, WorkSession } from '../../shared/workSessions.js';
+import { reviewText, safeReviewFile, sensitiveReviewText } from './recovery.js';
+
+export type Material = {
+  id: string;
+  title: string;
+  text: string;
+  shortened?: boolean;
+  issue?: string;
+};
+
+const filtered = () => tr("可能含有凭证、私人信息或本机路径，已排除。请手动选取安全片段。");
+
+function concise(id: string, title: string, raw: string, limit: number, truncated = false): Material {
+  if (sensitiveReviewText(raw)) return { id, title, text: '', issue: filtered() };
+  const lines: string[] = [];
+  let fence = '';
+  let shortened = truncated;
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    const token = trimmed.slice(0, 3);
+    if (token === '~~~' || token === '\x60\x60\x60') {
+      if (!fence || fence === token) fence = fence ? '' : token;
+      shortened = true;
+      continue;
+    }
+    if (fence) continue;
+    if (trimmed && trimmed !== lines.at(-1)) lines.push(trimmed);
+  }
+  const value = lines.join('\n');
+  const text = value.length > limit ? value.slice(0, limit - 1).replace(/[\ud800-\udbff]$/, '') + '…' : value;
+  return { id, title, text, shortened: shortened || value.length > limit };
+}
+
+function counts(checks: WorkRound['checks']) {
+  const count = (state: WorkRound['checks'][number]['state']) => checks.filter(c => c.state === state).length;
+  return tr("通过 {0}，失败 {1}，已有问题 {2}，跳过 {3}", count('passed'), count('failed'), count('existing'), count('skipped'));
+}
+
+// Keep author text attached to the exact reviewed commit. A local revalidation
+// round has only a button label in its prompt and no new worker response.
+export function availableMaterials(session: WorkSession, round: WorkRound): Material[] {
+  const authored = round.revalidatedFrom
+    ? session.rounds.find(r => r.id === round.revalidatedFrom && r.head === round.head)
+    : round;
+  const parts: Material[] = [];
+  if (authored?.prompt?.trim()) parts.push(concise('request', tr("本轮需求"), authored.prompt, 800));
+  if (authored?.answer?.trim())
+    parts.push(concise('summary', tr("成员回复摘要"), authored.answer, 600, authored.answerTruncated));
+  const results: string[] = [];
+  if (round.checks.length) results.push(tr("首次检查 ") + counts(round.checks));
+  if (round.recheck?.head === round.head && round.recheck?.checks.length)
+    results.push(tr("补充复验（仅供参考）") + counts(round.recheck.checks));
+  if (results.length) parts.push({ id: 'checks', title: tr("检查结果"), text: results.join('\n') });
+  return parts.filter(p => p.text || p.issue);
+}
+
+export const fileLimit = 3;
+export const fileId = (name: string) => 'file:' + name;
+
+export function compactPatch(name: string, patch: { text: string; truncated: boolean }): Material {
+  const id = fileId(name);
+  // No file headers, surrounding unchanged lines, binary data or partial final lines.
+  const lines = patch.text.split(/\r?\n/);
+  if (patch.truncated) lines.pop();
+  const unavailable = { id, title: name, text: '' };
+  if (!safeReviewFile(name) || sensitiveReviewText(patch.text))
+    return { ...unavailable, issue: filtered() };
+  const changes: string[] = [];
+  let hunk = '';
+  let size = 0;
+  let shortened = patch.truncated;
+  for (const line of lines) {
+    if (line.startsWith('@@ ')) {
+      hunk = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.exec(line)?.[0] || '';
+      continue;
+    }
+    if (!/^[+-]/.test(line) || /^(?:---|\+\+\+) /.test(line)) continue;
+    const change = hunk ? hunk + '\n' + line : line;
+    if (size + change.length > 1200) {
+      shortened = true;
+      break;
+    }
+    changes.push(change);
+    size += change.length + 1;
+    hunk = '';
+  }
+  return changes.length ? { id, title: name, text: changes.join('\n'), shortened }
+    : { ...unavailable, issue: tr("没有可精简的文本差异，请手动选段。") };
+}
+
+export function handoffText(round: WorkRound, question: string, excerpt: string, parts: Material[]) {
+  const selected = parts.filter(p => !p.issue && p.text.trim()).map(p =>
+    p.title + (p.shortened ? tr("（节选）") : '') + '\n' + p.text.trimEnd());
+  return reviewText(round, question, excerpt, selected);
+}

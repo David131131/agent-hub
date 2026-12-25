@@ -1,0 +1,21 @@
+export const handoff95: Readonly<Record<string, string>> = {
+  "可能含有凭证、私人信息或本机路径，已排除。请手动选取安全片段。": "Possible credentials, personal data or local paths excluded. Select a safe excerpt manually.",
+  "通过 {0}，失败 {1}，已有问题 {2}，跳过 {3}": "Passed {0}, failed {1}, pre-existing issues {2}, skipped {3}",
+  "本轮需求": "Request for this round",
+  "成员回复摘要": "Member reply summary",
+  "检查结果": "Check results",
+  "没有可精简的文本差异，请手动选段。": "No compact text diff available. Select an excerpt manually.",
+  "（节选）": " (excerpt)",
+  "已排除": "Excluded",
+  "{0} 字": "{0} characters",
+  "材料已节选，请核对上下文。": "Excerpt only. Check the context.",
+  "编辑{0}": "Edit {0}",
+  "精简交接材料": "Review brief",
+  "本机整理，勾选后可以删改。不附带日志、附件或其他对话。": "Prepared locally. Select items to edit. Logs, attachments and other chats are excluded.",
+  "文件差异 · 只读勾选的文件，最多 {0} 个": "Diffs · Only selected files are read, up to {0}",
+  "{0} / 8000 字": "{0} / 8,000 characters",
+  "最近已提交过相同要求。可以只补充变化，或照常继续。": "You recently sent this request. Add just the changes or continue as usual.",
+  "连续两轮没有新版本。建议先查看上轮结果，再补充具体要求。": "No new version in the last two rounds. Consider checking the last result and adding details.",
+  "这个版本已复验，可先查看检查结果。": "This version was rechecked. You can review the results first.",
+  "忽略提醒": "Dismiss"
+};
