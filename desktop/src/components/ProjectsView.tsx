@@ -2,7 +2,7 @@ import { shortSummary } from './assistance/displayState';
 import type { WorkspaceState } from '../shared/types';
 import { PlanReviews } from './PlanReviews';
 import { DeliveryReport } from './DeliveryReport';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -11,11 +11,13 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  Search,
   X,
   XCircle,
 } from 'lucide-react';
 import { agentMeta, formatDuration, formatRelativeTime } from '../shared/routing';
 import type { HistoryRow } from '../shared/history';
+import { filterProjects } from '../shared/projectSearch';
 import type { HistoricalRunDetail, ProjectActivity, ProjectEntry } from '../shared/types';
 import { ProjectActionsMenu } from './ProjectActionsMenu';
 import { AgentBadge, TaskStatusPill, TaskTypeBadge } from './ui/Badge';
@@ -69,6 +71,10 @@ export function ProjectsView({
   onOpenPath,
   isElectron,
 }: ProjectsViewProps) {
+  const [projectQuery, setProjectQuery] = useState('');
+  const projectSearchRef = useRef<HTMLInputElement>(null);
+  const filteredProjects = filterProjects(projects, projectQuery);
+
   const [runFilter, setRunFilter] = useState<'all' | 'current'>('all');
   const [detail, setDetail] = useState<HistoricalRunDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -138,8 +144,42 @@ export function ProjectsView({
             </div>
           </div>
 
+          <div className="flex items-center gap-2 w-full max-w-sm h-9 pl-3 pr-1 rounded-lg bg-surface border border-line focus-within:border-line-strong">
+            <Search aria-hidden="true" className="w-4 h-4 shrink-0 text-ink-muted" />
+            <input
+              ref={projectSearchRef}
+              type="search"
+              aria-label="搜索项目名称或完整路径"
+              placeholder="按项目名称或完整路径搜索"
+              value={projectQuery}
+              onChange={(e) => setProjectQuery(e.target.value)}
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-ink-muted outline-none [&::-webkit-search-cancel-button]:hidden"
+            />
+            {projectQuery && (
+              <button
+                type="button"
+                aria-label="清空项目搜索"
+                title="清空项目搜索"
+                onClick={() => {
+                  setProjectQuery('');
+                  projectSearchRef.current?.focus();
+                }}
+                className="w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-ink-muted hover:text-ink hover:bg-hover cursor-pointer"
+              >
+                <X aria-hidden="true" className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {projects.map((proj) => {
+            {filteredProjects.length === 0 && (
+              <p role="status" className="col-span-full surface-card rounded-2xl px-5 py-10 text-center text-[13px] text-ink-muted">
+                {projects.length === 0
+                  ? '暂无项目。打开文件夹或新建项目即可开始。'
+                  : '没有匹配的项目。请尝试其他关键词或清空搜索。'}
+              </p>
+            )}
+            {filteredProjects.map((proj) => {
               const active = currentProject?.path === proj.path;
               const activity = projectActivities[proj.path] ?? 'idle';
               const isWorking = activity !== 'idle';
