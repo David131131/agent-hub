@@ -111,11 +111,12 @@ export function Composer({ fork, session, state, channel, drafts, actions, revie
   }
 
   const source = candidate?.head || candidateId;
+  const closed = !!candidate && ['published','reverted','discarded'].includes(candidate.phase);
   const inherited = group && group.ids[1] === id && !candidateId && !session.rounds.length && !group.starting[1] && group.starting[0];
   return <footer className="shrink-0 px-3 pb-3 pt-1 max-h-[53%] overflow-auto">
     <div className="max-w-3xl mx-auto space-y-1.5">
       {inherited && !group?.afterFirst && <p className="text-ink-secondary px-1 truncate" title={inherited}>从 A 的受邀版本继续 · {inherited.slice(0,10)}</p>}
-      {candidateId && <div className="px-1 flex items-center gap-2 text-ink-secondary">
+      {candidateId && !closed && <div className="px-1 flex items-center gap-2 text-ink-secondary">
         <span className="truncate" title={source}>
           {working ? '保留的候选' : '继续修改候选'} <code>{candidate?.head ? source?.slice(0,10) : '运行号 ' + candidateId}</code>
           {!working && candidateId !== last?.id && ' · 保留此前改动'}
@@ -127,7 +128,7 @@ export function Composer({ fork, session, state, channel, drafts, actions, revie
       {reason && <p role="status" className="px-1 text-warn break-all">{reason}</p>}
       {error && <div role="alert" className="text-err break-all">草稿未保存 · {error}
         <Button size="sm" onClick={() => void drafts.flush(id)}>重新保存</Button></div>}
-      {available && !working && <label className="inline-flex items-center gap-1.5 px-1 cursor-pointer text-ink-secondary">
+      {available && !closed && !working && <label className="inline-flex items-center gap-1.5 px-1 cursor-pointer text-ink-secondary">
         <input type="checkbox" checked={optIn} disabled={locked || !channel.ready || !!reason}
           onChange={e => requestLive(e.target.checked)}/>本轮允许实时补充
         <span className="text-ink-muted">需再次确认，可能额外计量</span>
@@ -142,7 +143,7 @@ export function Composer({ fork, session, state, channel, drafts, actions, revie
         {evidence && <EvidenceChip evidence={evidence} issue={issue} disabled={locked} remove={onClearEvidence}/>}
         <textarea aria-label="工作草稿" maxLength={maxPrompt} rows={2}
           className="w-full resize-none block leading-relaxed bg-transparent outline-none text-[13px] text-ink"
-          placeholder={steering ? '写下补充，默认保留到下一轮…' : working ? '先记下下一轮要求…' : candidateId ? '在当前候选上继续修改…' : '说明要完成的修改和验收要求…'}
+          placeholder={closed ? '仅在此处保存备注…' : steering ? '写下补充，默认保留到下一轮…' : working ? '先记下下一轮要求…' : candidateId ? '在当前候选上继续修改…' : '说明要完成的修改和验收要求…'}
           readOnly={locked} value={text} onBlur={() => void drafts.flush(id)}
           onChange={e => drafts.update(id,e.target.value)}
           onKeyDown={e => {
@@ -156,7 +157,7 @@ export function Composer({ fork, session, state, channel, drafts, actions, revie
             {steering ? (evidence ? '附图仅供下一轮使用' :
               ((text.trim() || remaining <= 0) && problem) || '默认存入下一轮 · 补充需确认，可能额外计量')
               : working ? '仅存下一轮草稿，本轮不会收到' : locked ? '等待处理…' :
-              (candidateId ? '保留候选，修改后重新检查' : '在隔离环境执行，开始前需确认')}
+              closed ? '备注仅保存在本机，不会发送给成员' : (candidateId ? '保留候选，修改后重新检查' : '在隔离环境执行，开始前需确认')}
             {steering ? ' · ' + text.length + '/' + maxGuidance + ' 字 · 剩余 ' + Math.max(0, remaining) + ' 条' : text.length > maxPrompt - 500 && ' · ' + text.length + '/' + maxPrompt}
           </span>
           {last?.phase === 'waiting' && !/排队|等待名额|并发|前置任务/.test(last.message) && <Button size="sm" className="shrink-0" onClick={() => assist(last.id)}>
@@ -169,7 +170,7 @@ export function Composer({ fork, session, state, channel, drafts, actions, revie
                 ++interruption.current;
                 await channel.change({type:'stop',projectKey:state.projectKey,id,requestId:last.id});
               },true)}><Square size={11}/>{last.phase === 'stopping' ? '正在停止' : last.phase === 'waiting' && /排队|等待名额|并发/.test(last.message) ? '取消排队' : '停止本轮'}</Button>
-            : <Button size="sm" variant="primary" className="shrink-0" disabled={!allowed} title="⌘ / Ctrl + Enter" onClick={run}>
+            : !closed && <Button size="sm" variant="primary" className="shrink-0" disabled={!allowed} title="⌘ / Ctrl + Enter" onClick={run}>
               {candidateId ? '继续修改' : session.forkedFrom ? '从候选开始工作' : '开始工作'}<ArrowUp size={14}/>
             </Button>}
         </div>

@@ -9,6 +9,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { isolatedDesktop } from './isolatedDesktop.mjs';
 
 const live = process.platform === 'darwin' && process.argv.includes('--live');
+const recovery = process.argv.includes('--recovery');
 const { data, projectsDir, agents } = isolatedDesktop({ review: false });
 const config = join(data, 'config.json');
 writeFileSync(
@@ -17,7 +18,7 @@ writeFileSync(
     ...JSON.parse(readFileSync(config, 'utf8')),
     lead: 'codex',
     reviewer: 'codex',
-    enabledAgents: ['codex'],
+    enabledAgents: recovery ? ['codex','gemini'] : ['codex'],
   }),
 );
 const dir = join(projectsDir, 'Ledger');
@@ -25,6 +26,19 @@ mkdirSync(dir, { recursive: true });
 const git = (...args) => execFileSync('git', args, { cwd: dir });
 git('init', '-b', 'main');
 writeFileSync(join(dir, 'README.md'), '# Ledger\n');
+const ready = join(data, 'test-ready');
+if (recovery) {
+  writeFileSync(agents.gemini.bin, `#!/bin/sh
+case "$1" in
+  --version) echo "agy 1.6.3"; exit 0 ;;
+  login) exit 0 ;;
+  usage|models) echo "$1" >> "$AGENT_HUB_HOME/metadata"; exit 1 ;;
+  *) echo "unexpected $1" >> "$AGENT_HUB_HOME/calls"; exit 1 ;;
+esac
+`, {mode:0o755});
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({scripts:{test:'node check.cjs'}}));
+  writeFileSync(join(dir,'check.cjs'), "process.exit(require('node:fs').existsSync("+JSON.stringify(ready)+") ? 0 : 1)");
+}
 git('add', '-A');
 git('commit', '-m', 'initial');
 const native = '0197ea63-4dc7-7b61-9480-f1370d996a80';
@@ -62,6 +76,7 @@ const approvals = [];
 dialog.showMessageBox = async (...args) => {
   const { buttons, message } = args.at(-1);
   approvals.push(message);
+  if (recovery && buttons[1] === '本次全部允许') return { response: 1 };
   if (buttons[1] === '确认执行' || buttons[1] === '允许这一次') return { response: 1 };
   if (buttons[0] === '采纳改动' || buttons[0] === '撤销改动') return { response: 0 };
   throw Error('Unexpected confirmation ' + message);
@@ -91,7 +106,7 @@ app.once('browser-window-created', (_, win) => {
       el.dispatchEvent(new Event('input',{bubbles:true}))})()`);
   };
   const capture = async (name, theme) => {
-    const folder = process.argv[2] === '--live' ? undefined : process.argv[2];
+    const folder = process.argv[2]?.startsWith('--') ? undefined : process.argv[2];
     if (!folder) return;
     mkdirSync(folder, { recursive: true });
     if ((await js('document.documentElement.dataset.theme')) !== theme) {
@@ -157,6 +172,80 @@ app.once('browser-window-created', (_, win) => {
         assert.equal(approvals.filter((t) => t.includes('正在执行的这一轮')).length, 1);
       }
       const first = await done(1);
+      if (recovery) {
+        assert.equal(first.verification, 'failed');
+        await click('请其他成员复核');
+        await until('document.querySelector("select[aria-label=选择复核成员]")?.options.length===2');
+        const select = async label => js(`(()=>{
+          const s=document.querySelector('select[aria-label=${label}]');
+          s.selectedIndex=1;s.dispatchEvent(new Event('change',{bubbles:true}));
+        })()`);
+        await select('选择复核成员');
+        await js('document.querySelector("dialog summary").click()');
+        await select('选择变更文件');
+        await click('读取差异');
+        await until('!!document.querySelector("textarea[aria-label=文件差异原文]")');
+        await js(`(()=>{
+          const p=document.querySelector('textarea[aria-label=文件差异原文]');
+          p.focus(); p.setSelectionRange(p.value.indexOf('+#'),p.value.length);
+          p.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));
+        })()`);
+        await click('加入所选差异');
+        await click('预览复核材料');
+        await until('!!document.querySelector("dialog pre")');
+        const preview=await js('document.querySelector("dialog pre").textContent');
+        assert.ok(preview.includes('+# 每月收支汇总') && preview.includes(first.head) && !preview.includes('diff --git'));
+        await capture('excerpt-light','light');
+        await click('创建独立咨询草稿');
+        await until('document.querySelector("textarea[aria-label=独立咨询草稿]")?.value==='+JSON.stringify(preview));
+        const topics=await js("agentHub.consultations(fixtureDir,{type:'list'}).then(s=>s.topics)");
+        assert.equal(topics[0].member.id,'gemini');
+        assert.equal(topics[0].messages.length,0);
+        assert.equal(topics[0].draft,preview);
+        console.log('PASS selected Git hunk → exact Gemini draft via production bridge, no send');
+        await click('工作会话');
+        writeFileSync(ready,'ready');
+        await click('重新检查候选');
+        await until(visible('复验已通过'));
+        await capture('comparison-dark','dark');
+        await until(`(()=>{
+          const el=document.querySelector('[data-check-comparison]');
+          if (!el) return false;
+          const r=el.getBoundingClientRect();
+          return document.elementFromPoint(r.left+12,r.top+10)?.closest('[data-check-comparison]')===el;
+        })()`);
+        await click('按原计划重新验收');
+        await until(list+'.then(s=>s.sessions[0].rounds.length===2)');
+        const [old,fresh]=await rounds();
+        assert.equal(old.verification,'failed');
+        assert.equal(fresh.revalidatedFrom,first.id);
+        assert.equal(fresh.head,first.head);
+        assert.equal(fresh.phase,'pending');
+        assert.equal(fresh.calls,0);
+        assert.equal(fresh.verification,'passed');
+        const metadata = join(data, 'metadata');
+        if (existsSync(metadata)) console.log('Offline CLI metadata queries', readFileSync(metadata,'utf8').trim().split('\n'));
+        const runs = readFileSync(calls,'utf8').trim().split('\n');
+        assert.equal(runs.length,1,runs.join(' '));
+        assert.ok(!existsSync(join(dir,'summary.md')));
+        await until(`document.querySelector('[data-inline-candidate="${fresh.id}"] article')?.innerText.includes('每月收支汇总')`);
+        const decide = action => js('agentHub.decideReview(' + [fresh.id,fresh.head,action].map(v=>JSON.stringify(v)).join(',') + ')');
+        await decide('accept');
+        await until(visible('已采纳到项目'));
+        assert.ok(existsSync(join(dir,'summary.md')));
+        await until("document.querySelector('[data-inline-result]')?.innerText.includes('交付快照')");
+        assert.ok(!await js(visible('继续修改候选')) && !await js(visible('预览候选')));
+        await capture('accepted-light','light');
+        await decide('undo');
+        assert.ok(!existsSync(join(dir,'summary.md')));
+        await until(list + ".then(s=>s.sessions[0].rounds.at(-1)?.phase==='reverted')");
+        await until("!document.querySelector('[data-inline-result]')");
+        await wait(450);
+        console.log('PASS local failure → diagnostic → exact retry → separate review → accept → undo, one mock worker call');
+        clearTimeout(timer);
+        app.exit(0);
+        return;
+      }
       if (live) {
         assert.equal(first.guidance[0].status, 'received');
         assert.equal(first.canSteer, undefined);

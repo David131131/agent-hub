@@ -49,7 +49,7 @@ function CheckList({round}:{round: WorkRound}) {
 export function WorkScene({session,channel,review,preview,wide,close}:SceneProps) {
   const round = session.rounds.at(-1);
   const candidate = currentCandidate(session);
-  const inspect = candidate?.head && candidate.canReview ? candidate : undefined;
+  const inspect = candidate?.head && candidate.canReview && candidate.phase !== 'published' ? candidate : undefined;
   const leave = (action:()=>void) => { if (!wide) close(); action(); };
   const panel = <div className="flex flex-col h-full leading-relaxed">
     <header className="shrink-0 px-4 py-2.5 border-b border-line flex items-center gap-2">

@@ -38,6 +38,10 @@ const listeners=new Set();
 const notify=(path=dir)=>listeners.forEach(fn=>fn(path));
 function patch(update,path=dir){update(state[path]);state[path].revision++;notify(path);}
 const client={
+  async filePatch(id,name) {
+    events.push({type:'patch',id,name});
+    return {text:'+ const active = true;\n+ const privateNote = 42;',truncated:false};
+  },
   onWorkSessions(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
   async workSessions(path,c){
     events.push({...c,path});
@@ -71,12 +75,15 @@ const client={
     return result;
   },
   onConsultations(){return ()=>{};},
-  async consultations(){return {projectKey:'chat-'+dir,revision:1,members:[],topics:[]};},
+  async consultations(){return {projectKey:'key-'+dir,revision:1,members:[
+    {...gemini,name:'Gemini',blocked:undefined,model:'test-model'}, {...codex,name:'Codex'}
+  ],topics:[]};},
 };
 const last=()=>state.A.sessions.find(t=>t.id==='filter').rounds.at(-1);
 function render(){
   const workspace={path:dir,conversationId:'lead-'+dir,activity:'idle',liveTasks:[],messages:[]};
   const work={dir,client,workspace,statuses:[],focus:workFocus,
+    onConsultDraft:async(member,text,fingerprint,key)=>events.push({type:'consultDraft',member,text,fingerprint,key}),
     onReview:id=>events.push({type:'review',id}),onAssistance:()=>events.push({type:'assist'})};
   root.render(<div className="flex h-full text-ink">
     <aside className="shrink-0 bg-sidebar px-4 py-5 border-r border-line" style={{width:222}}>

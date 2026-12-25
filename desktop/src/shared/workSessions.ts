@@ -43,6 +43,8 @@ export interface WorkRound {
   lastToolAt?: number; // last observed tool event, not a progress estimate
   files: string[]; // changes for this round
   checks: Check[];
+  checkPlan?: string;
+  revalidatedFrom?: string;
   recheck?: { head: string; at: number; checks: Check[] };
   verification?: Verification['status'];
   calls?: number;
@@ -115,6 +117,8 @@ export type WorkCommand =
   | ({ projectKey: string } & (
       | { type: 'create'; member: AgentId; fingerprint: string }
       | { type: 'recheck'; id: string; candidateId: string; head: string }
+      | { type: 'revalidate'; id: string; candidateId: string; head: string }
+      | { type: 'pinReview'; id: string; candidateId: string; head: string }
       | { type: 'fork'; id: string; candidateId: string; head: string; fingerprint: string }
       | { type: 'draft'; id: string; text: string }
       | { type: 'rename'; id: string; title: string }
@@ -154,7 +158,7 @@ export interface WorkSessionProps {
   onReview: (runId: string) => void;
   onAssistance: (requestId?: string) => void; // work round id
   onLeadDraft?: (text: string) => void | Promise<void>;
-  onConsultDraft?: (member: AgentId, text: string, fingerprint?: string) => Promise<void>;
+  onConsultDraft?: (member: AgentId, text: string, fingerprint?: string, projectKey?: string) => Promise<void>;
   onPreview?: (runId: string) => void;
   evidence?: { id: string; file: File; runId: string; projectKey: string; head: string };
   onClearEvidence?: (file: File) => void;

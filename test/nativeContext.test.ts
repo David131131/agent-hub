@@ -85,6 +85,18 @@ it('retains only compact distinct prior versions for history reconstruction and 
   });
 });
 
+it('retains the original task once and the newest verdict after a same-commit local retry', () => {
+  const first = round('add filters', 'a'.repeat(40));
+  first.verification = 'failed';
+  const retry = { ...round('retry checks', first.head), id:'new', revalidatedFrom:first.id, answer:undefined };
+  const {prompt} = workPrompt(round('keep going'), [first,retry]);
+  expect(prompt.match(/add filters/g)).toHaveLength(1);
+  expect(prompt.match(/Latest result/g)).toHaveLength(1);
+  expect(prompt).toContain('"evidence":"passed"');
+  expect(prompt).not.toContain('retry checks');
+  expect(workPrompt(round('keep going'), [first,retry], 'native').tag.contextChars?.summary).toBe(0);
+});
+
 it('measures the Hub request against the 0.9.0 three-round format without changing the current user input',()=>{
   const previous=['a','b','c'].map(id=>({
     ...round('保留查找和清空操作。'.repeat(41),id.repeat(40)),

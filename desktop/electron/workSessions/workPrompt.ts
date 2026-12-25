@@ -46,11 +46,16 @@ function history(rounds: WorkRound[], current: string) {
       texts.add(value);
       return clip(redactText(value), limit);
     };
-    const request = include(r.prompt);
-    const files = [...new Set(r.files)].slice(0, 8).map((path) => clip(redactText(path), 160));
+    // A local retry reuses the same commit. Keep the author's task and answer, with
+    // the latest evidence, rather than using the retry button's label as a task.
+    const authored = r.revalidatedFrom
+      ? rounds.find(item => item.id === r.revalidatedFrom && item.head === r.head)
+      : r;
+    const request = include(authored?.prompt);
+    const files = [...new Set(authored?.files ?? r.files)].slice(0, 8).map((path) => clip(redactText(path), 160));
     const evidence = r.verification;
     // Retain a compact conclusion, not repeated transcripts or test traces.
-    const answer = include(r.answer?.trim().split('\n').filter(Boolean).at(-1), 320);
+    const answer = include(authored?.answer?.trim().split('\n').filter(Boolean).at(-1), 320);
     if (request || files.length || answer || evidence) rows.push(JSON.stringify({ request, files, evidence, answer }));
   }
   return rows.length ? ['近期候选摘要，仅供参考', ...rows.reverse()].join('\n') : '';

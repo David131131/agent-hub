@@ -68,6 +68,7 @@ export function matching(session: WorkSession, query: string) {
 }
 
 export function usage(round: WorkRound) {
+  if (round.revalidatedFrom && round.calls === 0) return '仅在本机检查 · 未调用模型';
   if (active(round)) {
     if (round.calls === undefined && round.tokens === undefined) return '本轮用量将在结束后汇总';
     return [round.calls === undefined ? undefined : round.calls + ' 次调用',

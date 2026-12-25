@@ -1,4 +1,5 @@
 import { InlineResults } from '../deliverables/InlineResults';
+import { RecheckResults } from './RecheckResults';
 import { useEffect, useState } from 'react';
 import { ChevronRight, FileDiff, ListChecks } from 'lucide-react';
 import type { WorkRound } from '../../shared/workSessions';
@@ -40,6 +41,7 @@ export function RoundView({ round, index, current, candidate, review, member }: 
     <div className="flex items-center gap-2 flex-wrap">
       <strong>第 {index} 轮</strong>
       <Phase round={round}/>
+      {round.revalidatedFrom && <span className="text-ink-secondary">本机复验 · 原记录 {round.revalidatedFrom}</span>}
       {current && inProgress && <ActivityClock key={round.id} started={round.started} label="本轮已过"
         lastToolAt={round.phase === 'running' ? round.lastToolAt : undefined} />}
       {round.taskId !== 'work' && <span className="text-ink-secondary select-text">任务 {round.taskId}</span>}
@@ -70,7 +72,9 @@ export function RoundView({ round, index, current, candidate, review, member }: 
         <span className={'inline-flex items-center gap-1.5 ' + (verification === 'failed' ? 'text-err' : verification === 'passed' ? 'text-ok' : 'text-ink-secondary')}>
           <ListChecks size={14}/>{verification ? verificationName[verification] : inProgress ? '等待检查结果' : '未记录检查结论'}
         </span>
-        {round.canReview && <Button size="sm" className="ml-auto" onClick={() => review(round.id)}>查看差异与审阅</Button>}
+        {round.canReview && <Button size="sm" className="ml-auto" onClick={() => review(round.id)}>
+          {phase==='published'?'查看已采纳改动':'查看差异与审阅'}
+        </Button>}
       </div>
       {phase==='checking' && <p role="status">成员已结束，应用检查中。{checks.length > 0 && <>已返回 {checks.length} 项结果，详见检查记录。</>}</p>}
       {!inProgress && <EvidenceBrief files={files} checks={checks} next={roundNext(round,!!candidate)}/>}
@@ -84,6 +88,7 @@ export function RoundView({ round, index, current, candidate, review, member }: 
         </summary>
         <div className="mt-2 pt-2 border-t border-line space-y-2 select-text">
           {!current && <p>以下检查记录仅对应第 {index} 轮。</p>}
+          {!current && <RecheckResults round={round}/>}
           <div>运行号　{round.id}</div>
           {round.approvedAt && <div>确认执行　{new Date(round.approvedAt).toLocaleString()}</div>}
           <div>起点　{round.from || '未记录'}</div>
@@ -109,8 +114,10 @@ export function RoundView({ round, index, current, candidate, review, member }: 
         <p className="text-warn">旧版记录可能不完整，请核对实际检查结果。</p>}
       <WorkReply text={round.answer} alwaysShow={inProgress || (!files.length && phase!=='failed' && phase!=='interrupted')}/>
     </div>}
-    {current && candidate && round.head && round.canReview && ['pending','failed'].includes(phase) && (
-      <div data-inline-candidate={round.id} className="empty:hidden"><InlineResults key={round.phase} runId={round.id} /></div>
+    {current && candidate && round.head && round.canReview && ['pending','failed','published'].includes(phase) && (
+      <div data-inline-candidate={phase==='published'?undefined:round.id} className="empty:hidden">
+        <InlineResults key={round.phase} runId={round.id} />
+      </div>
     )}
     <p className="text-ink-muted text-[11px]">{usage(round)}</p>
   </div>;

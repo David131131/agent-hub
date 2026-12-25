@@ -92,3 +92,11 @@ it('keeps other argument changes as missing and added rows, preserving addition 
     ],
   });
 });
+
+it('never treats a missing or duplicated successful subset as the complete original plan', () => {
+  const first = ['A', 'B'].map(name => ({name, state:'failed' as const}));
+  for (const latest of [['B'], ['A','A'], ['B','A']]) {
+    expect(compareRecheck(first, latest.map(name => ({name,state:'passed'}))))
+      .toMatchObject({samePlan:false, allPassed:true});
+  }
+});

@@ -1,6 +1,6 @@
 import type { CoordinationGrant, CoordinationRecord } from '../../src/shared/coordination.js';
 import { Coordinations, type Binding, type CoordinationHooks } from './coordination.js';
-import { checkAgain } from './recheck.js';
+import { checkAgain, pinCandidate } from './recheck.js';
 import { checkFiles } from '../../../src/core/attachments.js';
 import { combine, prepareCombination } from './combine.js';
 import { checkTransfer, editGroup, groupOwner, groupView, inheritedSource } from './groups.js';
@@ -156,10 +156,11 @@ export class WorkCenter {
       if (book.dir === dir && !this.isCoordinating(dir) && !this.projects.hasWorkSession(dir)) this.books.delete(key);
   }
   async request(dir: string, input: WorkCommand): Promise<WorkState> {
-    if (input.type === 'recheck') {
+    if (input.type === 'recheck' || input.type === 'revalidate' || input.type === 'pinReview') {
       const action = workCommand.parse(input);
       const state = this.command(dir, { type: 'list' });
-      if (action.type !== 'recheck' || state.projectKey !== action.projectKey ||
+      if ((action.type !== 'recheck' && action.type !== 'revalidate' && action.type !== 'pinReview') ||
+          state.projectKey !== action.projectKey ||
           state.busy || this.isCoordinating(dir)) throw stale();
       const book = this.books.get(action.projectKey);
       const row = book?.entries.get(action.id);
@@ -167,24 +168,42 @@ export class WorkCenter {
       if (!book || !row || !round || !round.ended || round.id !== action.candidateId ||
           round.head !== action.head || row.session.candidateId !== round.id || reconcile(book, row, true).blocked)
         throw stale();
+      if (action.type === 'pinReview') {
+        await pinCandidate(dir, row, round.id, action.head);
+        if (book.entries.get(action.id) !== row || row.session.rounds.at(-1) !== round) throw stale();
+        return this.command(dir, { type: 'list' });
+      }
+      if (action.type === 'revalidate' && (groupOwner(book)?.group?.ids.includes(action.id) ||
+          round.phase !== 'pending' || !round.checkPlan || round.verification !== 'failed')) throw stale();
+      if (action.type === 'revalidate' && (row.session.rounds.length >= 100 ||
+          Buffer.byteLength(JSON.stringify(row, null, 2)) > 6 * 1024 * 1024))
+        throw Error('会话过长，无法另建审阅记录。请先新开工作会话。');
       const controller = new AbortController();
       const claim = this.projects.claimWork(dir, controller);
       const progress = { candidateId: round.id, head: action.head, stage: '核对候选版本', started: Date.now() };
       this.rechecking.set(action.projectKey, progress);
       this.notify(dir);
       try {
-        const result = await checkAgain(this.projects, dir, row, round.id, action.head, claim.conversationId, controller.signal,
+        const checked = await checkAgain(this.projects, dir, row, round, action.head, claim.conversationId, controller.signal,
           stage => {
             progress.stage = stage;
             this.notify(dir);
-          });
+          }, action.type === 'revalidate');
         controller.signal.throwIfAborted();
         if (book.entries.get(action.id) !== row || row.session.rounds.at(-1) !== round ||
             reconcile(book, row, true).blocked) throw stale();
-        const previous = round.recheck;
-        round.recheck = result;
-        try { book.save(row); }
-        catch (error) { round.recheck = previous; throw error; }
+        if (checked.round) {
+          // Preserve all prior evidence, including an earlier diagnostic with different arguments.
+          book.save({ ...row, candidateKey: checked.candidateKey, session: {
+            ...row.session, candidateId: checked.round.id, updated: Date.now(),
+            rounds: [...row.session.rounds, checked.round],
+          } });
+        } else {
+          const previous = round.recheck;
+          round.recheck = checked.result;
+          try { book.save(row); }
+          catch (error) { round.recheck = previous; throw error; }
+        }
         displayed.delete(round);
       } finally {
         this.rechecking.delete(action.projectKey);
@@ -233,7 +252,8 @@ export class WorkCenter {
     const action = workCommand.parse(input);
     if (!binding && this.isCoordinating(dir) && (action.type === 'run' || 'versions' in action))
       throw Error('请先等待当前委托结束，或停止委托后再操作。');
-    if (action.type === 'steer' || action.type === 'recheck') throw stale(); // async requests only
+    if (action.type === 'steer' || action.type === 'recheck' ||
+        action.type === 'revalidate' || action.type === 'pinReview') throw stale(); // async requests only
     if (action.type === 'stop') {
       const job = this.jobs.get(action.requestId);
       if (job && job.dir === dir && job.id === action.id && job.key === action.projectKey) job.controller.abort();

@@ -571,7 +571,7 @@ export function App() {
       if (!saved && latest.current.drafts[draftKey]===draftText) save();
     };
   },[draftKey,client,cid,path,draftText,reportError]);
-  const reviewDraft = async (member:AgentId,text:string,fingerprint?:string) => {
+  const reviewDraft = async (member:AgentId,text:string,fingerprint?:string,expectedKey?:string) => {
     if(!path || !client.consultations || !fingerprint || !text.trim() || text.length>16000)
       throw Error('评审成员不可用或内容超出 16000 字。');
     const check=()=>{
@@ -580,6 +580,7 @@ export function App() {
     };
     check();
     const roster=await client.consultations(path,{type:'list'});
+    if(expectedKey && expectedKey!==roster.projectKey) throw Error('项目已改变，请重新选择复核材料。');
     if(!roster.members.some(m=>m.id===member && m.fingerprint===fingerprint && !m.blocked))
       throw Error('评审成员或模型已改变，请重新选择。');
     check();

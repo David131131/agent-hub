@@ -78,6 +78,8 @@ interface RepairOptions {
     id: string;
     title: string;
     sourceOwner?: string;
+    // Only a fresh, complete local verification can re-submit the identical commit.
+    revalidateOf?: string;
     inputs?: import('./workSessions/combination.js').CombinationInput[];
     checkout: () => { runId: string; key: string } | undefined;
     verify: (target: string, head: string, files: string[]) => Promise<Pick<import('./verification.js').Verification,'checks'|'status'>>;
@@ -112,6 +114,9 @@ export async function makeRepairCandidate(options: RepairOptions) {
     return source;
   };
   const desktopRepairSource = await validate();
+  const revalidating = session?.revalidateOf !== undefined;
+  if (revalidating && (!previous || session.revalidateOf !== previous || session.sourceOwner ||
+      session.inputs || from === base || reviewRecord(previous).d.verification.status !== 'failed')) throw changed();
   const reviewRoot = canonicalPath(dir);
   const home = hubHome();
   const insideProject = (folder: string) => folder === reviewRoot || folder.startsWith(reviewRoot + sep);
@@ -133,7 +138,8 @@ export async function makeRepairCandidate(options: RepairOptions) {
     agent,
     dependsOn: [],
     title: session?.title ?? '修复桌面验收失败项',
-    instructions: session ? '按确认的工作要求修改隔离副本。' : '根据已确认的失败项修改隔离副本，保留原版和验收要求。',
+    instructions: revalidating ? '按原检查计划重新验收同一版本，未调用成员。' :
+      session ? '按确认的工作要求修改隔离副本。' : '根据已确认的失败项修改隔离副本，保留原版和验收要求。',
     acceptance: session ? '检查本轮改动并交由用户审阅。' : '用原步骤和预期结果重新验收。',
   };
   const plan: Plan = {
@@ -181,7 +187,7 @@ export async function makeRepairCandidate(options: RepairOptions) {
     if (!(await G.isClean(target))) throw changed();
     await validate();
     assertProject(target, targetKey);
-    await work(target);
+    if (!revalidating) await work(target);
     await validate();
     // A native worker can commit. Accept only descendants of the exact checked
     // version on this run's branch, even if there are further uncommitted edits.
@@ -189,11 +195,13 @@ export async function makeRepairCandidate(options: RepairOptions) {
     if (!staged || !(await G.isAncestor(dir, from, staged))) throw changed();
     await checkTree(staged);
     signal.throwIfAborted();
-    await G.commitAll(target, (session ? 'agent-hub: member work ' : 'agent-hub: desktop repair ') + runId);
+    if (!revalidating) await G.commitAll(target, (session ? 'agent-hub: member work ' : 'agent-hub: desktop repair ') + runId);
     const head = await G.headSha(target);
     if (!head || !(await G.isAncestor(dir, staged, head))) throw changed();
-    const files = await G.changedFiles(dir, from, head);
-    const all = from === base ? files : await G.changedFiles(dir, base, head);
+    if (revalidating && head !== from) throw changed();
+    const taskBase = revalidating ? base : from;
+    const files = await G.changedFiles(dir, taskBase, head);
+    const all = taskBase === base ? files : await G.changedFiles(dir, base, head);
     if (!files.length || !all.length) throw Error(session ? '未产生可供审阅的新改动。' : '修复没有产生可供审阅的新改动。');
 
     // Show the repair-only patch under its task. The main review and undo
@@ -208,6 +216,14 @@ export async function makeRepairCandidate(options: RepairOptions) {
       });
     }
     const evidence = await session?.verify(target, head, all);
+    if (revalidating) {
+      const initial = reviewRecord(previous!).d.verification;
+      if (!evidence || evidence.status !== 'passed' || initial.status !== 'failed' ||
+          !initial.checks.length || new Set(initial.checks.map(c => c.name)).size !== initial.checks.length ||
+          evidence.checks.length !== initial.checks.length ||
+          evidence.checks.some((c, index) => c.state !== 'passed' || c.name !== initial.checks[index].name))
+        throw changed();
+    }
     signal.throwIfAborted();
     await checkTree(head);
     assertProject(logDir, logKey);
@@ -222,8 +238,9 @@ export async function makeRepairCandidate(options: RepairOptions) {
         ok: true,
         durationMs: Date.now() - started,
         filesChanged: files,
-        mergedRange: { base: from, head },
-        text: session ? '已生成独立工作候选，请核对检查结果和改动。' : '已生成独立修复候选，等待复验和人工审阅。',
+        mergedRange: { base: taskBase, head },
+        text: revalidating ? '同一版本已按原检查计划重新验收，等待人工审阅。' :
+          session ? '已生成独立工作候选，请核对检查结果和改动。' : '已生成独立修复候选，等待复验和人工审阅。',
       },
     ];
     if (session?.inputs) {

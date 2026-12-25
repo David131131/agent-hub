@@ -418,3 +418,75 @@ it('checks the exact pending candidate locally without rewriting the delivery or
   expect(codex.calls).toHaveLength(1);
   expect(projects.hasWorkSession(dir)).toBe(false);
 }, 45000);
+
+it('keeps a failed report immutable and submits a new review only after a complete exact local retry', async () => {
+  const flag = join(home, 'service-ready');
+  writeFileSync(join(dir, 'test.cjs'), "process.exit(require('node:fs').existsSync("+JSON.stringify(flag)+") ? 0 : 1)");
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: {test: 'node test.cjs'} }));
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-m', 'local check');
+  submit();
+  const failed = await finish();
+  expect(failed.verification, JSON.stringify(failed.checks)).toBe('failed');
+  expect(failed.checkPlan).toHaveLength(64);
+  const cmd = { type:'revalidate', projectKey, id, candidateId: failed.id, head: failed.head! } as const;
+  const pin = { ...cmd, type: 'pinReview' } as const;
+  await center.request(dir, pin);
+  const original = reviewRecord(failed.id).d;
+  expect(() => validateIpc('hub:workSessions', [dir, {...cmd, checkPlan: failed.checkPlan}])).toThrow();
+  await expect(center.request(dir, {...cmd, head:'c'.repeat(40)})).rejects.toThrow();
+  await center.request(dir, cmd);
+  expect(latest().id).toBe(failed.id);
+  expect(latest().recheck?.checks.some(c=>c.state==='failed')).toBe(true);
+  writeFileSync(flag, 'ready');
+  await reopen();
+  const configPath = join(home, 'config.json');
+  const config = JSON.parse(readFileSync(configPath, 'utf8'));
+  writeFileSync(configPath, JSON.stringify({ ...config, verification: { timeoutSeconds: 241 } }));
+  await expect(center.request(dir, cmd)).rejects.toThrow(/检查/);
+  writeFileSync(configPath, JSON.stringify(config));
+  await center.request(dir, { ...cmd, type: 'recheck' });
+  expect(latest().id).toBe(failed.id);
+  expect(latest().recheck?.checks.every(c=>c.state==='passed')).toBe(true);
+  await expect(projects.decide(dir, failed.id, failed.head!, 'accept')).rejects.toThrow();
+  await center.request(dir, cmd);
+  const fresh = latest();
+  expect(fresh).toMatchObject({ revalidatedFrom:failed.id, phase:'pending', verification:'passed',
+    head:failed.head, calls:0, files:['feature.txt'] });
+  expect(fresh.id).not.toEqual(failed.id);
+  expect(existsSync(join(dir,'feature.txt'))).toBe(false);
+  expect(reviewRecord(failed.id).d).toEqual(original);
+  await reopen();
+  expect(latest().id).toBe(fresh.id);
+  await expect(center.request(dir, cmd)).rejects.toThrow();
+  await expect(center.request(dir, pin)).rejects.toThrow();
+  await projects.decide(dir, fresh.id, fresh.head!, 'accept');
+  expect(readFileSync(join(dir,'feature.txt'),'utf8')).toBe('hello');
+  await projects.decide(dir, fresh.id, fresh.head!, 'undo');
+  expect(existsSync(join(dir,'feature.txt'))).toBe(false);
+  expect(codex.calls).toHaveLength(1);
+}, 60000);
+
+it('does not renew a failed approval when a command is skipped or a review target changed', async () => {
+  writeFileSync(join(dir,'package.json'), JSON.stringify({scripts:{test:'node -e "process.exit(1)"'}}));
+  git(dir,'add','package.json');
+  git(dir,'commit','-m','failing check');
+  submit();
+  const first = await finish();
+  expect(first.verification).toBe('failed');
+  const cmd = {type:'revalidate', projectKey, id, candidateId:first.id, head:first.head!} as const;
+  const original = projects.repairContext.bind(projects);
+  vi.spyOn(projects, 'repairContext').mockImplementation((...args) => ({
+    ...original(...args), approve: async () => false,
+  }));
+  await center.request(dir, cmd);
+  expect(latest().id).toEqual(first.id);
+  expect(latest().recheck?.checks.at(-1)?.state).toBe('skipped');
+  expect(latest().verification).toBe('failed');
+  await expect(projects.decide(dir,first.id,first.head!,'accept')).rejects.toThrow();
+  writeFileSync(join(reviewRecord(first.id).target, 'feature.txt'), 'newer than the report');
+  await expect(center.request(dir, {...cmd,type:'pinReview'})).rejects.toThrow();
+  await expect(center.request(dir,cmd)).rejects.toThrow();
+  expect(codex.calls).toHaveLength(1);
+  expect(projects.hasWorkSession(dir)).toBe(false);
+}, 45000);

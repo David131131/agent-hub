@@ -15,7 +15,10 @@ import type { ConsultationMember } from '../../shared/consultations';
 import { Composer, type Actions } from './Composer';
 import { ProjectFiles } from './ProjectFiles';
 import { WorkScene } from './WorkScene';
-import { EvidenceBrief } from '../briefs/Brief';
+import { CandidateReview } from './CandidateReview';
+import { RecheckResults } from './RecheckResults';
+import { repairBrief } from '../../shared/repairBrief';
+import { appendRecovery } from './recovery';
 import { ActivityClock, Phase, RoundView } from './RoundView';
 
 type Props = WorkSessionProps & {
@@ -204,9 +207,13 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
             onClick={()=>go(session.forkedFrom!.sessionId)}>查看原会话</Button>}
         </div>}
         <History session={session} review={review} rechecking={state.rechecking}
+          draft={drafts.text(session)} update={text=>drafts.update(session.id,text)}
+          single={!groupOf(state,session.id)}
+          consult={<CandidateReview key={session.id + ':' + session.candidateId} disabled={!!pending || !!state.busy || !channel.ready}
+            {...{session,reviewers,channel,state,onConsultDraft}}/>}
           disabled={!!pending || !!state.busy || !channel.ready || !!session.blocked}
-          recheck={(candidateId,head)=>act(session.id,async()=>{
-            await channel.change({type:'recheck',projectKey,id:session.id,candidateId,head});
+          recheck={(candidateId,head,exact)=>act(session.id,async()=>{
+            await channel.change({type:exact?'revalidate':'recheck',projectKey,id:session.id,candidateId,head});
           })}/>
         <Composer fork={fork} session={session} state={state} drafts={drafts} channel={channel} actions={{act,pending,stopping}}
           review={review} assist={onAssistance} onClearEvidence={onClearEvidence}
@@ -287,24 +294,42 @@ function SessionHeader({session,disabled,rename,opened,toggle,files}:{
   </header>;
 }
 
-function History({session,review,disabled,recheck,rechecking}:{
+function History({session,review,disabled,recheck,rechecking,single,consult,draft,update}:{
   rechecking?: WorkState['rechecking'];
-  session:WorkSession; review:(id:string)=>void; disabled:boolean; recheck:(id:string,head:string)=>void;
+  session:WorkSession; review:(id:string)=>void; disabled:boolean; recheck:(id:string,head:string,exact?:boolean)=>void;
+  single:boolean; consult:React.ReactNode; draft:string; update:(text:string)=>void;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const [limit, show] = useState(8);
   const {rounds} = session;
   const last = rounds.at(-1);
+  const retry = last?.ended && ['failed','stopped','interrupted'].includes(last.phase);
+  const fix = last?.ended && last.phase==='pending' && last.id===session.candidateId &&
+    last.canReview && last.verification==='failed';
+  const source = retry ? last!.prompt : fix ? repairBrief(last!, session.title) : '';
+  const restored = appendRecovery(draft, source);
+  function startCheck(exact = false) {
+    if (!last?.head) return;
+    follow.current = true;
+    const node = scroll.current;
+    if (node) node.scrollTop = node.scrollHeight;
+    recheck(last.id, last.head, exact);
+  }
   useLayoutEffect(() => {
     const node = scroll.current!;
     follow.current = true;
     node.scrollTop = node.scrollHeight;
   }, [last?.id]);
   useLayoutEffect(() => {
+    const node = scroll.current;
+    if (node && follow.current && last?.recheck) node.scrollTop = node.scrollHeight;
+  }, [last?.recheck?.at]);
+  useLayoutEffect(() => {
     const node = scroll.current!;
     const observer = new ResizeObserver(() => {
-      if (follow.current && node.clientHeight && !node.querySelector('details[open]')) node.scrollTop = node.scrollHeight;
+      if (follow.current && node.clientHeight && !node.querySelector('details[open]:not([data-check-comparison])'))
+        node.scrollTop = node.scrollHeight;
     });
     observer.observe(node.firstElementChild!);
     return () => observer.disconnect();
@@ -323,6 +348,13 @@ function History({session,review,disabled,recheck,rechecking}:{
       {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>查看更早轮次</Button>}
       {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round} member={session.member.label}
         index={Math.max(0, rounds.length-limit)+i+1} current={last?.id === round.id} candidate={session.candidateId === round.id} review={review}/>)}
+      {source && <div className="flex items-center gap-2 flex-wrap text-xs text-ink-secondary">
+        <Button size="sm" disabled={disabled || !restored} onClick={()=>restored && update(restored)}>
+          {retry ? (draft?'追加原指令到草稿':'恢复原指令到草稿') : '生成修复草稿'}
+        </Button>
+        <span>{!restored ? draft.trimEnd().endsWith(source.trim()) ? '已在草稿中' : '草稿过长，请先精简' :
+          retry ? '请先核对上次改动。仅恢复文字，不自动执行。' : '保留现有草稿，附上首次失败摘要，不自动发送。'}</span>
+      </div>}
       {last?.head && last.ended && session.candidateId===last.id && last.canReview && last.phase==='pending' &&
         <div className="text-xs text-ink-secondary space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -333,24 +365,18 @@ function History({session,review,disabled,recheck,rechecking}:{
                   <ActivityClock started={rechecking.started} label="复验已过" />
                 </span>
               : <>
-                  <Button size="sm" variant="ghost" disabled={disabled} onClick={()=>recheck(last.id,last.head!)}>
+                  <Button size="sm" variant="ghost" disabled={disabled} onClick={()=>startCheck()}>
                     <RefreshCw size={12}/> 重新检查候选
                   </Button>
-                  <span>在副本中运行，逐项确认，不调用模型。复验不会更改采纳条件。</span>
+                  {consult}
+                  <span>重新检查在副本中逐项确认，不调用模型，不更改采纳条件。</span>
                 </>}
           </div>
-          {last.recheck?.head===last.head && last.verification==='failed' && last.recheck.checks.length > 0 &&
-            last.recheck.checks.every(c=>c.state==='passed') &&
-            <p className="text-warn">复验已通过，首次验收仍有失败项。请对照两次检查的参数和环境，当前候选仍不能采纳。</p>}
-          {last.recheck?.head===last.head && <details>
-            <summary className="cursor-pointer">最近复验 · {new Date(last.recheck.at).toLocaleString()} ·
-              通过 {last.recheck.checks.filter(c=>c.state==='passed').length}/{last.recheck.checks.length} 项</summary>
-            <p>仅供核对，保留原始验收结论和采纳条件。</p>
-            <EvidenceBrief files={[]} checks={last.recheck.checks}/>
-            {last.recheck.checks.map((c,i)=><details key={i}><summary className="cursor-pointer">{c.name}</summary>
-              <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all select-text">{c.detail || '无详细记录'}</pre>
-            </details>)}
-          </details>}
+          <RecheckResults round={last}/>
+          {fix && single && !rechecking && (last.checkPlan ? <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" disabled={disabled} onClick={()=>startCheck(true)}>按原计划重新验收</Button>
+            <span>本地重跑原检查，全部通过后另建待审阅记录。保留首次结果，不自动采纳。</span>
+          </div> : <p>这份旧记录缺少原检查参数，只能补充复验或继续修改。</p>)}
         </div>}
     </div>
   </div>;

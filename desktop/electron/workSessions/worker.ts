@@ -1,3 +1,4 @@
+import { checkPlanKey } from './recheck.js';
 import { trackCodex, type CodexMeter } from '../../../src/core/workSessions/native/codexUsage.js';
 import { workPrompt, handoffText, followUpTag, workReply, type Handoff } from './workPrompt.js';
 import { withHubCapacity } from '../../../src/core/workSessions/native/scheduler.js';
@@ -210,6 +211,7 @@ export async function perform(input: Input) {
         save();
         const settings = hub.config.verification;
         const commands = discoverChecks(targetDir, settings);
+        round.checkPlan = checkPlanKey(head, files, commands, settings.timeoutSeconds);
         const checks = await verify({
           fileChecks: input.binding?.fileChecks,
           candidateHead: head,
