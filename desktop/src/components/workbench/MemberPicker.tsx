@@ -44,7 +44,15 @@ export function MemberPicker({config,topics,work,actions,initial,close,go,lead}:
   const leader=config.lead;
   const name=(id:AgentId)=>agentMeta(id).name;
   const current=shell.lead.current;
+  const latest=useRef(config);
+  useLayoutEffect(()=>{latest.current=config;},[config]);
   const tasks=choice ? previousTasks(choice,topics,work) : [];
+  const titles=new Set<string>();
+  const duplicates=new Set<string>();
+  for (const task of tasks) {
+    if (titles.has(task.title)) duplicates.add(task.title);
+    titles.add(task.title);
+  }
   const possible=(route:Route)=>enabled.includes(route.id) && matchesRoute(route,topics,work) &&
     !(route.page==='work' ? actions.workError : actions.consultationError);
   const valid=choice && possible(choice);
@@ -56,7 +64,10 @@ export function MemberPicker({config,topics,work,actions,initial,close,go,lead}:
     setPending(true);
     try {
       const id=await actions.create(route);
-      if (mounted.current) go(route.page,id);
+      if (mounted.current) {
+        if (!latest.current.enabledAgents.includes(route.id)) notify('项目成员已变化，请重新选择。');
+        else go(route.page,id);
+      }
     } catch (e) {
       if (mounted.current) notify(e instanceof Error ? e.message : '未能打开会话，请重新检查。');
     } finally {
@@ -76,11 +87,13 @@ export function MemberPicker({config,topics,work,actions,initial,close,go,lead}:
       <p className="text-xs text-ink-secondary">继续已有会话会保留原来的记录和草稿。另开一件事会从当前项目开始。</p>
       {!valid && <p role="alert" className="text-warn">成员或项目状态已变化，请返回重新选择。</p>}
       <div className="max-h-[42vh] overflow-auto">
-        {tasks.map((task,i)=><button key={task.id} type="button" disabled={!valid || pending}
+        {tasks.map(task=><button key={task.id} type="button" disabled={!valid || pending}
           className="w-full flex items-center gap-2 p-2.5 hover:bg-hover rounded-xl cursor-pointer disabled:opacity-50"
           onClick={()=>go(choice.page,task.id)}>
           <span className="flex-1 text-left truncate font-medium">继续「{task.title}」</span>
-          {tasks.some((t,j)=>j!==i && t.title===task.title) && <span className="text-xs text-ink-muted">{task.id.slice(0,8)}</span>}
+          {duplicates.has(task.title) && <span className="text-xs text-ink-muted shrink-0">
+            {new Date(task.updated).toLocaleDateString()} · {task.id.slice(0,8)}
+          </span>}
           <span className="shrink-0 text-xs text-ink-secondary">{task.status}</span><ArrowRight size={14}/>
         </button>)}
       </div>
@@ -101,7 +114,7 @@ export function MemberPicker({config,topics,work,actions,initial,close,go,lead}:
         {current?.canCreate && <Button size="sm" disabled={pending || current.busy || shell.leadReady===false}
           onClick={()=>lead(true)}>新主线</Button>}
       </div>}
-      <div className="max-h-[48vh] overflow-y-auto divide-y divide-line">
+      <div className="max-h-[53vh] overflow-y-auto divide-y divide-line">
         {enabled.filter(id=>!only || id===only).map(id=>{
           const consult=topics.members.find(m=>m.id===id);
           const worker=work?.members.find(m=>m.id===id);
@@ -112,7 +125,7 @@ export function MemberPicker({config,topics,work,actions,initial,close,go,lead}:
           const detail=consult?.engine==='native' ? '可按权限查看本项目' :
             consult?.engine==='api' ? '云端接收本次讨论和所选材料' :
             consult?.engine==='local' ? '本地讨论和所选材料' : '';
-          return <div key={id} className="py-3">
+          return <div key={id} className="py-2">
             <div className="flex gap-2 items-center">
               <AgentDot agent={id}/>
               <span className="min-w-0 flex-1 truncate font-medium" title={name(id)}>{name(id)}</span>
@@ -133,6 +146,7 @@ export function MemberPicker({config,topics,work,actions,initial,close,go,lead}:
         })}
         {!enabled.length && <p className="text-ink-muted py-3">请先在项目团队中启用成员。</p>}
       </div>
+      {only && !enabled.some(id=>id===only) && <p role="alert" className="text-xs text-warn">该成员已不在当前项目中。</p>}
       {only && <Button variant="ghost" disabled={pending} onClick={()=>filter(undefined)}><ArrowLeft size={14}/>全部成员</Button>}
       <p className="text-xs text-ink-secondary">选择后只打开输入框。单独讨论不会改文件，也不会自动带入主对话。</p>
     </>}

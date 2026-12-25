@@ -12,8 +12,9 @@ export function SessionLabel({kind,title,member,status,live}:Props) {
     <span className="min-w-0 flex-1 text-left">
       <span className="truncate block font-medium leading-4">{title}</span>
       <span className="flex items-center gap-1 text-[10.5px] leading-4 text-ink-muted">
-        <span className="truncate">{member}{role && ' · '+role}</span>
-        {status && <span className={'truncate shrink-0 max-w-[56%] '+(attention?'text-warn':live?'text-activity':'')}>
+        <span className="truncate">{member}</span>
+        {role && <span className="shrink-0">{role}</span>}
+        {status && <span className={'truncate shrink-0 max-w-[50%] '+(attention?'text-warn':live?'text-activity':'')}>
           {status}
         </span>}
       </span>

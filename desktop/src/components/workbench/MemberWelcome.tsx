@@ -1,12 +1,14 @@
+import { useContext } from 'react';
 import { agentMeta } from '../../shared/routing';
 import type { AgentId } from '../../shared/types';
 import { AgentSprite } from '../pixel/AgentSprite';
 import { PixelWelcomeRow } from '../pixel/PixelStage';
-import { useWorkbench } from './index';
+import { PageContext, useWorkbench } from './index';
 
 export function MemberWelcome({agents}:{agents:AgentId[]}) {
   const shell=useWorkbench();
-  if (!shell?.config) return <PixelWelcomeRow agents={agents}/>;
+  const page=useContext(PageContext);
+  if (!shell?.config || !page) return <PixelWelcomeRow agents={agents}/>;
   const lead=shell.config.lead;
   const shown=[...new Set([...(agents.includes(lead)?[lead]:[]),...agents])].slice(0,6);
   return <div aria-label="选择项目成员" className="flex flex-wrap items-center justify-center gap-1.5 mb-3">

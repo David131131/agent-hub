@@ -90,6 +90,11 @@ function Project(props: WorkspaceProps) {
   const current = working ? 'work:' + (resolved?.id ?? chosen) :
     open ? 'consult:' + selectedId : 'lead:' + workspace.conversationId;
   const shell=useWorkbench();
+  // A member request must never turn into a new lead when listing fails.
+  const unavailablePicker = !!(shell?.config && !state && error && shell.command?.type==='new');
+  useLayoutEffect(()=>{
+    if (unavailablePicker) shell?.consume();
+  },[unavailablePicker,shell?.consume]);
   const visibleTopic=state?.topics.find(t=>t.id===selectedId);
   const latest=resolved?.rounds.at(-1);
   const group = resolved && channel.state && groupOf(channel.state,resolved.id);
@@ -102,9 +107,11 @@ function Project(props: WorkspaceProps) {
   const tab = (active: boolean) => 'shrink-0 rounded-lg px-3 h-7 inline-flex items-center gap-1.5 font-medium cursor-pointer ' +
     (active ? 'bg-active text-ink' : 'text-ink-secondary hover:bg-hover');
   async function createFor(route:Route) {
+    const version=intent.current;
     const current=session.current.current;
     if (!current || !matchesRoute(route,current,channel.current.current))
       throw Error('成员配置已变化，请重新选择。');
+    const previous=route.page==='work' ? channel.current.current?.sessions : current.topics;
     const command={type:'create' as const,projectKey:route.projectKey,member:route.id,fingerprint:route.fingerprint};
     const created=route.page==='work'
       ? (await channel.change(command)).sessions[0]
@@ -112,7 +119,8 @@ function Project(props: WorkspaceProps) {
     const topics=session.current.current;
     const updated=channel.current.current;
     const entries=route.page==='work' ? updated?.sessions : topics?.topics;
-    if (!created || !topics || !matchesRoute(route,topics,updated) || !boundTo(created.member,route) ||
+    if (intent.current!==version) throw Error('当前会话已变化，请从列表查看新会话。');
+    if (!created || previous?.some(row=>row.id===created.id) || !topics || !matchesRoute(route,topics,updated) || !boundTo(created.member,route) ||
         !entries?.some(row=>row.id===created.id && boundTo(row.member,route)))
       throw Error('无法确认新会话的成员，请重新查看列表。');
     return created.id;
@@ -128,7 +136,7 @@ function Project(props: WorkspaceProps) {
           else if (entry.page === 'consult') go(entry.id);
           else navigate(false);
         }}/>;
-  return <PageContext.Provider value={shell && (state || !error || open || working) ? page : null}>
+  return <PageContext.Provider value={shell && (state || !error || open || working || unavailablePicker) ? page : null}>
   <div className="h-full min-h-0 flex flex-col text-ink" data-consultations="">
     {!shell && <nav aria-label="对话工作区" className="app-no-drag shrink-0 flex items-center gap-1 px-3 py-1.5 border-b border-line text-xs">
       <button className={tab(!open && !working)} aria-pressed={!open && !working} onClick={() => navigate(false)}>
