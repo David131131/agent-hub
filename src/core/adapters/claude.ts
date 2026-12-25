@@ -1,5 +1,5 @@
 import { reportTool, type ToolAction } from '../toolProgress.js';
-import { reportedTokens } from './usage.js';
+import { usageReportFor } from './usage.js';
 import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
 import { dirname } from 'node:path';
@@ -185,7 +185,10 @@ export class ClaudeAdapter extends CliAdapter {
     });
     const json = stream ? stream.finish() : (extractJson(exec.stdout) as ClaudeJson | undefined);
     if (stream) exec.stdout = json ? JSON.stringify(json) : '';
-    const base = { exitCode: exec.exitCode, durationMs: exec.durationMs, stdout: exec.stdout, stderr: exec.stderr };
+    const base = {
+      exitCode: exec.exitCode, durationMs: exec.durationMs, stdout: exec.stdout, stderr: exec.stderr,
+      ...usageReportFor(json?.usage, 'claude', opts.resumeId ? 'unknown' : 'turn'),
+    };
 
     if (!json || typeof json !== 'object' || (typeof json.result !== 'string' && !json.structured_output)) {
       return {
@@ -212,7 +215,6 @@ export class ClaudeAdapter extends CliAdapter {
       structured: json.structured_output ?? (opts.schema && text ? extractJson(text) : undefined),
       sessionId: json.session_id,
       costUsd: json.total_cost_usd,
-      tokens: reportedTokens(json.usage, true),
       error: ok
         ? undefined
         : exec.timedOut || exec.aborted

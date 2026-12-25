@@ -1,5 +1,6 @@
 import { runAppServer } from '../workSessions/native/appServer.js';
 import { codexReceipt, isCodexWork, steeringListener } from '../workSessions/native/codex.js';
+import { execUsage } from '../workSessions/native/codexUsage.js';
 import { codexEvents } from './usage.js';
 import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
@@ -176,7 +177,7 @@ export class CodexAdapter extends CliAdapter {
       return {
         ok,
         ...(ok && sessionId ? { sessionId } : {}),
-        tokens: result.tokens,
+        ...execUsage(opts, ok ? sessionId : undefined, { tokens: result.tokens, tokenUsage: result.tokenUsage }),
         guiDeferred: env && existsSync(env.AGENT_HUB_GUI_NOTICE),
         text,
         structured,

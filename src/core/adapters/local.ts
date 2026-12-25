@@ -1,3 +1,4 @@
+import { usageReportFor } from './usage.js';
 import type { AgentAdapter } from './base.js';
 import type { AgentRunOptions, AgentRunResult, AgentStatus } from '../types.js';
 import { PROVIDERS } from '../registry.js';
@@ -66,8 +67,9 @@ export class LocalAdapter implements AgentAdapter {
       schema,
       usageTag,
     });
+    const details = usageReportFor(result.usage, 'other', 'request');
     if (result.toolCalls?.length)
-      return { ...failedText(readOnlyHint), tokens: result.tokens, dispatched: result.dispatched };
-    return result;
+      return { ...failedText(readOnlyHint), ...details, tokens: result.tokens, dispatched: result.dispatched };
+    return { ...result, ...details };
   }
 }

@@ -9,9 +9,11 @@ import { stopWindowsTree } from '../../../src/core/exec.js';
 import { host, devResource } from '../devPreviewConfig.js';
 import type { RuntimeLaunchPlan } from './contract.js';
 
-export function redact(text: string) {
+// Redact the whole message before applying the limit for its destination.
+export function redactText(text: string) {
   return stripVTControlCharacters(text)
     .replace(/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/-----BEGIN [A-Z0-9 ]{0,64}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,64}PRIVATE KEY-----|$)/gi, '[已隐藏]')
     .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[已隐藏]')
     .replace(/\b(?:bearer|basic)\s+\S+/gi, '[已隐藏]')
     .replace(
@@ -20,8 +22,11 @@ export function redact(text: string) {
     )
     .replace(/\b(?:sk-|gh[pousr]_|github_pat_|AIza|xox[baprs]-)[\w.-]{8,}/g, '[已隐藏]')
     .replace(/(\b[a-z][\w+.-]*:\/\/)[^/\s@]*@/gi, '$1…@')
-    .replace(/(?<!\S)(\S+)\?[^\s]*/g, '$1?…')
-    .slice(0, 600);
+    .replace(/(?<!\S)(\S+)\?[^\s]*/g, '$1?…');
+}
+
+export function redact(text: string) {
+  return redactText(text).slice(0, 600);
 }
 
 export function addLog(lines: string[], text: string) {

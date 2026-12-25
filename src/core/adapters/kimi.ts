@@ -7,7 +7,7 @@ import type { AgentRunOptions, AgentRunResult, AgentStatus } from '../types.js';
 import { CliAdapter } from './base.js';
 import { requireConnection } from '../providerAccess.js';
 import { canSendText, failedText, modelInstructions, readOnlyHint, textAnswer } from './text.js';
-import { reportedTokens } from './usage.js';
+import { usageReportFor, type UsageReport } from './usage.js';
 
 const upgrade = '请安装新版 Kimi Code CLI 2.10 或更新的 2.x 版本。旧版 Python kimi-cli 不支持此接入方式。';
 const profile =
@@ -108,7 +108,7 @@ export class KimiAdapter extends CliAdapter {
         );
       }
       let answer = '',
-        tokens: number | undefined;
+        usage: UsageReport = {};
       for (const line of result.stdout.split('\n')) {
         if (!line.trim()) continue;
         let event;
@@ -130,9 +130,10 @@ export class KimiAdapter extends CliAdapter {
             .filter((p: { type: string }) => p?.type === 'text')
             .map((p: { text?: string }) => p.text)
             .join('');
-        tokens = reportedTokens(event.usage) ?? tokens;
+        const report = usageReportFor(event.usage, 'other', 'unknown');
+        if (report.tokenUsage) usage = report;
       }
-      return { ...textAnswer(answer, start, opts, tokens), exitCode: result.exitCode };
+      return { ...textAnswer(answer, start, opts), ...usage, exitCode: result.exitCode };
     } finally {
       await rm(cwd, { force: true, recursive: true });
     }

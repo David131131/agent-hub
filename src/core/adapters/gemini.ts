@@ -1,4 +1,4 @@
-import { reportedTokens } from './usage.js';
+import { usageReportFor } from './usage.js';
 import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
 import { dirname } from 'node:path';
@@ -115,6 +115,9 @@ export class GeminiAdapter extends CliAdapter {
       return { ...base, ok: false, text: exec.stdout.trim(), error: this.failure(exec, 'Antigravity 没有返回结果') };
     }
     const text = typeof json.response === 'string' ? json.response : '';
+    // agy has no trusted per-thread baseline. Preserve a resumed raw report
+    // without asserting whether it includes previous turns.
+    const usage = usageReportFor(json.usage, 'gemini', opts.resumeId ? 'unknown' : 'turn');
     const statusOk = !json.status || /^success$/i.test(json.status);
     const ok =
       exec.exitCode === 0 &&
@@ -130,7 +133,7 @@ export class GeminiAdapter extends CliAdapter {
       text,
       structured: json.structured_output ?? (opts.schema && text ? extractJson(text) : undefined),
       sessionId: json.conversation_id,
-      tokens: reportedTokens(json.usage ?? json.usageMetadata),
+      ...(usage.tokenUsage ? usage : usageReportFor(json.usageMetadata, 'gemini', 'request')),
       error: ok
         ? undefined
         : exec.timedOut || exec.aborted
