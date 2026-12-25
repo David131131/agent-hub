@@ -17,5 +17,6 @@ export const handoff95: Readonly<Record<string, string>> = {
   "最近已提交过相同要求。可以只补充变化，或照常继续。": "You recently sent this request. Add just the changes or continue as usual.",
   "连续两轮没有新版本。建议先查看上轮结果，再补充具体要求。": "No new version in the last two rounds. Consider checking the last result and adding details.",
   "这个版本已复验，可先查看检查结果。": "This version was rechecked. You can review the results first.",
-  "忽略提醒": "Dismiss"
+  "忽略提醒": "Dismiss",
+  "补充复验（仅供参考）{0}": "Extra checks (reference only) {0}"
 };

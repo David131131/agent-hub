@@ -13,10 +13,16 @@ export function safeReviewFile(name: string) {
 
 // Inspect before shortening, and again after edits. Never send a partially masked key.
 export function sensitiveReviewText(text: string) {
-  return /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]|-----\s*(?:BEGIN|END) [^-\n]*PRIVATE KEY/i.test(text) ||
-    /(?:gh[pousr]_|github_pat_|sk-|AIza|xox[baprs]-|glpat-|npm_|AKIA|ASIA)[\w-]{10,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+|\b(?:bearer|basic)\s+\S+/i.test(text) ||
-    /(?:authorization|password|passwd|secret|api[_-]?key|token|credentials?|cookie|session[_-]?id|private[_-]?key|密码|密钥|令牌)["']?\s*[:=：]/i.test(text) ||
-    /(?:\b[a-z][\w+.-]*:\/\/[^\s/]*@|\bhttps?:\/\/\S+\?\S+|[\w.+-]{1,128}@[\w.-]+\.[a-z]{2,}|[a-z]:[\\/](?!\/)|\\\\[^\\\s]+\\|\/(?:Users|home|private|var|tmp|root|etc|Volumes)\/|~\/)/i.test(text);
+  // A patch can contain 240 kB on one line. Bound URL schemes and inspect
+  // query strings only on URL-looking words to avoid rescanning long runs.
+  const unsafe = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufffd]|-----\s*(?:BEGIN|END) [^-\n]*PRIVATE KEY/i;
+  const token = /(?<![a-z0-9])(?:gh[pousr]_|github_pat_|sk-|AIza|xox[baprs]-|glpat-|npm_|AKIA|ASIA)[\w-]{10,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+|\bbearer\s+\S+|\bbasic\s+[\w+/=.-]{12,}/i;
+  const named = /(?:authorization|password|passwd|secret|api[_ -]?key|token|credentials?|cookie|session[_-]?id|private[_-]?key|密码|密钥|令牌)["']?\s*(?:[:：]|=(?!=|>))/i;
+  const local = /[a-z]:[\\/](?!\/)|\\\\[^\\\s]+\\|\/(?:Users|home|private|var|tmp|root|etc|Volumes)\/|~\//i;
+  if (unsafe.test(text) || token.test(text) || named.test(text) || local.test(text)) return true;
+  if (text.includes('@') && /[\w.+-]{1,128}@[\w.-]+\.[a-z]{2,}|:\/\/[^/\s@]*@/i.test(text)) return true;
+  return text.includes('://') && text.includes('?') &&
+    text.split(/\s+/).some(word => word.includes('://') && word.indexOf('?') > word.indexOf('://'));
 }
 
 export function reviewText(round: WorkRound, question: string, excerpt: string, selected?: string[]) {

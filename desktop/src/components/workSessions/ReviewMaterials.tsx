@@ -16,7 +16,8 @@ export function ReviewMaterials({available, files, selected, waiting, disabled, 
   const count = selected.filter(item => item.id.startsWith('file:')).length;
   const row = (id: string, title: string, source?: Material) => {
     const item = selected.find(part => part.id === id);
-    const issue = item?.issue || source?.issue;
+    const material = item || source;
+    const issue = material?.issue;
     const full = !source && !item && count >= fileLimit;
     return <div key={id} className="py-1.5">
       <label className="flex items-center gap-2 cursor-pointer">
@@ -28,8 +29,8 @@ export function ReviewMaterials({available, files, selected, waiting, disabled, 
           }}/>
         <span className="truncate min-w-0" title={title}>{title}</span>
         <span className="ml-auto shrink-0 text-ink-muted text-xs">
-          {waiting === title ? tr("正在读取…") : issue ? tr("已排除") :
-            (item || source) ? tr("{0} 字", (item || source)!.text.length) : ''}
+          {!source && waiting === title ? tr("正在读取…") : issue ? tr("已排除") :
+            material ? tr("{0} 字", material.text.length) : ''}
         </span>
       </label>
       {issue && <p className={hint}>{issue}</p>}

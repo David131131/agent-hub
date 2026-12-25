@@ -27,11 +27,12 @@ export function CandidateReview(props: Props) {
     <Button size="sm" variant="ghost" disabled={disabled} onClick={()=>{
       if (round) open({session, projectKey:state.projectKey, round});
     }}>{tr("请其他成员复核")}</Button>
-    {origin && <ReviewForm {...props} {...origin} others={others} create={onConsultDraft} close={()=>open(undefined)}/>}
+    {origin && <ReviewForm {...origin} channel={props.channel} disabled={disabled} state={state} others={others} create={onConsultDraft} close={()=>open(undefined)}/>}
   </>;
 }
 
-function ReviewForm({session, projectKey, round, others, channel, state, disabled, create, close}: Props & {
+function ReviewForm({session, projectKey, round, others, channel, state, disabled, create, close}:
+  Pick<Props,'session' | 'state' | 'channel' | 'disabled'> & {
   projectKey: string; round: WorkRound; others: ConsultationMember[];
   create: NonNullable<Props['onConsultDraft']>; close: () => void;
 }) {
@@ -55,7 +56,7 @@ function ReviewForm({session, projectKey, round, others, channel, state, disable
     const member = snapshot?.members.find(m => m.id === session.member.id);
     return !snapshot || snapshot.projectKey !== projectKey || snapshot.groups?.some(g=>g.ids.includes(session.id)) ||
       !current || current.member.id !== session.member.id || current.member.fingerprint !== session.member.fingerprint ||
-      !member || member.blocked || member.fingerprint !== session.member.fingerprint || !eligibleForReview(current,round);
+      !member || !!member.blocked || member.fingerprint !== session.member.fingerprint || !eligibleForReview(current,round);
   };
   const mismatch = stale(state) || (!!chosen && (!recipient || !!recipient.blocked)) || (!!preview && preview !== text);
   const blocked = disabled || pending || mismatch || !recipient || empty || !!warning || overflow;
@@ -83,6 +84,7 @@ function ReviewForm({session, projectKey, round, others, channel, state, disable
       wait(name);
       try {
         const material = compactPatch(name, await patch(round.id,name));
+        if (material.issue) throw Error(material.issue);
         change(prev => [...prev, material]);
       } finally {
         if (alive.current) wait('');
@@ -99,10 +101,16 @@ function ReviewForm({session, projectKey, round, others, channel, state, disable
       fingerprint: session.member.fingerprint, candidateId: round.id, head: round.head!,
     });
   }
+  // An in-flight local read may be abandoned. Prevent a native Escape dismissal
+  // while the host is already committing the explicitly requested draft.
+  function dismiss(event?: { preventDefault(): void }) {
+    if (pending && !waiting) event?.preventDefault();
+    else close();
+  }
   const notice = mismatch ? tr("成员或材料有变化，请返回核对。") :
     overflow ? tr("选段过长，未加入。请重新选取较短片段。") : warning;
-  return <GroupSurface title={tr("只读复核")} close={()=>{if (!pending) close();}} error={notice || error} footer={<>
-    <Button variant="ghost" disabled={pending} onClick={()=>preview?show(''):close()}>{preview?tr("返回编辑"):tr("取消")}</Button>
+  return <GroupSurface title={tr("只读复核")} close={dismiss} error={notice || error} footer={<>
+    <Button variant="ghost" disabled={pending && !waiting} onClick={()=>preview?show(''):dismiss()}>{preview?tr("返回编辑"):tr("取消")}</Button>
     <span className="flex-1 text-right text-xs text-ink-secondary tabular-nums">{tr("{0} / 8000 字", text.length)}</span>
     <Button variant="primary" disabled={!!blocked} onClick={()=>preview ? void run(confirm,close) : show(text)}>
       {preview?tr("创建独立咨询草稿"):tr("预览复核材料")}
