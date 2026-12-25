@@ -7,6 +7,7 @@ import { alertLabel, alertLimit, alertNote } from '../briefs/usage';
 import { Button } from '../ui/Button';
 import { AgentDot } from '../ui/Icons';
 import { GroupSurface } from '../workSessions/GroupSurface';
+import { PlanAdvice } from './LeadGuidance';
 import { changes, draftOnly, initialChoice, problem, required } from './model';
 
 type PlanProps = CoordinationProps & {
@@ -66,6 +67,8 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
   </span>;
   const strategy = !pair ? tr("单人执行") : (choice.afterFirst ? tr("依次执行") : tr("允许并行")) + (choice.combine ? tr(" · 组合检查") : tr(" · 分别审阅"));
   const rows = choice.tasks.map((task,i)=>{
+    const acceptance = setup.advice?.criteria.find(c=>c.taskId===task.taskId)?.acceptance ||
+      plan.tasks.find(t=>t.id===task.taskId)?.acceptance;
     const member = setup.members.find(m=>m.id===task.member);
     const session = setup.sessions.find(s=>s.id===task.sessionId && s.member===task.member);
     const suggested = setup.suggested.tasks.find(t=>t.taskId===task.taskId);
@@ -80,11 +83,14 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
       </div>
       <div className={hint}>
         <p>{reason || tr("分工理由未提供")}</p>
-        <p>{task.sessionId ? (session ? tr("复用 ") + sessionLabel(session) : tr("工作会话已变化")) : tr("新建独立工作会话")}
-          {task.liveInput && tr(" · 申请实时补充")}</p>
+        {setup.advice && <p className="whitespace-pre-wrap select-text"><span className="text-ink-muted">{tr("验收")} · </span>
+          {acceptance || tr("原计划未列出验收条件")}</p>}
       </div>
       <details className={hint}>
-        <summary className="cursor-pointer hover:text-ink">{tr("任务范围与验收条件")}</summary>
+        <summary className="cursor-pointer hover:text-ink">
+          {task.sessionId ? (session ? tr("复用 ") + sessionLabel(session) : tr("工作会话已变化")) : tr("新建独立工作会话")}
+          {task.liveInput && tr(" · 申请实时补充")} · {tr("任务范围与验收条件")}
+        </summary>
         <div className="mt-2 bg-hover p-2.5 rounded-xl">{materials(plan,task)}</div>
       </details>
     </div>;
@@ -98,6 +104,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
       </div>
       <Button variant="ghost" size="sm" disabled={busy} aria-label={tr("重新检查协调条件")} onClick={refresh}><RefreshCw size={14}/></Button>
     </header>
+    <PlanAdvice setup={setup} choice={choice}/>
     <div className="px-4 divide-y divide-line">{rows}</div>
     <div className="px-4 pb-3 space-y-1 text-ink-secondary">
       <p>{calls} · {choice.minutes || tr("待填")}{tr(" 分钟 · ")}{alertLabel(choice.tokenAlert)}</p>
@@ -192,6 +199,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
           onClick={()=>send(screen)}>{screen==='start'?tr("按此计划协调"):tr("确认生成草稿")}</Button>
       </>}>
       <h3 className="font-semibold">{plan.goal}</h3>
+      <PlanAdvice setup={setup} choice={choice}/>
       <div className="rounded-xl border border-line p-3 bg-surface space-y-1 text-xs">
         {setup.base ? <p>{setup.ref || tr("当前分支")} · <code className="select-text">{setup.base}</code></p>
           : <p className="text-warn">{tr("未取得项目基线，仅保存草稿。")}</p>}

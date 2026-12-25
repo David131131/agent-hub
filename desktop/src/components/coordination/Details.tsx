@@ -19,14 +19,14 @@ export function verification(result: Result) {
   return result.verification ? verificationName[result.verification] : tr("未记录检查结论");
 }
 
-export function Evidence({result, title, close, prompt, acceptance}:{
-  result: Result; title: string; close:()=>void; prompt?:string; acceptance?:string;
+export function Evidence({result, title, close, prompt, acceptance, unconfirmed}:{
+  result: Result; title: string; close:()=>void; unconfirmed?:boolean; prompt?:string; acceptance?:string;
 }) {
   const combo = 'inputs' in result;
   return <GroupSurface title={tr("版本与证据")} close={close}>
     <div className="space-y-1">
       <strong>{title}</strong>
-      <p>{combo ? combinationLabel[result.phase] : taskLabel[result.phase]} · {verification(result)}</p>
+      <p>{combo ? combinationLabel[result.phase] : taskLabel(result.phase)} · {unconfirmed ? tr("版本未核实，检查仅供参考") : verification(result)}</p>
       {result.message && <p className="text-ink-secondary">{result.message}</p>}
     </div>
     <div className={box + ' select-text'}>

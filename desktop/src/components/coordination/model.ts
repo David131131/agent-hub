@@ -10,7 +10,8 @@ export const recordLabel = {
   get running() { return tr("协调中"); }, get combining() { return tr("正在组合"); }, get stopped() { return tr("已停止"); }, get interrupted() { return tr("已中断"); },
   get failed() { return tr("协调失败"); }, get completed() { return tr("协调结束"); }, get draft() { return tr("已生成草稿"); },
 };
-export const taskLabel = { ...phaseName, get queued() { return tr("等待派发"); }, get blocked() { return tr("受阻"); } };
+export const taskLabel = (phase: CoordinatedTask['phase']) =>
+  phase==='queued' ? tr("等待派发") : phase==='blocked' ? tr("受阻") : phaseName[phase];
 export const combinationLabel = {
   get checking() { return tr("检查中"); }, get pending() { return tr("待审阅"); }, get conflict() { return tr("存在冲突"); }, get failed() { return tr("组合失败"); }, get stopped() { return tr("已停止"); },
   get published() { return tr("已采纳"); }, get discarded() { return tr("已放弃"); }, get reverted() { return tr("已撤销"); },
@@ -116,7 +117,7 @@ export function reviewText({grant,tasks,combination,phase}: CoordinationRecord) 
     ...grant.tasks.map(item => {
       const state = tasks.find(t => t.taskId === item.taskId);
       return item.title + ' · ' + item.label + ' · ' + (!state ? tr("状态未记录") :
-        phase==='draft' && state.phase==='queued' ? tr("草稿未发送") : taskLabel[state.phase]) +
+        phase==='draft' && state.phase==='queued' ? tr("草稿未发送") : taskLabel(state.phase)) +
         (state?.round?.head ? ' · ' + state.round.head : '') +
         (state?.round?.verification ? ' · ' + verificationName[state.round.verification] : '');
     }),
