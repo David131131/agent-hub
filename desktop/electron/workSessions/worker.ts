@@ -157,7 +157,7 @@ export async function perform(input: Input) {
               : ' · 当前项目'),
         '在独立 Git 工作目录修改，完成后由你审阅。工作目录可以持续保留。仅对可信项目授权，运行代码可能访问本机文件和网络。',
         mode === 'full' ? '完全访问已开启，成员也可以操作工作目录以外的文件。' : '沿用当前项目权限。',
-        ...(seed ? [handoffText(seed)] : []),
+        ...(seed ? [handoffText(seed, round.prompt.slice(0, 1200))] : []),
         item.checkout?.nativeId
           ? '将按原生 ID 继续。应用无法确认外部 CLI 是否已切换登录账号，换号后请取消并新建工作会话。'
           : source.runId

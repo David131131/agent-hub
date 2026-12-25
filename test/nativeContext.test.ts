@@ -1,0 +1,86 @@
+import { it, expect } from 'vitest';
+import { redact, redactText } from '../desktop/electron/runtime/process.js';
+import { workPrompt, workReply, followUpTag } from '../desktop/electron/workSessions/workPrompt.js';
+import type { WorkRound } from '../desktop/src/shared/workSessions.js';
+
+const round = (prompt: string, head?: string): WorkRound => ({
+  id: 'R',
+  taskId: 'work',
+  phase: 'pending',
+  started: 1,
+  message: '',
+  head,
+  prompt,
+  files: ['feature.ts', 'feature.ts'],
+  activity: [],
+  checks: [],
+  verification: 'passed',
+  answer: 'internal transcript\nLatest result',
+});
+it('redacts beyond the old log limit before clipping, drops multiline keys and never splits emoji', () => {
+  const first = '文'.repeat(620);
+  const raw = [
+    first,
+    'password=private-value',
+    'sk-hidden-value-12345',
+    'Authorization: Bearer hidden-value',
+    '-----BEGIN OPENSSH PRIVATE KEY-----',
+    'sensitive-body',
+    '-----END OPENSSH PRIVATE KEY-----',
+    'https://test:password@127.0.0.1/demo?credential=abc',
+    '结论',
+  ].join('\n');
+  const reply = workReply(raw);
+  expect(reply.answer).toContain('结论');
+  expect(reply.answerTruncated).toBe(false);
+  expect(reply.answer).not.toMatch(/hidden-value|private-value|sensitive-body|password@|credential|PRIVATE KEY/);
+  expect(redact(raw).length).toBe(600);
+  expect(redactText(raw)).toBe(reply.answer);
+  expect(workReply('文'.repeat(16000))).toMatchObject({ answerTruncated: false });
+  const overflow = workReply('x'.repeat(15999) + '🙂END');
+  expect(overflow.answerTruncated).toBe(true);
+  expect(overflow.answer).toBe('x'.repeat(15999));
+  expect(workReply('x'.repeat(15992) + '\nBearer ' + 'private'.repeat(1000)).answer).not.toContain('priv');
+});
+it('uses the whole current request, keeps permission rules and does not duplicate prior history on resume', () => {
+  const task = round('测试 A\n禁止发布\n验收要求 1');
+  const { prompt, tag } = workPrompt(task, [round('DO_NOT_REPLAY', 'a'.repeat(40))], 'private-thread');
+  expect(prompt.endsWith(task.prompt)).toBe(true);
+  expect(prompt).not.toMatch(/private-thread|DO_NOT_REPLAY|internal transcript|feature.ts/);
+  expect(prompt).toContain('不自行发布');
+  expect(tag).toMatchObject({ continuation: 'native', contextChars: { summary: 0, attachments: 0 } });
+  expect(JSON.stringify(tag)).not.toContain(task.prompt);
+});
+it('does not copy an upstream transcript and avoids a second copy of the generated fork draft', () => {
+  const head = 'a'.repeat(40);
+  const summary = ['来源版本 ' + head.slice(0, 12), '已改动 ["feature.ts"]', '上轮检查 ["typecheck passed"]'].join(
+    '\n',
+  );
+  const seed = { owner: 'old-session', runId: 'old-run', head, summary };
+  const task = round('用户补充内容\n' + summary);
+  const { prompt, tag } = workPrompt(task, [round('upstream private text', 'b'.repeat(40))], undefined, seed);
+  expect(prompt).not.toMatch(/upstream private text|old-session|old-run|internal transcript/);
+  expect(prompt.endsWith(task.prompt)).toBe(true);
+  expect(prompt.match(/feature\.ts/g)).toHaveLength(1);
+  expect(prompt.match(/typecheck passed/g)).toHaveLength(1);
+  expect(tag).toMatchObject({ continuation: 'fresh', handoff: true });
+  const peer = workPrompt(round('只写测试'), [], undefined, seed);
+  expect(peer.prompt).toContain('typecheck passed');
+  expect(peer.prompt).toContain(head.slice(0, 12));
+  expect(peer.prompt.endsWith('只写测试')).toBe(true);
+});
+it('retains only compact distinct prior versions for history reconstruction and does not repeat attachments on assistance', () => {
+  const previous = [round('old', 'a'.repeat(40)), round('second', 'b'.repeat(40)), round('second', 'b'.repeat(40))];
+  previous[0].answer = 'x'.repeat(8000) + '\nlast-line';
+  const result = workPrompt(round('second'), previous, undefined, undefined, 'e'.repeat(40));
+  expect(result.prompt).not.toContain('xxxxx');
+  expect(result.prompt.match(/second/g)).toHaveLength(1);
+  expect(result.prompt.match(/Latest result/g)).toHaveLength(1);
+  expect(result.prompt).toContain('last-line');
+  expect(result.tag).toMatchObject({ continuation: 'history', contextChars: { attachments: 1 } });
+  expect(result.tag.contextChars!.summary!).toBeLessThan(750);
+  expect(followUpTag(result.tag, 'id', false)).toMatchObject({
+    continuation: 'native',
+    contextChars: { attachments: 0, summary: 0, references: 0 },
+  });
+});
