@@ -223,6 +223,12 @@ export async function perform(input: Input) {
           baseline: [],
           files,
           progress: step,
+          onCheck: (check) => {
+            if (!signal.aborted && round.phase === 'checking') {
+              round.checks = [...round.checks, check];
+              notify();
+            }
+          },
         });
         signal.throwIfAborted();
         if ((await G.headSha(targetDir)) !== head || !(await G.isClean(targetDir))) throw stale();

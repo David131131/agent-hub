@@ -88,7 +88,9 @@ export function CoordinationProgress(props: ProgressProps) {
       <p className="text-ink-secondary tabular-nums">已调用 {calls} / {grant.callLimit} 次 ·
         {phase==='draft'?' 仅生成草稿，未派发':' 授权截止 ' + new Date(grant.expiresAt).toLocaleString()}</p>
       {phase!=='draft' && <p className="text-ink-secondary tabular-nums">
-        {record.reportedTokens===undefined?'Token 总量未报告':'已报告 '+record.reportedTokens.toLocaleString()+' Token'}
+        {record.reportedTokens===undefined
+          ? tasks.some(t=>t.round?.tokens !== undefined) ? '仅有成员用量记录，未汇总总量' : active ? '等待用量报告' : 'Token 总量未报告'
+          : '已报告 '+record.reportedTokens.toLocaleString()+' Token'}
         {!!record.unreportedCalls && ' · 另有 '+record.unreportedCalls+' 次未报告'}
         {' · '}{alertLabel(grant.tokenAlert)}
       </p>}

@@ -277,18 +277,27 @@ export async function verify(opts: {
   fileChecks?: FileChecks;
   signal?: AbortSignal;
   progress: (message: string) => void;
+  /** In-progress summary only. Command output belongs in the final, redacted report. */
+  onCheck?: (summary: Pick<Check, 'name' | 'state' | 'durationMs'>) => void;
 }): Promise<Check[]> {
   const { dir, original, commands, settings, baseline, files, signal, progress } = opts;
-  if (!settings.enabled) return [{ name: '自动验收', state: 'skipped', detail: '已关闭' }];
   const checks: Check[] = [];
+  function record(check: Check) {
+    checks.push(check);
+    if (!signal?.aborted) opts.onCheck?.({name: check.name, state: check.state, durationMs: check.durationMs});
+  }
+  if (!settings.enabled) {
+    record({ name: '自动验收', state: 'skipped', detail: '已关闭' });
+    return checks;
+  }
   if (files) {
-    checks.push(inspectFiles(dir, files, opts.fileChecks));
+    record(inspectFiles(dir, files, opts.fileChecks));
   }
   if (existsSync(join(dir, 'index.html')) && !existsSync(join(dir, 'package.json'))) {
     const entry = { ...inspectFiles(dir, ['index.html']), name: '静态入口与本地资源' };
     if (entry.state === 'failed' && baseline?.some((b) => b.name === entry.name && b.detail === entry.detail))
       entry.state = 'existing';
-    checks.push(entry);
+    record(entry);
   }
   if (commands.length && !signal?.aborted) {
     const temp = await mkdtemp(join(tmpdir(), 'agent-hub-verify-'));
@@ -323,7 +332,7 @@ export async function verify(opts: {
           const allowed = batch ?? await opts.permissions.approve({ kind: 'check', title: prefix + title, detail, cwd: temp }, signal);
           if (signal?.aborted) break;
           if (!allowed) {
-            checks.push({ name: cmd.name, state: 'skipped', detail: '你已拒绝运行这项检查' });
+            record({ name: cmd.name, state: 'skipped', detail: '你已拒绝运行这项检查' });
             continue;
           }
         }
@@ -339,14 +348,14 @@ export async function verify(opts: {
           !/^exit /.test(result.detail)
         )
           result.state = 'existing';
-        checks.push(result);
+        record(result);
       }
     } finally {
       await rm(temp, { recursive: true, force: true });
     }
   }
   if (files && checks.length === 1)
-    checks.push({ name: '功能验收', state: 'skipped', detail: '没有可运行的项目检查，需人工核对完成标准' });
+    record({ name: '功能验收', state: 'skipped', detail: '没有可运行的项目检查，需人工核对完成标准' });
   return checks;
 }
 

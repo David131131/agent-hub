@@ -87,3 +87,16 @@ it('requests fresh approval if an earlier accepted script changes the later chec
   expect(approvals).toBe(2);
   expect(checks.map(c=>c.state)).toEqual(['passed','skipped']);
 });
+it('reports checks as they finish without copying command output to progress', async () => {
+  const dir = project({typecheck:'node -e "console.log(123)"', test:'exit 1'});
+  const events: string[] = [];
+  const checks = await verify({dir, original:dir, settings, commands:discoverChecks(dir,settings),
+    progress: title => events.push(title),
+    onCheck: item => {
+      expect(item).not.toHaveProperty('detail');
+      events.push(item.name + ' ' + item.state);
+    },
+    permissions:{mode:'ask', approve: async req => req.title.includes('typecheck')}});
+  expect(events).toEqual(['基线 · npm run typecheck','npm run typecheck passed','基线 · npm run test','npm run test skipped']);
+  expect(checks.map(c => c.state)).toEqual(['passed','skipped']);
+});

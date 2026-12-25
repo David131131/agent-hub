@@ -71,7 +71,7 @@ export function RoundView({ round, index, current, candidate, review, member }: 
         </span>
         {round.canReview && <Button size="sm" className="ml-auto" onClick={() => review(round.id)}>查看差异与审阅</Button>}
       </div>
-      {phase==='checking' && <p role="status">成员已结束，应用检查中。请以实际检查结果为准。</p>}
+      {phase==='checking' && <p role="status">成员已结束，应用检查中。{checks.length > 0 && <>已返回 {checks.length} 项结果，详见检查记录。</>}</p>}
       {!inProgress && <EvidenceBrief files={files} checks={checks} next={roundNext(round,!!candidate)}/>}
       <details className="group text-ink-secondary" onToggle={e => {
         if (e.currentTarget.open) e.currentTarget.scrollIntoView({block:'nearest'});
