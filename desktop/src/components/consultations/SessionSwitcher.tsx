@@ -28,11 +28,15 @@ export function SessionSwitcher({dock, workspace, state, work, current, ready, i
   const initialized = useRef(false);
   const [dialog, show] = useState(false);
   const [query, search] = useState('');
-  const entries = useMemo(() => directory(workspace,state,work), [workspace,state,work]);
+  // Streaming text and unrelated task events don't change the session list.
+  const last = workspace.messages.at(-1);
+  const entries = useMemo(() => directory(workspace,state,work), [
+    workspace.conversationId, workspace.conversationTitle, workspace.phase, workspace.activity, last?.id, last?.role, state, work,
+  ]);
   const selected = entries.find(e => e.key === current);
   const recent = prefs.recent.find(k => k !== current && entries.some(e => e.key === k));
   const previous = entries.find(e => e.key === recent);
-  const sorted = ordered(entries,prefs,current);
+  const sorted = useMemo(() => ordered(entries,prefs,current), [entries,prefs,current]);
   const unreadCount = entries.filter(e => unread(e,prefs,current)).length;
 
   function save(next: Preferences) {
@@ -111,7 +115,7 @@ export function SessionSwitcher({dock, workspace, state, work, current, ready, i
       title={'上次会话  ⌘ / Ctrl + Shift + K' + (previous ? ' · ' + previous.title : '')}
       disabled={!previous} onClick={()=>previous && choose(previous)}><History size={14}/></Button>
     {dock && createPortal(<div data-session-dock="" className="app-no-drag w-full min-w-0 text-xs py-1"
-      onClick={e=>e.stopPropagation()} onKeyDown={e=>e.stopPropagation()}>
+      onClick={e=>e.stopPropagation()}>
       <div className="flex items-center gap-1">
         <button type="button" className="flex flex-1 items-center gap-1 cursor-pointer rounded-md py-1 px-1 text-ink-muted hover:text-ink"
           aria-expanded={!prefs.collapsed} aria-label="项目会话" onClick={()=>save({...prefs,collapsed:!prefs.collapsed})}>

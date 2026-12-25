@@ -2,6 +2,7 @@ import type { WorkCommand, WorkRound, WorkSession, WorkState } from '../../share
 import { sameTarget } from './model.js';
 
 export const maxGuidance = 4000;
+export const maxEntries = 16;
 export const receipts = {
   sending: '等待确认', received: '本轮已收到', unknown: '送达状态未知', rejected: '本轮未接收',
 };
@@ -18,6 +19,7 @@ export function liveRound(round?: WorkRound) {
 
 export function guidanceProblem(round: WorkRound, text: string) {
   if (!liveRound(round)) return '本轮暂不接受实时补充。';
+  if ((round.guidance?.length ?? 0) >= maxEntries) return '本轮补充已达 16 条上限，请留到下一轮。';
   if (round.guidance?.some(item => item.status === 'sending')) return '上一条补充还在等待确认。';
   if (text.length > maxGuidance) return '实时补充最多 4000 字，长内容可留在下一轮草稿。';
   if (!text.trim()) return '请先填写补充内容。';
