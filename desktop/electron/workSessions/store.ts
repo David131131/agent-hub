@@ -30,6 +30,7 @@ export const workCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('answer'), ...groupScope, accept: z.boolean(), candidateId: runId }).strict(),
   z.object({ type: z.literal('combine'), ...groupScope }).strict(),
   z.object({ type: z.literal('disband'), ...groupScope }).strict(),
+  z.object({ type: z.literal('fork'), ...scope, candidateId: runId, head: hash, fingerprint: key }).strict(),
   z.object({ type: z.literal('draft'), ...scope, text }).strict(),
   z.object({ type: z.literal('rename'), ...scope, title }).strict(),
   z
@@ -86,6 +87,7 @@ const round = z.object({
   head: hash.optional(),
   continuity: z.enum(['new', 'verified', 'unverified', 'history']).optional(),
   answer: z.string().optional(),
+  answerTruncated: z.boolean().optional(),
   activity: z.array(z.string()),
   files: z.array(z.string()),
   checks: z.array(check),
@@ -140,6 +142,7 @@ const stored = z.object({
     }),
     title,
     draft: text,
+    forkedFrom: z.object({ sessionId: uuid, candidateId: runId, head: hash }).optional(),
     updated: count,
     rounds: z.array(round).max(100),
     candidateId: runId.optional(),
@@ -149,7 +152,12 @@ const stored = z.object({
   ref: z.string().optional(),
   candidateKey: key.optional(),
   checkout: z
-    .object({ runId, key, head: hash, mode: z.enum(PERMISSION_MODES), nativeId: z.string().min(1).max(180).optional() })
+    .object({
+      runId, key, head: hash, mode: z.enum(PERMISSION_MODES), nativeId: z.string().min(1).max(180).optional(),
+      codexUsage: z.object({
+        tokens: count, input: count.optional(), output: count.optional(), cacheRead: count.optional(), reasoning: count.optional(),
+      }).optional(),
+    })
     .optional(),
 });
 export type StoredWork = Omit<z.infer<typeof stored>, 'session'> & { session: WorkSession };
