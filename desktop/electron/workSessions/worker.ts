@@ -374,15 +374,27 @@ export async function perform(input: Input) {
         },
       };
       let calls = 0;
-      const markDispatch = () => {
-        // A cancelled queue entry hasn't touched the thread. Only invalidate it at dispatch.
-        round.phase = 'running';
+      const invalidateCheckout = () => {
+        // Persist before sending. A later crash must never recover a thread
+        // or counter whose last receipt is uncertain.
         checkout.nativeId = undefined;
         checkout.codexUsage = undefined;
-        save();
+        try {
+          save();
+        } catch (error) {
+          checkout.nativeId = resumeId;
+          checkout.codexUsage = priorUsage;
+          throw error;
+        }
         dispatched = true;
-        calls++;
         step(resumeId ? '已请求原生续接' : '等待成员执行');
+      };
+      const markDispatch = () => {
+        round.phase = 'running';
+        calls++;
+        if (!input.binding) {
+          if (!dispatched) invalidateCheckout();
+        } else if (!dispatched) step(resumeId ? '核对委托额度和本次授权' : '等待成员执行');
       };
       const stopWatch = trackEdits(cwd, (paths) => {
         if (!signal.aborted) {
@@ -482,7 +494,26 @@ export async function perform(input: Input) {
                 await validate();
                 guard();
               },
-              reserve: binding.reserve,
+              reserve: (...args: Parameters<typeof binding.reserve>) => {
+                // A grant can still be refused at the meter, even after queue
+                // admission. A steer/refund cannot restore an in-flight turn.
+                const refund = binding.reserve(...args);
+                if (dispatched) return refund;
+                try {
+                  invalidateCheckout();
+                } catch (error) {
+                  refund();
+                  throw error;
+                }
+                return () => {
+                  // The meter knows the first call never left the process
+                  // or the adapter explicitly proved a preflight refusal.
+                  checkout.nativeId = resumeId;
+                  checkout.codexUsage = priorUsage;
+                  dispatched = false;
+                  refund();
+                };
+              },
             }, execute)
           : execute());
         guard();

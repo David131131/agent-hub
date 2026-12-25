@@ -9,7 +9,7 @@ import { usageReport } from '../src/core/usageStore.js';
 import { WorkCenter } from '../desktop/electron/workSessions/center.js';
 import { ProjectSessions } from '../desktop/electron/sessions.js';
 import { workspacePaths } from '../desktop/electron/workspaces.js';
-import { fakeBin, makeRepo, MockAdapter, tempDir } from './helpers.js';
+import { fakeBin, makeRepo, MockAdapter, tempDir, git } from './helpers.js';
 
 const version = 'codex-cli 0.179.0';
 const thread = randomUUID();
@@ -297,12 +297,63 @@ it('persists the verified exec baseline over a new WorkCenter without exposing i
       return round;
     };
     const file = join(workspacePaths(dir).workSessions, id + '.json');
-    expect((await run(center, 'REQ_ONE')).tokens).toBe(108);
+    const first = await run(center, 'REQ_ONE');
+    expect(first.tokens).toBe(108);
     expect(JSON.parse(readFileSync(file, 'utf8')).checkout.codexUsage).toMatchObject({
       tokens: 108,
       input: 100,
       cacheRead: 30,
       output: 8,
+    });
+    // A limit or an approval can still reject after source preparation but
+    // before the first reservation. It must not burn the previous CLI binding.
+    const pending = randomUUID();
+    await center.startCoordination(
+      dir,
+      {
+        id: pending,
+        conversationId: projects!.states[0].conversationId,
+        messageId: randomUUID(),
+        projectKey,
+        revision: 'a'.repeat(64),
+        goal: 'rejected continuation',
+        base: git(dir, 'rev-parse', 'HEAD'),
+        ref: 'refs/heads/main',
+        callLimit: 1,
+        minutes: 5,
+        expiresAt: Date.now() + 300000,
+        combine: false,
+        afterFirst: false,
+        tasks: [
+          {
+            taskId: 'R',
+            member: 'codex',
+            fingerprint,
+            title: 'continuation',
+            sessionId: id,
+            lastId: first.id,
+            candidateId: first.id,
+            candidateHead: first.head,
+            label: 'Codex',
+            prompt: 'REQ_DENIED',
+            reason: 'test',
+          },
+        ],
+      },
+      {
+        claim: () => {},
+        validate: async () => {
+          const latest = center.command(dir, { type: 'list' }).sessions[0].rounds.at(-1)!;
+          if (latest.id !== first.id && latest.approvedAt) throw Error('已取消后续调用。');
+        },
+      },
+    );
+    await vi.waitFor(() => expect(center.isCoordinating(dir)).toBe(false), { timeout: 25000 });
+    expect(await center.coordinationStatus(dir, pending)).toMatchObject({ calls: 0, phase: 'stopped' });
+    expect(mock.calls).toHaveLength(1);
+    expect(JSON.parse(readFileSync(file, 'utf8')).checkout).toMatchObject({
+      nativeId: thread,
+      codexUsage: { tokens: 108 },
     });
     expect(await run(await open(), 'REQ_TWO')).toMatchObject({ tokens: 216, continuity: 'verified' });
     expect(JSON.parse(readFileSync(file, 'utf8')).checkout.codexUsage.tokens).toBe(324);
