@@ -1,12 +1,16 @@
 import type { Check, Delivery } from '../../shared/types.js';
 import type { WorkRound } from '../../shared/workSessions.js';
 
-const sensitive = /错误|失败|异常|未完成|未通过|没能|无法|未验证|未检查|跳过|未运行|尚未|限制|风险|警告|阻塞|中断|停止|取消|待办|冲突|登录|授权|权限|确认|批准|协助|需要你|请你|请先|请提供|请在|下一步|[?？]|\b(?:errors?|fail(?:ed|ure)?|unable|cannot|can't|blocked|permission|approval|confirm|question|please|warning|risk|skipped|not|unverified|pending|login|sign in|next steps?)\b/i;
+const sensitive = /删除|删掉|清空|覆盖|丢失|损失|不可逆|撤销|回退|回滚|恢复|泄露|敏感|私密|密钥|密码|隐私|上传|发送|外发|共享|转交|付费|收费|扣费|计费|费用|额度|预算|消耗|扣款|依赖于|前提|除非|只有|如果|否则|仍需|还需|但|未|没有|不(?:能|可|会|支持|完整|确定|包括|符合|生效)|待确认|还没|仍有|错误|失败|异常|未完成|未通过|没能|无法|未验证|未检查|跳过|未运行|尚未|限制|风险|警告|阻塞|中断|停止|取消|待办|冲突|登录|授权|权限|确认|批准|协助|需要你|请你|请先|请提供|请在|下一步|[?？]|\b(?:delete[ds]?|overwrite|overwritten|irreversible|lost|loss|undo|upload|share|send|sent|secret|private|payment|pay|charges?|costs?|billing|budget|unless|if|except|without|incomplete|however|but|only|no|never|didn.t|won.t|couldn.t|errors?|fail(?:ed|ure)?|unable|cannot|can't|blocked|permission|approval|confirm|question|please|warning|risk|skipped|not|unverified|pending|login|sign in|next steps?)\b/i;
 const milestone = /已完成|已实现|已增加|已修复|已支持|已添加|交付结果|最终|修复了|完成了|已更新|测试通过|检查通过|\b(?:implemented|completed|fixed|delivered|passed)\b/i;
-const code = /(?:^|\n)\s*(?:```|~~~|\$ |>|\||(?:export |import |function |const |def |class )\w)|(?:^|\n)(?: {4}|\t)\S/;
+export const code = /(?:^|\n)\s*(?:```|~~~|\$ |>|\||(?:export |import |function |const |def |class )\w)|(?:^|\n)(?: {4}|\t)\S/;
 const heading = /^(?:#{1,6}\s+|\*\*)([^*]{1,64}?)(?:\*\*)?[：:]?$/;
-const important = /还没做|未完成|下一步|问题|风险|错误|失败|协助|确认|权限|注意|待处理|阻塞|限制|未验证|warning|issue|next step|todo|error|fail|risk/i;
+const important = /条件|例外|待办|不支持|未解决|未覆盖|待验证|还没做|未完成|下一步|问题|风险|错误|失败|协助|确认|权限|注意|待处理|阻塞|限制|未验证|warning|issue|next step|todo|error|fail|risk/i;
 const resultHeading = /做了什么|最终|交付|完成内容|改动摘要|工作总结|修改内容|结果摘要|总结|summary|result/i;
+
+export function caution(line:string) {
+  return sensitive.test(line) || important.test(line);
+}
 
 // Prefer verbatim delivery lines. Never infer success, splice sentences or summarize ordinary chat.
 export function excerpt(text:string) {
