@@ -108,7 +108,7 @@ function Project(props: WorkspaceProps) {
         <BriefcaseBusiness size={14}/>工作会话
       </button>}
     </nav>}
-    {state && <SessionSwitcher key={state.projectKey} dock={props.sessionDock} workspace={workspace}
+    {state && <SessionSwitcher key={'sessions:'+state.projectKey} dock={props.sessionDock} workspace={workspace}
         state={state} work={channel.state} hasWork={!!work} current={current} intent={intent}
         ready={!error && (!work || channel.ready)} open={entry => {
           if (entry.page === 'work') { pickWork(entry.id); showWork(); }
