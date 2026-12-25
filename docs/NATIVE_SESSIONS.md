@@ -1,5 +1,34 @@
 # 原生工作会话与独立咨询
 
+## v0.8.8 在运行中追加
+
+在 macOS 上使用 **Codex CLI 0.179.0** 时，工作会话可以逐轮选择原生追加。默认入口仍是 `exec`。普通咨询、Lead、旧客户端及其他厂商没有这条发送通道，只能留作后续输入。已送达表示 Codex 接受了本轮输入，用户仍需核对最终成果。
+
+### 主进程接入
+
+1. [supportsNativeSteer](../src/core/workSessions/native/index.ts) 按成员、平台和检测版本判断能否选择该模式。只有选中时才给 [NativeTurn](../src/core/workSessions/contract.ts) 提供 `onSteer`。原来的 `nativeCapabilities().steer` 描述默认执行路径，不能用来判定当前轮是否可发。
+2. 主进程通过既有 `runWorker`、原生名额和已计量适配器派发。内部 Symbol 只把回调传给这一次 Codex 调用。每轮独立启动 [app-server](../src/core/workSessions/native/appServer.ts)，通过标准输入输出通信，不开调试或网络监听端口。保留当前官方客户端、用户配置和认证环境，不自行读取凭据。握手版本、工作目录、指定模型和沙盒必须相符。续接先按 UUID 读取原工作目录，再核对恢复后的线程。验证失败直接停止。
+3. 只有 `turn/start` 返回值与同一线程的 `turn/started` 确认同一轮时，主进程才收到可调用的 `NativeSteer`。主进程在每次调用前重新核对项目、成员、授权、预算与当前句柄，单独计量追加。句柄不可序列化、持久化或跨轮复用。`onSteer(undefined)` 表示撤销。过期句柄、并发重复发送、空白或过长输入会在写出前被拒。
+4. 追加携带原线程和 `expectedTurnId`。只有请求序号与原轮次一致、格式明确且没有错误的回执才返回 `ok: true`。写出后遇到拒绝、回执错配、取消、进程退出、原轮结束或等待超过 10 秒，均按未确认处理，撤销句柄，不自动重发或改派。仅 `dispatched: false` 可释放此次预留。官方协议说明见 [Codex App Server](https://developers.openai.com/codex/app-server/)。
+5. 沿用本轮的模型、推理强度、系统提示、已核验的临时图片及工作权限。自动模式保留只读或工作目录写入限制，额外写入目录或网络放宽会使启动失败。完整访问须来自本轮明确授权。执行中提出的命令、文件和新增权限审批一律拒绝，未知请求返回不支持。中止时撤销追加，通知当前轮中断并对超时未退出的本轮进程组执行清理。
+
+### 复验与边界
+
+2026-12-25 在 macOS 26.7.3 arm64、Node.js 24.19.0、codex-cli 0.179.0 上运行[真实 CLI 回环测试](../test/nativeSteerLoopback.test.ts)。每轮重建宿主和适配器，共用临时 HOME 与官方客户端配置。模型服务只在本机返回固定内容，没有使用真实账号、登录或付费推理。
+
+- `exec` 首轮写入 `FIRST`。同一个 UUID 交给另一个候选工作树时，在发出模型请求前被拒。返回原目录后通过 `app-server` 续接，挂起首个请求，确认追加后用原生命令写入 `LIVE`。再切回 `exec` 续接，模型请求仍含追加内容和原答复，文件最终为 `FIRSTLIVENEXT`。
+- 追加轮共看到 3 个本机 HTTP 请求。首个挂起的请求被客户端中断，后两个含追加内容。仅读取当前轮的官方 Token 事件，得到 6 个 Token。旧轮用量和重复事件不再累加。额外请求数与实际账单无法由这次回环实验推断。
+- 新建只读线程时写入失败，目标文件未产生。不存在的 UUID 没有模型请求。真实调用进行中取消后，旧句柄拒绝发送，保留已发生的调用计量。原项目提交和工作区未变化。
+- [模拟进程](../test/nativeSteer.test.ts) 覆盖迟到、矛盾或缺失回执、连续追加、超时、审批、账号停用、限额、权限变化和错误脱敏。真实账号变更、外部插件、其他平台与其他 Codex 版本尚未验证。
+- 本机仅检查了 Claude Code 2.1.353、Antigravity 1.6.4、DSH 0.1.1-rc.2 的版本和帮助。Claude 的流式输入选项不足以证明投递到同一执行轮次。其余客户端也未取得可核验的同轮回执，维持原生工作入口及草稿行为。
+
+在仓库根目录复跑。第二项需要可信的本机 Codex CLI 和本地回环监听权限。
+
+```sh
+npm test -- test/nativeSteer.test.ts
+AGENT_HUB_TEST_CODEX_LOOPBACK=1 npm test -- test/nativeSteerLoopback.test.ts
+```
+
 ## v0.8.6 同项目原生并行
 
 主进程在每次获批调用时用 [withNativeSlot](../src/core/workSessions/native/scheduler.ts) 包住一次 `runNativeTurn`。入队时传入原项目的 `projectKey`、工作会话与请求 ID、成员、候选目录、停止信号、明确的续接 ID 和并发配置。出队后，调用方在回调中再次核验项目、候选、成员、授权与预算，再调用已计量的原生适配器。等待协助时可释放名额，获批后的下一次调用重新排队。原生工具、沙盒和权限由原入口处理。
@@ -40,7 +69,7 @@ AGENT_HUB_TEST_CODEX_LOOPBACK=1 npm test -- test/workGroupNativeLoopback.test.ts
 - `new` 表示首轮成功并取得可保存的原生 ID。首轮成功但没有可信 ID 时只保留结果，标记 `unverified`。
 - `verified` 要求本次执行成功且回执与指定 ID 一致。已要求续接却未能确认、找不到旧记录或出现冲突时，返回失败和 `unverified`。不隐式改用历史、不换成员、不自动重发。已发生的文件改动需要检查。
 - `history` 由调用方用于标识明确提供的历史重建。原生层不会把历史重建标成原生续接。
-- **执行中只能保存下一轮草稿。** 下文的 `app-server` 同轮指导属于单独实验，当前工作入口不发送 `turn/steer`。
+- v0.8.5 默认入口执行中只能保存下一轮草稿。v0.8.8 的可选原生追加见本文开头。
 
 ### 同一候选跨进程复验
 
@@ -89,10 +118,10 @@ AGENT_HUB_TEST_CODEX_LOOPBACK=1 npm test -- test/workSessionNativeLoopback.test.
 | 实际工作和工具回执 | `exec --sandbox workspace-write --json` 在测试仓库执行一次固定写入，退出码为 0，文件内容为 `WORKER_OK`。记录到 `thread.started`、工具事件和 `turn.completed` |
 | 重开与续接 | 退出后另启进程，明确指定 `exec resume <thread_id>`。两次线程 ID 相同。回环服务第二轮实际收到了前一轮问题、前一轮回答和补充要求 |
 | 独立咨询 | 同目录的 `read-only` 进程使用不同的线程 ID。请求未附上执行者的回答。尝试写另一个测试文件时工具退出码非零，文件没有创建。Git HEAD 保持不变 |
-| 当前 Hub 运行中追加 | [进程封装](../src/core/exec.ts) 一次写入后关闭 stdin。[Codex 适配器](../src/core/adapters/codex.ts) 使用 `exec`，只在发起新一轮工作时传递已绑定的原生 ID，当前没有向正在执行的轮次投递新消息的通道 |
+| v0.8.4 Hub 运行中追加 | [进程封装](../src/core/exec.ts) 一次写入后关闭 stdin。[Codex 适配器](../src/core/adapters/codex.ts) 使用 `exec`，只在发起新一轮工作时传递已绑定的原生 ID，当时没有向正在执行的轮次投递新消息的通道 |
 | 独立实验协议 | 另起 `codex app-server --listen stdio://`，发出 `thread/start` 和 `turn/start`。在回环服务挂起第一个响应时发送 `turn/steer`。错误的 `expectedTurnId` 被拒绝，正确请求收到原 `turnId`。同轮第二个模型请求含初始要求和补充要求，未含被拒绝的内容。最后收到同一轮的完成事件 |
 
-**一轮可以包含多次底层请求。** 本次同轮指导产生了两次回环请求。将来接入此协议时需要单独处理追加的计量、停止和迟到回执。收到对应确认前不能显示已送达，也不能承诺追加免费。当前版本没有启用这个实验通道。
+**一轮可以包含多次底层请求。** 本次同轮指导产生了两次回环请求。接入此协议需要单独处理追加的计量、停止和迟到回执。收到对应确认前不能显示已送达，也不能承诺追加免费。此处为 v0.8.4 的独立实验记录。
 
 实验中的临时目录可能导致 CLI 报告无法创建 PATH 辅助程序，模拟提供方也没有真实模型元数据。上表仅记录已核对的行为。该实验没有证明其他 CLI 版本、其他平台或真实账号会有相同结果。
 

@@ -16,7 +16,8 @@ if (
 const [project, prompt, resume] = process.argv.slice(2);
 const cwd = process.cwd(),
   member = 'codex',
-  signal = new AbortController().signal;
+  stop = new AbortController(),
+  signal = stop.signal;
 const adapter = meteredAdapters(project, {
   codex: new CodexAdapter({
     ...ConfigSchema.parse({}).agents.codex,
@@ -81,6 +82,12 @@ const bound: AgentAdapter = {
         }),
     ),
 };
+const cancel =
+  prompt === 'CANCEL_PROBE'
+    ? setInterval(() => {
+        if (existsSync(join(process.env.HOME!, 'cancel'))) stop.abort();
+      }, 20)
+    : undefined;
 const turn = await runWorker(
   { mode: 'auto' },
   bound,
@@ -96,7 +103,12 @@ const turn = await runWorker(
       if (tool) tools.push(tool);
     },
   },
-);
+)
+  .catch((error) => {
+    if (signal.aborted && error === signal.reason) return { cancelled: true };
+    throw error;
+  })
+  .finally(() => clearInterval(cancel));
 await revision;
 const stale = await last?.('TOO_LATE_PROBE');
 console.log(JSON.stringify({ turn, tools, calls: (await usageReport(project)).today, states, receipt, stale }));

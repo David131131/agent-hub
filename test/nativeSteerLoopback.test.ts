@@ -63,6 +63,8 @@ it.skipIf(!enabled)(
       ['EXEC_NEXT_PROBE', 'printf NEXT >> proof.txt', 'EXEC_NEXT_ANSWER'],
       ['READ_ONLY_PROBE', 'printf DENIED > forbidden.txt', 'READ_ONLY_ANSWER'],
       ['LOST_PROBE', '', 'LOST_ANSWER'],
+      ['WRONG_CWD_PROBE', '', 'WRONG_ANSWER'],
+      ['CANCEL_PROBE', '', 'CANCEL_ANSWER'],
     ];
     const requests: string[][] = stages.map(() => []);
     let stage = 0;
@@ -79,6 +81,10 @@ it.skipIf(!enabled)(
         return;
       }
       const n = requests[stage].push(body);
+      if (prompt === 'CANCEL_PROBE') {
+        writeFileSync(join(root, 'cancel'), 'now');
+        return;
+      }
       if (prompt === 'LIVE_PROBE' && n === 1) {
         writeFileSync(join(root, 'request-started'), 'go');
         try {
@@ -144,20 +150,19 @@ it.skipIf(!enabled)(
         'temporary base',
         baseHead,
       );
-      async function launch(index: number, sessionId = '') {
+      async function launch(index: number, sessionId = '', directory = cwd) {
         stage = index;
         const { stdout } = await promisify(execFile)(
           process.execPath,
           [
             '--import',
             pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href,
-
             resolve('test/nativeSteerHost.ts'),
             project,
             stages[index][0],
             sessionId,
           ],
-          { cwd, env, timeout: 23000, encoding: 'utf8' },
+          { cwd: directory, env, timeout: 23000, encoding: 'utf8' },
         );
         return JSON.parse(stdout);
       }
@@ -171,6 +176,12 @@ it.skipIf(!enabled)(
       const id = first.turn.sessionId;
       expect(id).toMatch(/^[a-f0-9-]{36}$/);
 
+      const other = join(root, 'other');
+      git(project, 'worktree', 'add', '-q', '-b', 'sibling', other);
+      const wrong = await launch(5, id, other);
+      expect(wrong.turn).toMatchObject({ ok: false, dispatched: false, continuity: 'unverified' });
+      expect(wrong.calls).toBe(1);
+      expect(requests[5]).toEqual([]);
       const live = await launch(1, id);
       expect(live.turn).toMatchObject({ ok: true, sessionId: id, continuity: 'verified', text: 'LIVE_ANSWER' });
       expect(live.states).toEqual([true, false]);
@@ -202,6 +213,13 @@ it.skipIf(!enabled)(
       expect(lost.turn).toMatchObject({ ok: false, continuity: 'unverified', text: '', dispatched: false });
       expect(lost.calls).toBe(5);
       expect(requests[4]).toEqual([]);
+      const cancelled = await launch(6, id);
+      expect(cancelled.turn).toEqual({ cancelled: true });
+      expect(cancelled.calls).toBe(6);
+      expect(cancelled.states).toEqual([true, false]);
+      expect(cancelled.stale).toMatchObject({ ok: false, dispatched: false });
+      expect(requests[6]).toHaveLength(1);
+      expect(readFileSync(join(cwd, 'proof.txt'), 'utf8')).toBe('FIRSTLIVENEXT');
       expect(requests.flat().some((body) => body.includes('TOO_LATE_PROBE'))).toBe(false);
       console.log(
         'requests by stage',
