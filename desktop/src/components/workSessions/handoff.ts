@@ -1,3 +1,4 @@
+import { caution, checkCounts, excerpt } from '../briefs/model.js';
 import { tr } from '../../i18n/index.js';
 import type { WorkRound, WorkSession } from '../../shared/workSessions.js';
 import { reviewText, safeReviewFile, sensitiveReviewText } from './recovery.js';
@@ -20,7 +21,7 @@ function concise(id: string, title: string, raw: string, limit: number, truncate
   for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
     const token = trimmed.slice(0, 3);
-    if (token === '~~~' || token === '\x60\x60\x60') {
+    if (token === '~~~' || token === '```') {
       if (!fence || fence === token) fence = fence ? '' : token;
       shortened = true;
       continue;
@@ -29,13 +30,19 @@ function concise(id: string, title: string, raw: string, limit: number, truncate
     if (trimmed && trimmed !== lines.at(-1)) lines.push(trimmed);
   }
   const value = lines.join('\n');
-  const text = value.length > limit ? value.slice(0, limit - 1).replace(/[\ud800-\udbff]$/, '') + '…' : value;
-  return { id, title, text, shortened: shortened || value.length > limit };
+  const brief = id === 'summary' ? excerpt(value) ?? value : value;
+  if (brief.length <= limit) return { id, title, text: brief, shortened: shortened || brief !== value };
+
+  // Keep a late warning or requirement visible even if the opening is long.
+  const tail = brief.split(/(?<=[。！？.!?])|\n/).at(-1)?.trim();
+  const suffix = tail && tail.length <= limit / 2 && caution(tail) ? '\n' + tail : '';
+  const start = brief.slice(0, limit - suffix.length - 1).replace(/[\ud800-\udbff]$/, '');
+  return { id, title, text: start + '…' + suffix, shortened: true };
 }
 
 function counts(checks: WorkRound['checks']) {
-  const count = (state: WorkRound['checks'][number]['state']) => checks.filter(c => c.state === state).length;
-  return tr("通过 {0}，失败 {1}，已有问题 {2}，跳过 {3}", count('passed'), count('failed'), count('existing'), count('skipped'));
+  const { passed, failed, existing, skipped } = checkCounts(checks);
+  return tr("通过 {0}，失败 {1}，已有问题 {2}，跳过 {3}", passed, failed, existing, skipped);
 }
 
 // Keep author text attached to the exact reviewed commit. A local revalidation
@@ -51,7 +58,7 @@ export function availableMaterials(session: WorkSession, round: WorkRound): Mate
   const results: string[] = [];
   if (round.checks.length) results.push(tr("首次检查 ") + counts(round.checks));
   if (round.recheck?.head === round.head && round.recheck?.checks.length)
-    results.push(tr("补充复验（仅供参考）") + counts(round.recheck.checks));
+    results.push(tr("补充复验（仅供参考）{0}", counts(round.recheck.checks)));
   if (results.length) parts.push({ id: 'checks', title: tr("检查结果"), text: results.join('\n') });
   return parts.filter(p => p.text || p.issue);
 }
@@ -62,21 +69,23 @@ export const fileId = (name: string) => 'file:' + name;
 export function compactPatch(name: string, patch: { text: string; truncated: boolean }): Material {
   const id = fileId(name);
   // No file headers, surrounding unchanged lines, binary data or partial final lines.
-  const lines = patch.text.split(/\r?\n/);
-  if (patch.truncated) lines.pop();
   const unavailable = { id, title: name, text: '' };
   if (!safeReviewFile(name) || sensitiveReviewText(patch.text))
     return { ...unavailable, issue: filtered() };
+  const lines = patch.text.split(/\r?\n/);
+  if (patch.truncated) lines.pop();
   const changes: string[] = [];
   let hunk = '';
+  let inHunk = false;
   let size = 0;
   let shortened = patch.truncated;
   for (const line of lines) {
     if (line.startsWith('@@ ')) {
+      inHunk = true;
       hunk = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.exec(line)?.[0] || '';
       continue;
     }
-    if (!/^[+-]/.test(line) || /^(?:---|\+\+\+) /.test(line)) continue;
+    if (!/^[+-]/.test(line) || (!inHunk && /^(?:---|\+\+\+) /.test(line))) continue;
     const change = hunk ? hunk + '\n' + line : line;
     if (size + change.length > 1200) {
       shortened = true;
