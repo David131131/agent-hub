@@ -1,3 +1,5 @@
+import { tr } from '../../i18n/index.js';
+
 // Work exclusively from the selected file's unified diff. Never request more context.
 export type PatchMode = 'context' | 'changes';
 export type PatchCoverage = {
@@ -9,6 +11,12 @@ export type PatchCoverage = {
   uncertain: boolean;
 };
 
+export function patchQualifier(coverage: PatchCoverage) {
+  if (coverage.truncated || coverage.included<coverage.changed) return tr("（节选，变动不完整）");
+  if (coverage.uncertain) return tr("（节选，可能缺少上下文）");
+  return tr("（节选）");
+}
+
 type Hunk = { header: string; lines: string[]; changes: number[] };
 const limit = 1200;
 const contextLimit = 360;
@@ -18,8 +26,15 @@ function hunks(text: string, truncated: boolean) {
   const lines = text.split(/\r?\n/);
   if (truncated) lines.pop(); // A partial last line may be misleading.
   const blocks: Hunk[] = [];
+  let fileSeen=false;
   let block: Hunk = {header:'', lines:[], changes:[]};
   for (const line of lines) {
+    // The host promises exactly one file. Reject mixed or combined patches.
+    if (line.startsWith('diff --git ')) {
+      if (fileSeen || blocks.length) return [];
+      fileSeen=true;
+    }
+    if (/^(?:diff --(?:cc|combined) |@@@|GIT binary patch)/.test(line)) return [];
     if (line.startsWith('@@ ')) {
       const header = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.exec(line)?.[0] ?? '';
       block = {header, lines:[], changes:[]};
@@ -52,7 +67,7 @@ function names(code: string) {
 function smallScope({lines,changes}: Hunk) {
   const first=changes[0], last=changes.at(-1)!;
   for (let start=Math.max(0,last-2*scopeLines);start<first;start++) {
-    if (!lines[start].startsWith(' ')) continue;
+    if (!lines[start].startsWith(' ') || lines[start].length>220) continue;
     const opening=stripLiterals(lines[start]).trim();
     if (!opening.endsWith('{') || !/[\w)$=>]|\p{ID_Start}/u.test(opening)) continue;
     const functionLike=!guard.test(opening) && /(?:\bfunction\b|=>|\))/.test(opening);
@@ -183,7 +198,7 @@ export function patchSelections(text: string, truncated: boolean) {
         remaining-=cost;
       } else row.nearby=candidates(row.block);
     }
-    remaining=Math.min(remaining,contextLimit-(initial-remaining));
+    remaining=Math.max(0,Math.min(remaining,contextLimit-(initial-remaining)));
     // Give each hunk a turn before a second line goes to the first one.
     for (let rank=0;rank<maxNearby;rank++) for (const {block,keep,nearby} of selected) {
       const index=nearby[rank];

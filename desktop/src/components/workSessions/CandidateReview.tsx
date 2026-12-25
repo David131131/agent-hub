@@ -45,14 +45,14 @@ function ReviewForm({session, projectKey, round, others, channel, state, disable
   const [files] = useState(()=>round.files.filter(safeReviewFile));
   const [parts, change] = useState<SelectedMaterial[]>([]);
   const [mode, setMode] = useState<PatchMode>('context');
+  const [waiting, wait] = useState('');
+  const {pending, error, alive, run} = useGroupAction();
   function switchMode(next: PatchMode) {
     if (next === mode || pending) return;
     setMode(next);
     change(previous => previous.map(({alternate, ...current}) =>
       alternate ? {...alternate, alternate:current} : current));
   }
-  const [waiting, wait] = useState('');
-  const {pending, error, alive, run} = useGroupAction();
   const recipient = others.find(m => key(m) === chosen);
   const read = channel.patch;
   const text = handoffText(round, question, excerpt, parts);
@@ -128,7 +128,7 @@ function ReviewForm({session, projectKey, round, others, channel, state, disable
     <p className={hint}>{tr("候选 ")}{round.head?.slice(0,10)}{tr(" · 只把确认的文字放进新讨论，需手动发送。可选取回复带回原工作草稿。请先移除凭证和私人信息。")}</p>
     {preview ? <>
       <h3 className="font-semibold">{tr("给 ")}{recipient?.name ?? tr("不可用成员")} · {recipient?.model || tr("默认模型")}</h3>
-      <pre className="whitespace-pre-wrap break-all select-text text-xs bg-surface rounded-lg p-3">{preview}</pre>
+      <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] select-text text-xs bg-surface rounded-lg p-3">{preview}</pre>
     </> : <>
       <select aria-label={tr("选择复核成员")} disabled={pending} className={field} value={chosen} onChange={e=>choose(e.target.value)}>
         <option value="">{tr("选择一名其他成员")}</option>
