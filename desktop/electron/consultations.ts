@@ -8,6 +8,7 @@ import { createAdapters, requireAdapter, type AdapterMap } from '../../src/core/
 import type { AgentRunResult, AgentStatus } from '../../src/core/types.js';
 import { withConsultationSlot } from '../../src/core/consultationSlots.js';
 import { runConsultation } from '../../src/core/consultations/index.js';
+import { diagnoseTaskFailure } from '../../src/core/retry.js';
 import { checkFiles, withChatFiles } from '../../src/core/attachments.js';
 import { inputKind, type Upload } from '../../src/core/mediaTypes.js';
 import type {
@@ -29,6 +30,22 @@ interface Pending {
   controller: AbortController;
 }
 const changed = '项目、成员或连接已改变，请核对接收方并新建话题。';
+// Never store the CLI's raw output, command, or partial answer in a failure notice.
+function consultationFailure(agent: AgentId, response: AgentRunResult, dispatched: boolean) {
+  const issue = diagnoseTaskFailure(response);
+  if (issue?.kind === 'quota') return '该成员额度不足或达到速率限制，请稍后再试。';
+  if (issue?.kind === 'login') return '请在「模型与连接」完成登录，再手动发送。';
+  if (response.error?.includes('原生会话')) return '原生会话未能核对，请新建话题。';
+  if (issue?.kind === 'permission' || response.errorKind === 'denied')
+    return '只读咨询无法批准所需操作。可把相关代码或差异作为文本附上，再手动发送。';
+  if (issue?.kind === 'offline' || issue?.kind === 'network') return issue.title + '。请检查连接后再手动发送。';
+  if (!dispatched) return '请求未发出，请核对成员和权限。';
+  const usage = response.tokens != null ? '本次已报告 ' + response.tokens.toLocaleString() + ' Token。' : '';
+  const hint = providerId(agent) === 'gemini'
+    ? '只读咨询无法处理工具确认。可附上代码或差异，让成员直接分析文本。'
+    : '请核对成员连接和所需材料。';
+  return '未收到有效答复。' + usage + hint + '没有自动重试。';
+}
 function memberFor(config: HubConfig, id: AgentId, project: OpenProject, localOnly: boolean): ConsultationMember {
   const meta = agentMeta(id);
   const provider = providerId(id);
@@ -295,18 +312,7 @@ export class ConsultationCenter {
                     }),
                 },
               });
-              if (!result.ok) {
-                note =
-                  result.errorKind === 'rate-limit'
-                    ? '该成员额度不足，请稍后重试。'
-                    : result.errorKind === 'auth'
-                      ? '请在账号中完成登录，再手动发送。'
-                      : result.errorKind === 'denied'
-                        ? '该成员无法在本次只读权限下完成操作。'
-                        : result.error?.includes('原生会话')
-                          ? '原生会话未能核对，请新建话题。'
-                          : '咨询失败，请检查连接和本机日志。没有重试或转交其他成员。';
-              }
+              if (!result.ok) note = consultationFailure(agent, result, dispatched);
             },
             [agent],
           );

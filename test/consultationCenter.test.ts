@@ -308,6 +308,22 @@ it('only recreates context from completed turns in the same thread and isolates 
   expect(readdirSync(workspacePaths(dir).consultations)).toEqual([a.id + '.json']);
 });
 
+it('keeps metered read-only Gemini failures actionable without copying CLI output or retrying', async () => {
+  const { create, send, done, list, adapters } = setup(() => ({
+    ok:false, tokens:13650, exitCode:1, error:'sensitive-log-fragment', text:'partial-secret',
+  }));
+  send(create('gemini@review'));
+  await done();
+  const [topic] = list().topics;
+  expect(topic).toMatchObject({phase:'failed', calls:1, tokens:13650});
+  expect(topic.note).toContain('工具确认');
+  expect(topic.note).toContain('Token');
+  expect(JSON.stringify(topic)).not.toMatch(/sensitive-log|partial-secret/);
+  expect(adapters['gemini@review'].calls).toHaveLength(1);
+  expect(adapters['gemini@review'].calls[0].opts.mode).toBe('readonly');
+  expect(adapters['gemini@review'].calls[0].opts.systemPrompt).toContain('不要运行终端命令');
+});
+
 it('rejects spoofed session, worker and path fields at the IPC boundary', () => {
   const valid = {
     type: 'send',

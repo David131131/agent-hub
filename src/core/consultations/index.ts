@@ -87,7 +87,9 @@ export const runConsultation: RunConsultation = async ({
     mode: 'readonly',
     timeoutMs,
     signal,
-    systemPrompt: instructions,
+    systemPrompt: providerId(agent) === 'gemini'
+      ? instructions + '\n本次咨询不能接收交互确认。只用允许的内置只读工具，不要运行终端命令。材料不足时请明确哪些内容未能核实，告诉用户需要补充哪些片段。'
+      : instructions,
     usageTag: { kind: 'consultation', taskId: topicId },
     ...(resumeId ? { resumeId } : {}),
     ...(images?.length ? { images: [...images] } : {}),

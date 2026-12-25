@@ -140,6 +140,12 @@ app.whenReady().then(async()=>{
   await click('停止咨询');
   await wait('has("已停止本次咨询")');
   await check('all("stop").length===1 && all("stop")[0].requestId==="req-design" && has("正在实现日记编辑器")');
+  await step('patch(s=>Object.assign(s.topics.find(t=>t.id==="design"),{phase:"failed",note:"咨询失败，请核对附件"}))');
+  await wait('btn("恢复问题到草稿") && has("请重新选择附件")');
+  await check('!has("咨询失败 · 咨询失败")');
+  await click('恢复问题到草稿');
+  await wait(draft+'.value.includes("run-journal-07") && !btn("恢复问题到草稿")');
+  await check('!btn("移除 draft.md") && all("send").length===2');
   await step('flags.queue=true;flags.delay="send"');
   await type('继续独立咨询');
   await step('field("独立咨询草稿").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');

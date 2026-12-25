@@ -111,7 +111,9 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
     .map(m => ({ id: 'message-' + m.id, name: m.role === 'user' ? '我' : m.role === 'lead' ? 'Lead' : '评审', text: m.content })) : [];
   if (dialog === 'quote') leadSources.push(...taskSources(workspace));
   const separator = text ? '\n\n' : '';
-  const note = [phaseLabel[phase], topic.note].filter(Boolean).join(' · ');
+  const note = [phaseLabel[phase], phase === 'failed' ? topic.note?.replace(/^咨询失败[，。]?/, '') : topic.note]
+    .filter(Boolean).join(' · ');
+  const failedQuestion = phase === 'failed' && messages.at(-1)?.role === 'user' ? messages.at(-1) : undefined;
   return <section className="flex flex-col min-h-0 flex-1" aria-label="独立话题">
     <header className="flex items-center gap-1 px-4 py-2.5 border-b border-line shrink-0">
       <div className="flex-1 min-w-0">
@@ -162,6 +164,12 @@ export function TopicView({ state, topic, session, drafts, workspace, act, pendi
       <div className="mx-auto max-w-3xl space-y-2">
         {note && <p role="status" className={'px-1 break-all max-h-14 overflow-auto ' +
           (phase === 'failed' || phase === 'interrupted' ? 'text-err' : 'text-activity')}>{note}</p>}
+        {failedQuestion && !text && !attachments.length && !obsolete && <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="sm" disabled={!!pending || !!session.error} onClick={() => {
+            if (!drafts.text(topic) && !drafts.files.has(id)) drafts.update(id, failedQuestion.text);
+          }}>恢复问题到草稿</Button>
+          <span className="text-ink-muted">{!!failedQuestion.files?.length && '请重新选择附件。'}不会自动发送。</span>
+        </div>}
         {reason && <div className="bg-warn-soft text-warn p-2 rounded-lg break-all">
           {reason}
           {obsolete && member && <div className="mt-1 text-ink-secondary">
