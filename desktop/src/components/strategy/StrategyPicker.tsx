@@ -1,6 +1,6 @@
-import { CheckCircle2, CircleAlert } from 'lucide-react';
+import { CheckCircle2, CircleAlert, ChevronRight } from 'lucide-react';
 import { tr } from '../../i18n';
-import type { CoordinationSetup, CoordinationChoice } from '../../shared/coordination';
+import type { CoordinationSetup, CoordinationChoice, TaskChoice } from '../../shared/coordination';
 import type { Plan, AgentId } from '../../shared/types';
 import { modelLabel } from '../workSessions/model';
 import { assignOwner, description, eligible, minimumCalls, modeLabel, oneOwner, rationale, unavailable, type Mode } from './model';
@@ -10,7 +10,7 @@ const skills=()=>new Map([
   ['quality',tr("质量验收")],['recovery',tr("故障恢复")],['memory',tr("项目记忆")],['communication',tr("用户沟通")],
 ]);
 const modes:Mode[]=['solo','continue','review','parallel','manual'];
-const field="border border-line bg-surface rounded-lg min-w-0 max-w-full px-2 py-1.5 text-ink";
+const field="border border-line bg-surface rounded-lg min-w-0 flex-1 max-w-full px-2 py-1.5 text-ink";
 interface Props {
   setup:CoordinationSetup;
   plan:Plan;
@@ -35,7 +35,7 @@ export function StrategyPicker({setup,plan,choice,disabled,issue,muted,select,ch
       <span className="text-ink-secondary">　{rationale(advice.reason)}</span>
     </p>
     {suggested && <p className="text-warn">{suggested}</p>}
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+    <div className="grid gap-x-3 gap-y-1.5" style={{gridTemplateColumns:'repeat(auto-fit,minmax(min(100%, 16rem),1fr))'}}>
       <label className="min-w-0 flex items-center gap-2"><span className="shrink-0">{tr("执行策略")}</span>
         <select aria-label={tr("执行策略")} className={field} value={mode} onChange={e=>select(e.target.value as Mode)}>
           {modes.map(s=>{
@@ -50,7 +50,7 @@ export function StrategyPicker({setup,plan,choice,disabled,issue,muted,select,ch
           onChange={e=>change(assignOwner(choice,e.target.value as AgentId))}>
           {!active && <option disabled value="">{tr("请重新选择负责人")}</option>}
           {setup.members.map(m=><option key={m.id} value={m.id} disabled={!eligible(m,mode)}>
-            {m.label} · {m.id} · {m.blocked ? tr(m.blocked) : modelLabel(m)}
+            {m.label} · {m.id}{m.blocked?' · '+tr(m.blocked):!eligible(m,mode)?' · '+tr("无法原生续接"):''}
           </option>)}
         </select>
       </label>}
@@ -59,7 +59,7 @@ export function StrategyPicker({setup,plan,choice,disabled,issue,muted,select,ch
     <details className="text-ink-secondary">
       <summary className="cursor-pointer">
         {blocked ? <CircleAlert size={13} className="inline text-warn mr-1"/>:<CheckCircle2 size={13} className="inline mr-1"/>}
-        {blocked ? tr("预核需处理") : tr("分工预核通过")} · {tr("至少 {0} 次调用",minimumCalls(choice))}
+        {blocked ? tr("预核需处理") : tr("分工预核通过")} · {minimumCalls(choice)===1 ? tr("至少 1 次调用") : tr("至少 {0} 次调用",minimumCalls(choice))}
         {oneOwner(choice.strategy) && active && ' · '+modelLabel(active)}
       </summary>
       <div className="pt-1.5 space-y-1">
@@ -74,6 +74,32 @@ export function StrategyPicker({setup,plan,choice,disabled,issue,muted,select,ch
       </div>
     </details>
   </fieldset>;
+}
+
+export function strategySession(choice:CoordinationChoice,index:number) {
+  if (!index) return;
+  if (choice.strategy==='continue') return tr("在上个候选版本上继续，核对原生续接回执。");
+  if (oneOwner(choice.strategy)) return tr("同一次开发请求");
+}
+
+export function StrategyTask({task,index,acceptance,session,children}:{
+  task:TaskChoice;index:number;acceptance?:string;session:string;children:React.ReactNode;
+}) {
+  return <details className="py-2 group">
+    <summary className="list-none cursor-pointer">
+      <span className="flex gap-2 items-center">
+        <span className="rounded-md bg-hover px-1.5 text-ink-secondary">{index+1}</span>
+        <strong className="text-[13px] flex-1 min-w-0">{task.title || tr("待填写标题")}</strong>
+        {task.liveInput && <span className="text-ink-secondary">{tr(" · 申请实时补充")}</span>}
+        <ChevronRight size={13} className="text-ink-muted shrink-0 group-open:rotate-90"/>
+      </span>
+      <span className="block pl-6 text-ink-secondary whitespace-pre-wrap">{tr("验收")} · {acceptance || tr("原计划未列出验收条件")}</span>
+    </summary>
+    <div className="p-2.5 mt-1 rounded-lg bg-canvas text-ink-secondary space-y-1">
+      <p>{session}</p>
+      {children}
+    </div>
+  </details>;
 }
 
 export function StrategyScope({choice,setup}:{choice:CoordinationChoice;setup:CoordinationSetup}) {

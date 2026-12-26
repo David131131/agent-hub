@@ -143,6 +143,8 @@ export function reviewText(record: CoordinationRecord) {
         (oldEvidence(state) ? ' · ' + tr("版本未核实，检查仅供参考") :
           state?.round?.verification ? ' · ' + verificationName[state.round.verification] : '');
     }),
+    ...(grant.strategy==='review' ? grant.tasks.filter(task=>task.acceptance?.trim()).map(task=>
+      task.title+' · '+tr("验收")+' · '+task.acceptance!.trim()) : []),
     combination && (tr("组合版本　") + (combination.head || tr("未生成")) + ' · ' +
       (combination.stale ? tr("已过期") : combinationLabel[combination.phase] +
         (combination.verification ? ' · ' + verificationName[combination.verification] : ''))),
