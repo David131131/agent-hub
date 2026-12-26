@@ -1,0 +1,1 @@
+export { GoalInbox } from './GoalInbox';

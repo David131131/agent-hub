@@ -1,0 +1,23 @@
+export const goals98: Readonly<Record<string, string>> = {
+  "Agent Hub · 等待审阅": "Agent Hub · Ready for review",
+  "Agent Hub · 需要你处理": "Agent Hub · Your attention is needed",
+  "打开持续开发目标查看详情。点击通知不会授权或执行操作。": "Open the goal for details. Clicking does not approve or run anything.",
+  "待处理中心": "Inbox",
+  "需要决定": "Decision needed",
+  "等待协助": "Needs help",
+  "等待批准": "Awaiting approval",
+  "遇到阻碍": "Blocked",
+  "等待审阅": "Awaiting review",
+  "已中断": "Interrupted",
+  "用量提醒": "Usage alert",
+  "15 分钟后如仍需处理，将再次提醒。": "If still pending, this will remind you again in 15 minutes.",
+  "待处理事项更新失败，请重试。": "Could not update your inbox. Try again.",
+  "打开只定位到目标。隐藏提醒不会取消任务或批准请求。": "Opening a goal only takes you there. Hiding a reminder never cancels work or grants approval.",
+  "所有项目 · {0} 项": "All projects · {0}",
+  "持续开发勿扰": "Mute goal notifications",
+  "系统提醒已静音。待处理事项仍会显示在这里。": "System notifications are muted. Pending goals still appear here.",
+  "正在读取提醒…": "Loading reminders…",
+  "暂无待处理的持续开发目标": "No goals need attention",
+  "15 分钟后提醒": "Remind in 15 min",
+  "隐藏此提醒": "Hide reminder"
+};
