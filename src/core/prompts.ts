@@ -1,4 +1,4 @@
-import { leadGuidance } from './leadSkills/index.js';
+import { leadGuidance, demand } from './leadSkills/index.js';
 import { requireAdapter } from './adapters/index.js';
 import type { AdapterMap } from './adapters/index.js';
 import type { HubConfig } from './config.js';
@@ -34,6 +34,18 @@ export function leadSystemPrompt(opts: {
 
 ## 项目说明
 ${readProjectContext(cwd, config.compactContext ? 3600 : undefined, opts.query)}`;
+  }
+  const lightIndex=demand.getStore()?.lightIndex;
+  if (lightIndex!==undefined) {
+    // Keep the same schema, native adapter and read-only permissions. Avoid
+    // doing a second worker's job during assignment.
+    return [
+      '你是 Agent Hub 负责人。仅决定如何分工，不执行任务。资料足够时直接给单人计划；缺少关键信息先问一个问题。不要为规划运行测试、命令或全面扫描项目。仅必要时用允许的只读工具核对指定文件。',
+      leadGuidance(opts.query ?? ''),
+      '可执行成员 ID：'+workers.join('、')+'。按用户点名分配，否则 agent 可为 null。用用户语言回复，只输出 JSON {reply, plan}。讨论或不明确时 plan=null。计划含 goal、summary、tasks，每项含 id、title、type、agent、instructions、dependsOn、acceptance。type 取 '+TASK_TYPES.join('/')+'。保留限制和验收要求，不复述长文。用户确认后才执行。',
+      '项目入口（仅记录是否存在）：'+(lightIndex||'未识别'),
+      readProjectContext(cwd,1000,opts.query),
+    ].filter(Boolean).join('\n');
   }
   const routing = Object.entries(config.routing)
     .filter(([, id]) => workers.includes(id!))

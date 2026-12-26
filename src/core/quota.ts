@@ -136,6 +136,8 @@ export function leadHandoffPrompt(opts: {
         .join('\n\n')
     : '（无更早对话）';
 
+  if (opts.history.length === 1 && opts.history[0].role === 'user' && opts.reason === '继续之前的会话')
+    return ['上一条需求（仅供参考，不代表已经执行）',transcript,'用户本次请求',opts.latestMessage].join('\n\n');
   return `你现在接手成为 Agent Hub 的项目负责人（Lead）。
 上一位负责人 **${opts.previousAgent}** 因 **${truncate(opts.reason, 180)}** 暂时无法继续。
 

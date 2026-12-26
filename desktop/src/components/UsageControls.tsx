@@ -1,3 +1,4 @@
+import { LeadModePicker } from './leadRouting';
 import { InputSeries } from './briefs/InputTrendPanel';
 import { tr, language } from '../i18n/index.js';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -548,6 +549,8 @@ function Budget({ config }: { config: HubConfig }) {
           <span className="block text-ink-muted">{tr("仅在单项任务顺利完成且所有检查均通过时，省去单独的模型总结。保留验收和采纳步骤。")}</span>
         </span>
       </label>
+      <LeadModePicker value={settings.leadMode??'smart'} onChange={v=>void save({leadMode:v})}
+        disabled={busy || saving || !report || report.settingsInvalid}/>
       <AlertSetting key={settings.tokenAlert ?? 0}/>
     </section>
   );

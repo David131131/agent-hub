@@ -94,7 +94,8 @@ export function bindTasks(plan: Plan, setup: CoordinationSetup, choice: Coordina
     }
     const task = selected[i];
     const prompt = [
-      '目标：' + plan.goal,
+      task.instructions!==plan.goal && task.instructions.startsWith(plan.goal) &&
+        item.title===plan.goal && plan.tasks.length===1 ? '' : '目标：' + plan.goal,
       item.title !== plan.goal ? '本项：' + item.title : '',
       task.instructions !== plan.goal && task.instructions !== item.title ? task.instructions : '',
       task.acceptance ? '验收条件：' + task.acceptance : '',
@@ -266,6 +267,8 @@ export class LeadCoordinator {
     const request = workspace.state.messages.slice(0,workspace.state.messages.indexOf(message)).reverse().find(m=>m.role==='user')?.content ?? '';
     const pins = plan.tasks.flatMap(t=>overrideFor(message.overrides,t.id)??t.agent??[]);
     setup.strategy=strategyFor(plan,setup,pins,message.leadSkills,request);
+    if(message.leadRoute?.reason==='manual' && setup.strategy)
+      setup.strategy={...setup.strategy,recommended:'manual',reason:'assigned'};
     return { setup, plan, authorization };
   }
   private async authorize(
@@ -440,7 +443,9 @@ export class LeadCoordinator {
     const result=await this.execute(dir,cid,mid,input);
     if(!('grant' in result))return result;
     const advised=this.advise(dir,cid,mid,result);
-    const usage=await goalUsage(dir,result,this.context(dir,cid,mid).message.demandId);
+    const {message,workspace}=this.context(dir,cid,mid);
+    const submitted=message.demandId && workspace.state.messages.find(m=>m.role==='user'&&m.demandId===message.demandId)?.timestamp;
+    const usage=await goalUsage(dir,result,message.demandId,message.leadRoute?.level==='local',submitted);
     return {...advised, usage};
   }
   private async execute(dir: string, cid: string, mid: string, input: CoordinationAction) {

@@ -1,4 +1,5 @@
 import { goalHost98 } from './goalHost98.js';
+import { lead910 } from './lead910.js';
 import { lead99 } from './lead99.js';
 import { goals98 } from './goals98.js';
 import { lead97 } from './lead97.js';
@@ -13,6 +14,29 @@ export const english: Readonly<Record<string, string>> = {
   ...goalHost98,
   ...goals98,
   ...lead99,
+  ...lead910,
+  '本次规划已达到项目的 Token 提醒值。执行用量另计。':'Planning has reached the project token alert threshold. Execution is metered separately.',
+  '负责人 {0} 未能生成有效计划。{1}':'Lead {0} could not produce a valid plan. {1}',
+  '非交互模式下工具请求被拒绝。请补充必要材料，或将需要授权的操作留到执行阶段。':'A tool needed interactive approval. Provide the missing details or leave that step for the developer.',
+  '工具请求被拒绝，请核对授权范围。':'A tool request was denied. Check the granted permissions.',
+  '原生客户端没有返回可核对的完整结果。':'The native client did not return a complete result.',
+  '原生会话回执不匹配，已停止续接。':'The session ID did not match. Resume stopped.',
+  '原生客户端的两份答复不一致。':'The native client returned conflicting replies.',
+  '答复不符合本轮要求的结构或任务约束。':'The reply did not match the requested format or task constraints.',
+  '原生客户端未返回答复。':'The native client returned no reply.',
+  '原生会话不可用，已停止续接。':'The native session is unavailable. Resume stopped.',
+  '原生客户端已中止本轮。':'The native client stopped this turn.',
+  '输出或上下文达到上限。':'The output or context limit was reached.',
+  '原生客户端未能按指定结构输出。':'The native client returned an unexpected format.',
+  '请核对客户端版本和模型设置。':'Check the client version and model settings.',
+  '请求超时。':'The request timed out.',
+  '网络连接失败。':'Network connection failed.',
+  '原生客户端报告执行失败。':'The native client reported a failure.',
+  '已在本机整理需求，等待你确认。':'Your request is ready for confirmation. No planning call was made.',
+  '更改决策偏好':'Change planning preference',
+  '当前草稿非空，请先保留或清空。':'Save or clear your current draft first.',
+  '原计划选项':'Other plan options',
+  '轻量规划':'Light planning',
   '重启后无法确认上一阶段的原生会话，已停止。请核对候选后手动继续。':'Stopped after restarting because the native session could not be verified. Review the candidate before continuing manually.',
   '由同一成员在原工作目录续接。无法确认原生会话时停止。':'The same developer continues in the original working directory. Work stops if the native session cannot be verified.',
   '本次只授权开发。独立复核需另行确认。':'This authorizes implementation only. Independent review requires separate confirmation.',

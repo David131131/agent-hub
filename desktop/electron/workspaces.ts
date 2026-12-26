@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { memoryFile } from '../../src/core/memoryStore.js';
 import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
 export { pendingProjectData } from './projectMigration.js';
@@ -194,6 +195,20 @@ function archiveDir(projectDir: string) {
   return fileFor(projectDir).replace(/\.json$/, '.chats');
 }
 
+// These optional receipts are persisted alongside old conversations. Check
+// the shape before the renderer indexes a local task or iterates usage rows.
+const count=z.number().finite().nonnegative();
+const leadRoute=z.object({
+  level:z.enum(['local','light','deep']),
+  reason:z.enum(['specified','document','edit','uncertain','complex','manual']),
+  member:z.custom(isAgentId).optional(),
+});
+const planningUsage=z.object({
+  calls:count, reported:count, tokens:count, input:count.optional(), output:count.optional(), cacheRead:count.optional(),
+  durationMs:count, planningTokens:count, planningCalls:count, failedCalls:count, incomplete:z.boolean(),
+  rows:z.array(z.object({agent:z.custom(isAgentId),kind:z.string(),status:z.string(),tokens:count.optional(),
+    durationMs:count.optional(),cacheRead:count.optional()})),
+});
 export function parseConversation(raw: string, id?: string, allowLegacy = false): PersistedWorkspace {
   const chat: PersistedWorkspace = JSON.parse(raw);
   if (
@@ -214,6 +229,10 @@ export function parseConversation(raw: string, id?: string, allowLegacy = false)
         typeof m?.content !== 'string' ||
         typeof m.id !== 'string' ||
         typeof m.timestamp !== 'string' ||
+        (m.planningUsage !== undefined && !planningUsage.safeParse(m.planningUsage).success) ||
+        (m.leadRoute !== undefined && (!leadRoute.safeParse(m.leadRoute).success ||
+          (m.leadRoute.level==='local' && (!m.leadRoute.member || m.plan?.tasks?.length!==1 ||
+            typeof m.plan.tasks[0]?.instructions!=='string')))) ||
         (m.delivery !== undefined && !deliveryFields.safeParse(m.delivery).success) ||
         (m.plan && (!Array.isArray(m.plan.tasks) || m.plan.tasks.some((t) => !t || typeof t.id !== 'string'))) ||
         (m.meeting && (!Array.isArray(m.meeting.entries) || m.meeting.entries.some((e) => !e))),

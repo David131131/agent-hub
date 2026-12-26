@@ -352,6 +352,8 @@ export interface LiveTaskRecord {
 export type PlanDecision = 'pending' | 'running' | 'executed' | 'revised' | 'cancelled';
 
 export interface ChatMessage {
+  leadRoute?: Omit<import('./leadRouting.js').LeadRoute,'request'>;
+  planningUsage?: import('./coordination.js').GoalUsage;
   demandId?: string;
   leadSkills?: string[];
   assistance?: import('../../../src/core/assistance.js').AssistanceHistory;

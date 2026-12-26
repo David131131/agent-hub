@@ -170,6 +170,31 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(before, '咖啡,午餐');
       const scope = 'agentHub.getOpenWorkspaces().then(all=>all.find(s=>s.path===' + JSON.stringify(dir) + '))';
       const cid = await js(scope + '.then(s=>s.conversationId)');
+      if (process.argv.includes('--local-route')) {
+        const text = '修复 search.js 的账单查询，保持原有页面兼容。';
+        await js('agentHub.chat('+JSON.stringify(dir)+','+JSON.stringify(text)+',undefined,'+JSON.stringify(cid)+')');
+        await until("document.body.innerText.includes('本地推荐')");
+        assert.equal(existsSync(calls), false);
+        await click('核对分工与授权');
+        await until("document.body.innerText.includes('核对授权')");
+        await click('核对授权');
+        await until("document.body.innerText.includes('按此计划协调')");
+        assert.equal(approved,0);
+        await capture('local-approval');
+        await click('取消');
+        await until("document.body.innerText.includes('核对授权')");
+        await click('返回原计划');
+        await click('恢复原需求到草稿');
+        await until("[...document.querySelectorAll('textarea')].some(t=>t.value==="+JSON.stringify(text)+")");
+        await js("document.querySelector('input[type=radio][value=deep]').click()");
+        await until('agentHub.getUsage('+JSON.stringify(dir)+').then(r=>r.settings.leadMode==="deep")');
+        assert.equal((await js('agentHub.getUsage('+JSON.stringify(dir)+')')).records.length,0);
+        assert.equal(existsSync(calls), false);
+        console.log('PASS local routing, preflight, draft restore and project preference with zero calls');
+        clearTimeout(timer);
+        app.exit(0);
+        return;
+      }
       await js('agentHub.chat(' + JSON.stringify(dir) + ',"修复搜索明细",undefined,' + JSON.stringify(cid) + ')');
       await click('交给 Lead 协调');
       await until("document.body.innerText.includes('核对授权')");

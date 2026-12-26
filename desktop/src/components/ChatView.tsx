@@ -8,6 +8,8 @@ import { progressQuery } from '../../../src/core/leadIntent';
 import { CoordinationContext, LeadPlan } from './LeadPlan';
 import { useMemo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BookmarkPlus, AlertCircle, ArrowUp, ClipboardList, Loader2, UsersRound, X } from 'lucide-react';
+import { RouteCard, PlanningRecovery, LeadModePicker } from './leadRouting';
+import { RequestUsage } from './strategy/RequestUsage';
 import { useUsage } from './UsageControls';
 import { applyUsageSettings, DEFAULT_USAGE } from '../../../src/core/usage';
 import { canWork, DEFAULT_LEAD, DEFAULT_REVIEWER, providerId, supportsRole } from '../shared/types';
@@ -107,6 +109,14 @@ function MemoryBookmark({ msg, save }: { msg: ChatMessage; save?: (text: string)
       <BookmarkPlus size={15} />
     </button>
   );
+}
+
+// Translate only the app-owned Gemini diagnosis. Leave CLI/user text as given.
+function planningError(message:string) {
+  const match=/^Lead（(gemini(?:@[\p{L}\p{N}_-]+)?)）出错：Gemini 未能生成有效计划。(.+)$/u.exec(message);
+  if(!match)return message;
+  const reason=tr(match[2]);
+  return reason===match[2]?message:tr("负责人 {0} 未能生成有效计划。{1}", match[1],reason);
 }
 
 export function ChatView({
@@ -248,7 +258,30 @@ export function ChatView({
     progressQuery(input)
     ? [...messages].reverse().find(m=>m.coordinationId)?.id : undefined;
   const localPreview=!!onPreview && mode==='chat' && !files.length && previewCommand(input);
-  const disabled = sending || (!progressTarget && !localPreview && (isThinking || isRunning || (mode === 'chat' && !leadReady)));
+  const disabled = sending || !!usage?.saving || (!progressTarget && !localPreview && (isThinking || isRunning || (mode === 'chat' && !leadReady)));
+  const [choosing,setChoosing]=useState(false);
+  useEffect(()=>setChoosing(false),[dir,conversation.id]);
+  const canChoose=!!leadHost && !!usage?.report && !localOnly && config.workMode!=='local-first' &&
+    config.workMode!=='quality' && mode==='chat' && !files.length && !meetingEnabled;
+  const modeLabels={smart:tr("智能"),economy:tr("节省"),deep:tr("深度"),manual:tr("手动")};
+  const originals=useMemo(()=>{
+    const paired=new Map<string,string>();
+    let user:ChatMessage|undefined;
+    for(const m of messages){
+      if(m.role==='user') user=m;
+      if(user && m.demandId && m.demandId===user.demandId && !user.files?.length && !user.mediaMode && !user.direct &&
+        (m.leadRoute||m.planningUsage))paired.set(m.id,user.content);
+    }
+    return paired;
+  },[messages]);
+  const restore=(message:ChatMessage)=>{
+    const original=originals.get(message.id);
+    if(!original || busy || mode!=='chat' || files.length)throw Error();
+    if(input && input!==original){setError(tr("当前草稿非空，请先保留或清空。"));throw Error();}
+    setInput(original);
+    setChoosing(canChoose);
+    composer.current?.focus();
+  };
   const submitted = messages.at(-1)?.mediaMode;
   const showDirect = !progressTarget && !localOnly && onDirect && supportsRole(config.lead, 'worker') && !localPreview && mode === 'chat' && !files.length;
   const update = (next: MediaDraft) => {
@@ -526,14 +559,16 @@ export function ChatView({
               if (history) return <AssistanceHistory key={msg.id} entry={history}/>;
               if (msg.role === 'system') {
                 return (
-                  <div key={msg.id} className="flex justify-center animate-fade-up">
+                  <div key={msg.id} className="flex flex-col items-center animate-fade-up">
                     <div
                       className={`text-[12px] px-3 py-1.5 rounded-full ${
                         msg.isError ? 'text-err bg-err-soft' : 'text-ink-muted bg-hover'
                       }`}
                     >
-                      {msg.content}
+                      {msg.isError ? planningError(msg.content) : msg.content}
                     </div>
+                    {msg.isError && originals.has(msg.id) && <PlanningRecovery key={msg.id} usage={msg.planningUsage}
+                      disabled={busy || !!files.length || mode!=='chat'} onRestore={()=>restore(msg)}/>}
                   </div>
                 );
               }
@@ -580,10 +615,11 @@ export function ChatView({
                 );
               }
 
+              const local=msg.leadRoute?.level==='local';
               const leadAgent = msg.agent ?? DEFAULT_LEAD;
               return (
                 <div key={msg.id} className="animate-fade-up">
-                  <div className="flex items-center gap-2 mb-2">
+                  {!local && <div className="flex items-center gap-2 mb-2">
                     {mascotMode === 'always' ? (
                       <AgentSprite agent={leadAgent} state={msg.plan ? 'done' : 'idle'} size={28} />
                     ) : (
@@ -600,9 +636,17 @@ export function ChatView({
                         {tr("费用估算 ")}{formatUsd(msg.costUsd)}
                       </span>
                     ) : null}
-                  </div>
-                  <div className="pl-4">
-                    <RichText text={msg.content} />
+                    {msg.leadRoute?.level==='light' && <span className="text-[11px] text-ink-muted">{tr("轻量规划")}</span>}
+                  </div>}
+                  <div className={local?'':'pl-4'}>
+                    {(!local||!msg.plan||!leadHost||(!msg.coordinationId && msg.planDecision!=='pending')) && <RichText text={msg.content} />}
+                    {!!msg.planErrors?.length && originals.has(msg.id) && <PlanningRecovery key={msg.id}
+                      disabled={busy || !!files.length || mode!=='chat'} usage={msg.planningUsage} onRestore={()=>restore(msg)}/>}
+                    {msg.planDecision==='pending' && !!usage?.settings.tokenAlert && msg.planningUsage &&
+                      msg.planningUsage.planningTokens>=usage.settings.tokenAlert &&
+                      <p role="status" className="text-xs text-warn">{tr("本次规划已达到项目的 Token 提醒值。执行用量另计。")}</p>}
+                    {msg.planningUsage && !msg.planErrors?.length && !msg.coordinationId &&
+                      <RequestUsage usage={msg.planningUsage}/>}
                     {desk && msg.costUsd !== undefined && <details className="mt-2 text-[11px] text-ink-muted">
                       <summary className="cursor-pointer">{tr("用量详情")}</summary>{tr("费用估算 ")}{formatUsd(msg.costUsd)}{tr(" · 实际费用以服务商账单为准")}
                     </details>}
@@ -620,7 +664,8 @@ export function ChatView({
 
                     {msg.plan ? (
                       <div ref={msg === messages.at(-1) && (!msg.planDecision || msg.planDecision === 'pending') ? pendingPlan : undefined}>
-                        <LeadPlan message={msg} refreshRequest={progressRequest?.id===msg.id?progressRequest.nonce:undefined}>{open=><PlanCard
+                        <LeadPlan message={msg} refreshRequest={progressRequest?.id===msg.id?progressRequest.nonce:undefined}>{open=>{
+                          const card=<PlanCard
                           onCoordinate={open}
                           busy={busy}
                           plan={msg.plan!}
@@ -641,7 +686,18 @@ export function ChatView({
                           onRevise={(fb) => onRevisePlan(msg.id, fb)}
                           onCancel={() => onCancelPlan(msg.id)}
                           onOpenBoard={onOpenBoard}
-                        />}</LeadPlan>
+                        />;
+                          if(!open||!local||!msg.leadRoute)return card;
+                          return <>
+                            <RouteCard route={{...msg.leadRoute,request:msg.plan!.tasks[0]?.instructions??''}}
+                              onOpen={open} disabled={busy}
+                              onRestore={originals.has(msg.id)?()=>restore(msg):undefined}/>
+                            <details className="mt-1 text-xs text-ink-secondary">
+                              <summary className="cursor-pointer py-1">{tr("原计划选项")}</summary>
+                              {card}
+                            </details>
+                          </>;
+                        }}</LeadPlan>
                       </div>
                     ) : null}
                   </div>
@@ -693,6 +749,11 @@ export function ChatView({
         <div className="max-w-[780px] mx-auto">
           {draftProjectKey && <DraftAttachments key={draftProjectKey+conversation.id}
             scope={draftProjectKey+':lead:'+conversation.id} count={files.length}/>}
+          {canChoose && choosing && usage && <div className="mb-2 rounded-2xl surface-card p-3">
+            <LeadModePicker value={usage.settings.leadMode??'smart'} disabled={busy||usage.saving||usage.report?.settingsInvalid}
+              onChange={v=>void usage.save({leadMode:v})}/>
+            {usage.error && <p role="alert" className="text-err text-xs">{usage.error}</p>}
+          </div>}
           <div className="relative surface-card rounded-2xl p-2 flex flex-wrap items-end gap-1.5 focus-within:ring-1 focus-within:ring-line-strong transition-shadow">
             {enabled && (
               <MediaControls
@@ -735,6 +796,12 @@ export function ChatView({
               }
               className="min-w-0 flex-1 [field-sizing:content] min-h-8 max-h-[22vh] resize-none overflow-y-auto bg-transparent px-1.5 py-1.5 text-[14px] leading-5 text-ink placeholder:text-ink-muted focus:outline-none"
             />
+            {canChoose && usage && <button type="button" aria-expanded={choosing}
+              aria-label={tr("更改决策偏好")} title={tr("更改决策偏好")} disabled={busy||usage.saving}
+              onClick={()=>setChoosing(v=>!v)}
+              className="h-8 shrink-0 text-xs text-ink-secondary hover:text-ink hover:bg-hover rounded-lg px-2">
+              {modeLabels[usage.settings.leadMode??'smart']} ▾
+            </button>}
             {showDirect && onDirect && <DirectAction text={input} disabled={disabled}
               recipient={agentMeta(config.lead).shortName} run={onDirect}/>}
                 <button

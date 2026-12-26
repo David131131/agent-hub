@@ -10,7 +10,7 @@ export const lead910: Readonly<Record<string, string>> = {
   "恢复原需求到草稿": "Restore request to draft",
   "草稿恢复失败。请确认当前对话后重试。": "Could not restore the draft. Check the current chat and try again.",
   "已按你的要求选择成员。": "This is the member you requested.",
-  "文档任务可由一位成员完成。": "One member can handle this documentation task.",
+  "文档任务可由一位成员完成。": "One developer can implement these documented requirements.",
   "这项修改可交给一位成员。": "One member can handle this change.",
   "请先核对任务范围和负责人。": "Check the scope and owner first.",
   "建议先核对依赖和验收要求。": "Check dependencies and acceptance criteria first.",

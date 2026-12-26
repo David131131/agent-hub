@@ -1,12 +1,17 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { ConsultationCenter } from './consultations.js';
 import { applyUsageSettings } from '../../src/core/usage.js';
-import { checkBudget, meteredAdapters, usageSettings } from '../../src/core/usageStore.js';
+import { checkBudget, meteredAdapters, usageSettings, usageReport } from '../../src/core/usageStore.js';
 import { TaskControls, type TaskCommand } from '../../src/core/taskControl.js';
 import { AssistanceQueue, type HelpTools } from './assistance.js';
 import { questionSchema, type HelpRecipient, type HelpResponse, type Interaction, type RecipientIdentity } from '../../src/core/assistance.js';
 import { randomUUID as newDemand } from 'node:crypto';
-import { demand } from '../../src/core/leadSkills/index.js';
+import { decideRoute, localPlan, projectHints } from './leadRouting.js';
+import { goalTotals } from './strategy.js';
+import { tr } from '../src/i18n/index.js';
+import type { ChatMessage } from '../src/shared/types.js';
+import { targets } from './workSessions/worker.js';
+import { demand, skillSettings } from '../../src/core/leadSkills/index.js';
 import { leadRecipient } from '../../src/core/leadRecipient.js';
 import { agentMeta, providerId, type AgentId, type ProviderId } from '../../src/core/registry.js';
 import { pausedStatus, providerPaused, requireConnection } from '../../src/core/providerAccess.js';
@@ -641,9 +646,18 @@ export class ProjectSessions {
     const previousUser = [...log].reverse().find(m => m.role === 'user');
     const retry = !media && previousUser?.content === text && previousUser.demandId === prior?.demandId &&
       (prior?.isError || prior?.planErrors?.length);
+    // A local proposal is not a model turn. Sending the same request for a
+    // deeper plan supersedes it without creating a duplicate open delegation.
+    if (!media && !restored && !reviseId && previousUser?.content===text && previousUser.demandId &&
+        previousUser.demandId===prior?.demandId && (retry || usageSettings(dir).leadMode==='deep')) {
+      const pending=log.find(m=>m.demandId===previousUser.demandId && m.leadRoute?.level==='local' &&
+        m.planDecision==='pending' && !m.coordinationId);
+      if(pending)reviseId=pending.id;
+    }
     const id = reviseId ? log.find(m=>m.id===reviseId)?.demandId :
       restored || retry ? previousUser?.demandId : undefined;
-    const scope = { id:id && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id) ? id : newDemand(), skills:[] };
+    const scope: {id:string;skills:import('../../src/core/leadSkills/index.js').LeadSkill[];
+      route?:ChatMessage['leadRoute']; lightIndex?:string; usage?:ChatMessage['planningUsage']} = { id:id && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id) ? id : newDemand(), skills:[] };
     return workspace.chat(
       text,
       reviseId,
@@ -683,6 +697,46 @@ export class ProjectSessions {
           };
         }
         if (!hub) throw new Error('Lead 尚未就绪。');
+        if(!media && !reviseId && !restored && !meeting && hub.config.workMode!=='quality' &&
+           hub.config.workMode!=='local-first' && hub.config.workMode!=='local-only' &&
+           !previousUser && !hub.lead.history.length && !hub.lead.sessionId) {
+          const mode=usageSettings(dir).leadMode??'smart';
+          const quota=remainingQuota(hub.config);
+          const enabled=hub.config.enabledAgents;
+          const workers=targets(this,dir,workspace.state.conversationId).flatMap(({member})=>
+            member.engine==='native' && !member.blocked && quota[providerId(member.id)]!==0?[member.id]:[]);
+          const hints=projectHints(dir,session.identity);
+          const route=decideRoute({text,mode,workers,enabled,preferred:hub.config.lead,first:true,
+            hasReadme:hints.hasReadme});
+          let useRouting=false;
+          try {
+            const prefs=skillSettings();
+            useRouting=!prefs.disabled.includes('strategy') && !prefs.preference.trim();
+          } catch { /* Invalid settings cannot opt a user into local routing. */ }
+          if(useRouting && route.level==='local') {
+            scope.route={level:'local',reason:route.reason,member:route.member};
+            // No CLI, native ID or worker permission is created here.
+            const reply=tr("已在本机整理需求，等待你确认。");
+            const plan=localPlan(route);
+            return {reply,plan,planErrors:[],totalCostUsd:hub.lead.totalCostUsd};
+          }
+          if(useRouting&&route.level==='light'&&hints)scope.lightIndex=hints.summary;
+          scope.route={level:scope.lightIndex!==undefined?'light':'deep',reason:route.reason};
+        }
+        // Keep a local user's original request for follow-up questions, without
+        // inventing an assistant message or resending the request on a retry.
+        if(!hub.lead.history.length && !hub.lead.sessionId && previousUser && text!==previousUser.content &&
+           log.some(m=>m.leadRoute?.level==='local' && m.demandId===previousUser.demandId)) {
+          hub.lead.history.push({role:'user',text:previousUser.content});
+        }
+        const collect=async()=>{
+          scope.route??={level:'deep',reason:'complex'};
+          try {
+            const report=await usageReport(dir,'month');
+            const usage=goalTotals(report.records,'',scope.id,report.incomplete);
+            if(usage.calls)scope.usage=usage;
+          } catch { /* Do not mask a provider error with a reporting error. */ }
+        };
         const { turn, meeting: result } = await demand.run(scope,()=>hub.chatWithMeeting(text, {
           assist: async (request, controller) => {
             const reply = await session.assistance.ask(request, controller);
@@ -696,7 +750,11 @@ export class ProjectSessions {
           signal,
           meeting: !reviseId && !restored && (hub.config.workMode === 'quality' || meeting),
           onMeetingEvent: emit,
-        }));
+        })).catch(async error=>{
+          if(!media && !restored && !signal.aborted)await collect();
+          throw error;
+        });
+        if((turn.plan || turn.planErrors.length) && !media && !restored)await collect();
         return {
           reply: turn.reply,
           plan: turn.plan,

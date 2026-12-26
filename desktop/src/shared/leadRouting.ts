@@ -1,6 +1,7 @@
 import type {AgentId} from './types.js';
 
-export const leadModes = ['smart', 'economy', 'deep', 'manual'] as const;
+import { LEAD_MODES as leadModes } from '../../../src/core/usage.js';
+export { leadModes };
 export type LeadMode = typeof leadModes[number];
 
 /** A recommendation never grants permission to run an agent. */

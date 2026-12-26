@@ -15,6 +15,7 @@ import { isAgentId, TASK_TYPES, type AgentId, type AgentRunResult } from './type
 import {
   DEFAULT_USAGE,
   WORK_MODES,
+  LEAD_MODES,
   USAGE_KINDS,
   periodStart,
   usageTotals,
@@ -29,6 +30,7 @@ const member = z.custom<AgentId>((v) => typeof v === 'string' && isAgentId(v));
 export const settingsSchema = z
   .object({
     mode: z.enum(WORK_MODES),
+    leadMode: z.enum(LEAD_MODES).optional(),
     dailyLimit: z.number().int().min(0).max(10000),
     lightAgent: member.optional(),
     localReport: z.boolean().optional(),

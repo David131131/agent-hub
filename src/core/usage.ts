@@ -15,7 +15,10 @@ export interface TokenUsage {
   cacheInInput?: boolean;
   reasoningInOutput?: boolean;
 }
+export const LEAD_MODES = ['smart','economy','deep','manual'] as const;
 export interface UsageSettings {
+  /** Project-scoped planning preference. Never changes worker permissions. */
+  leadMode?: (typeof LEAD_MODES)[number];
   /** Default alert for a single Lead delegation, zero disables the alert. */
   tokenAlert?: number;
   /** Desktop opt-in. Use the verified report for clean single-task deliveries. */

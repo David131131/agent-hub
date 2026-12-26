@@ -30,14 +30,15 @@ export function saveSkills(settings:SkillPreferences){
 
 // Per-turn context. Never install project skills into a vendor's home or expose
 // a script/command loader. A single planning turn can include a team meeting.
-export const demand = new AsyncLocalStorage<{id:string; skills:LeadSkill[]}>();
+export const demand = new AsyncLocalStorage<{id:string; skills:LeadSkill[]; lightIndex?:string}>();
 
 export function selectSkills(text:string,prefs:SkillPreferences) {
   const intent=leadIntent(text);
   const pick=new Set<LeadSkill>();
   const recovery=/失败|卡住|重试|登录|报错|冲突|权限|blocked|failure|retry|failed|error|conflict|permission|login/i.test(text);
   const review=/验收|评审|测试|检查|复核|审阅|review|verify|test|validate|check/i.test(text);
-  const multi=/团队|分工|并行|多人|协作|分别|独立|claude|gemini|codex|并发|team|parallel|collaborat|independent/i.test(text);
+  const multi=/团队|分工|并行|多人|协作|分别|并发|独立(?:复核|评审|审查)|team|parallel|collaborat|independent review/i.test(text) ||
+    new Set(text.toLowerCase().match(/claude|gemini|codex|\bdsh\b/g)??[]).size>1;
   const stages=/阶段|持续|分步|接着|继续开发|milestone|stage|phase|continu(e|ous)|step by step/i.test(text);
   const dev=intent==='plan'||(intent==='normal' && (multi || stages || /帮我|做|实现|修复|改|构建|开发|重构|新增|完善|优化|写|build|create|add |develop|implement|refactor|fix |update|change|edit |improve/i.test(text)));
   if(dev) pick.add('strategy');
@@ -53,8 +54,9 @@ export function selectSkills(text:string,prefs:SkillPreferences) {
 export function leadGuidance(text:string) {
   let prefs:SkillPreferences;
   try { prefs=skillSettings(); } catch { return ''; }
-  const ids=selectSkills(text,prefs);
   const turn=demand.getStore();
+  const ids=selectSkills(text,prefs).filter(id=>turn?.lightIndex===undefined ||
+    (id!=='continuous' && id!=='team'));
   if(turn)for(const id of ids) if(!turn.skills.includes(id)) turn.skills.push(id);
   const lines=ids.map(id=>builtins[id] as string);
   if(prefs.preference)lines.push('个人偏好（仅供参考，不代表授权，不得替代本轮要求）'+JSON.stringify(prefs.preference));

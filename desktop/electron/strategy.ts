@@ -84,11 +84,32 @@ export function goalTotals(rows:UsageRecord[],grantId:string,demandId?:string,pa
     incomplete:partial||!demandId||match.length-planning.length<workerCalls||match.some(r=>r.tokens==null),
     rows:match.map(r=>({agent:r.agent,kind:r.kind,status:r.result,tokens:r.tokens,durationMs:r.duration,cacheRead:r.tokenUsage?.cacheRead}))};
 }
-export async function goalUsage(dir:string,record:CoordinationRecord,demandId?:string){
+// Concurrent native processes overlap. Sum their union for wall-clock time;
+// the sum of individual durations is only an effort metric.
+export function usageTiming(rows:UsageRecord[], start:number, end:number) {
+  if(!Number.isFinite(start)||!Number.isFinite(end)||end<start)return {};
+  const elapsedMs=end-start;
+  let cursor=start, occupied=0;
+  for(const r of [...rows].sort((a,b)=>a.start-b.start)) {
+    if(r.duration==null||r.result==='started'||r.start<start||r.start+r.duration>end)return {elapsedMs};
+    const until=r.start+r.duration;
+    occupied+=Math.max(0,until-Math.max(cursor,r.start));
+    cursor=Math.max(cursor,until);
+  }
+  return {elapsedMs,overheadMs:elapsedMs-occupied};
+}
+export async function goalUsage(dir:string,record:CoordinationRecord,demandId?:string,localPlan=false,submitted?:string){
   try {
     const report=await usageReport(dir,'month');
     const data=goalTotals(report.records,record.grant.id,demandId,report.incomplete,record.calls);
-    if(demandId && !data.planningCalls)data.incomplete=true;
-    return data.calls ? data:undefined;
+    if(localPlan)data.localPlan=true;
+    if(demandId && !data.planningCalls && !localPlan)data.incomplete=true;
+    if(record.ended && submitted && demandId){
+      const rows=report.records.filter(r=>r.grantId===record.grant.id||(!r.grantId&&r.demandId===demandId));
+      const times=usageTiming(rows,Date.parse(submitted),record.ended);
+      if(data.incomplete)delete times.overheadMs;
+      Object.assign(data,times);
+    }
+    return data.calls || localPlan ? data:undefined;
   }catch{return undefined;}
 }
