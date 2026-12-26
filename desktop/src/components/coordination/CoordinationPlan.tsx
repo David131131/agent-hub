@@ -41,7 +41,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     const normal=initialChoice(setup,plan);
     update({...next,afterFirst:next.tasks.length>1 && normal.afterFirst,combine:next.tasks.length>1 && normal.combine});
   }
-  const diff = changes(setup,choice);
+  const diff = changes(setup,choice,plan,preferAutonomy);
   const issue = problem(plan,setup,choice);
   const budget = setup.remaining != null && setup.remaining < choice.tasks.length;
   const dependency = pair && (setup.forcedSequence || (plan.tasks.some(t=>t.dependsOn.length) ? tr("原计划包含前置任务") : ''));
@@ -52,7 +52,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     close();
     // Retain user edits, but never transfer a stale confirmation to another preflight.
     if (original !== setup.suggested) {
-      if (!changes({...setup,suggested:original},choice).length) update(initialChoice(setup,plan,preferAutonomy));
+      if (!changes({...setup,suggested:original},choice,plan,preferAutonomy).length) update(initialChoice(setup,plan,preferAutonomy));
       reset(setup.suggested);
     }
   }, [setup,stale]);
@@ -95,7 +95,8 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
       </div>
       <details className={hint}>
         <summary className="cursor-pointer hover:text-ink">
-          {task.sessionId ? (session ? tr("复用 ") + sessionLabel(session) : tr("工作会话已变化")) : tr("新建独立工作会话")}
+          {task.sessionId ? (session ? tr("复用 ") + sessionLabel(session) : tr("工作会话已变化")) :
+            choice.autonomy && i>0 ? tr("新建会话，从上一阶段的候选版本继续。") : tr("新建独立工作会话")}
           {task.liveInput && tr(" · 申请实时补充")} · {tr("任务范围与验收条件")}
         </summary>
         <div className="mt-2 bg-hover p-2.5 rounded-xl">{materials(plan,task)}</div>
@@ -223,12 +224,13 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
             <p>{tr("授权仅限以下分工和项目基线。追加、协助和 Hub 工具的模型请求也计入上限。额外权限、登录及采纳仍需另行确认。")}</p></>}
       </div>
       {!!diff.length && <div className={hint}><strong>{tr("与建议相比")}</strong>{diff.map((line,i)=><p key={i}>{line}</p>)}</div>}
-      {choice.tasks.map(task=>{
+      {choice.tasks.map((task,index)=>{
         const member = setup.members.find(m=>m.id===task.member);
         const session = setup.sessions.find(s=>s.id===task.sessionId);
         return <div key={task.taskId} className="space-y-2">
           <strong>{task.title}</strong>
-          <p>{member?.label} · {task.member} · {session ? sessionLabel(session) : tr("新建独立工作会话")}</p>
+          <p>{member?.label} · {task.member} · {session ? sessionLabel(session) :
+            choice.autonomy && index>0 && screen==='start' ? tr("新建会话，从上一阶段的候选版本继续。") : tr("新建独立工作会话")}</p>
           {session && <p className={hint}>{tr("将复用已有上下文。上轮 ")}{session.lastId ?? tr("无")} · {candidate(session)}</p>}
           {task.liveInput && screen==='start' && <p>{tr("本轮申请实时补充，实际可用性取决于原生成员。")}</p>}
           <div className={hint}>{materials(plan,task)}</div>

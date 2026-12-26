@@ -12,6 +12,7 @@ import { Button } from '../ui/Button';
 import { GroupSurface } from '../workSessions/GroupSurface';
 import { usage } from '../workSessions/model';
 import { ScopeSummary } from '../goals/GoalOptions';
+import { deliveryState, workingMember } from '../goals/policy';
 import { GoalStatus } from '../goals/GoalStatus';
 import { LeadGuidance } from './LeadGuidance';
 import { draftDestination, oldEvidence, offerFor } from './guidance';
@@ -101,7 +102,7 @@ export function CoordinationProgress(props: ProgressProps) {
         record={record} disabled={!!pending||stale} open={onOpenWork} act={act}/>}
       <LeadGuidance record={record} stale={stale} assist={onAssistance} work={onOpenWork}
         evidence={id=>show({type:'evidence',taskId:id})}/>
-      {record.message!==progress?.reason && <p className="text-ink-secondary">{tr(record.message)}</p>}
+      {!deliveryState(record) && record.message!==progress?.reason && <p className="text-ink-secondary">{tr(record.message)}</p>}
       <p className="text-ink-secondary tabular-nums">{tr("已调用 {0} / {1} 次 ·",calls,grant.callLimit)}
         {phase==='draft'?tr(" 仅生成草稿，未派发"):tr(" 授权截止 ") + new Date(grant.expiresAt).toLocaleString()}</p>
       {phase!=='draft' && <p className="text-ink-secondary tabular-nums">
@@ -135,18 +136,19 @@ export function CoordinationProgress(props: ProgressProps) {
 
     <div className="divide-y divide-line px-4">
       {grant.tasks.map(item=>{
+        const worker=workingMember(record,item);
         const task = tasks.find(t=>t.taskId===item.taskId);
         const round = task?.round;
-        const session = task?.sessionId;
+        const session = worker.sessionId;
         const offer=offerFor(record,item.taskId);
         const receipt=draftDestination(record,item.taskId);
         const uncertain=oldEvidence(task);
         return <div key={item.taskId} className="space-y-1.5 py-3">
           <div className="flex items-center gap-2 flex-wrap">
-            <AgentDot agent={item.member}/>
+            <AgentDot agent={worker.member}/>
             {session ? <button type="button" className="font-semibold hover:underline cursor-pointer"
-              aria-label={tr("打开工作会话 ") + item.label + ' ' + item.title} onClick={()=>onOpenWork(session)}>{item.label}</button>
-              : <strong>{item.label}</strong>}
+              aria-label={tr("打开工作会话 ") + worker.label + ' ' + item.title} onClick={()=>onOpenWork(session)}>{worker.label}</button>
+              : <strong>{worker.label}</strong>}
             <span className="flex-1 min-w-0 text-[13px]">{item.title}</span>
             <span className={task && ['failed','blocked','waiting','interrupted'].includes(task.phase)?'text-warn':'text-ink-secondary'}>
               {!task ? tr("尚无任务记录") : phase==='draft' && task.phase==='queued' ? tr("草稿未发送") : taskLabel(task.phase)}
@@ -166,7 +168,7 @@ export function CoordinationProgress(props: ProgressProps) {
             {session && <Button size="sm" onClick={()=>onOpenWork(session)}>{tr("原会话")}<ArrowUpRight size={13}/></Button>}
             {task?.phase==='waiting' && round && <Button size="sm" onClick={()=>onAssistance(round.id)}><CircleHelp size={13}/>{tr("前往协助")}</Button>}
             {round && buttons(round,item.taskId)}
-            {task && active && stoppable(task) && <Button size="sm" variant="ghost" className="ml-auto"
+            {!progress && task && active && stoppable(task) && <Button size="sm" variant="ghost" className="ml-auto"
               disabled={locked} aria-label={tr("停止 ") + item.title} onClick={()=>show({type:'stop',taskId:item.taskId})}>{tr("停止此项")}</Button>}
             {receipt?.sessionId && <Button size="sm" disabled={locked || stale}
               onClick={()=>onOpenWork(receipt.sessionId)}>{tr("打开独立草稿")} · {receipt.member}</Button>}

@@ -5,7 +5,7 @@ import type {
 import type { Plan } from '../../shared/types.js';
 import { alertLabel, validAlert } from '../briefs/usage.js';
 import { phaseName, verificationName } from '../workSessions/model.js';
-import { enableGoal, policyIssue } from '../goals/policy.js';
+import { enableGoal, policyIssue, workingMember } from '../goals/policy.js';
 import { oldEvidence } from './guidance.js';
 
 export const recordLabel = {
@@ -80,8 +80,8 @@ export function problem(plan: Plan, setup: CoordinationSetup, choice: Coordinati
   }
 }
 
-export function changes(setup: CoordinationSetup, choice: CoordinationChoice) {
-  const initial = initialChoice(setup);
+export function changes(setup: CoordinationSetup, choice: CoordinationChoice, plan?:Plan, preferAutonomy=false) {
+  const initial = initialChoice(setup,plan,preferAutonomy);
   const result: string[] = [];
   if (JSON.stringify(choice.autonomy)!==JSON.stringify(initial.autonomy))
     result.push(choice.autonomy?tr("已设置持续开发授权范围"):tr("已关闭持续开发"));
@@ -120,13 +120,14 @@ export function matchesRecord(record: CoordinationRecord, props: Pick<Coordinati
 }
 
 // A reviewer has no access to a private transcript or an isolated candidate by default.
-export function reviewText({grant,tasks,combination,phase}: CoordinationRecord) {
+export function reviewText(record: CoordinationRecord) {
+  const {grant,tasks,combination,phase}=record;
   return [
     tr("请独立评审以下分工与检查记录，指出风险和未验证项。原项目可能尚未采纳候选，请勿假定可以读取候选内容。"),
     tr("目标　") + grant.goal, tr("基线　") + (grant.base || tr("未记录")),
     ...grant.tasks.map(item => {
       const state = tasks.find(t => t.taskId === item.taskId);
-      return item.title + ' · ' + item.label + ' · ' + (!state ? tr("状态未记录") :
+      return item.title + ' · ' + workingMember(record,item).label + ' · ' + (!state ? tr("状态未记录") :
         phase==='draft' && state.phase==='queued' ? tr("草稿未发送") : taskLabel(state.phase)) +
         (state?.round?.head ? ' · ' + state.round.head : '') +
         (oldEvidence(state) ? ' · ' + tr("版本未核实，检查仅供参考") :

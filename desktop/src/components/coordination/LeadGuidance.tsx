@@ -5,6 +5,8 @@ import type {
 } from '../../shared/coordination';
 import { criterionState, needsAttention, type Criterion } from './guidance';
 
+import { deliveryState, workingMember } from '../goals/policy';
+
 function signalText(kind: LeadSignalKind) {
   const messages: Record<LeadSignalKind,string> = {
     confirmation: tr("正在等待批准，请查看 Agent Hub 的确认窗口。"),
@@ -96,13 +98,15 @@ export function LeadGuidance(props: GuidanceProps) {
   const {advice,grant}=record;
   if (!advice) return null;
   if (stale) return <p className="text-warn">{tr("进度未能核实，请刷新后再核对验收结论。")}</p>;
-  const [first,...more]=advice.signals;
-  const pending=advice.signals.filter(s=>needsAttention(s.kind)).length;
+  const signals=deliveryState(record) ? advice.signals.filter(s=>s.kind!=='review') : advice.signals;
+  const [first,...more]=signals;
+  const pending=signals.filter(s=>needsAttention(s.kind)).length;
   const action=first && nextAction(first,props);
   const owner=(s:LeadSignal)=>{
     const item=grant.tasks.find(t=>t.taskId===s.taskId);
     if (!item) return;
-    return grant.tasks.some(t=>t!==item && t.label===item.label) ? item.label+' · '+item.title : item.label;
+    const {label}=workingMember(record,item);
+    return grant.tasks.some(t=>t!==item && workingMember(record,t).label===label) ? label+' · '+item.title : label;
   };
   return <div className="space-y-2 py-1" data-lead-advice="">
     {first && <div className="flex gap-2 items-start">
