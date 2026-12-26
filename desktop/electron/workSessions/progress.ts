@@ -1,5 +1,4 @@
-import { trackEdits } from '../../../src/core/journal.js';
-import { assertProject } from '../../../src/core/projectIdentity.js';
+import { watchCheckout } from './checkoutActivity.js';
 import { activityLabel, type ToolAction } from '../../../src/core/toolProgress.js';
 import type { WorkRound } from '../../src/shared/workSessions.js';
 
@@ -10,18 +9,22 @@ type Live = NonNullable<WorkRound['live']>;
 export function workProgress(round: WorkRound, signal: AbortSignal, notify: () => void) {
   let stopWatch: (() => void) | undefined;
   let lastNotice = 0;
-  let lastToolNotice = 0;
+  let lastToolNotice: number | undefined;
+  let pendingTool: NodeJS.Timeout | undefined;
   const active = () => !signal.aborted && !round.ended && round.phase !== 'stopping';
-  function step(message: string) {
+  function step(message: string, announce = true) {
     if (!active()) return;
     if (round.activity.at(-1) !== message) round.activity = [...round.activity, message].slice(-24);
     round.message = message;
-    notify();
+    if (announce) notify();
   }
   function clear() {
-    // trackEdits may flush queued events on close. Retire this observation
-    // first so a previous call cannot update an assistance or approval wait.
+    // Retire this observation before closing its resources. A previous
+    // call must not update an assistance or approval wait.
     delete round.live;
+    clearTimeout(pendingTool);
+    pendingTool = undefined;
+    lastToolNotice = undefined;
     const stop = stopWatch;
     stopWatch = undefined;
     stop?.();
@@ -53,26 +56,10 @@ export function workProgress(round: WorkRound, signal: AbortSignal, notify: () =
       stage('executing', message);
       const live = round.live;
       if (!live || !active()) return;
-      try {
-        assertProject(cwd, key);
-        // Uses native directory events on macOS/Windows and shallow events
-        // elsewhere. Never enumerate directories or retain transient names.
-        stopWatch = trackEdits(cwd, () => {
-          if (!active() || round.phase !== 'running' || round.live !== live || round.awaitingApproval) return;
-          try {
-            assertProject(cwd, key);
-          } catch {
-            const stop = stopWatch;
-            stopWatch = undefined;
-            stop?.();
-            return;
-          }
-          observed(live, 'lastFileAt');
-        });
-      } catch {
-        // Directory observation is optional. Dispatch and delivery have
-        // independent mandatory ownership checks.
-      }
+      stopWatch = watchCheckout(cwd, key, () => {
+        if (!active() || round.phase !== 'running' || round.live !== live || round.awaitingApproval) return;
+        observed(live, 'lastFileAt');
+      });
       return live;
     }
     return {
@@ -83,12 +70,28 @@ export function workProgress(round: WorkRound, signal: AbortSignal, notify: () =
       onOutput(_chunk: string, _stream: 'stdout' | 'stderr', tool?: ToolAction) {
         // Free text and arbitrary JSON are never a tool event.
         const label = tool && activityLabel(tool);
-        if (!label || !executing(label)) return;
+        if (!label) return;
+        const live = executing(label);
+        if (!live) return;
         const now = Date.now();
         round.lastToolAt = now;
-        if (label !== round.activity.at(-1) || now < lastToolNotice || now - lastToolNotice >= 5000) {
+        const changed = label !== round.activity.at(-1);
+        // A single packet can contain hundreds of rapid tool changes. Keep
+        // the bounded history, but announce at most one snapshot per second.
+        step(label, false);
+        const age = lastToolNotice === undefined ? Infinity : now - lastToolNotice;
+        if (age < 0 || age >= (changed ? 1000 : 5000)) {
+          clearTimeout(pendingTool);
+          pendingTool = undefined;
           lastToolNotice = now;
-          step(label);
+          notify();
+        } else if (changed && !pendingTool) {
+          pendingTool = setTimeout(() => {
+            pendingTool = undefined;
+            if (!active() || round.live !== live || round.phase !== 'running') return;
+            lastToolNotice = Date.now();
+            notify();
+          }, 1000 - age).unref();
         }
       },
     };
