@@ -1,4 +1,4 @@
-import { usageReportFor } from './usage.js';
+import { parseAntigravity, planning, planningHint } from './antigravity.js';
 import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
 import { dirname } from 'node:path';
@@ -11,13 +11,8 @@ import { CliAdapter } from './base.js';
 type GeminiConfig = HubConfig['agents']['gemini'];
 
 interface AgyJson {
-  usage?: unknown;
-  usageMetadata?: unknown;
-  response?: string;
-  conversation_id?: string;
   status?: string;
   error?: unknown;
-  structured_output?: unknown;
 }
 
 /** Gemini through the Antigravity CLI, driven with `agy -p … --output-format json`. */
@@ -72,7 +67,8 @@ export class GeminiAdapter extends CliAdapter {
   buildArgs(prompt: string, opts: AgentRunOptions): string[] {
     if (opts.images?.length)
       prompt += `\n本轮图片请逐一用 read_file 读取，若不可用请明确说明，不得虚构内容。\n${opts.images.join('\n')}`;
-    const full = opts.systemPrompt ? `${opts.systemPrompt}\n\n---\n\n${prompt}` : prompt;
+    const system = planning(opts) ? [opts.systemPrompt, planningHint].filter(Boolean).join('\n\n') : opts.systemPrompt;
+    const full = system ? `${system}\n\n---\n\n${prompt}` : prompt;
     const args = ['-p', full, '--output-format', 'json'];
     if (opts.mode !== 'worker' || opts.isolatedMedia)
       args.push('--sandbox', '--disable-slash-commands', '--mode', opts.mode === 'worker' ? 'accept-edits' : 'plan');
@@ -110,36 +106,28 @@ export class GeminiAdapter extends CliAdapter {
       onOutput: opts.onOutput,
     });
     const base = { exitCode: exec.exitCode, durationMs: exec.durationMs, stdout: exec.stdout, stderr: exec.stderr };
-    const json = extractJson(exec.stdout) as AgyJson | undefined;
-    if (!json || typeof json !== 'object') {
-      return { ...base, ok: false, text: exec.stdout.trim(), error: this.failure(exec, 'Antigravity 没有返回结果') };
+    const parsed = parseAntigravity(exec.stdout, opts);
+    const { tokens, tokenUsage } = parsed;
+    const result = { ...base, tokens, tokenUsage };
+    const lead = planning(opts);
+    const prefix = lead ? 'Gemini 未能生成有效计划。' : 'Antigravity 未能完成请求。';
+    if (exec.aborted || exec.timedOut || exec.spawnError)
+      return { ...result, ok: false, text: '', error: this.failure(exec, '') };
+    if (parsed.denied && (lead || parsed.invalid))
+      return {
+        ...result, ok: false, text: '', errorKind: 'denied',
+        stderr: '',
+        error: prefix + '非交互模式下工具请求被拒绝。' + (lead ? '请补充必要材料，或将需要授权的操作留到执行阶段。' : '请核对本次操作权限。'),
+      };
+    if (exec.exitCode !== 0 || parsed.failed) {
+      const reason = parsed.error || this.failure({ ...exec, stdout: '' }, 'Antigravity 运行失败');
+      return { ...result, ok: false, text: '', error: reason };
     }
-    const text = typeof json.response === 'string' ? json.response : '';
-    // agy has no trusted per-thread baseline. Preserve a resumed raw report
-    // without asserting whether it includes previous turns.
-    const usage = usageReportFor(json.usage, 'gemini', opts.resumeId ? 'unknown' : 'turn');
-    const statusOk = !json.status || /^success$/i.test(json.status);
-    const ok =
-      exec.exitCode === 0 &&
-      Boolean(text.trim() || json.structured_output) &&
-      statusOk &&
-      !json.error &&
-      !exec.timedOut &&
-      !exec.aborted;
-    const errText = typeof json.error === 'string' ? json.error : json.error ? JSON.stringify(json.error) : undefined;
-    return {
-      ...base,
-      ok,
-      text,
-      structured: json.structured_output ?? (opts.schema && text ? extractJson(text) : undefined),
-      sessionId: json.conversation_id,
-      ...(usage.tokenUsage ? usage : usageReportFor(json.usageMetadata, 'gemini', 'request')),
-      error: ok
-        ? undefined
-        : exec.timedOut || exec.aborted
-          ? this.failure(exec, '')
-          : (errText ??
-            (exec.exitCode === 0 && !text ? 'Antigravity 返回格式异常' : this.failure(exec, 'Antigravity 运行失败'))),
-    };
+    if (parsed.invalid)
+      return {
+        ...result, ok: false, text: '', errorKind: 'service', stderr: '',
+        error: prefix + (opts.schema ? '原生客户端没有返回可核对的完整结构。' : '原生客户端未返回正文或返回格式异常。'),
+      };
+    return { ...result, ok: true, text: parsed.text, structured: parsed.structured, sessionId: parsed.sessionId };
   }
 }
