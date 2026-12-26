@@ -81,9 +81,18 @@ export function projectHints(dir:string,key:string){
   return entry;
 }
 
+// Display only verbatim, affirmative validation sentences. The full request
+// is always retained, including exclusions. This is never a command parser.
+export function statedAcceptance(request:string) {
+  const affirmative=/验收|(?:补(?:充|齐)?|新增|添加|增加|运行|执行|编写|通过)[^。！？；\n]{0,28}(?:回归|测试|用例)|(?:运行|执行|通过)\s*(?:npm|pnpm|yarn|node|pytest|cargo|go|bun|deno)\b|\b(?:run|add|write|pass|include)\b[^.!?\n]{0,36}\b(?:tests?|coverage|checks?|pytest|regressions?)\b/i;
+  const excluded=/不要|不得|不应|不能|无需|暂不|不准|不必|不许|禁止|不运行|跳过|请勿|先别|别运行|不需要|\b(?:no|not|never|don't|skip|avoid|without)\b/i;
+  const lines=request.match(/[^。！？；\n]+(?:[。！？；\n]|$)/gu)??[];
+  return [...new Set(lines.map(s=>s.trim()).filter(s=>s.length<=360 && affirmative.test(s)&&!excluded.test(s)))].join('\n');
+}
+
 export function localPlan(route:LeadRoute):Plan {
   if(route.level!=='local'||!route.member)throw Error('缺少本地分工。');
   const title=route.request.trim().replace(/\s+/g,' ').split(/[。！？\n]/)[0].slice(0,96)||'Project task';
   return {goal:title,summary:'',tasks:[{id:'work',title,type:'general',agent:route.member,
-    instructions:route.request,dependsOn:[], acceptance:''}]};
+    instructions:route.request,dependsOn:[], acceptance:statedAcceptance(route.request)}]};
 }

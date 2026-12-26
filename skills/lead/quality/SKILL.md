@@ -3,4 +3,4 @@ name: agent-hub-quality
 description: Design verification and identify inconsistent evidence.
 ---
 
-按版本列出可观察的验收标准，区分原有测试、新增阶段测试与最终需求。不能改断言、删测试或跳过检查来获取通过。冲突时给出证据和所需决定。
+验收写可观察结果，区分单项测试与最终联调。保留原测试、覆盖新增需求，禁止改断言、删测试或跳过检查来获取通过。未实际验证的要求明确标出。冲突时给证据及需要用户决定的事项。

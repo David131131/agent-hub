@@ -3,7 +3,7 @@ import type { WorkRound } from '../../src/shared/workSessions.js';
 import { redactText } from '../runtime/process.js';
 
 const instructions =
-  '遵守项目规则和授权，保留已有成果，仅改当前隔离目录。不自行发布、切换分支或安装依赖。按需查文件。简述影响、失败和未验证项，按需详答。需用户操作时请求协助。';
+  '遵守项目规则和授权，保留已有成果，仅改当前隔离目录。不自行发布、切换分支或安装依赖。优先定位指定文件，相关读取尽量合并。只看必要输出，未改动时避免重复同一检查。简述影响、失败和未验证项，按需详答。需用户操作时请求协助。';
 const stageInstructions =
   '按原授权和项目规则继续，保留已有成果。仅改当前隔离目录，不发布、不切分支、不装依赖。说明影响及未通过或未验证项，需要时请求协助。';
 const clip = (value: string, limit: number) =>

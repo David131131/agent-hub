@@ -42,6 +42,9 @@ export const coordinationGrant = z
     ref: z.string().startsWith('refs/heads/').max(1024).or(z.literal('')),
     goal: z.string().max(32000),
     tasks: z.array(task).min(1).max(8),
+    joinCheck:z.object({
+      taskId:name,title:name,instructions:z.string().min(1).max(16000),acceptance:z.string().max(16000).optional(),
+    }).strict().optional(),
     strategy: z.enum(['solo','continue','review','parallel']).optional(),
     autonomy: goalPolicy.optional(),
     backupMembers: z.array(backupMember).max(3).optional(),
@@ -60,6 +63,9 @@ export const coordinationGrant = z
           g.afterFirst === g.tasks.length > 1 &&
           g.autonomy.backups.join(',') === (g.backupMembers ?? []).map((m) => m.id).join(',')
         : g.tasks.length <= 2 && !g.backupMembers) &&
+      (!g.joinCheck || (g.strategy==='parallel' && g.combine && !g.afterFirst && !g.autonomy &&
+        g.tasks.length===2 && g.tasks[0].member!==g.tasks[1].member &&
+        g.tasks.every(t=>t.taskId!==g.joinCheck?.taskId))) &&
       g.tasks.length <= g.callLimit &&
       (g.autonomy || g.tasks.length === 2 || (!g.afterFirst && !g.combine)) &&
       new Set(g.tasks.map((t) => t.taskId)).size === g.tasks.length &&

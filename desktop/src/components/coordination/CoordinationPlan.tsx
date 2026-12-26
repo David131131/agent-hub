@@ -1,3 +1,4 @@
+import { JoinCheckNotice } from './JoinCheckNotice.js';
 import { tr } from '../../i18n/index.js';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { FilePenLine, ListChecks, Pencil, RefreshCw, ShieldCheck, Undo2, X } from 'lucide-react';
@@ -70,7 +71,8 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
   const diff = changes(setup,choice,plan,preferAutonomy);
   const issue = problem(plan,setup,choice);
   const budget = setup.remaining != null && setup.remaining < minimum;
-  const dependency = pair && (setup.forcedSequence || (plan.tasks.some(t=>t.dependsOn.length) ? tr("原计划包含前置任务") : ''));
+  const checklist=choice.strategy==='parallel' && setup.joinCheck ? <JoinCheckNotice check={setup.joinCheck}/> : null;
+  const dependency = pair && !checklist && (setup.forcedSequence || (plan.tasks.some(t=>t.dependsOn.length) ? tr("原计划包含前置任务") : ''));
   const blocked = busy || stale || !!issue;
   const noStart = budget || draftOnly(setup);
   const close = () => show(undefined);
@@ -141,7 +143,9 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-2 text-ink-secondary"><ListChecks size={14}/>{choice.strategy ? tr("Lead 协调") : tr("Lead 协调计划 · ")+strategy}</p>
         <h4 className="mt-1 font-semibold text-[14px]">{plan.goal || plan.summary}</h4>
-        {plan.summary && plan.summary!==plan.goal && <p className="text-ink-secondary mt-1">{plan.summary}</p>}
+        {plan.summary && plan.summary!==plan.goal && (choice.strategy ?
+          <details className="text-ink-secondary mt-1"><summary className="cursor-pointer">{tr('查看最初的规划说明')}</summary>
+            <p className="select-text">{plan.summary}</p></details> : <p className="text-ink-secondary mt-1">{plan.summary}</p>)}
       </div>
       <Button variant="ghost" size="sm" disabled={busy} aria-label={tr("重新检查协调条件")} onClick={refresh}><RefreshCw size={14}/></Button>
     </header>
@@ -151,6 +155,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
       fixed={plan.tasks.length>2} disabled={busy||stale}/>}
     <PlanAdvice setup={setup} choice={choice}/>
     <div className="px-4 divide-y divide-line">{rows}</div>
+    {checklist}
     <div className="px-4 pb-3 space-y-1 text-ink-secondary">
       <p>{calls} · {choice.minutes || tr("待填")}{tr(" 分钟 · ")}{alertLabel(choice.tokenAlert)}</p>
       <p>{tr("工作副本隔离 · ")}{tr(setup.permission)}{tr("。追加、协助和 Hub 工具的模型请求也计入上限。")}</p>
@@ -219,11 +224,12 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
           <details className={hint}><summary className="cursor-pointer">{tr("原任务说明与验收")}</summary>{materials(plan,task)}</details>
         </fieldset>;
       })}
+      {checklist}
       {pair && <div className="space-y-2">
         {!choice.strategy && <label className={input}><input type="checkbox" disabled={!!dependency} checked={choice.afterFirst}
           onChange={e=>update({...choice,afterFirst:e.target.checked})}/>{tr("第二项等待第一项产出新候选")}</label>}
         {dependency && <p className="text-xs text-warn">{tr(dependency)}</p>}
-        <label className={input}><input type="checkbox" checked={choice.combine}
+        <label className={input}><input type="checkbox" checked={choice.combine} disabled={!!checklist}
           onChange={e=>update({...choice,combine:e.target.checked})}/>{tr("组合两个候选并检查")}</label>
       </div>}
       <div className="grid grid-cols-2 gap-3">
@@ -248,6 +254,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
           onClick={()=>send(screen)}>{screen==='start'?tr("按此计划协调"):tr("确认生成草稿")}</Button>
       </>}>
       <h3 className="font-semibold">{plan.goal}</h3>
+      {checklist}
       <PlanAdvice setup={setup} choice={choice}/>
       <div className="rounded-xl border border-line p-3 bg-surface space-y-1 text-xs">
         {setup.base ? <p>{setup.ref || tr("当前分支")} · <code className="select-text">{setup.base}</code></p>

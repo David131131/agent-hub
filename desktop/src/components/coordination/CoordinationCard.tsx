@@ -1,3 +1,4 @@
+import { JoinCheckNotice } from './JoinCheckNotice.js';
 import { tr } from '../../i18n/index.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw } from 'lucide-react';
@@ -186,6 +187,7 @@ function Card(props: CoordinationProps) {
         const result = await perform(command);
         return result && 'grant' in result ? result : undefined;
       }}/>}
+    {record?.grant.joinCheck && <JoinCheckNotice check={record.grant.joinCheck}/>}
     {record?.progress && (record.ended || record.phase==='interrupted') && props.onLeadDraft &&
       <GoalFollowup key={record.grant.id} record={record} disabled={busy||stale} append={props.onLeadDraft}/>}
   </section>;

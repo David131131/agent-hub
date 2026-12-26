@@ -1,4 +1,5 @@
 import { AlertCircle, ArrowRight, ListChecks } from 'lucide-react';
+import { minimumCalls } from '../strategy/model.js';
 import { tr } from '../../i18n/index.js';
 import type {
   CoordinationChoice, CoordinationRecord, CoordinationSetup, LeadSignal, LeadSignalKind,
@@ -51,7 +52,7 @@ export function PlanAdvice({setup,choice}:{setup:CoordinationSetup;choice:Coordi
     strategy==='sequence' ? (setup.forcedSequence && tr(setup.forcedSequence)) || tr("先取得第一项的候选版本，再开始第二项。") :
       tr("两项任务可各自推进，完成后核对各自的改动。");
   const signals=advice.signals.filter(s=>(!s.taskId || choice.tasks.some(t=>t.taskId===s.taskId)) &&
-    (s.kind!=='budget' || setup.remaining===undefined || setup.remaining<choice.tasks.length) &&
+    (s.kind!=='budget' || setup.remaining===undefined || setup.remaining<minimumCalls(choice)) &&
     (choice.tasks.length>1 || !['duplicate','overlap'].includes(s.kind)));
   return <div className="px-4 mt-1 text-ink-secondary" data-lead-advice="">
     {!choice.strategy && <p>{strategy===advice.strategy ? tr("建议理由") : tr("当前安排")} · {reason}</p>}

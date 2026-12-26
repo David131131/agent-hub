@@ -11,21 +11,39 @@ export function singleEdit(message: string): boolean {
 }
 
 // Advisory only. Never turn model prose into filesystem access or a hard dependency.
-const writeVerb = /修改|改写|更新|调整|编辑|重构|修复|新增|添加|创建|写入|删除|替换|完善|实现|改动|改为|\b(?:edit|create|write|update|modify|add|fix|change|refactor|delete|replace|append|implement)\b/i;
-const reference = /只读|不要|不改|禁止|无需|参考|查阅|读取|查看|审阅|阅读|检查|参照|\b(?:read|inspect|review|refer to|based on|do not|don't|without|check)\b/i;
+// Read and write instructions can occur in the same sentence. Associate each
+// path with the nearest action instead of exempting the whole sentence on a
+// single "read" or treating a shared input as an output. Consume negated verbs
+// as one action. An action must not match the "edit" in e.g. src/edit.ts.
+const zhWrite = '修改|改写|更新|调整|编辑|重构|修复|新增|添加|创建|新建|写入|删除|替换|完善|实现|改动|改为|改造|改(?=\\s|[a-z./])';
+const enWrite = '(?:edit|create|write|update|modify|add|fix|change|refactor|delete|replace|append|implement|changing|modifying|editing)';
+const zhRead = '(?:不要|不能|不可|不得|禁止|无需|避免|请勿|不应|不|别)\\s*(?:' + zhWrite + '|动|碰|写)|只读|参考|查阅|读取|查看|审阅|阅读|检查|参照|根据|依据|保留|不改|按(?=\\s|[a-z./])';
+const enRead = "(?:(?:do not|don['’]t|never|without|avoid)\\s+" + enWrite + '|read|inspect|review|refer to|based on|according to|check|preserve|leave)';
+const action = new RegExp(
+  '(?<![\\w./-])(?:(?<read>' + zhRead + '|' + enRead + '(?![\\w./-]))|' + zhWrite + '|' + enWrite + '(?![\\w./-]))', 'giu',
+);
 const file = /^(?:\.\/)?(?:[\p{L}\p{N}_.@-]+\/)*[\p{L}\p{N}_.@-]+\.[a-z][\w-]{0,12}$/iu;
 
 export function writeTargets(task: PlannedTask): Set<string> {
   const paths = new Set<string>();
+  function collect(chunk: string) {
+    for (const part of chunk.replace(/在(?=[a-z.])/gi,' ').split(/[\s、：()（）“”‘’"'\x60\[\],]+/u)) {
+      const path = part.replace(/[.!?]$/, '').replace(/^\.\//, '').normalize('NFC');
+      if (path.length > 512 || path.includes('..') || /\.(com|org|net|cn|io)$/i.test(path) || !file.test(path)) continue;
+      paths.add(path);
+    }
+  }
   for (const text of [task.title, task.instructions]) {
-    for (const clause of text.split(/[\n。！？；;，]/)) {
-      if (!writeVerb.test(clause) || reference.test(clause)) continue;
-      const normalized = clause.replace(/\\/g, '/').replace(/(?:修改|更新|编辑|创建|写入|调整|修复|新增|添加|改写|删除|替换|重构|实现|在)(?=[a-zA-Z.])/g, ' ');
-      for (const part of normalized.split(/[\s、：()（）“”‘’"'\x60\[\],]+/u)) {
-        const path = part.replace(/[.!?]$/, '').replace(/^\.\//, '').normalize('NFC');
-        if (path.length > 512 || path.includes('..') || /\.(com|org|net|cn|io)$/i.test(path) || !file.test(path)) continue;
-        paths.add(path);
+    for (const clause of text.replace(/\\/g,'/').split(/[\n。！？；;，]|(?<=\.)\s+(?=[A-Z])/u)) {
+      let begin = 0;
+      let write = false;
+      for (const m of clause.matchAll(action)) {
+        // Accommodate "在 src/App.tsx 中添加标题".
+        if (write || (begin===0 && !m.groups?.read)) collect(clause.slice(begin,m.index));
+        write = !m.groups?.read;
+        begin = m.index! + m[0].length;
       }
+      if (write) collect(clause.slice(begin));
     }
   }
   return paths;

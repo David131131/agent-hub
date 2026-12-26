@@ -1,6 +1,7 @@
 import type {Plan,AgentId} from '../src/shared/types.js';
 import type {CoordinationChoice,CoordinationSetup,StrategyAdvice,TaskGrant,GoalUsage,CoordinationRecord} from '../src/shared/coordination.js';
-import {writeTargets} from '../../src/core/scheduling.js';
+import {schedule, writeTargets} from '../../src/core/scheduling.js';
+import { hasSupportingTasks, stagesRequested } from './strategyShape.js';
 import {skillIds,skillSettings} from '../../src/core/leadSkills/index.js';
 import {usageReport} from '../../src/core/usageStore.js';
 import type {UsageRecord} from '../../src/core/usage.js';
@@ -25,8 +26,14 @@ export function strategyFor(plan:Plan,setup:CoordinationSetup,pinned:AgentId[]=[
   if(!disabled.includes('quality') && /独立(?:复核|检查|评审|审查)|交叉(?:检查|审核)|independent(?:ly)? (?:code )?(?:review|verify|validation)|second opinion/i.test(request||plan.goal))
     return {...manual,recommended:'review',reason:'review'};
   if(plan.tasks.length===1)return {...manual,recommended:'solo',reason:'one'};
+  const goal=request||plan.goal;
+  if(!pinned.length && !stagesRequested(goal) && setup.joinCheck && available.length>=2 &&
+     choices.slice(0,2).every(t=>available.some(m=>m.id===t.member)) && choices[0].member!==choices[1].member)
+    return {...manual,recommended:'parallel',reason:'independent'};
+  if(hasSupportingTasks(plan,goal))
+    return {...manual,recommended:'solo',reason:'supporting'};
   const linked=!!setup.forcedSequence || plan.tasks.some(task=>task.dependsOn.length);
-  if(linked || /分阶段|持续开发|按阶段|multi.?stage|continu(?:ous|e) development/i.test(request||plan.goal)){
+  if(linked || stagesRequested(goal)){
     const native=(m:typeof member)=>m?.engine==='native' && m.resume==='native';
     const next=native(member)?member:!pinned.length?available.find(native):undefined;
     if(next&&!disabled.includes('continuous'))return {...manual,primary:next.id,recommended:'continue',reason:'linked'};
@@ -34,7 +41,7 @@ export function strategyFor(plan:Plan,setup:CoordinationSetup,pinned:AgentId[]=[
   }
   const paths=plan.tasks.map(writeTargets);
   if(plan.tasks.length===2 && !pinned.length && available.length>=2 && paths.every(set=>set.size>0) &&
-      ![...paths[0]].some(file=>paths[1].has(file)) && new Set(choices.map(t=>t.member)).size===2)
+      schedule(plan).waves.length===1 && choices.every(t=>available.some(m=>m.id===t.member)) && new Set(choices.map(t=>t.member)).size===2)
     return {...manual,recommended:'parallel',reason:'independent'};
   return manual;
 }
@@ -44,10 +51,13 @@ export function checkStrategy(plan:Plan,setup:CoordinationSetup,c:CoordinationCh
   if(!mode)return;
   const first=c.tasks[0];
   const mismatch=()=>Error('请重新核对执行策略与计划。');
-  if(!setup.strategy||!first||c.tasks.length!==plan.tasks.length||
+  const join=mode==='parallel' && setup.joinCheck;
+  if(join && (plan.tasks.length!==3 || plan.tasks[2].id!==join.taskId || !c.combine))throw mismatch();
+  if(!setup.strategy||!first||c.tasks.length!==(join?2:plan.tasks.length)||
     c.tasks.some((t,i)=>t.taskId!==plan.tasks[i].id))throw mismatch();
   if(mode==='parallel'){
-    if(c.tasks.length!==2||setup.forcedSequence||c.autonomy||c.afterFirst||first.member===c.tasks[1].member)throw mismatch();
+    if(c.tasks.length!==2||(!join&&setup.forcedSequence)||c.autonomy||c.afterFirst||first.member===c.tasks[1].member||
+       schedule({...plan,tasks:plan.tasks.slice(0,2)}).waves.length!==1)throw mismatch();
     return;
   }
   if(c.tasks.some((t,i)=>t.member!==first.member||i>0&&!!t.sessionId)||c.combine)throw mismatch();
@@ -56,12 +66,19 @@ export function checkStrategy(plan:Plan,setup:CoordinationSetup,c:CoordinationCh
     if(!c.autonomy||c.autonomy.handoffs||c.autonomy.backups.length||m?.engine!=='native'||m.resume!=='native')throw mismatch();
   } else if(c.afterFirst || c.autonomy || c.tasks.slice(1).some(t=>t.liveInput))throw mismatch();
 }
+// Suppress only complete, verbatim acceptance sentences already being
+// sent. A substring may sit inside a negation or an unrelated example.
+export function acceptanceLine(acceptance: string|undefined,...sources:string[]) {
+  if (!acceptance) return '';
+  const sent=new Set(sources.flatMap(s=>s.split(/(?<=[。！？；])|\n/).map(line=>line.trim())));
+  return acceptance.split('\n').every(line=>sent.has(line.trim())) ? '' : '验收条件：'+acceptance;
+}
 export function mergedAssignment(plan:Plan,rows:TaskGrant[]):TaskGrant[]{
   if(rows.length===1)return rows;
   const prompt=['目标：'+plan.goal, ...rows.map((r,i)=>{
     const item=plan.tasks[i];
     return [(i+1)+'. '+r.title,item.instructions!==r.title && item.instructions!==plan.goal?item.instructions:'',
-     item.acceptance?'验收条件：'+item.acceptance:''].filter(Boolean).join('\n');
+     acceptanceLine(item.acceptance,plan.goal,r.title,item.instructions)].filter(Boolean).join('\n');
   }), '在同一工作副本中完成以上全部要求。汇报改动、验收和未完成项。不要发布或采纳。'].join('\n\n');
   if(prompt.length>16000)throw Error('单轮材料超过上限，请精简或使用分阶段执行。');
   return [{...rows[0],prompt,acceptance:rows.map(t=>t.acceptance).filter(Boolean).join('\n')||undefined,

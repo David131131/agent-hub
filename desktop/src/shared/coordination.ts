@@ -5,7 +5,7 @@ import type { ConsultationMember } from './consultations.js';
 export type LeadStrategy = 'solo' | 'continue' | 'review' | 'parallel';
 export interface StrategyAdvice {
   recommended: LeadStrategy | 'manual';
-  reason: 'one' | 'linked' | 'independent' | 'review' | 'assigned' | 'uncertain';
+  reason: 'one' | 'linked' | 'supporting' | 'independent' | 'review' | 'assigned' | 'uncertain';
   primary?: AgentId;
   skills: string[];
 }
@@ -46,7 +46,16 @@ export interface TaskGrant extends TaskChoice {
   candidateHead?: string;
   reason: string;
 }
+// A read-only final check stays visible on the authorized record. It cannot
+// supply a command, invoke another worker or attest that an item passed.
+export interface JoinCheck {
+  taskId:string;
+  title:string;
+  instructions:string;
+  acceptance?:string;
+}
 export interface CoordinationGrant extends CoordinationChoice {
+  joinCheck?:JoinCheck;
   backupMembers?: WorkMember[];
   authorization?: string;
   id: string;
@@ -104,6 +113,7 @@ export interface CoordinationRecord {
   ended?: number;
 }
 export interface CoordinationSetup {
+  joinCheck?:JoinCheck;
   strategy?: StrategyAdvice;
   advice?: LeadAdvice;
   projectKey: string;

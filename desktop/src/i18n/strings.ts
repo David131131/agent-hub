@@ -1,4 +1,6 @@
 import { goalHost98 } from './goalHost98.js';
+import { lead911 } from './lead911.js';
+import { progress911 } from './progress911.js';
 import { lead910 } from './lead910.js';
 import { lead99 } from './lead99.js';
 import { goals98 } from './goals98.js';
@@ -15,6 +17,8 @@ export const english: Readonly<Record<string, string>> = {
   ...goals98,
   ...lead99,
   ...lead910,
+  ...progress911,
+  ...lead911,
   '本次规划已达到项目的 Token 提醒值。执行用量另计。':'Planning has reached the project token alert threshold. Execution is metered separately.',
   '负责人 {0} 未能生成有效计划。{1}':'Lead {0} could not produce a valid plan. {1}',
   '非交互模式下工具请求被拒绝。请补充必要材料，或将需要授权的操作留到执行阶段。':'A tool needed interactive approval. Provide the missing details or leave that step for the developer.',

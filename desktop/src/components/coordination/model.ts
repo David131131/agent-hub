@@ -48,18 +48,19 @@ export function problem(plan: Plan, setup: CoordinationSetup, choice: Coordinati
   const invalid=strategyIssue(plan,setup,choice);
   if (invalid) return invalid;
   const merged=combined(choice.strategy);
+  const join=choice.strategy==='parallel' && setup.joinCheck;
   const minimum=minimumCalls(choice);
   if (choice.autonomy) {
     if (plan.tasks.length>8 || !tasks.length || tasks.length>8) return tr("持续开发支持 1 至 8 个阶段。");
     const issue=policyIssue(setup,choice);
     if (issue) return issue;
-  } else if (!merged && (plan.tasks.length > 2 || !tasks.length || tasks.length > 2)) return tr("自动协调支持一到两项任务，请返回原计划调整。");
+  } else if (!merged && !join && (plan.tasks.length > 2 || !tasks.length || tasks.length > 2)) return tr("自动协调支持一到两项任务，请返回原计划调整。");
   if (!validAlert(choice.tokenAlert ?? 0)) return tr("Token 提醒应为 0 至 10 亿的整数。");
   if (!Number.isInteger(callLimit) || callLimit < minimum || callLimit > 12)
     return tr("调用上限必须是 ") + minimum + tr(" 至 12 的整数。");
   if (!Number.isInteger(minutes) || minutes < 5 || minutes > 180) return tr("授权时长应为 5 至 180 分钟的整数。");
   if (tasks.length === 1 && (choice.combine || choice.afterFirst)) return tr("单项任务无需组合或依赖交接。");
-  if (!merged && tasks.length === 2 && setup.forcedSequence && !choice.afterFirst) return setup.forcedSequence;
+  if (!merged && !join && tasks.length === 2 && setup.forcedSequence && !choice.afterFirst) return setup.forcedSequence;
   const sessions = new Set<string>();
   const previous = new Set<string>();
   let index = -1;
@@ -97,6 +98,10 @@ export function changes(setup: CoordinationSetup, choice: CoordinationChoice, pl
     result.push(choice.autonomy?tr("已设置持续开发授权范围"):tr("已关闭持续开发"));
   for (const task of initial.tasks) {
     const row = choice.tasks.find(t => t.taskId === task.taskId);
+    if (!row && choice.strategy==='parallel' && setup.joinCheck?.taskId===task.taskId) {
+      result.push(tr("组合验收清单")+' · '+task.title);
+      continue;
+    }
     if (!row) { result.push(tr("移除「") + task.title + '」'); continue; }
     if (row.title !== task.title) result.push('「' + task.title + tr("」改为「") + row.title + '」');
     if (row.member !== task.member) result.push(row.title + tr(" · 负责人由 ") + task.member + tr(" 改为 ") + row.member);

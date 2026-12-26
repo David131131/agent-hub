@@ -1,4 +1,5 @@
-import {strategyFor,checkStrategy,mergedAssignment,goalUsage} from './strategy.js';
+import {joinCheckFor} from './strategyShape.js';
+import {strategyFor,checkStrategy,mergedAssignment,goalUsage,acceptanceLine} from './strategy.js';
 import { planAdvice, progressAdvice, reassignmentOffers, uncertainDelivery } from './leadAdvice.js';
 import type { Reassignment } from '../src/shared/coordination.js';
 import { tr } from '../src/i18n/index.js';
@@ -63,10 +64,11 @@ export function bindTasks(plan: Plan, setup: CoordinationSetup, choice: Coordina
   const { tasks, callLimit, afterFirst, combine } = choice;
   const folded=choice.strategy==='solo'||choice.strategy==='review';
   checkStrategy(plan,setup,choice);
+  const join = choice.strategy==='parallel' && setup.joinCheck;
   if (callLimit < (folded?1:tasks.length) || (tasks.length === 1 && (afterFirst || combine)))
     throw Error('请检查任务数、顺序和授权次数。');
   if (choice.autonomy ? combine || afterFirst !== (tasks.length > 1) || tasks.slice(1).some(t=>t.sessionId)
-       : !folded && (tasks.length>2 || plan.tasks.length>2)) throw changed();
+       : !folded && (tasks.length>2 || (!join && plan.tasks.length>2))) throw changed();
   const seen = new Set<string>();
   const used = new Set<string>();
   let prior = -1;
@@ -80,7 +82,7 @@ export function bindTasks(plan: Plan, setup: CoordinationSetup, choice: Coordina
   });
   if (
     !folded && !afterFirst &&
-    ((tasks.length > 1 && setup.forcedSequence) || schedule({ ...plan, tasks: selected }).waves.length > 1)
+    ((tasks.length > 1 && !join && setup.forcedSequence) || schedule({ ...plan, tasks: selected }).waves.length > 1)
   )
     throw Error('两项有依赖或修改相同文件，请按顺序执行。');
   const bound=tasks.map((item, i) => {
@@ -98,7 +100,7 @@ export function bindTasks(plan: Plan, setup: CoordinationSetup, choice: Coordina
         item.title===plan.goal && plan.tasks.length===1 ? '' : '目标：' + plan.goal,
       item.title !== plan.goal ? '本项：' + item.title : '',
       task.instructions !== plan.goal && task.instructions !== item.title ? task.instructions : '',
-      task.acceptance ? '验收条件：' + task.acceptance : '',
+      acceptanceLine(task.acceptance,plan.goal,item.title,task.instructions),
       '只处理这项分工，说明实际改动、验证结果与未验证项。不要发布或采纳改动。',
     ]
       .filter(Boolean)
@@ -141,6 +143,11 @@ export function approvalText(dir: string, setup: CoordinationSetup, grant: Coord
     ...(grant.tokenAlert ? [tr("本次委托累计报告 ") + grant.tokenAlert.toLocaleString() + tr(" Token 后，后续每次派发前询问。已在执行的调用仍会消耗用量。")] : []),
     tr("沿用项目验收设置。仅在可信项目中继续，运行代码可能访问本机文件和网络。所选成员可读取项目，工作内容可能发送至其服务。不会自动采纳。"),
     tr("复用会话会带入已有上下文。若切换过外部账号，请取消并新建会话。"),
+    ...(grant.joinCheck ? [
+      tr('组合验收清单')+' · '+grant.joinCheck.title,
+      tr('仅运行已配置的检查，不派发第三项。其余要求需人工核对。'),
+      grant.joinCheck.instructions, ...(grant.joinCheck.acceptance ? [grant.joinCheck.acceptance] : []),
+    ] : []),
     ...grant.tasks.map((t, i) =>
       [
         String(i + 1) +
@@ -222,6 +229,8 @@ export class LeadCoordinator {
     const base = git?.base ?? '',
       ref = git?.ref ?? '';
     const authorization = digest([cid, mid, identity, policy, plan, message.overrides, config]);
+    const request = workspace.state.messages.slice(0,workspace.state.messages.indexOf(message)).reverse().find(m=>m.role==='user')?.content ?? '';
+    const joinCheck = joinCheckFor(plan,request,!!named[plan.tasks[2]?.id]);
     const revision = digest([
       authorization,
       base,
@@ -232,6 +241,7 @@ export class LeadCoordinator {
       state.remaining,
       tokenAlert,
       state.revision,
+      joinCheck, tasks,
     ]);
     const setup: CoordinationSetup = {
       projectKey: identity,
@@ -241,6 +251,7 @@ export class LeadCoordinator {
       members,
       sessions,
       reasons,
+      joinCheck,
       forcedSequence,
       permission:
         policy === 'full' ? '完全访问，可能修改工作目录外的文件' : policy === 'ask' ? '请求批准' : '自动批准（限常规操作）',
@@ -264,11 +275,13 @@ export class LeadCoordinator {
       remaining: state.remaining,
     };
     setup.advice = planAdvice(plan,setup);
-    const request = workspace.state.messages.slice(0,workspace.state.messages.indexOf(message)).reverse().find(m=>m.role==='user')?.content ?? '';
     const pins = plan.tasks.flatMap(t=>overrideFor(message.overrides,t.id)??t.agent??[]);
     setup.strategy=strategyFor(plan,setup,pins,message.leadSkills,request);
     if(message.leadRoute?.reason==='manual' && setup.strategy)
       setup.strategy={...setup.strategy,recommended:'manual',reason:'assigned'};
+    // A change of recommendation, eligibility or skill settings between
+    // preview and the native approval dialog invalidates the proposal.
+    setup.revision=digest([revision,setup.strategy]);
     return { setup, plan, authorization };
   }
   private async authorize(
@@ -290,6 +303,7 @@ export class LeadCoordinator {
     const tasks = bindTasks(plan, setup, action.choice);
     const grant: CoordinationGrant = {
       ...action.choice,
+      ...(action.choice.strategy==='parallel' && setup.joinCheck ? {joinCheck:setup.joinCheck} : {}),
       ...(action.choice.autonomy ? {authorization, backupMembers:action.choice.autonomy.backups.map(id=>{
         const m=setup.members.find(m=>m.id===id&&!m.blocked);
         if(!m)throw changed();

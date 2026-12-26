@@ -16,6 +16,7 @@ export const modeLabel=(mode:Mode)=>({
 export const rationale=(reason:StrategyAdvice['reason'])=>({
   one:tr("需求集中，一位成员即可完成，减少交接。"),
   linked:tr("任务共享文件或前后依赖，交给同一成员可保留上下文。"),
+  supporting:tr("测试和使用说明服务于同一项交付，可与实现合成一次请求。"),
   independent:tr("两项任务可以独立推进，分别检查后再审阅。"),
   review:tr("由一位成员完成开发，再请另一位成员独立复核。"),
   assigned:tr("沿用计划中指定的成员与分工。"),
@@ -26,7 +27,7 @@ export const description=(mode:Mode)=>({
   solo:tr("全部任务合成一次开发请求，保留每项要求与验收条件。"),
   review:tr("开发合成一次请求。完成后可起草独立复核，发送需另行确认并计量。"),
   continue:tr("同一成员在同一工作会话中分阶段推进，禁止自动换人。原生续接以每轮回执为准。"),
-  parallel:tr("两项任务同时派发，分别使用独立工作会话。"),
+  parallel:tr("两项任务各用一个工作会话，按可用名额启动。"),
   manual:tr("自行指定每项任务的成员、会话和执行顺序。"),
 })[mode];
 
@@ -42,7 +43,7 @@ export function eligible(member:WorkMember, mode:Mode) {
 export function unavailable(setup:CoordinationSetup, plan:Plan | undefined, mode:Mode) {
   if (mode==='manual') return;
   if (!setup.strategy) return tr("策略建议已失效，请切回手动分工。");
-  if (mode==='parallel' && (setup.suggested.tasks.length!==2 || setup.forcedSequence ||
+  if (mode==='parallel' && !setup.joinCheck && (setup.suggested.tasks.length!==2 || setup.forcedSequence ||
     plan?.tasks.some(t=>t.dependsOn.length))) return tr("仅两项互不依赖的任务可并行。");
   if (mode==='parallel' && new Set(setup.members.filter(m=>eligible(m,mode)).map(m=>m.id)).size<2)
     return tr("并行需要两位不同的可用成员。");
@@ -63,7 +64,9 @@ export function assignOwner(choice:CoordinationChoice, member:AgentId) {
 // Rebuild from the full proposal. A reduced manual plan must never turn a
 // strategy into a partial grant. Preserve matching titles and explicit limits.
 export function selectStrategy(setup:CoordinationSetup, base:CoordinationChoice, strategy:LeadStrategy):CoordinationChoice {
-  const rows=setup.suggested.tasks.map(t=>{
+  const join=strategy==='parallel' && setup.joinCheck;
+  const selected=join?setup.suggested.tasks.slice(0,2):setup.suggested.tasks;
+  const rows=selected.map(t=>{
     const old=base.tasks.find(row=>row.taskId===t.taskId);
     return old ?? {taskId:t.taskId,title:t.title,member:t.member};
   });
@@ -71,7 +74,7 @@ export function selectStrategy(setup:CoordinationSetup, base:CoordinationChoice,
   const choice:CoordinationChoice={
     strategy,tasks:rows,afterFirst:false,combine:false,minutes,callLimit,tokenAlert,
   };
-  if (strategy==='parallel') return {...choice,combine:base.autonomy?setup.suggested.combine:base.combine};
+  if (strategy==='parallel') return {...choice,combine:!!join||(base.autonomy?setup.suggested.combine:base.combine)};
   const proposed=setup.strategy?.primary;
   const available=setup.members.filter(m=>eligible(m,strategy));
   const owner=available.find(m=>m.id===proposed) ?? available.find(m=>m.id===rows[0]?.member) ?? available[0];
@@ -100,7 +103,11 @@ export function strategyIssue(plan:Plan, setup:CoordinationSetup, choice:Coordin
   if (!strategy) return;
   const issue=unavailable(setup,plan,strategy);
   if (issue) return issue;
-  if (!tasks.length || tasks.length!==plan.tasks.length || tasks.length!==setup.suggested.tasks.length ||
+  const join=strategy==='parallel' && setup.joinCheck;
+  const expected=join?2:plan.tasks.length;
+  if (join && (!choice.combine || plan.tasks.length!==3 || setup.suggested.tasks[2]?.taskId!==join.taskId ||
+      !plan.tasks.some(t=>t.id===join.taskId))) return tr("组合验收条件已变化，请重新核对计划。");
+  if (!tasks.length || tasks.length!==expected || plan.tasks.length!==setup.suggested.tasks.length ||
       tasks.some((t,i)=>t.taskId!==setup.suggested.tasks[i].taskId))
     return tr("此策略须按原顺序包含所有任务。请重新核对计划。");
   if (strategy==='parallel') {
