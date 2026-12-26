@@ -85,6 +85,8 @@ function Card(props: CoordinationProps) {
       if ('grant' in result) {
         if (!matchesRecord(result,latest.current,id.current,project.current))
           throw Error(tr("该记录不属于当前计划或项目，请重新打开对话。"));
+        if (record?.progress && (!result.progress || result.progress.revision < record.progress.revision))
+          throw Error(tr("目标进度已变化，请重新核对。"));
         if (command.type==='reassign' && !assignmentReceipt(result,command))
           throw Error(tr("未确认新草稿的去向。请先刷新，避免重复创建。"));
         id.current = result.grant.id;

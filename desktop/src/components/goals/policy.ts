@@ -1,0 +1,49 @@
+import { tr } from '../../i18n/index.js';
+import type { CoordinationChoice, CoordinationSetup } from '../../shared/coordination.js';
+import type { GoalPolicy, GoalProgress, GoalAction } from '../../shared/goals.js';
+
+export function enableGoal(choice: CoordinationChoice): CoordinationChoice {
+  return { ...choice, afterFirst:choice.tasks.length>1, combine:false,
+    autonomy:choice.autonomy ?? { mode:'smart', repairs:1, adjustments:1, handoffs:0, backups:[] },
+    tasks:choice.tasks.map((task,i)=>{
+      if (!i || !task.sessionId) return task;
+      const { sessionId, ...fresh }=task;
+      return fresh;
+    }) };
+}
+
+export function policyIssue(setup: CoordinationSetup, choice: CoordinationChoice) {
+  const p=choice.autonomy;
+  if (!p) return;
+  if (choice.combine || choice.afterFirst!==(choice.tasks.length>1) || choice.tasks.slice(1).some(t=>t.sessionId))
+    return tr("请按阶段依次执行。只有第一阶段可复用工作会话。");
+  const within=(n:number,limit:number)=>Number.isInteger(n) && n>=0 && n<=limit;
+  if (!['confirm','smart','auto'].includes(p.mode) || !within(p.repairs,2) || !within(p.adjustments,3) ||
+    !within(p.handoffs,1) || p.backups.length>3 || new Set(p.backups).size!==p.backups.length)
+    return tr("请核对自动操作范围和次数上限。");
+  if (p.handoffs && !p.backups.length) return tr("允许交接时，请明确选择可接手的成员。");
+  if (p.backups.some(id=>!p.handoffs || !setup.members.some(m=>m.id===id && !m.blocked && m.fingerprint)))
+    return tr("接手成员已不可用，请重新选择。");
+}
+
+export const modeName=(mode:GoalPolicy['mode'])=>({
+  confirm:tr("逐步确认"),smart:tr("智能推进"),auto:tr("授权内自主"),
+})[mode];
+
+export function scope(mode:GoalPolicy['mode']) {
+  return {
+    confirm:tr("下一阶段、修复和改派都先征求你的确认。"),
+    smart:tr("自动推进阶段并修复。改派或检查不完整时等你确认。"),
+    auto:tr("自动推进、修复并由指定成员接手。未配置或跳过检查时可继续，仍需人工验证。"),
+  }[mode];
+}
+
+export function controls(p: GoalProgress): GoalAction['action'][] {
+  const result: GoalAction['action'][]=[];
+  if (p.state==='interrupted') return p.canRecover ? ['recover'] : [];
+  if (!['running','pausing','paused','waiting'].includes(p.state)) return result;
+  if (p.state==='running') result.push('pause');
+  if (p.canResume && (p.state==='paused'||p.state==='waiting')) result.push('resume');
+  result.push('takeover','stop');
+  return result;
+}
