@@ -1,3 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { reviewRecord } from '../../../../src/core/review.js';
+import { checkStatus, type Check } from '../../../../src/core/verification.js';
+import { sameChecks } from './checks.js';
 import type { RepairSource } from '../../../../src/core/desktopRepair.js';
 import type { WorkRound } from '../../../src/shared/workSessions.js';
 import type { StoredWork } from '../store.js';
@@ -63,7 +68,39 @@ export function checkContinuation(
       !['verified', 'new'].includes(session.rounds.at(-2)?.continuity ?? ''))
   )
     throw Error('未能确认原生会话，已停止本轮修复，没有另开线程。');
-  return (source: RepairSource) => {
-    if (pin && (source.runId !== pin.runId || source.head !== pin.head || !source.candidateKey)) throw changed();
+  const checkout = row.checkout;
+  const resumeId = checkout?.nativeId;
+  let checks: Check[] | undefined = pin?.kind === 'repair' ? structuredClone(session.rounds.at(-2)!.checks) : undefined;
+  return {
+    checkCheckout() {
+      // The meter intentionally clears the durable ID on dispatch. Check the
+      // authorization just before taking the local ID and again at reservation.
+      if (native && (!checkout || checkout !== row.checkout || checkout.nativeId !== resumeId)) throw changed();
+    },
+    checkSource(source: RepairSource) {
+      if (!pin) return;
+      if (source.runId !== pin.runId || source.head !== pin.head || !source.candidateKey) throw changed();
+      const { run, d, range, identity } = reviewRecord(pin.runId);
+      const plan = JSON.parse(readFileSync(join(run.logDir, 'plan.json'), 'utf8'));
+      if (
+        identity !== source.key ||
+        plan.workSessionId !== pin.owner ||
+        plan.workCandidateKey !== source.candidateKey ||
+        d.outcome !== 'pending' ||
+        d.published ||
+        range.head !== source.head ||
+        range.base !== source.base ||
+        run.ref !== source.ref ||
+        checkStatus(d.verification.checks) !== d.verification.status ||
+        (pin.kind === 'stage' && d.verification.status === 'failed') ||
+        (pin.kind === 'repair' && d.verification.status !== 'failed') ||
+        (checks && !sameChecks(checks, d.verification.checks))
+      )
+        throw changed();
+      checks ??= d.verification.checks;
+    },
+    get previousChecks() {
+      return checks;
+    },
   };
 }

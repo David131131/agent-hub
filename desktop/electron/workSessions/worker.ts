@@ -1,5 +1,6 @@
 import { tr } from '../../src/i18n/index.js';
 import { checkContinuation, type AutonomyBinding } from './autonomy/turn.js';
+import { requireFailedChecks } from './autonomy/checks.js';
 import { noChange } from './autonomy/failure.js';
 import { checkPlanKey } from './recheck.js';
 import { trackCodex, type CodexMeter } from '../../../src/core/workSessions/native/codexUsage.js';
@@ -104,8 +105,8 @@ export async function perform(input: Input) {
   const { hub, mode, approve, ask } = sessions.repairContext(dir, cid);
   const { member, recipient, version } = target;
   const seed = input.inherited;
-  const pin = input.binding?.autonomy;
-  const checkPin = checkContinuation(pin, !!input.binding?.requireNativeResume, item, round, seed);
+  const pin = input.binding?.autonomy && { ...input.binding.autonomy };
+  const continuation = checkContinuation(pin, !!input.binding?.requireNativeResume, item, round, seed);
   const fork = session.forkedFrom;
   if (fork && !session.candidateId &&
     (!seed || fork.sessionId !== seed.owner || fork.candidateId !== seed.runId || fork.head !== seed.head))
@@ -114,7 +115,7 @@ export async function perform(input: Input) {
   const owner = seed?.owner ?? session.id;
   const source = await inspectRepairSource(dir, seed?.runId ?? session.candidateId, owner);
   function checkSource(current: RepairSource) {
-    checkPin(current);
+    continuation.checkSource(current);
     if (seed) {
       if (
         current.key !== item.projectKey ||
@@ -252,6 +253,7 @@ export async function perform(input: Input) {
         delete round.checkProgress;
         signal.throwIfAborted();
         if ((await G.headSha(targetDir)) !== head || !(await G.isClean(targetDir))) throw stale();
+        if (continuation.previousChecks) requireFailedChecks(continuation.previousChecks, checks);
         round.checks = checks.map((c) => ({ ...c, detail: c.detail && redactText(c.detail).slice(-3000) }));
         round.verification = checkStatus(checks);
         return { checks: round.checks, status: round.verification };
@@ -259,6 +261,8 @@ export async function perform(input: Input) {
     },
     work: async (targetDir) => {
       const targetKey = projectKey(targetDir);
+      continuation.checkCheckout();
+      if (pin && seed && item.checkout) throw stale();
       if (!item.checkout) {
         const path = join(workRoot(dir, round.id), 'work');
         await G.addWorktree(dir, path, 'agent-hub/' + round.id + '/work', source.head);
@@ -274,6 +278,7 @@ export async function perform(input: Input) {
       };
       guard();
       if (!(await G.isClean(cwd))) throw Error('上轮工作目录存在未保存改动，已保留现场。请检查运行记录。');
+      continuation.checkCheckout();
       const resumeId = checkout.nativeId;
       const { prompt: initialPrompt, tag } = workPrompt(round, pin ? [] : session.rounds, resumeId, seed, input.evidence?.head);
       const priorUsage = checkout.codexUsage;
@@ -533,6 +538,7 @@ export async function perform(input: Input) {
               reserve: (...args: Parameters<typeof binding.reserve>) => {
                 // A grant can still be refused at the meter, even after queue
                 // admission. A steer/refund cannot restore an in-flight turn.
+                if (!dispatched) continuation.checkCheckout();
                 const refund = binding.reserve(...args);
                 if (dispatched) return refund;
                 try {
