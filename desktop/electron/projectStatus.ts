@@ -6,14 +6,14 @@ import type { ProjectChanges } from '../src/shared/types.js';
 
 // Never use a display probe to authorize an operation. No external diff, no
 // optional index write, no recursive walk through new untracked directories.
-export async function readProjectStatus(dir: string, key: string, signal?: AbortSignal): Promise<ProjectChanges> {
+export async function readProjectStatus(dir: string, key: string, signal?: AbortSignal, retry=false): Promise<ProjectChanges> {
   assertProject(dir, key);
   const cap = 128 * 1024;
   const result = await runCommand('git', [
     '--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '-z',
     '--no-renames', '--untracked-files=normal', '--ignore-submodules=none', '--', '.',
   ], {
-    cwd: dir, timeoutMs: 2400, maxOutputChars: cap, signal,
+    cwd: dir, timeoutMs: retry ? 7200 : 2400, maxOutputChars: cap, signal,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
   });
   // A removed folder or a cancelled probe is not evidence about the next project.
@@ -46,23 +46,42 @@ export async function readProjectStatus(dir: string, key: string, signal?: Abort
 // A quick switch must not leave many competing status processes. A late
 // completion cannot delete a later check for the same directory.
 export class ProjectStatus {
-  private active = new Map<string, AbortController>();
+  private active = new Map<string, { key:string; job: AbortController; result:Promise<ProjectChanges> }>();
+  private slow = new Map<string,string>();
   dispose() {
-    for (const job of this.active.values()) job.abort();
+    for (const {job} of this.active.values()) job.abort();
     this.active.clear();
+    this.slow.clear();
   }
 
   async read(dir: string, key: string) {
-    this.active.get(dir)?.abort();
+    // Coalesce overlapping renderer requests. Do not cache completed Git
+    // results. A fresh project at the same path must pass an identity check.
+    assertProject(dir,key);
+    const current=this.active.get(dir);
+    if(current?.key===key && !current.job.signal.aborted) return current.result;
+    current?.job.abort();
     this.active.delete(dir);
     const oldest = this.active.keys().next().value;
     if (this.active.size >= 3 && oldest !== undefined) {
-      this.active.get(oldest)?.abort();
+      this.active.get(oldest)?.job.abort();
       this.active.delete(oldest);
     }
+    // Only a new user-initiated check gets a longer budget. Do not keep
+    // polling a slow repository or hold up the editor.
     const job = new AbortController();
-    this.active.set(dir,job);
-    try { return await readProjectStatus(dir,key,job.signal); }
-    finally { if(this.active.get(dir)===job) this.active.delete(dir); }
+    const retry=this.slow.get(dir)===key;
+    this.slow.delete(dir);
+    const result=readProjectStatus(dir,key,job.signal,retry);
+    this.active.set(dir,{key,job,result});
+    try {
+      const value=await result;
+      if (!job.signal.aborted && value.kind==='timeout') {
+        const first=this.slow.keys().next().value;
+        if(this.slow.size>=12 && first!==undefined)this.slow.delete(first);
+        this.slow.set(dir,key);
+      }
+      return value;
+    } finally { if(this.active.get(dir)?.job===job) this.active.delete(dir); }
   }
 }

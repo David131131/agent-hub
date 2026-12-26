@@ -711,7 +711,7 @@ export class WorkCenter {
       try {
         const usage = await usageReport(dir);
         const reports = usage.records.filter((r) => r.runId === round.id);
-        const totals = usageTotals(reports);
+        const totals = usageTotals(reports.map(r=>r.tokenUsage?.scope==='unknown'?{...r,tokens:undefined}:r));
         if (!usage.incomplete) {
           round.calls = totals.calls;
           round.tokens = totals.reported === totals.calls ? totals.tokens : undefined;

@@ -20,6 +20,16 @@ describe('project status for the active workspace', () => {
     git('init','-q');
     expect(await readProjectStatus(dir,key)).toEqual({kind:'repository',clean:true,files:[],limited:false});
   });
+  it('shares only concurrent checks for one identity and refreshes after completion', async () => {
+    git('init','-q');
+    const probes = new ProjectStatus();
+    const [first, second] = await Promise.all([probes.read(dir,key), probes.read(dir,key)]);
+    expect(first).toMatchObject({kind:'repository',clean:true});
+    expect(second).toBe(first);
+    writeFileSync(join(dir,'after.txt'),'new');
+    expect(await probes.read(dir,key)).toMatchObject({kind:'repository',clean:false,files:[{name:'after.txt'}]});
+    probes.dispose();
+  });
   it('shows names and change types, without reading file contents into the result', async () => {
     git('init','-q');
     writeFileSync(join(dir,'中文 a.md'),'this content stays private');

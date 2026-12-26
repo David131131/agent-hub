@@ -54,6 +54,16 @@ app.once('browser-window-created',(_,win)=>{
       console.log('Startup ms from entry' ,{sidebar,input,ready,calls});
       assert.ok(!calls.some(c=>c[0]==='C-Other'),'never scan unrelated Git roots');
       assert.ok(input<3000,'can type before the first Git check finishes');
+      if(process.argv.includes('--retry')){
+        await until('document.body.innerText.includes("A-Slow 的 Git 状态检查超时")');
+        await js('[...document.querySelectorAll("button")].find(b=>b.innerText==="重新检查").click()');
+        await until('!document.body.innerText.includes("Git 状态检查超时")');
+        await wait(3600);
+        assert.ok(!await js('document.body.innerText.includes("Git 状态检查超时")'));
+        assert.ok(await js('!!document.querySelector("textarea[aria-label=消息]")'));
+        assert.equal(calls.filter(c=>c[0]==='A-Slow'&&c[1]==='--no-optional-locks').length,2);
+        console.log('PASS slow Git recheck gets a larger budget and preserves chat');
+      }
       if(process.argv.includes('--timeout')){
         await until('document.body.innerText.includes("A-Slow 的 Git 状态检查超时")');
         await js('[...document.querySelectorAll("button")].find(b=>b.innerText==="稍后检查").click()');
@@ -71,7 +81,7 @@ app.once('browser-window-created',(_,win)=>{
       await until("document.querySelector('[data-inspector]')?.innerText.includes('note.txt')");
       assert.ok(!await js('document.body.innerText.includes("A-Slow 的 Git 状态检查超时")'));
       assert.equal(await js('localStorage.getItem("agent-hub-last-project")'),folders[1]);
-      assert.equal(calls.filter(c=>c[0]==='A-Slow').length,1);
+      assert.equal(calls.filter(c=>c[0]==='A-Slow').length,process.argv.includes('--retry')?2:1);
       assert.equal(calls.filter(c=>c[0]==='B-Fast').length,1);
       console.log('PASS selected project only, no duplicate probes or stale switch');
       clearTimeout(timer);

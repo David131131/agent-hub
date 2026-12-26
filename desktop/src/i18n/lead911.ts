@@ -1,4 +1,5 @@
 export const lead911: Readonly<Record<string,string>> = {
+  '，尚未核实改动，仍可查看对话。': '. Changes are unverified. Chat is still available.',
   '组合验收清单': 'Combined review checklist',
   '仅运行已配置的检查，不派发第三项。其余要求需人工核对。': 'Only configured checks will run. No third assignment. Verify the remaining requirements manually.',
   '组合验收条件已变化，请重新核对计划。': 'The combined checks have changed. Review the plan again.',
