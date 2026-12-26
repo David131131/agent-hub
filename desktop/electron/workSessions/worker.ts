@@ -523,15 +523,10 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
               resumeId,
               recheckAfterQueue: async () => {
                 await validate();
+                if (member.engine === 'native' && !calls) return checkStart();
                 const head = await G.headSha(cwd);
                 if (!head || !(await G.isAncestor(dir, source.head, head))) throw stale();
                 await checkedTaskTree(dir, 'work', checkout.runId, head, dir);
-                if (
-                  member.engine === 'native' &&
-                  !calls &&
-                  (head !== source.head || !(await G.isClean(cwd)))
-                )
-                  throw stale();
                 guard();
               },
               usageTag: tag,
