@@ -47,7 +47,7 @@ beforeEach(async () => {
   };
   codex = new MockAdapter('codex', (p, o) => handler(p, o), { version: 'codex-cli 0.179.0' });
   claude = new MockAdapter('claude', (_p, { cwd }) => {
-    writeFileSync(join(cwd, 'second.txt'), 'done');
+    writeFileSync(join(cwd, 'second.txt'), 'done ' + claude.calls.length);
     return { sessionId: secondId, text: 'ok', tokens: 7 };
   });
   projects = new ProjectSessions(
@@ -79,10 +79,11 @@ function pin(item: StoredWork, kind: AutonomyBinding['kind']): AutonomyBinding {
 type Input = Parameters<typeof perform>[0];
 async function execute(item: StoredWork, prompt: string, autonomy?: AutonomyBinding, validate = async () => {}) {
   const { session } = item;
+  const lastIndex = session.rounds.at(-1)?.goalStage?.index ?? -1;
   const r: WorkRound = {
     id: newRunId(),
     taskId: 'work',
-    goalStage: { id: grantId, index: session.rounds.length },
+    goalStage: { id: grantId, index: autonomy?.kind === 'repair' ? lastIndex : lastIndex + 1 },
     prompt,
     phase: 'confirming',
     started: Date.now(),
@@ -179,4 +180,137 @@ it('continues only the pinned native thread and uses fresh checks on each distin
   expect(claude.calls).toHaveLength(0);
   expect(confirm).not.toHaveBeenCalled();
   expect(git(dir, 'status', '--porcelain')).toBe('');
+}, 60000);
+
+it('checks the working tree again after the meter waits for approval', async () => {
+  const a = row('codex');
+  const first = await execute(a, task);
+  let validations = 0;
+  const cwd = codex.calls[0].opts.cwd;
+  const second = await execute(a, next, pin(a, 'continue'), async () => {
+    if (++validations === 2) writeFileSync(join(cwd, 'manual.txt'), 'user edit');
+  });
+  expect(validations).toBe(2);
+  expect(second.phase, second.message).toBe('failed');
+  expect(calls).toBe(1);
+  expect(codex.calls).toHaveLength(1);
+  expect(a.session.candidateId).toBe(first.id);
+  expect(a.checkout?.nativeId).toBe(firstId);
+  expect(readFileSync(join(cwd, 'manual.txt'), 'utf8')).toBe('user edit');
+}, 60000);
+
+it.each([
+  ['wrong', secondId],
+  ['missing', undefined],
+] as const)(
+  'stops after a %s native receipt without fallback or re-delivery',
+  async (_name, receipt) => {
+    const a = row('codex');
+    const first = await execute(a, task);
+    handler = (_p, { cwd }) => {
+      writeFileSync(join(cwd, 'unsafe.txt'), 'wrong receipt');
+      return { text: 'do not persist this answer', sessionId: receipt, tokens: 8 };
+    };
+    const failed = await execute(a, next, pin(a, 'continue'));
+    expect(failed).toMatchObject({ phase: 'failed', continuity: 'unverified' });
+    expect(assessRound(failed).kind).toBe('blocked');
+    expect(JSON.stringify(failed)).not.toContain('do not persist');
+    expect(a.session.candidateId).toBe(first.id);
+    expect(a.checkout).toBeUndefined();
+    expect(codex.calls[1].opts.resumeId).toBe(firstId);
+    expect(codex.calls).toHaveLength(2);
+    expect(claude.calls).toHaveLength(0);
+    expect(calls).toBe(2);
+    expect((await usageReport(dir)).records.filter((r) => r.grantId === grantId)).toHaveLength(2);
+    expect(reviewRecord(first.id).d.verification.status).toBe('passed');
+  },
+  60000,
+);
+
+it('keeps a passed receipt historical when checks fail on the next stage, and blocks the third', async () => {
+  const a = row('codex');
+  const first = await execute(a, task);
+  handler = (_p, { cwd }) => {
+    writeFileSync(join(cwd, 'check.cjs'), "throw new TypeError('expected value')");
+    return { sessionId: firstId, text: 'OK' };
+  };
+  const second = await execute(a, next, pin(a, 'continue'));
+  expect(assessRound(second).kind, JSON.stringify(second)).toBe('repair');
+  expect(reviewRecord(first.id).d.verification.status).toBe('passed');
+  expect(reviewRecord(second.id).d.verification.status).toBe('failed');
+  expect(first.checks.find((c) => c.name === 'npm run test')?.state).toBe('passed');
+  expect(second.checks.find((c) => c.name === 'npm run test')?.state).toBe('failed');
+  const denied = await execute(a, 'third', pin(a, 'continue'));
+  expect(denied.phase).toBe('failed');
+  expect(a.session.candidateId).toBe(second.id);
+  expect(codex.calls).toHaveLength(2);
+  expect(calls).toBe(2);
+}, 60000);
+
+it('accepts an explicitly authorized unchecked stage, without treating it as passed', async () => {
+  const a = row('codex');
+  handler = (_p, { cwd, resumeId }) => {
+    writeFileSync(join(cwd, 'package.json'), JSON.stringify(resumeId ? { scripts: { test: 'node check.cjs' } } : {}));
+    writeFileSync(join(cwd, 'phase.txt'), resumeId ? 'second' : 'first');
+    return { sessionId: firstId, text: 'done' };
+  };
+  const first = await execute(a, task);
+  expect(assessRound(first).kind, JSON.stringify(first)).toBe('unchecked');
+  const second = await execute(a, next, pin(a, 'continue'));
+  expect(assessRound(second).kind, JSON.stringify(second)).toBe('passed');
+  expect(reviewRecord(first.id).d.verification.status).toBe('unverified');
+  expect(codex.calls[1].opts.resumeId).toBe(firstId);
+  expect(calls).toBe(2);
+}, 60000);
+
+it('rejects an altered checkout binding in the original delivery plan before metering', async () => {
+  const a = row('codex');
+  const first = await execute(a, task);
+  const path = join(reviewRecord(first.id).run.logDir, 'plan.json');
+  const plan = JSON.parse(readFileSync(path, 'utf8'));
+  plan.workCheckout.key = '0'.repeat(64);
+  writeFileSync(path, JSON.stringify(plan));
+  const denied = await execute(a, next, pin(a, 'continue'));
+  expect(denied.phase).toBe('failed');
+  expect(denied.activity).toEqual([]);
+  expect(a.session.candidateId).toBe(first.id);
+  expect(calls).toBe(1);
+  expect(codex.calls).toHaveLength(1);
+}, 60000);
+
+it('preserves another native member across stages', async () => {
+  const a = row('claude');
+  const first = await execute(a, task);
+  const second = await execute(a, next, pin(a, 'continue'));
+  expect(second.continuity).toBe('verified');
+  expect(claude.calls[1].opts.resumeId).toBe(secondId);
+  expect(claude.calls[1].opts.cwd).toBe(claude.calls[0].opts.cwd);
+  expect(assessRound(second).kind, JSON.stringify(second)).toBe('passed');
+  expect(second.from).toBe(first.head);
+  expect(codex.calls).toHaveLength(0);
+  expect(calls).toBe(2);
+}, 60000);
+
+it('pins a new receipt after repair and advances more than one stage on the same checkout', async () => {
+  const a = row('codex');
+  const normal = handler;
+  handler = (_p, { cwd }) => {
+    writeFileSync(join(cwd, 'settings.json'), '{');
+    return { sessionId: firstId, text: 'broken' };
+  };
+  const broken = await execute(a, task);
+  expect(assessRound(broken).kind).toBe('repair');
+  handler = normal;
+  const fixed = await execute(a, '修复设置格式。', pin(a, 'repair'));
+  expect(assessRound(fixed).kind, JSON.stringify(fixed)).toBe('passed');
+  const second = await execute(a, next, pin(a, 'continue'));
+  expect(assessRound(second).kind, JSON.stringify(second)).toBe('passed');
+  const third = await execute(a, '第三阶段，保持前两项功能。', pin(a, 'continue'));
+  expect(assessRound(third).kind, JSON.stringify(third)).toBe('passed');
+  expect(a.session.candidateId).toBe(third.id);
+  expect(a.checkout?.runId).toBe(broken.id);
+  expect([fixed.from, second.from, third.from]).toEqual([broken.head, fixed.head, second.head]);
+  expect(calls).toBe(4);
+  expect(new Set(codex.calls.map((c) => c.opts.cwd)).size).toBe(1);
+  expect(codex.calls.map((c) => c.opts.resumeId)).toEqual([undefined, firstId, firstId, firstId]);
 }, 60000);
