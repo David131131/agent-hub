@@ -82,6 +82,7 @@ export interface HubClient extends Partial<import('./goals.js').GoalInboxClient>
   openingDraft?(dir:string, key:string): Promise<import('./types.js').OpeningDraft | undefined>;
   projectIndex?(): Promise<ProjectEntry[]>;
   onProjectReply?(listener: (dir: string) => void): () => void;
+  confirmProjectFolder?(dir:string, projectKey:string): Promise<boolean>;
   projectStatus?(dir:string, projectKey:string): Promise<import('./types.js').ProjectChanges>;
   workspaceSearch?(query: import('./workspaceSearch.js').WorkspaceQuery): Promise<import('./workspaceSearch.js').WorkspaceResults>;
   projectOverview?(): Promise<{ projects: ProjectEntry[]; runs: HistoricalRun[] }>;

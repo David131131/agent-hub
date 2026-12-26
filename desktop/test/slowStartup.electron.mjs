@@ -1,5 +1,5 @@
 // Production main + preload + renderer. Slow down only the fixture projects' Git.
-import { app } from 'electron';
+import { app, dialog } from 'electron';
 import assert from 'node:assert/strict';
 import child from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
@@ -22,10 +22,11 @@ for(const dir of folders){
 }
 const spawn=child.spawn;
 const calls=[];
+let confirmed=false;
 child.spawn=(cmd,args,options)=>{
   if(basename(cmd)==='git' && folders.includes(options?.cwd)){
     calls.push([basename(options.cwd),args[0]]);
-    if(options.cwd!==folders[1]) return spawn('/bin/sh',['-c','sleep 3; exec "$@"','slow-git',cmd,...args],options);
+    if(!confirmed && options.cwd!==folders[1]) return spawn('/bin/sh',['-c','sleep 3; exec "$@"','slow-git',cmd,...args],options);
   }
   return spawn(cmd,args,options);
 };
@@ -54,6 +55,34 @@ app.once('browser-window-created',(_,win)=>{
       console.log('Startup ms from entry' ,{sidebar,input,ready,calls});
       assert.ok(!calls.some(c=>c[0]==='C-Other'),'never scan unrelated Git roots');
       assert.ok(input<3000,'can type before the first Git check finishes');
+      if(process.argv.includes('--folder')){
+        await until('document.body.innerText.includes("A-Slow 的 Git 状态检查超时")');
+        let count=0;
+        dialog.showOpenDialog=async(_win,opts)=>{
+          assert.equal(opts.defaultPath,folders[0]);
+          assert.deepEqual(opts.properties,['openDirectory','dontAddToRecent']);
+          count++;
+          if(count===1) return {canceled:true,filePaths:[]};
+          if(count===2) return {canceled:false,filePaths:[folders[1]]};
+          confirmed=true;
+          return {canceled:false,filePaths:[folders[0]]};
+        };
+        const button='[...document.querySelectorAll("button")].find(b=>b.innerText==="重新选择文件夹"&&!b.disabled)';
+        await until(button);
+        await js(button+'.click()');
+        await until(button);
+        assert.equal(count,1);
+        assert.equal(calls.length,1);
+        await js(button+'.click()');
+        await until('document.body.innerText.includes("请重新核对原项目文件夹")');
+        assert.equal(calls.length,1);
+        assert.equal(await js('localStorage.getItem("agent-hub-last-project")'),folders[0]);
+        await js(button+'.click()');
+        await until('!document.body.innerText.includes("重新选择文件夹") && !!document.querySelector("textarea[aria-label=消息]")');
+        await until('!!document.querySelector(\'button[aria-label="检查"]\')');
+        assert.equal(count,3);
+        console.log('PASS confirmed the same folder after cancellation and a mismatch');
+      }
       if(process.argv.includes('--retry')){
         await until('document.body.innerText.includes("A-Slow 的 Git 状态检查超时")');
         await js('[...document.querySelectorAll("button")].find(b=>b.innerText==="重新检查").click()');
@@ -81,7 +110,7 @@ app.once('browser-window-created',(_,win)=>{
       await until("document.querySelector('[data-inspector]')?.innerText.includes('note.txt')");
       assert.ok(!await js('document.body.innerText.includes("A-Slow 的 Git 状态检查超时")'));
       assert.equal(await js('localStorage.getItem("agent-hub-last-project")'),folders[1]);
-      assert.equal(calls.filter(c=>c[0]==='A-Slow').length,process.argv.includes('--retry')?2:1);
+      assert.equal(calls.filter(c=>c[0]==='A-Slow').length,(process.argv.includes('--retry')||confirmed)?2:1);
       assert.equal(calls.filter(c=>c[0]==='B-Fast').length,1);
       console.log('PASS selected project only, no duplicate probes or stale switch');
       clearTimeout(timer);

@@ -1,5 +1,5 @@
 import { tr } from '../i18n/index.js';
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { OpeningDraft, ProjectChanges, ProjectEntry } from '../shared/types';
 import type { HubClient } from '../shared/client';
 import { Button } from './ui/Button';
@@ -11,6 +11,31 @@ export function useProjectStatus(client:HubClient, project:ProjectEntry|null, se
   const refresh = useCallback(()=>retry(n=>n+1),[]);
   const [snapshot, set] = useState<{dir:string; key:string; tick:number; value:ProjectChanges}>();
   const [hidden,hide] = useState(false);
+  const request = useRef<symbol|undefined>(undefined);
+  const [selecting, setSelecting] = useState(false);
+  const [mismatch, setMismatch] = useState(false);
+  useEffect(()=>{
+    setSelecting(false);
+    setMismatch(false);
+    return ()=>{ request.current=undefined; };
+  },[dir,key,tick,client]);
+  const reselect=async()=>{
+    if (!dir || !key || !client.confirmProjectFolder || request.current) return;
+    const id=request.current=Symbol();
+    setSelecting(true);
+    setMismatch(false);
+    try {
+      const confirmed=await client.confirmProjectFolder(dir,key);
+      if(confirmed && request.current===id) refresh();
+    } catch {
+      if(request.current===id) setMismatch(true);
+    } finally {
+      if(request.current===id){
+        request.current=undefined;
+        setSelecting(false);
+      }
+    }
+  };
   useEffect(()=>{
     if (!dir || !key || !client.projectStatus) return;
     let active = true;
@@ -30,11 +55,16 @@ export function useProjectStatus(client:HubClient, project:ProjectEntry|null, se
     return ()=>{active=false;};
   },[dir,key,tick,client,setProject]);
   const changes=snapshot && snapshot.dir===dir && snapshot.key===key && snapshot.tick===tick ? snapshot.value : undefined;
+  const explanation=mismatch ? tr("请重新核对原项目文件夹。") :
+    changes?.kind==='timeout' ? tr("{0} 的 Git 状态检查超时，尚未核实改动，仍可查看对话。",project?.name)
+                             : tr("{0} 的 Git 状态暂时无法读取，尚未核实改动，仍可查看对话。",project?.name);
   const notice=!hidden && (changes?.kind==='timeout'||changes?.kind==='unavailable') && (
     <div role="status" className="flex items-center gap-2 px-4 py-1 text-xs bg-warn-soft text-warn">
-      <span className="truncate flex-1">{project?.name}{changes.kind==='timeout'?tr(" 的 Git 状态检查超时"):tr(" 的 Git 状态暂时无法读取")}{tr("，尚未核实改动，仍可查看对话。")}</span>
-      <Button size="sm" variant="ghost" onClick={refresh}>{tr("重新检查")}</Button>
-      <Button size="sm" variant="ghost" onClick={()=>hide(true)}>{tr("稍后检查")}</Button>
+      <span className="min-w-0 flex-1 break-words line-clamp-2" title={explanation}>{explanation}</span>
+      {client.confirmProjectFolder && <Button size="sm" variant="secondary" disabled={selecting} onClick={reselect}
+        title={tr("通过系统选择器确认当前项目文件夹后重新检查，不切换项目。")}>{tr("重新选择文件夹")}</Button>}
+      <Button size="sm" variant="ghost" disabled={selecting} onClick={refresh}>{tr("重新检查")}</Button>
+      <Button size="sm" variant="ghost" disabled={selecting} onClick={()=>hide(true)}>{tr("稍后检查")}</Button>
     </div>
   );
   return {changes,refresh,notice};

@@ -1,11 +1,11 @@
 // Run after desktop:build on macOS. Only the native window is simulated.
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { existsSync, readFileSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, handlers, sender } from './electron-stub.mjs';
+import { app, handlers, sender, dialog } from './electron-stub.mjs';
 
 const main = resolve('desktop/dist-electron/main.mjs');
 assert.ok(existsSync(main), '请在仓库根目录先运行 npm run desktop:build');
@@ -72,6 +72,43 @@ try {
       [p.path],
     );
     assert.equal(result.leadReady, false);
+  });
+  await check('Mac 目录确认仅接受选择的原目录，取消、误选或替换不会导入',async()=>{
+    const dir=join(root,'external'),other=join(root,'other');
+    mkdirSync(dir);
+    mkdirSync(other);
+    writeFileSync(join(dir,'PROJECT.md'),'keep me');
+    const importFolder=()=>invoke('createProject',{name:'external',existingDir:dir,initGit:false});
+    const choose=cb=>{dialog.showOpenDialog=async(_win,opt)=>{
+      assert.equal(opt.defaultPath,dir);
+      assert.deepEqual(opt.properties,['openDirectory','dontAddToRecent']);
+      const file=cb();
+      return {canceled:!file,filePaths:file?[file]:[]};
+    }};
+    try {
+      choose(()=>undefined);
+      await assert.rejects(importFolder());
+      choose(()=>other);
+      await assert.rejects(importFolder());
+      assert.ok(!(await invoke('projectOverview')).projects.some(p=>p.path===dir||p.path===other));
+      choose(()=>dir);
+      const project=await importFolder();
+      assert.equal(project.path,dir);
+      assert.equal(readFileSync(join(dir,'PROJECT.md'),'utf8'),'keep me');
+      const opened=await invoke('openProject',dir);
+      const key=opened.project.projectKey;
+      assert.ok(key);
+      const confirm=()=>invoke('confirmProjectFolder',dir,key);
+      assert.equal(await confirm(),true);
+      choose(()=>undefined);
+      assert.equal(await confirm(),false);
+      choose(()=>other);
+      await assert.rejects(confirm());
+      choose(()=>{renameSync(dir,dir+'-old');mkdirSync(dir);return dir;});
+      await assert.rejects(confirm());
+      await assert.rejects(confirm());
+      assert.equal(readFileSync(join(dir+'-old','PROJECT.md'),'utf8'),'keep me');
+    }finally{delete dialog.showOpenDialog;}
   });
   await check('没有 API 配置时返回未连接状态', async () => {
     for (const id of services) {

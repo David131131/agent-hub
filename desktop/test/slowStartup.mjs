@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 
 const test = fileURLToPath(new URL('./slowStartup.electron.mjs', import.meta.url));
-for (const flag of ['--retry', '--timeout', '--slow-member']) {
+for (const flag of [...(process.platform==='darwin'?['--folder']:[]), '--retry', '--timeout', '--slow-member']) {
   const profile = mkdtempSync(join(tmpdir(), 'hub-restart-'));
   try {
     console.log('Testing slow startup', flag);

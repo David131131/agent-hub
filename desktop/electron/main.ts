@@ -737,6 +737,32 @@ function registerIpc() {
     return { projects: await listProjects(runs, 'metadata'), runs };
   });
 
+  // A path typed into a text field does not provide the same user-selected
+  // directory context to macOS child processes as an NSOpenPanel selection.
+  // Confirm only this identity. Never add a mismatched folder to "picked".
+  let choosingFolder = false;
+  async function selectProjectFolder(dir:string, key:string, importing:boolean) {
+    if (quitting || choosingFolder || projectKey(dir)!==key) throw Error(tr("请重新核对原项目文件夹。"));
+    choosingFolder=true;
+    try {
+      const result=await dialog.showOpenDialog(mainWindow!, {
+        defaultPath:dir,
+        properties:['openDirectory','dontAddToRecent'],
+        message:importing ? tr("请确认要导入的项目文件夹。") : tr("请重新选择当前项目文件夹，然后再次检查 Git。"),
+        buttonLabel:importing ? tr("导入") : tr("确认文件夹"),
+      });
+      if (result.canceled || quitting) return false;
+      if (result.filePaths.length!==1 || projectKey(dir)!==key || projectKey(result.filePaths[0])!==key)
+        throw Error(tr("请重新核对原项目文件夹。"));
+      return true;
+    } finally { choosingFolder=false; }
+  }
+  handle('hub:confirmProjectFolder', async (_e, dir:string, key:string) => {
+    if (process.platform!=='darwin') return false;
+    const root=sessions.previewRoot(dir);
+    const confirmed=await selectProjectFolder(dir,key,false);
+    return confirmed && sessions.previewRoot(dir)===root;
+  });
   handle('hub:pickFolder', async (): Promise<string | null> => {
     const res = await dialog.showOpenDialog(mainWindow!, {
       properties: ['openDirectory', 'createDirectory'],
@@ -762,7 +788,11 @@ function registerIpc() {
     if (existing && team && !continued) throw Error('导入项目时请保留原团队，在项目内调整成员。');
     if (opts.existingDir && !continued) {
       const target = resolve(expandHome(opts.existingDir.trim()));
-      if (!known(target)) {
+      const needsConfirmation = !known(target);
+      const mac = process.platform === 'darwin';
+      const expected = needsConfirmation && mac ? projectKey(target) : undefined;
+      if (expected && !await selectProjectFolder(target, expected, true)) throw Error(tr("已取消导入。"));
+      if (needsConfirmation && (!mac || opts.initGit)) {
         const answer = await dialog.showMessageBox(mainWindow!, {
           type: 'question',
           message: tr("导入此文件夹？"),
@@ -771,7 +801,8 @@ function registerIpc() {
           defaultId: 0,
           cancelId: 0,
         });
-        if (answer.response !== 1 || quitting) throw new Error('已取消导入。');
+        if (answer.response !== 1 || quitting) throw new Error(tr("已取消导入。"));
+        if (expected && projectKey(target)!==expected) throw Error(tr("请重新核对原项目文件夹。"));
       }
     }
     sessions.assertFree(opts.existingDir?.trim() || join(expandHome(cfg.projectsDir), opts.name.trim()));

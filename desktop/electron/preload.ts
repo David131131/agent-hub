@@ -157,6 +157,9 @@ const api: HubClient = {
     ipcRenderer.on('hub:projectReply', listener);
     return () => ipcRenderer.removeListener('hub:projectReply', listener);
   },
+  ...(process.platform === 'darwin' ? {
+    confirmProjectFolder: (dir:string,key:string) => ipcRenderer.invoke('hub:confirmProjectFolder',dir,key),
+  } : {}),
   projectStatus: (dir,key) => ipcRenderer.invoke('hub:projectStatus', dir, key),
   projectOverview: () => ipcRenderer.invoke('hub:projectOverview'),
   workspaceSearch: query => ipcRenderer.invoke('hub:workspaceSearch', query),

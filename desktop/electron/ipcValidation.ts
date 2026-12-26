@@ -90,6 +90,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   openingDraft: [path, id],
   projectIndex: [],
   projectStatus: [path, id],
+  confirmProjectFolder: [path, z.string().regex(/^[a-f0-9]{64}$/)],
   projectOverview: [],
   pickFolder: [],
   getOpenWorkspaces: [],
