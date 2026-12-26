@@ -15,6 +15,7 @@ export interface GoalUsage {
   durationMs:number; planningTokens:number; planningCalls:number; failedCalls:number; incomplete:boolean;
   rows:{
     agent:AgentId; kind:string; status:string; tokens?:number; durationMs?:number; cacheRead?:number;
+    stage?:'planning'|'execution';
     input?:number; output?:number; cacheInInput?:boolean; promptChars?:number;
   }[];
 }
