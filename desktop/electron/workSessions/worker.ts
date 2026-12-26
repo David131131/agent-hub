@@ -1,4 +1,6 @@
 import { tr } from '../../src/i18n/index.js';
+import { checkContinuation, type AutonomyBinding } from './autonomy/turn.js';
+import { noChange } from './autonomy/failure.js';
 import { checkPlanKey } from './recheck.js';
 import { trackCodex, type CodexMeter } from '../../../src/core/workSessions/native/codexUsage.js';
 import { workPrompt, handoffText, followUpTag, workReply, type Handoff } from './workPrompt.js';
@@ -70,7 +72,7 @@ type Input = {
   cid: string;
   item: StoredWork;
   grouped?: 'A' | 'B';
-  binding?: Binding;
+  binding?: Binding & { autonomy?: AutonomyBinding; requireNativeResume?: boolean };
   evidence?: { runId: string; head: string; bytes: Uint8Array };
   inherited?: Handoff;
   validateGroup: (source: RepairSource) => void;
@@ -102,6 +104,8 @@ export async function perform(input: Input) {
   const { hub, mode, approve, ask } = sessions.repairContext(dir, cid);
   const { member, recipient, version } = target;
   const seed = input.inherited;
+  const pin = input.binding?.autonomy;
+  const checkPin = checkContinuation(pin, !!input.binding?.requireNativeResume, item, round, seed);
   const fork = session.forkedFrom;
   if (fork && !session.candidateId &&
     (!seed || fork.sessionId !== seed.owner || fork.candidateId !== seed.runId || fork.head !== seed.head))
@@ -110,6 +114,7 @@ export async function perform(input: Input) {
   const owner = seed?.owner ?? session.id;
   const source = await inspectRepairSource(dir, seed?.runId ?? session.candidateId, owner);
   function checkSource(current: RepairSource) {
+    checkPin(current);
     if (seed) {
       if (
         current.key !== item.projectKey ||
@@ -270,7 +275,7 @@ export async function perform(input: Input) {
       guard();
       if (!(await G.isClean(cwd))) throw Error('上轮工作目录存在未保存改动，已保留现场。请检查运行记录。');
       const resumeId = checkout.nativeId;
-      const { prompt: initialPrompt, tag } = workPrompt(round, session.rounds, resumeId, seed, input.evidence?.head);
+      const { prompt: initialPrompt, tag } = workPrompt(round, pin ? [] : session.rounds, resumeId, seed, input.evidence?.head);
       const priorUsage = checkout.codexUsage;
       const codex: CodexMeter = { version, thread: resumeId, total: resumeId ? priorUsage : undefined };
       const sharedSlot = {
@@ -569,7 +574,7 @@ export async function perform(input: Input) {
       await checkedTaskTree(dir, 'work', checkout.runId, before, dir);
       await G.commitAll(cwd, 'agent-hub: work session ' + round.id);
       const head = await G.headSha(cwd);
-      if (!head || head === source.head) throw Error('本轮没有新文件改动。已保留上次候选。');
+      if (!head || head === source.head) throw Error(noChange);
       if (!(await G.isAncestor(dir, before, head))) throw stale();
       await checkedTaskTree(dir, 'work', checkout.runId, head, dir);
       guard();

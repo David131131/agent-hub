@@ -184,7 +184,9 @@ export async function verifySnapshot(ledger: Ledger, view: WorkState, book: Work
       }
       if (r.recheck && r.recheck.head !== r.head) delete r.recheck;
       const fromPrevious = grant.tasks[i].candidateHead;
-      const expectedSource = grant.afterFirst && i === 1 ? tasks[0].round?.head : (fromPrevious ?? grant.base);
+      const expectedSource = !grant.autonomy && grant.afterFirst && i === 1
+        ? tasks[0].round?.head
+        : (fromPrevious ?? grant.base);
       if (!expectedSource || r.from !== expectedSource) return invalidate(t, 'unknown');
       const member = grant.tasks[i];
       if (r.phase === 'discarded' || r.phase === 'reverted') return invalidate(t, 'stale', r.message);
