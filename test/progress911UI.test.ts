@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 import {describe, expect, it} from 'vitest';
 import type {WorkRound} from '../desktop/src/shared/workSessions.js';
 import type {GoalUsage} from '../desktop/src/shared/coordination.js';
-import {activitySince, approving, extraActivity, needsHelp, observedFiles, progressLabel, progressMessage, queued, recentActivity}
+import {activityLabel, activitySince, approving, extraActivity, needsHelp, observedFiles, progressLabel, progressMessage, queued, recentActivity}
   from '../desktop/src/components/workSessions/progress.js';
 import {usageSummary} from '../desktop/src/components/leadRouting/usage.js';
 import {progress911} from '../desktop/src/i18n/progress911.js';
@@ -174,8 +174,13 @@ it('uses one localized cache note in the per-turn receipt without changing the r
     setLanguage('en');
     expect(roundUsage(round)).toBe('1 call · 150,206 Token (includes 140,886 cached)');
     expect(roundUsage({...round,calls:2})).toContain('2 calls · ');
+    expect(activityLabel('验收 · npm run test')).toBe('Check · npm run test');
+    expect(activityLabel('基线 · npm run build')).toBe('Baseline · npm run build');
+    expect(activityLabel('验收 · git diff -- 测试.md')).toBe('Check · git diff -- 测试.md');
+    expect(activityLabel('代码验收 · 自定义')).toBe('代码验收 · 自定义');
     setLanguage('zh-CN');
     expect(roundUsage(round)).toContain('150,206 Token（含缓存读取 140,886）');
+    expect(activityLabel('验收 · npm run test')).toBe('验收 · npm run test');
   } finally {setLanguage(prev);}
 });
 

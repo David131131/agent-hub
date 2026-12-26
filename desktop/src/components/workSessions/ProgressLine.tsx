@@ -60,7 +60,7 @@ export function CheckActivity({ progress }: { progress: NonNullable<WorkRound['c
   return (
     <span className="flex flex-wrap items-center gap-x-2 tabular-nums" data-live-check="">
       <span role="status" className="text-activity">
-        {tr("第 {0}/{1} 项 · {2}",index,total,name)}
+        {tr("第 {0}/{1} 项 · {2}",index,total,name==='项目检查'?tr("项目检查"):name)}
       </span>
       <span className="text-ink-secondary" role="timer">
         {!started ? tr("等待你确认") : <>

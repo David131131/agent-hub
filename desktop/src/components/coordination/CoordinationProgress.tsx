@@ -178,7 +178,7 @@ export function CoordinationProgress(props: ProgressProps) {
             {current && <ActivityClock round={round}/>}
             {current && round.phase==='checking' && round.checkProgress && <CheckActivity progress={round.checkProgress}/>}
             {!liveRound(round) && !!round.activity.length && activityLabel(round.activity.at(-1)!)!==message &&
-              <p className="text-ink-secondary truncate" title={round.activity.at(-1)}>{tr("最近活动 · ")}{activityLabel(round.activity.at(-1)!)}</p>}
+              <p className="text-ink-secondary truncate" title={activityLabel(round.activity.at(-1)!)}>{tr("最近活动 · ")}{activityLabel(round.activity.at(-1)!)}</p>}
             <p className="flex gap-x-2 flex-wrap items-center text-ink-muted">
               {round.head && <code title={round.head}>{round.head.slice(0,10)}</code>}
               {(!current || round.files.length>0) &&

@@ -5,6 +5,8 @@ export const progress911: Readonly<Record<string, string>> = {
   "已观察到 {0} 个文件有活动": "Files with activity · {0}",
   "已报告 {0} Token": "{0} tokens reported",
   "1 次调用": "1 call",
+  "验收 · {0}": "Check · {0}",
+  "基线 · {0}": "Baseline · {0}",
   "调用中 {0} 次": "Calls in progress · {0}",
   "自提交起": "Since submission",
   "检查待确认": "Check needs approval",

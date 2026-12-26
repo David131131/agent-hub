@@ -134,6 +134,9 @@ app.whenReady().then(async()=>{
   await click('View request');
   await check('calls.length===3 && calls[2].assist===r.id');
   await shot('tasks-narrow-dark');
+  await step('show("team","en",{...make(),phase:"pending",ended:Date.now(),message:"",activity:["验收 · npm run test"],calls:1,tokens:81559,includedCacheRead:69067})');
+  await check('has("Check · npm run test") && !has("验收 ·") && has("1 call · 81,559 Token (includes 69,067 cached)")');
+  await shot('completed-check');
   await step('show("usage","zh-CN")');
   await check('has("规划 2 次") && has("执行 1 次") && has("未上报 1 次") && !has("原生输入")');
   await enter('[data-request-usage] summary');

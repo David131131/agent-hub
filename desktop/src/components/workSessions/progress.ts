@@ -34,6 +34,9 @@ export function progressLabel(round: WorkRound) {
 }
 
 export function activityLabel(label: string) {
+  // Only the prefix is produced by Agent Hub. Keep the check command verbatim.
+  if (label.startsWith('验收 · ')) return tr("验收 · {0}", label.slice('验收 · '.length));
+  if (label.startsWith('基线 · ')) return tr("基线 · {0}", label.slice('基线 · '.length));
   const skipped = '已跳过 · ';
   return label.startsWith(skipped) ? tr(skipped) + label.slice(skipped.length) : tr(label);
 }
