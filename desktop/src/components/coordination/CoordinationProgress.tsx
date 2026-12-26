@@ -11,6 +11,8 @@ import { AgentDot } from '../ui/Icons';
 import { Button } from '../ui/Button';
 import { GroupSurface } from '../workSessions/GroupSurface';
 import { usage } from '../workSessions/model';
+import { ScopeSummary } from '../goals/GoalOptions';
+import { GoalStatus } from '../goals/GoalStatus';
 import { LeadGuidance } from './LeadGuidance';
 import { draftDestination, oldEvidence, offerFor } from './guidance';
 import { ReassignDraft } from './ReassignDraft';
@@ -38,6 +40,7 @@ export function CoordinationProgress(props: ProgressProps) {
   const { record, pending, stale, plan, act, refresh, onOpenWork, onReview, onPreview, onAssistance } = props;
   const {grant, phase, tasks, combination, calls} = record;
   const active = running(record);
+  const progress=grant.autonomy && phase!=='draft' ? record.progress : undefined;
   const locked = !!pending && pending!=='status';
   const [screen, show] = useState<Screen>();
   const [localDrafts, mark] = useState<string[]>([]);
@@ -48,7 +51,7 @@ export function CoordinationProgress(props: ProgressProps) {
   const target = tasks.find(t=>t.taskId===taskId);
   const selected = grant.tasks.find(t=>t.taskId===taskId);
   const result = taskId ? target?.round : combination;
-  const stamp = JSON.stringify([grant.id,phase,tasks.map(t=>[t.taskId,t.sessionId,t.phase,t.round?.id,t.round?.head,t.evidence,t.reassigned?.sessionId]),
+  const stamp = JSON.stringify([grant.id,phase,progress?.revision,tasks.map(t=>[t.taskId,t.sessionId,t.phase,t.round?.id,t.round?.head,t.evidence,t.reassigned?.sessionId]),
     combination?.id,combination?.phase,combination?.head,combination?.stale,stale,props.repairDrafts]);
   useLayoutEffect(()=>{
     // A changing task must invalidate an action confirmation, not an edited review draft.
@@ -88,15 +91,17 @@ export function CoordinationProgress(props: ProgressProps) {
   return <>
     <header className="px-4 py-3 space-y-1 border-b border-line">
       <div className="flex items-center gap-2">
-        <Users size={14}/><strong className="text-[13px]">{tr("Lead 协调")}</strong>
-        <span role="status" className={phase==='failed'||phase==='interrupted'?'text-warn':'text-ink-secondary'}>{recordLabel[phase]}</span>
+        <Users size={14}/><strong className="text-[13px]">{progress ? tr("持续开发") : tr("Lead 协调")}</strong>
+        {!progress && <span role="status" className={phase==='failed'||phase==='interrupted'?'text-warn':'text-ink-secondary'}>{recordLabel[phase]}</span>}
         <Button size="sm" variant="ghost" className="ml-auto" disabled={!!pending} onClick={refresh}>
           <RefreshCw className={pending==='status'?'animate-spin':''} size={13}/>{tr("查看进度")}</Button>
       </div>
       <h4 className="font-semibold text-sm">{grant.goal}</h4>
+      {progress && <GoalStatus key={JSON.stringify([grant.id,progress.revision,progress.state,progress.current,stale])}
+        record={record} disabled={!!pending||stale} open={onOpenWork} act={act}/>}
       <LeadGuidance record={record} stale={stale} assist={onAssistance} work={onOpenWork}
         evidence={id=>show({type:'evidence',taskId:id})}/>
-      <p className="text-ink-secondary">{tr(record.message)}</p>
+      {record.message!==progress?.reason && <p className="text-ink-secondary">{tr(record.message)}</p>}
       <p className="text-ink-secondary tabular-nums">{tr("已调用 {0} / {1} 次 ·",calls,grant.callLimit)}
         {phase==='draft'?tr(" 仅生成草稿，未派发"):tr(" 授权截止 ") + new Date(grant.expiresAt).toLocaleString()}</p>
       {phase!=='draft' && <p className="text-ink-secondary tabular-nums">
@@ -116,6 +121,7 @@ export function CoordinationProgress(props: ProgressProps) {
           <p>{grant.ref}{tr(" · 基线 ")}{grant.base || tr("未记录")}</p>
           <p>{tr("委托号　")}{grant.id}{phase!=='draft' && tr(" · 授权时长 ") + grant.minutes + tr(" 分钟")}</p>
           <p>{grant.tasks.length===1?tr("单人执行"):grant.afterFirst?tr("依次执行"):tr("允许并行")}{grant.combine && tr(" · 组合检查")}</p>
+          {grant.autonomy && <ScopeSummary policy={grant.autonomy} members={grant.backupMembers??[]}/>}
           {grant.tasks.map(row=><details key={row.taskId}>
             <summary className="cursor-pointer">{row.label} · {row.title}</summary>
             <p>{row.member} · {tr(row.reason)} {row.liveInput && phase!=='draft' && tr(" · 申请实时补充")}</p>
@@ -190,7 +196,7 @@ export function CoordinationProgress(props: ProgressProps) {
     </div>}
     <footer className="px-4 py-2.5 bg-canvas border-t border-line flex flex-wrap items-center gap-2">
       {!!props.reviewers.length && <Button size="sm" disabled={stale||locked} onClick={()=>show({type:'consult'})}>{tr("起草独立评审")}</Button>}
-      {active && <Button size="sm" variant="danger" className="ml-auto" disabled={locked}
+      {active && !progress && <Button size="sm" variant="danger" className="ml-auto" disabled={locked}
         onClick={()=>show({type:'stop'})}><Square size={11}/>{tr("停止全部")}</Button>}
       {!active && record.ended && <span className="text-ink-muted ml-auto">{tr("结束于 ")}{new Date(record.ended).toLocaleString()}</span>}
     </footer>

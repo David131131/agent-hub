@@ -5,6 +5,7 @@ import type {
 import type { Plan } from '../../shared/types.js';
 import { alertLabel, validAlert } from '../briefs/usage.js';
 import { phaseName, verificationName } from '../workSessions/model.js';
+import { enableGoal, policyIssue } from '../goals/policy.js';
 import { oldEvidence } from './guidance.js';
 
 export const recordLabel = {
@@ -18,12 +19,13 @@ export const combinationLabel = {
   get published() { return tr("已采纳"); }, get discarded() { return tr("已放弃"); }, get reverted() { return tr("已撤销"); },
 };
 
-export function initialChoice(setup: CoordinationSetup, plan?: Plan): CoordinationChoice {
+export function initialChoice(setup: CoordinationSetup, plan?: Plan, preferAutonomy=false): CoordinationChoice {
   const { tasks, afterFirst, combine, callLimit, minutes } = setup.suggested;
-  return { tasks: tasks.map(({taskId,title,member,sessionId}) => ({
+  const choice = { tasks: tasks.map(({taskId,title,member,sessionId}) => ({
     taskId, title, member, ...(sessionId ? {sessionId} : {}),
   })), afterFirst: tasks.length === 2 && (!!setup.forcedSequence || afterFirst || !!plan?.tasks.some(t=>t.dependsOn.length)),
     combine: tasks.length === 2 && combine, callLimit, minutes, tokenAlert:setup.suggested.tokenAlert ?? 0 };
+  return preferAutonomy || (plan?.tasks.length ?? tasks.length)>2 ? enableGoal(choice) : choice;
 }
 
 export function required(plan: Plan, choice: CoordinationChoice, task: TaskChoice) {
@@ -38,7 +40,11 @@ export function problem(plan: Plan, setup: CoordinationSetup, choice: Coordinati
   if (setup.blocked && !draftOnly(setup)) return setup.blocked;
   if (!setup.revision || (!setup.base && !draftOnly(setup)) || !setup.projectKey) return tr("缺少项目或基线信息，请重新核对。");
   const {tasks,callLimit,minutes} = choice;
-  if (plan.tasks.length > 2 || !tasks.length || tasks.length > 2) return tr("自动协调支持一到两项任务，请返回原计划调整。");
+  if (choice.autonomy) {
+    if (plan.tasks.length>8 || !tasks.length || tasks.length>8) return tr("持续开发支持 1 至 8 个阶段。");
+    const issue=policyIssue(setup,choice);
+    if (issue) return issue;
+  } else if (plan.tasks.length > 2 || !tasks.length || tasks.length > 2) return tr("自动协调支持一到两项任务，请返回原计划调整。");
   if (!validAlert(choice.tokenAlert ?? 0)) return tr("Token 提醒应为 0 至 10 亿的整数。");
   if (!Number.isInteger(callLimit) || callLimit < tasks.length || callLimit > 12)
     return tr("调用上限必须是 ") + tasks.length + tr(" 至 12 的整数。");
@@ -77,6 +83,8 @@ export function problem(plan: Plan, setup: CoordinationSetup, choice: Coordinati
 export function changes(setup: CoordinationSetup, choice: CoordinationChoice) {
   const initial = initialChoice(setup);
   const result: string[] = [];
+  if (JSON.stringify(choice.autonomy)!==JSON.stringify(initial.autonomy))
+    result.push(choice.autonomy?tr("已设置持续开发授权范围"):tr("已关闭持续开发"));
   for (const task of initial.tasks) {
     const row = choice.tasks.find(t => t.taskId === task.taskId);
     if (!row) { result.push(tr("移除「") + task.title + '」'); continue; }

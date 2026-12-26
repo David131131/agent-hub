@@ -45,7 +45,8 @@ export function PlanAdvice({setup,choice}:{setup:CoordinationSetup;choice:Coordi
   const advice=setup.advice;
   if (!advice) return null;
   const strategy=choice.tasks.length===1 ? 'single' : choice.afterFirst ? 'sequence' : 'parallel';
-  const reason=strategy==='single' ? tr("一项任务由一位成员完成，无需交接。") :
+  const reason=choice.autonomy && choice.tasks.length>1 ? tr("按依赖顺序推进。后续阶段新建会话，在上一版本上继续。") :
+    strategy==='single' ? tr("一项任务由一位成员完成，无需交接。") :
     strategy==='sequence' ? (setup.forcedSequence && tr(setup.forcedSequence)) || tr("先取得第一项的候选版本，再开始第二项。") :
       tr("两项任务可各自推进，完成后核对各自的改动。");
   const signals=advice.signals.filter(s=>(!s.taskId || choice.tasks.some(t=>t.taskId===s.taskId)) &&

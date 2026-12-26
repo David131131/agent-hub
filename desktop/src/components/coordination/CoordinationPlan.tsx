@@ -7,6 +7,7 @@ import { alertLabel, alertLimit, alertNote } from '../briefs/usage';
 import { Button } from '../ui/Button';
 import { AgentDot } from '../ui/Icons';
 import { GroupSurface } from '../workSessions/GroupSurface';
+import { GoalOptions, ScopeSummary } from '../goals/GoalOptions';
 import { PlanAdvice } from './LeadGuidance';
 import { changes, draftOnly, initialChoice, problem, required } from './model';
 
@@ -29,12 +30,17 @@ function materials(plan: CoordinationProps['plan'], item: TaskChoice) {
   </div>;
 }
 
-export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack}:PlanProps) {
-  const [choice, update] = useState(()=>initialChoice(setup,plan));
+export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack,preferAutonomy}:PlanProps) {
+  const [choice, update] = useState(()=>initialChoice(setup,plan,preferAutonomy));
   const [screen, show] = useState<'edit'|'start'|'draft'>();
   const [original, reset] = useState(setup.suggested);
   const busy = !!pending;
-  const pair = choice.tasks.length === 2;
+  const pair = !choice.autonomy && choice.tasks.length === 2;
+  function disableGoal() {
+    const {autonomy,...next}=choice;
+    const normal=initialChoice(setup,plan);
+    update({...next,afterFirst:next.tasks.length>1 && normal.afterFirst,combine:next.tasks.length>1 && normal.combine});
+  }
   const diff = changes(setup,choice);
   const issue = problem(plan,setup,choice);
   const budget = setup.remaining != null && setup.remaining < choice.tasks.length;
@@ -46,7 +52,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     close();
     // Retain user edits, but never transfer a stale confirmation to another preflight.
     if (original !== setup.suggested) {
-      if (!changes({...setup,suggested:original},choice).length) update(initialChoice(setup,plan));
+      if (!changes({...setup,suggested:original},choice).length) update(initialChoice(setup,plan,preferAutonomy));
       reset(setup.suggested);
     }
   }, [setup,stale]);
@@ -66,7 +72,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     {setup.remaining != null && tr(" · 今日剩余 {0} 次",setup.remaining)}
     <span className="text-ink-muted">{tr(" · Token 用量暂无法可靠预测")}</span>
   </span>;
-  const strategy = !pair ? tr("单人执行") : (choice.afterFirst ? tr("依次执行") : tr("允许并行")) + (choice.combine ? tr(" · 组合检查") : tr(" · 分别审阅"));
+  const strategy = choice.autonomy ? tr("持续开发 · {0} 个阶段",choice.tasks.length) : !pair ? tr("单人执行") : (choice.afterFirst ? tr("依次执行") : tr("允许并行")) + (choice.combine ? tr(" · 组合检查") : tr(" · 分别审阅"));
   const rows = choice.tasks.map((task,i)=>{
     const acceptance = setup.advice?.criteria.find(c=>c.taskId===task.taskId)?.acceptance ||
       plan.tasks.find(t=>t.id===task.taskId)?.acceptance;
@@ -105,6 +111,8 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
       </div>
       <Button variant="ghost" size="sm" disabled={busy} aria-label={tr("重新检查协调条件")} onClick={refresh}><RefreshCw size={14}/></Button>
     </header>
+    <GoalOptions choice={choice} setup={setup} change={update} disable={disableGoal}
+      fixed={plan.tasks.length>2} disabled={busy||stale}/>
     <PlanAdvice setup={setup} choice={choice}/>
     <div className="px-4 divide-y divide-line">{rows}</div>
     <div className="px-4 pb-3 space-y-1 text-ink-secondary">
@@ -128,7 +136,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     </footer>
 
     {screen==='edit' && <GroupSurface title={tr("调整分工")} close={close} footer={<>
-      <Button size="sm" variant="ghost" onClick={()=>update(initialChoice(setup,plan))}><Undo2 size={14}/>{tr("恢复建议")}</Button>
+      <Button size="sm" variant="ghost" onClick={()=>update(initialChoice(setup,plan,preferAutonomy))}><Undo2 size={14}/>{tr("恢复建议")}</Button>
       <Button className="ml-auto" variant="primary" onClick={close}>{tr("返回计划")}</Button>
     </>}>
       <p className={hint}>{tr("调整仅保留在此计划中。更换负责人后，请重新选择会话。未确认前不会派发。")}</p>
@@ -140,8 +148,8 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
         return <fieldset key={task.taskId} className="min-w-0 space-y-3 p-3 rounded-xl bg-surface border border-line">
           <div className="flex items-center justify-between">
             <strong>{tr("任务 ")}{index + 1}</strong>
-            {pair && <Button size="sm" variant="ghost" disabled={needed} title={needed?tr("其他任务依赖此项"):undefined}
-              aria-label={tr("移除任务 ") + (index+1)} onClick={()=>update({...choice,tasks:choice.tasks.filter(t=>t!==task),combine:false,afterFirst:false})}>
+            {choice.tasks.length>1 && <Button size="sm" variant="ghost" disabled={needed} title={needed?tr("其他任务依赖此项"):undefined}
+              aria-label={tr("移除任务 ") + (index+1)} onClick={()=>update({...choice,tasks:choice.tasks.filter(t=>t!==task),combine:false,afterFirst:!!choice.autonomy && choice.tasks.length>2})}>
               <X size={13}/>{tr("移除")}</Button>}
           </div>
           <label className="block">{tr("标题")}<input aria-label={tr("任务标题 ") + (index+1)} maxLength={120} className={field} value={task.title}
@@ -152,7 +160,9 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
             {setup.members.map(m=><option key={m.id} value={m.id} disabled={!!m.blocked}>
               {m.label} · {m.id}{m.blocked && ' · '+m.blocked}</option>)}
           </select></label>
-          <label className="block">{tr("工作会话")}<select aria-label={tr("工作会话 ") + (index+1)} className={field} value={task.sessionId ?? ''}
+          {choice.autonomy && index>0 ?
+            <p className={hint}>{tr("新建会话，从上一阶段的候选版本继续。")}</p> :
+            <label className="block">{tr("工作会话")}<select aria-label={tr("工作会话 ") + (index+1)} className={field} value={task.sessionId ?? ''}
             onChange={e=>edit(task,{sessionId:e.target.value || undefined})}>
             <option value="">{tr("新建独立工作会话")}</option>
             {task.sessionId && !selected && <option disabled value={task.sessionId}>{tr("原会话已失效")}</option>}
@@ -162,7 +172,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
               return <option key={s.id} disabled={!!s.blocked || taken || occupied} value={s.id}>{sessionLabel(s)}
                 {taken ? tr(" · 已选用") : occupied ? tr(" · 依赖任务需要空会话") : s.blocked ? ' · ' + s.blocked : ''}</option>;
             })}
-          </select></label>
+          </select></label>}
           {selected && <p className={hint}>{tr("沿用原会话上下文 · ")}{selected.lastId ? tr("上轮 ") + selected.lastId : tr("暂无历史轮次")}
             {' · ' + candidate(selected)}</p>}
           {member?.liveInput && <label className={input}><input type="checkbox" checked={!!task.liveInput}
@@ -205,6 +215,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
         {setup.base ? <p>{setup.ref || tr("当前分支")} · <code className="select-text">{setup.base}</code></p>
           : <p className="text-warn">{tr("未取得项目基线，仅保存草稿。")}</p>}
         <p>{strategy} · {tr(setup.permission)}</p>
+        {choice.autonomy && screen==='start' && <ScopeSummary policy={choice.autonomy} members={setup.members}/>}
         {screen==='draft' ? <p>{tr("只将分工放入对应会话，保留已有草稿。不会发送或调用模型。")}</p> :
           <><p>{calls}{tr(" · 授权 ")}{choice.minutes}{tr(" 分钟")}</p>
             <p>{alertLabel(choice.tokenAlert)}{choice.tokenAlert ? ' '+tr(alertNote) : ''}</p>
