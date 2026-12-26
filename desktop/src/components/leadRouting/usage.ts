@@ -1,4 +1,4 @@
-import type { GoalUsage } from '../../shared/coordination';
+import type { GoalUsage } from '../../shared/coordination.js';
 
 // A missing receipt is not a zero-token request. Use the host's linked totals,
 // never infer execution cost by subtracting two possibly partial values.

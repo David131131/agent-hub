@@ -117,11 +117,12 @@ export function CoordinationProgress(props: ProgressProps) {
       <LeadGuidance record={record} stale={stale} assist={onAssistance} work={onOpenWork}
         evidence={id=>show({type:'evidence',taskId:id})}/>
       {!deliveryState(record) && record.message!==progress?.reason && <p className="text-ink-secondary">{tr(record.message)}</p>}
-      <p className="text-ink-secondary tabular-nums">{tr("已调用 {0} / {1} 次 ·",calls,grant.callLimit)}
-        {phase==='draft'?tr(" 仅生成草稿，未派发"):tr(" 授权截止 ") + new Date(grant.expiresAt).toLocaleString()}</p>
       {record.usage && <RequestUsage usage={record.usage}/>}
+      <p className="text-ink-secondary tabular-nums">
+        {phase!=='draft' && tr("执行阶段 · ")}{tr("已调用 {0} / {1} 次 ·",calls,grant.callLimit)}
+        {phase==='draft'?tr(" 仅生成草稿，未派发"):tr(" 授权截止 ") + new Date(grant.expiresAt).toLocaleString()}</p>
       {phase!=='draft' && <p className="text-ink-secondary tabular-nums">
-        {tr("执行阶段 · ")}{record.reportedTokens===undefined
+        {record.reportedTokens===undefined
           ? tasks.some(t=>t.round?.tokens !== undefined) ? tr("仅有成员用量记录，未汇总总量") : active ? tr("等待用量报告") : tr("Token 总量未报告")
           : tr("已报告 ")+record.reportedTokens.toLocaleString()+' Token'}
         {!!record.unreportedCalls && tr(" · 另有 ")+record.unreportedCalls+tr(" 次未报告")}

@@ -1,9 +1,7 @@
 export const lead910: Readonly<Record<string, string>> = {
   "本项目的决策偏好": "Decision mode for this project",
   "智能": "Smart",
-  "节省": "Economy",
   "深度": "Deep",
-  "手动": "Manual",
   "根据需求选择本地判断或负责人规划。": "Choose between a local decision and Lead planning for each request.",
   "优先本地判断，尽量由一位成员完成。": "Prefer local decisions and a single developer when possible.",
   "优先由负责人完整规划，可能增加模型调用。": "Prefer full Lead planning. This can require additional model calls.",
@@ -28,11 +26,11 @@ export const lead910: Readonly<Record<string, string>> = {
   "本地推荐 · 规划 0 次": "Local recommendation · 0 planning calls",
   "规划记录缺失": "Planning data unavailable",
   "未上报 {0} 次": "Unreported calls · {0}",
-  "失败调用已报告用量": "Reported usage from failed calls",
   "需求总耗时": "Total elapsed time",
   "调用外时间（含等待）": "Time outside calls (includes waiting)",
   "统计已关联的规划和执行。缓存读取单列，不重复计入总量。": "Includes linked planning and execution calls. Cache reads are shown separately and never added twice.",
   "失败也可能消耗 Token，已报告的部分计入总量。": "Failed calls can use tokens. Their reported usage is included in the total.",
   "记录不完整。未上报的用量未计入，实际消耗可能更高。": "Some records are missing. Totals exclude unreported usage, so actual usage may be higher.",
-  "总耗时从首次提交算起。并行调用可能重叠，调用外时间包含等待确认的时间。": "Elapsed time starts at the first submission. Parallel calls may overlap. Time outside calls includes waiting for approval."
+  "总耗时从首次提交算起。并行调用可能重叠，调用外时间包含等待确认的时间。": "Elapsed time starts at the first submission. Parallel calls may overlap. Time outside calls includes waiting for approval.",
+  "其中失败调用": "From failed calls"
 };

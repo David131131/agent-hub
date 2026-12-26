@@ -31,7 +31,7 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
     </summary>
     <div className="space-y-1.5 mt-2">
       <p>{tr("用量已报告 {0}/{1} 次",u.reported,u.calls)}
-        {!!u.failedCalls && <> · {tr("失败调用已报告用量")} · {tokens(summary.failedTokens)}</>}
+        {!!u.failedCalls && <> · {tr("其中失败调用")} · {tokens(summary.failedTokens)}</>}
       </p>
       <div className="grid grid-cols-2 gap-x-2 gap-y-1">
         <span>{tr("输入")} · {count(u.input)}</span>
