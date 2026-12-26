@@ -5,7 +5,7 @@ import { active, phaseName } from './model.js';
 // Only the pre-live protocol used the status text to describe queue admission.
 const legacyQueue = /排队|等待名额|并发|前置任务|同一账号(?:不允许并行|正在咨询)/;
 export function queued(round?: WorkRound) {
-  if (!round || round.ended != null || !['running', 'waiting'].includes(round.phase)) return false;
+  if (!round || round.awaitingApproval || round.ended != null || !['running', 'waiting'].includes(round.phase)) return false;
   return round.live ? round.live.stage === 'queued' : round.phase === 'waiting' && legacyQueue.test(round.message);
 }
 
@@ -55,9 +55,17 @@ export function progressMessage(round: WorkRound) {
   if (queued(round) || needsHelp(round)) return tr(round.message);
   if (round.phase === 'checking') return '';
   if (round.live && round.live.stage !== 'executing') return '';
-  const message = round.message || round.activity.at(-1);
-  if (!message || early.has(message) || legacyQueue.test(message)) return '';
-  return activityLabel(message);
+  const message = [round.message, round.activity.at(-1)].find(line => line && !early.has(line) && !legacyQueue.test(line));
+  return message ? activityLabel(message) : '';
+}
+
+export function extraActivity(round: WorkRound) {
+  if (round.phase !== 'running' || round.ended != null || approving(round) ||
+      (round.live && round.live.stage !== 'executing')) return;
+  const latest = round.activity.at(-1);
+  if (latest && !early.has(latest) && !legacyQueue.test(latest) && activityLabel(latest) !== progressMessage(round)) {
+    return activityLabel(latest);
+  }
 }
 
 export function activitySince(round: WorkRound, now: number) {

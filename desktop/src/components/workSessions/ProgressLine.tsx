@@ -35,7 +35,8 @@ function subscribe(update: () => void) {
 }
 const readClock = () => now;
 
-export function ActivityClock({ started, round, label }: { started: number; round?: WorkRound; label: string }) {
+export function ActivityClock(props: { round: WorkRound } | { started: number; label: string }) {
+  const round = 'round' in props ? props.round : undefined;
   const at = useSyncExternalStore(subscribe, readClock, readClock);
   const observed = round && activitySince(round, at);
   const seen = observed?.latest;
@@ -44,7 +45,7 @@ export function ActivityClock({ started, round, label }: { started: number; roun
     seen?.kind === 'file' ? tr("上次文件变动 {0}前", elapsedLabel(seen.at, at)) : undefined;
   return (
     <span className="tabular-nums text-ink-secondary" role="timer">
-      {label} {elapsedLabel(started, at)}
+      {'round' in props ? tr("本轮已过 {0}", elapsedLabel(props.round.started, at)) : props.label + ' ' + elapsedLabel(props.started, at)}
       {latest && <> · {latest}</>}
       {observed && round?.live && (round.lastToolAt == null || round.lastToolAt < round.live.since) &&
         <> · {tr("客户端尚未报告工具明细")}</>}
@@ -59,7 +60,7 @@ export function CheckActivity({ progress }: { progress: NonNullable<WorkRound['c
   return (
     <span className="flex flex-wrap items-center gap-x-2 tabular-nums" data-live-check="">
       <span role="status" className="text-activity">
-        {tr("第 ")}{index}/{total}{tr(" 项 · ")}{name}
+        {tr("第 {0}/{1} 项 · {2}",index,total,name)}
       </span>
       <span className="text-ink-secondary" role="timer">
         {!started ? tr("等待你确认") : <>
@@ -85,8 +86,9 @@ export function RoundUsage({round, engine}: {round: WorkRound; engine?: WorkMemb
   if (round.revalidatedFrom && round.calls === 0) return <span>{usage(round)}</span>;
   const hasBreakdown = [inputTokens, outputTokens, includedCacheRead, cacheRead].some(value => value != null);
   return <div className="text-ink-secondary tabular-nums space-y-0.5" data-round-usage="">
-    <p>{engine === 'native' && round.calls != null ? tr("原生调用") + ' · ' : ''}
-      {usage(includedCacheRead == null ? round : {...round, includedCacheRead:undefined})}</p>
+    <p>{engine === 'native' && round.calls != null && !active(round)
+      ? <>{tr("原生调用 {0} 次", round.calls)} · {round.tokens == null ? tr("Token 未上报") : count(round.tokens) + ' Token'}</>
+      : usage(includedCacheRead == null ? round : {...round, includedCacheRead:undefined})}</p>
     {hasBreakdown && <p className="flex flex-wrap gap-x-3">
       <span>{engine === 'native' ? tr("原生输入") : tr("输入")} {count(inputTokens)}
         {includedCacheRead != null && <> {tr("（含缓存读取 {0}）", count(includedCacheRead))}</>}</span>

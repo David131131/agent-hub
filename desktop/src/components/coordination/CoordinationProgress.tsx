@@ -12,7 +12,7 @@ import { Button } from '../ui/Button';
 import { GroupSurface } from '../workSessions/GroupSurface';
 import { active as liveRound, continuityName, usage } from '../workSessions/model';
 import { ActivityClock, CheckActivity, Phase } from '../workSessions/ProgressLine';
-import { activityLabel, needsHelp, progressMessage, queued } from '../workSessions/progress';
+import { activityLabel, extraActivity, needsHelp, progressMessage, queued } from '../workSessions/progress';
 import { modeLabel } from '../strategy/model';
 import { RequestUsage } from '../strategy/RequestUsage';
 import { ScopeSummary } from '../goals/GoalOptions';
@@ -154,6 +154,7 @@ export function CoordinationProgress(props: ProgressProps) {
         const round = task?.round;
         const current = active && !stale && round && liveRound(round) && round.ended == null &&
           (round.phase === task?.phase || (task?.phase === 'queued' && queued(round)));
+        const latest = current ? extraActivity(round) : undefined;
         const message = current ? progressMessage(round) : task?.message && tr(task.message);
         const session = worker.sessionId;
         const offer=offerFor(record,item.taskId);
@@ -173,7 +174,8 @@ export function CoordinationProgress(props: ProgressProps) {
           </div>
           {message && <p className="text-ink-secondary">{message}</p>}
           {round && <>
-            {current && <ActivityClock round={round} started={round.started} label={tr("本轮已过")}/>}
+            {latest && <p className="text-ink-secondary">{latest}</p>}
+            {current && <ActivityClock round={round}/>}
             {current && round.phase==='checking' && round.checkProgress && <CheckActivity progress={round.checkProgress}/>}
             {!liveRound(round) && !!round.activity.length && activityLabel(round.activity.at(-1)!)!==message &&
               <p className="text-ink-secondary truncate" title={round.activity.at(-1)}>{tr("最近活动 · ")}{activityLabel(round.activity.at(-1)!)}</p>}

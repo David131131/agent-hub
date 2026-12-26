@@ -8,7 +8,7 @@ const tokens=(n?:number)=>n==null ? tr("未报告") : count(n)+' Token';
 function time(ms?:number) {
   if (ms==null) return tr("未报告");
   if (ms<1000) return count(ms)+' ms';
-  return (ms/1000).toLocaleString(language(),{maximumFractionDigits:1})+tr(" 秒");
+  return <span className="whitespace-nowrap">{(ms/1000).toLocaleString(language(),{maximumFractionDigits:1})}{tr(" 秒")}</span>;
 }
 
 export function RequestUsage({usage:u}:{usage:GoalUsage}) {

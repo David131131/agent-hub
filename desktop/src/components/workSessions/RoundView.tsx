@@ -10,7 +10,7 @@ import { WorkPrompt } from '../briefs/Brief';
 import { CheckSummary, ResultReply } from '../briefs/Report';
 import { checkEvidence, type Inspect } from '../briefs/result';
 import { active, checkName, continuityName, usage } from './model';
-import { activityLabel, progressMessage } from './progress';
+import { activityLabel, extraActivity, progressMessage } from './progress';
 import { ActivityClock, CheckActivity, Phase, RoundUsage } from './ProgressLine';
 
 export { ActivityClock, CheckActivity, Phase };
@@ -39,6 +39,7 @@ export function RoundView({
   const { phase, activity, checks, files, verification } = round;
   const inProgress = active(round);
   const message = progressMessage(round);
+  const latest = extraActivity(round);
   const [expanded, setExpanded] = useState(false);
   const [preview, setPreview] = useState(false);
   const evidence = checkEvidence(checks, verification);
@@ -67,7 +68,7 @@ export function RoundView({
         <WorkPrompt key={round.id} text={round.prompt} />
       </div>
       <div className="flex items-center gap-2 flex-wrap">
-        <strong>{tr("第 ")}{index}{tr(" 轮")}</strong>
+        <strong>{tr("第 {0} 轮",index)}</strong>
         <span role={current ? 'status' : undefined}><Phase round={round} /></span>
         {round.revalidatedFrom && <span className="text-ink-secondary">{tr("本机复验")}</span>}
         {!current && <span className="text-ink-muted">{tr("仅对应当时的版本")}</span>}
@@ -77,12 +78,7 @@ export function RoundView({
           </span>
         )}
         {current && inProgress && (
-          <ActivityClock
-            key={round.id}
-            started={round.started}
-            label={tr("本轮已过")}
-            round={round}
-          />
+          <ActivityClock round={round} />
         )}
         {(inProgress || round.continuity === 'unverified') && round.continuity && (
           <span className="text-ink-muted">{continuityName[round.continuity]}</span>
@@ -90,6 +86,7 @@ export function RoundView({
       </div>
       {message && !(pending && [tr("已保留候选，请审阅或继续修改。"),tr("候选版本已保存，等待你审阅。")].includes(message)) &&
         <p className={phase === 'failed' ? 'text-err' : 'text-ink-secondary'}>{message}</p>}
+      {latest && <p className="border-l-2 border-line pl-3 text-ink-secondary">{latest}</p>}
       {phase === 'interrupted' && <p className="text-warn">{tr("已找回工作记录，本轮不会自动重试。")}</p>}
       {!!round.guidance?.length && (
         <details className="rounded-xl bg-hover px-3 py-2">
@@ -177,7 +174,8 @@ export function RoundView({
         >
           <summary className="flex items-center gap-1 cursor-pointer hover:text-ink">
             <ChevronRight size={13} className="group-open:rotate-90 shrink-0" />
-            <span>{tr("查看详情 · 版本与检查记录 · ")}{files.length}{tr(" 个变更文件")}</span>
+            {inProgress ? <span>{tr("查看详情 · 本轮记录")}{!!files.length && ' · ' + tr("已观察到 {0} 个文件有活动",files.length)}</span> :
+              <span>{tr("查看详情 · 版本与检查记录 · ")}{files.length}{tr(" 个变更文件")}</span>}
           </summary>
           <div className="mt-2 pt-2 border-t border-line space-y-2 select-text">
             {!current && <p>{tr("以下检查记录仅对应第 ")}{index}{tr(" 轮。")}</p>}
@@ -247,7 +245,7 @@ export function RoundView({
     <details className="border-b border-line pb-2" onToggle={(e) => setExpanded(e.currentTarget.open)}>
       <summary className="cursor-pointer flex items-center gap-1.5 py-1 text-ink-secondary hover:text-ink">
         <ChevronRight size={13} className={expanded ? 'shrink-0 rotate-90' : 'shrink-0'} />
-        <span className="shrink-0">{tr("第 ")}{index}{tr(" 轮")}</span>
+        <span className="shrink-0">{tr("第 {0} 轮",index)}</span>
         <span className="truncate flex-1">{round.prompt}</span>
         <Phase round={round} />
       </summary>

@@ -45,7 +45,7 @@ function CheckList({round}:{round: WorkRound}) {
   return <div>
     <h4 className={heading}><ListChecks size={14}/>{tr("检查")}
       <span className="font-normal text-ink-secondary ml-auto">{verification ? verificationName[verification]
-        : round.phase === 'checking' ? tr("正在检查") : active(round) ? tr("等待检查结果") : tr("结论未记录")}</span>
+        : round.phase === 'checking' ? tr("正在检查") : active(round) ? tr("检查尚未开始") : tr("结论未记录")}</span>
     </h4>
     {round.phase === 'checking' && round.checkProgress && <CheckActivity progress={round.checkProgress}/>}
     {checks.length ? checks.map((check,i) => <details key={i} className="py-1" open={check.state === 'failed'}>
@@ -75,10 +75,10 @@ export function WorkScene({session,channel,review,preview,wide,close,docked}:Sce
       {round ? <>
         <div>
           <div className="flex flex-wrap items-center gap-x-2 mb-1.5" role="status">
-            <strong className="text-ink">{tr("第 ")}{session.rounds.length}{tr(" 轮")}</strong><Phase round={round}/>
+            <strong className="text-ink">{tr("第 {0} 轮",session.rounds.length)}</strong><Phase round={round}/>
           </div>
-          {active(round) && channel.ready && <ActivityClock started={round.started} round={round} label={tr("本轮已过")}/>}
-          {message && <p className="select-text">{message}</p>}
+          {active(round) && channel.ready && <ActivityClock round={round}/>}
+          {message && message !== activityLabel(recent.at(-1) ?? '') && <p className="select-text">{message}</p>}
           <div className="mt-2"><RoundUsage round={round} engine={session.member.engine}/></div>
           <p className="text-[11px] text-ink-muted select-text">{tr("运行号 · ")}{round.id}</p>
         </div>
