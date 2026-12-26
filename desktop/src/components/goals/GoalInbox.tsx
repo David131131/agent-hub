@@ -6,7 +6,7 @@ import { Button } from '../ui/Button';
 import { GroupSurface, hint, section } from '../workSessions/GroupSurface';
 
 function label(kind: GoalNotice['kind']) {
-  return { decision:tr("需要决定"), assistance:tr("等待协助"), approval:tr("等待批准"),
+  return { quiet:tr("长时间无活动"), decision:tr("需要决定"), assistance:tr("等待协助"), approval:tr("等待批准"),
     blocked:tr("遇到阻碍"), review:tr("等待审阅"), interrupted:tr("已中断"), budget:tr("用量提醒") }[kind];
 }
 

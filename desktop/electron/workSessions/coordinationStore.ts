@@ -1,5 +1,6 @@
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { goalPolicy, backupMember, progressSchema } from '../goals/schema.js';
 import { z } from 'zod';
 import { agentIdSchema } from '../../../src/core/agentSchema.js';
 import { atomicJson } from '../../../src/core/configFiles.js';
@@ -40,7 +41,10 @@ export const coordinationGrant = z
     base: hash.or(z.literal('')),
     ref: z.string().startsWith('refs/heads/').max(1024).or(z.literal('')),
     goal: z.string().max(32000),
-    tasks: z.array(task).min(1).max(2),
+    tasks: z.array(task).min(1).max(8),
+    autonomy: goalPolicy.optional(),
+    backupMembers: z.array(backupMember).max(3).optional(),
+    authorization: key.optional(),
     afterFirst: z.boolean(),
     combine: z.boolean(),
     callLimit: count.min(1).max(12),
@@ -50,8 +54,13 @@ export const coordinationGrant = z
   })
   .refine(
     (g) =>
+      (g.autonomy
+        ? !g.combine &&
+          g.afterFirst === g.tasks.length > 1 &&
+          g.autonomy.backups.join(',') === (g.backupMembers ?? []).map((m) => m.id).join(',')
+        : g.tasks.length <= 2 && !g.backupMembers) &&
       g.tasks.length <= g.callLimit &&
-      (g.tasks.length === 2 || (!g.afterFirst && !g.combine)) &&
+      (g.autonomy || g.tasks.length === 2 || (!g.afterFirst && !g.combine)) &&
       new Set(g.tasks.map((t) => t.taskId)).size === g.tasks.length &&
       (!g.tasks[0].sessionId || g.tasks[0].sessionId !== g.tasks[1]?.sessionId) &&
       g.tasks.every((t) => !!t.candidateId === !!t.candidateHead && (t.sessionId || (!t.lastId && !t.candidateId))),
@@ -62,6 +71,8 @@ export const coordinationGrant = z
 // answers, receipts and recovered deliveries, including interrupted turns.
 const schema = z.object({
   grant: coordinationGrant,
+  originalTasks: z.array(task).min(1).max(8).optional(),
+  progress: progressSchema.optional(),
   phase: z.enum(['running', 'combining', 'completed', 'stopped', 'failed', 'interrupted', 'draft']),
   message: z.string().max(1000),
   started: count,
@@ -82,7 +93,7 @@ const schema = z.object({
       }),
     )
     .min(1)
-    .max(2),
+    .max(8),
   combination: combination.optional(),
 });
 export type Ledger = z.infer<typeof schema>;
@@ -130,6 +141,16 @@ export function readLedger(book: WorkBook, token: string): Ledger {
         t.taskId !== r.grant.tasks[i].taskId ||
         (r.grant.tasks[i].sessionId && r.grant.tasks[i].sessionId !== t.sessionId),
     ) ||
+    (r.progress &&
+      (!r.grant.autonomy ||
+        r.progress.current >= r.tasks.length ||
+        r.originalTasks?.length !== r.tasks.length ||
+        r.originalTasks.some((t, i) => t.taskId !== r.tasks[i].taskId) ||
+        r.progress.repairs + r.progress.handoffs !== r.progress.adjustments ||
+        r.progress.repairs > r.grant.autonomy.repairs ||
+        r.progress.handoffs > r.grant.autonomy.handoffs ||
+        r.progress.adjustments > r.grant.autonomy.adjustments ||
+        r.progress.done.some((id, i) => r.tasks[i]?.taskId !== id))) ||
     r.calls > r.grant.callLimit
   )
     throw invalid();
@@ -141,7 +162,8 @@ export function readLedger(book: WorkBook, token: string): Ledger {
     if (
       !task ||
       task.sessionId === session.id ||
-      (task.reassigned && (task.reassigned.sessionId !== session.id || task.reassigned.member !== session.member.id))
+      (task.reassigned &&
+        (task.reassigned.sessionId !== session.id || task.reassigned.member !== session.member.id))
     )
       throw invalid();
     task.reassigned = { sessionId: session.id, member: session.member.id };
@@ -149,14 +171,44 @@ export function readLedger(book: WorkBook, token: string): Ledger {
   // A different process may still own this file. Never turn a read into
   // a write, a retry, or a claim on someone else's running operation.
   if (r.phase === 'running' || r.phase === 'combining') {
+    const p = r.progress;
+    if (p) {
+      // Only an idle, persisted boundary may be offered for re-approval. An
+      // in-flight worker might have received a request even without a receipt.
+      p.canRecover =
+        !!p.canResume &&
+        ['paused', 'waiting'].includes(p.state) &&
+        ['stage', 'unchecked'].includes(p.decision ?? '') &&
+        p.current > 0 &&
+        p.done.length === p.current &&
+        !!r.grant.authorization &&
+        !r.ended &&
+        Date.now() < r.grant.expiresAt &&
+        r.tasks.slice(0, p.current).every((t) => t.roundId && t.resultHead) &&
+        r.tasks
+          .slice(p.current)
+          .every(
+            (t, j) =>
+              !t.roundId &&
+              t.phase === 'queued' &&
+              JSON.stringify(r.originalTasks?.[p.current + j]) === JSON.stringify(r.grant.tasks[p.current + j]),
+          ) &&
+        r.calls < r.grant.callLimit;
+      p.canResume = false;
+      p.state = 'interrupted';
+      p.reason = p.canRecover
+        ? '上次停在阶段之间，可核对剩余工作后继续。'
+        : '上次执行中断，请检查已有成果。不会自动重发。';
+    }
     r.phase = 'interrupted';
     r.message = '协调中断，未自动重发。请先核对原会话、候选与用量。';
   }
   return r;
 }
 export function snapshot(ledger: Ledger, view: WorkState, book: WorkBook): Promise<CoordinationRecord> {
+  const { originalTasks: _original, ...visible } = ledger;
   const result: CoordinationRecord = {
-    ...ledger,
+    ...visible,
     tasks: ledger.tasks.map(({ roundId, resultHead, ...t }, i) => {
       const s = view.sessions.find((s) => s.id === t.sessionId);
       const task = ledger.grant.tasks[i];

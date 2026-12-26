@@ -1,10 +1,19 @@
+import { GoalRunner, newProgress } from '../goals/runner.js';
+import { goalNotice, GoalActivity } from '../goals/notice.js';
+import type { GoalAction } from '../../src/shared/goals.js';
+import { tr } from '../../src/i18n/index.js';
 import { FileChecks } from '../../../src/core/verification.js';
 import { randomUUID } from 'node:crypto';
 import { inspectRepairSource, type RepairSource } from '../../../src/core/desktopRepair.js';
 import { assertProject } from '../../../src/core/projectIdentity.js';
 import { BudgetExceeded, type TurnLimit } from '../../../src/core/usageStore.js';
 import { reassignDraft } from './reassignment.js';
-import type { CoordinationGrant, CoordinationRecord, Reassignment, TaskGrant } from '../../src/shared/coordination.js';
+import type {
+  CoordinationGrant,
+  CoordinationRecord,
+  Reassignment,
+  TaskGrant,
+} from '../../src/shared/coordination.js';
 import type { WorkCommand, WorkState, WorkRound, WorkCombination } from '../../src/shared/workSessions.js';
 import type { ProjectSessions } from '../sessions.js';
 import { redact } from '../runtime/process.js';
@@ -14,9 +23,13 @@ import { groupOwner, inheritedSource } from './groups.js';
 
 export type CoordinationHooks = {
   confirmBudget?: (used: number, missing: number, label: string, signal: AbortSignal) => Promise<boolean>;
-  validate: () => Promise<void>; claim: () => void };
+  validate: () => Promise<void>;
+  claim: () => void;
+};
 // Passed only by the coordinator, never parsed from WorkCommand or stored.
 export interface Binding extends TurnLimit {
+  autonomy?: { kind: 'stage' | 'repair' | 'handoff'; owner: string; runId: string; head: string };
+  requireNativeResume?: boolean;
   fileChecks: FileChecks;
   controller: AbortController;
   checkSource: (source: RepairSource) => void;
@@ -69,7 +82,7 @@ export class Coordinations {
       throw error;
     }
     if (draft) release();
-    else void job.run().finally(release);
+    else job.completion = job.run().finally(release);
     return job.view();
   }
   status(dir: string, id: string): Promise<CoordinationRecord> {
@@ -78,6 +91,51 @@ export class Coordinations {
     const state = this.host.execute(dir, { type: 'list' });
     const book = this.host.book(state.projectKey);
     return snapshot(readLedger(book, id), state, book);
+  }
+  goal(dir: string, queued: boolean) {
+    const job = this.running.get(dir);
+    return job?.registered && job.ledger.progress ? job.notice(queued) : undefined;
+  }
+  async control(dir: string, action: GoalAction) {
+    const job = this.running.get(dir);
+    if (!job?.registered || job.ledger.grant.id !== action.id) throw changed();
+    job.control(action);
+    if (action.action === 'stop' || action.action === 'takeover') await job.completion;
+    return job.view();
+  }
+  async recover(dir: string, expected: CoordinationRecord, hooks: CoordinationHooks) {
+    const state = this.host.execute(dir, { type: 'list' });
+    const book = this.host.book(state.projectKey);
+    const ledger = readLedger(book, expected.grant.id);
+    if (
+      book.dir !== dir ||
+      !ledger.progress?.canRecover ||
+      ledger.progress.revision !== expected.progress?.revision ||
+      JSON.stringify(ledger.grant) !== JSON.stringify(expected.grant) ||
+      ledger.calls !== expected.calls ||
+      this.has(dir) ||
+      [...this.running.values()].some((j) => j.book === book) ||
+      state.busy ||
+      state.warning
+    )
+      throw changed();
+    this.host.projects.assertFree(dir);
+    const job = new Job(this.host, book, ledger.grant, hooks, ledger);
+    this.running.set(dir, job);
+    const release = () => {
+      if (this.running.get(dir) === job) {
+        this.running.delete(dir);
+        this.host.notify(dir);
+      }
+    };
+    try {
+      await job.restore();
+      job.completion = job.run(true).finally(release);
+      return job.view();
+    } catch (error) {
+      release();
+      throw error;
+    }
   }
   async reassign(dir: string, input: Reassignment) {
     const state = this.host.execute(dir, { type: 'list' });
@@ -106,10 +164,21 @@ export class Coordinations {
 
 class Job {
   readonly ledger: Ledger;
+  completion?: Promise<void>;
   private readonly files = new FileChecks();
   private readonly controllers: AbortController[];
   private readonly combining = new AbortController();
   private expired = false;
+  private runner?: GoalRunner;
+  private budgetPending = false;
+  private activity = new GoalActivity();
+  private monitor?: ReturnType<typeof setInterval>;
+  private quiet() {
+    const p = this.ledger.progress;
+    return this.activity.sample(p?.state === 'running' && !this.budgetPending ? this.round(p.current) : undefined);
+  }
+  private readonly tick = performance.now();
+  private readonly wall = Date.now();
   private timer?: ReturnType<typeof setTimeout>;
   private persisted = false;
   get registered() {
@@ -124,8 +193,9 @@ class Job {
     readonly book: WorkBook,
     private readonly grant: CoordinationGrant,
     private readonly hooks: CoordinationHooks,
+    restore?: Ledger,
   ) {
-    this.ledger = {
+    this.ledger = restore ?? {
       grant,
       phase: 'running',
       message: '正在核对计划与会话',
@@ -135,14 +205,89 @@ class Job {
         taskId: t.taskId,
         sessionId: t.sessionId ?? randomUUID(),
         phase: 'queued',
-        message: i === 1 && grant.afterFirst ? '等待上游新候选' : '等待派发',
+        message: i > 0 && grant.afterFirst ? '等待上游新候选' : '等待派发',
       })),
     };
     this.controllers = grant.tasks.map(() => new AbortController());
+    if (grant.autonomy) {
+      this.ledger.originalTasks ??= structuredClone(grant.tasks);
+      this.ledger.progress ??= newProgress();
+      this.runner = new GoalRunner({
+        ledger: this.ledger,
+        book,
+        state: () => this.state(),
+        snapshot: () => this.view(),
+        persist: () => this.save(),
+        stopped: (i) => this.combining.signal.aborted || this.controllers[i].signal.aborted,
+        check: () => this.check(),
+        dispatch: (task, i, seed) => this.dispatch(task, i, seed),
+      });
+    }
+  }
+  notice(queued: boolean) {
+    const round = this.round(this.ledger.progress!.current);
+    return {
+      id: this.grant.id,
+      entry: goalNotice(this.dir, this.ledger, round, queued, this.budgetPending, this.quiet()),
+    };
+  }
+  control(action: GoalAction) {
+    if (!this.runner || action.revision !== this.ledger.progress?.revision || this.ledger.ended) throw changed();
+    if (action.action === 'stop' || action.action === 'takeover') return this.stop();
+    this.runner.control(action);
+  }
+  private armTimer() {
+    this.timer = setTimeout(
+      () => {
+        this.expired = true;
+        this.stop();
+      },
+      Math.max(0, this.grant.expiresAt - Date.now()),
+    );
+    this.timer.unref();
+    if (this.runner) {
+      this.monitor = setInterval(() => {
+        const prior = this.activity.quiet;
+        if (this.quiet() !== prior) this.host.notify(this.dir);
+      }, 30_000);
+      this.monitor.unref();
+    }
+  }
+  async restore() {
+    const p = this.ledger.progress!;
+    this.check();
+    await this.hooks.validate();
+    this.checkSource(await inspectRepairSource(this.dir, undefined, 'coordination'));
+    const record = await this.view();
+    if (
+      record.tasks
+        .slice(0, p.current)
+        .some(
+          (t) =>
+            t.evidence !== 'current' ||
+            t.round?.phase !== 'pending' ||
+            t.round.verification === 'failed' ||
+            t.round.verification === 'cancelled',
+        ) ||
+      this.ledger.tasks
+        .slice(p.current)
+        .some((t) => !t.sessionId || this.book.entries.get(t.sessionId)?.session.rounds.length !== 0)
+    )
+      throw changed();
+    this.combining.signal.throwIfAborted();
+    this.host.projects.assertFree(this.dir, true);
+    this.check();
+    await this.hooks.validate();
+    this.check();
+    this.combining.signal.throwIfAborted();
+    this.ledger.phase = 'running';
+    this.persisted = true;
+    this.armTimer();
   }
   private state() {
     const state = this.host.execute(this.dir, { type: 'list' });
-    if (state.projectKey !== this.book.projectKey || this.host.book(state.projectKey) !== this.book) throw changed();
+    if (state.projectKey !== this.book.projectKey || this.host.book(state.projectKey) !== this.book)
+      throw changed();
     return state;
   }
   view() {
@@ -154,8 +299,18 @@ class Job {
   }
   private finish(phase: Ledger['phase'], message: string) {
     clearTimeout(this.timer);
+    clearInterval(this.monitor);
     for (const [i, task] of this.ledger.tasks.entries()) task.resultHead = this.round(i)?.head;
-    Object.assign(this.ledger, { phase, message, ended: Date.now() });
+    if (this.runner && (phase === 'failed' || phase === 'stopped')) {
+      for (const row of this.ledger.tasks)
+        if (!row.roundId && row.phase === 'queued') {
+          row.phase = 'stopped';
+          row.message = '已停止，未派发。';
+        }
+    }
+    if (phase !== 'draft')
+      this.runner?.finish(phase === 'completed' ? 'review' : phase === 'failed' ? 'failed' : 'stopped', message);
+    Object.assign(this.ledger, { phase, message: message.slice(0, 950), ended: Date.now() });
     try {
       this.save();
     } catch {
@@ -163,8 +318,13 @@ class Job {
     }
   }
   stop(taskId?: string) {
-    const index = taskId === undefined ? -1 : this.grant.tasks.findIndex((t) => t.taskId === taskId);
+    let index = taskId === undefined ? -1 : this.grant.tasks.findIndex((t) => t.taskId === taskId);
     if (taskId !== undefined && index < 0) throw Error('找不到该委托任务。');
+    if (this.runner) {
+      if (index >= 0 && index < this.ledger.progress!.current) return;
+      index = -1;
+      this.runner.cancel();
+    }
     if (index >= 0 && this.round(index)?.ended) return;
     if (index < 0) this.combining.abort();
     this.controllers.forEach((controller, i) => {
@@ -187,6 +347,11 @@ class Job {
     if (this.host.projects.states.find((s) => s.path === this.dir)?.conversationId !== this.grant.conversationId)
       throw changed();
     if (this.grant.expiresAt > this.ledger.started + this.grant.minutes * 60000) throw changed();
+    if (
+      this.runner &&
+      (Date.now() < this.wall - 2000 || this.wall + performance.now() - this.tick >= this.grant.expiresAt)
+    )
+      throw Error(tr('时间已变化或委托已到期，请重新确认。'));
     if (Date.now() >= this.grant.expiresAt) throw Error('委托已到期，请重新确认。');
   }
   private checkSource = (source: RepairSource) => {
@@ -212,7 +377,8 @@ class Job {
       const last = s?.rounds.at(-1);
       if (
         !row ||
-        !s || (s.forkedFrom && !s.candidateId) ||
+        !s ||
+        (s.forkedFrom && !s.candidateId) ||
         s.member.id !== task.member ||
         s.member.fingerprint !== task.fingerprint ||
         last?.id !== task.lastId ||
@@ -230,7 +396,8 @@ class Job {
       return row;
     });
     if (!draft) {
-      if (rows.length === 2 && group) {
+      if (this.runner && rows.some((r) => group?.ids.includes(r.session.id))) throw changed();
+      if (!this.runner && rows.length === 2 && group) {
         if (
           group.ids.some((id, i) => rows[i].session.id !== id) ||
           group.transfer ||
@@ -290,10 +457,11 @@ class Job {
         } else if (!grant.tasks[i].sessionId) book.save(row);
       }
       if (draft) {
+        delete ledger.progress;
         this.finish('draft', '已保留原草稿并追加分工，未调用成员。');
         return;
       }
-      if (rows.length === 2 && !this.groupId) {
+      if (!this.runner && rows.length === 2 && !this.groupId) {
         const [a, b] = rows.map((r) => r.session);
         const view = this.host.execute(
           this.dir,
@@ -310,14 +478,7 @@ class Job {
         );
         this.groupId = view.groups![0].id;
       }
-      this.timer = setTimeout(
-        () => {
-          this.expired = true;
-          this.stop();
-        },
-        Math.max(0, grant.expiresAt - Date.now()),
-      );
-      this.timer.unref();
+      this.armTimer();
       ledger.message = '正在执行已授权的分工';
       this.save();
     } catch (e) {
@@ -346,21 +507,43 @@ class Job {
       fileChecks: this.files,
       beforeTurn: async () => {
         guard();
+        if (this.runner) {
+          await this.runner.beforeDispatch();
+          guard();
+        }
         if (ledger.calls >= grant.callLimit) throw new BudgetExceeded(grant.callLimit, 0, 'grant');
         if (!over()) return;
-        const proceed = await this.hooks.confirmBudget?.(
-          ledger.reportedTokens!, ledger.unreportedCalls ?? 0, grant.tasks[index!].label, signal,
-        );
+        let proceed;
+        this.budgetPending = true;
+        this.host.notify(this.dir);
+        try {
+          proceed = await this.hooks.confirmBudget?.(
+            ledger.reportedTokens!,
+            ledger.unreportedCalls ?? 0,
+            grant.tasks[index!].label,
+            signal,
+          );
+        } finally {
+          this.budgetPending = false;
+          this.host.notify(this.dir);
+        }
         guard();
-        if (!proceed) throw Error('已取消后续调用。可缩小工作范围后再发起。');
+        if (!proceed) {
+          if (ledger.progress) ledger.progress.decision = 'budget';
+          throw Error('已取消后续调用。可缩小工作范围后再发起。');
+        }
+        if (this.runner) await this.runner.beforeDispatch();
         return true;
       },
       onUsage: (tokens) => {
         if (tokens === undefined || !Number.isSafeInteger(tokens) || tokens < 0)
           ledger.unreportedCalls = (ledger.unreportedCalls ?? 0) + 1;
         else ledger.reportedTokens = Math.min(Number.MAX_SAFE_INTEGER, (ledger.reportedTokens ?? 0) + tokens);
-        try { this.save(); }
-        catch { this.book.warning = '用量汇总未能保存，请核对用量中心。'; }
+        try {
+          this.save();
+        } catch {
+          this.book.warning = '用量汇总未能保存，请核对用量中心。';
+        }
       },
       controller,
       checkSource: this.checkSource,
@@ -382,6 +565,7 @@ class Job {
       },
       reserve: (acknowledged = false) => {
         // A parallel worker may have finished during asynchronous revalidation.
+        if (ledger.progress && ledger.progress.state !== 'running') throw changed();
         if (over() && !acknowledged) throw Error('委托已达到用量提醒值，请核对后重新确认。');
         guard();
         if (ledger.calls >= grant.callLimit) throw new BudgetExceeded(grant.callLimit, 0, 'grant');
@@ -403,6 +587,7 @@ class Job {
       round: (r) => {
         guard();
         if (index === undefined || ledger.tasks[index].roundId) throw changed();
+        if (grant.autonomy) r.goalStage = { id: grant.id, index };
         ledger.tasks[index].roundId = r.id;
         writeLedger(this.book, ledger);
       },
@@ -419,13 +604,20 @@ class Job {
       },
     };
   }
-  private async dispatch(task: TaskGrant, i: number) {
+  private async dispatch(task: TaskGrant, i: number, seed?: Binding['autonomy']) {
     const { grant, ledger } = this;
     const t = ledger.tasks[i];
     const binding = this.binding(this.controllers[i], i);
     try {
+      binding.autonomy = seed;
+      binding.requireNativeResume =
+        seed?.kind === 'repair' && this.book.entries.get(t.sessionId!)?.session.member.resume === 'native';
       await binding.validate();
-      if (grant.afterFirst && i === 1) {
+      if (this.runner && ledger.progress?.state === 'pausing') {
+        await this.runner.beforeDispatch();
+        await binding.validate();
+      }
+      if (!this.runner && grant.afterFirst && i === 1) {
         const source = this.round(0);
         if (
           !source?.head ||
@@ -443,7 +635,7 @@ class Job {
           groupId: this.groupId,
           fingerprint: task.fingerprint,
           lastId: task.lastId,
-          candidateId: task.candidateId,
+          candidateId: seed && seed.kind !== 'repair' ? undefined : task.candidateId,
           liveInput: task.liveInput,
           text: task.prompt,
         },
@@ -490,8 +682,26 @@ class Job {
     );
     await binding.done;
   }
-  async run() {
+  async run(recovered = false) {
     const { grant, ledger } = this;
+    if (this.runner) {
+      try {
+        await this.runner.run(recovered);
+        this.finish('completed', tr('阶段已完成，请核对最终版本和未验证项。'));
+      } catch (e) {
+        this.finish(
+          !this.expired && (this.combining.signal.aborted || this.controllers.some((c) => c.signal.aborted))
+            ? 'stopped'
+            : 'failed',
+          this.expired
+            ? tr('委托已到期，未继续派发。')
+            : this.combining.signal.aborted
+              ? tr('持续开发已停止。')
+              : reason(e),
+        );
+      }
+      return;
+    }
     try {
       if (grant.afterFirst) {
         await this.dispatch(grant.tasks[0], 0);

@@ -8,6 +8,7 @@ import { Button } from '../ui/Button';
 import { assignmentReceipt, validAssignment } from './guidance';
 import { matchesRecord, running } from './model';
 import { CoordinationPlan } from './CoordinationPlan';
+import { GoalFollowup } from '../goals/GoalFollowup';
 import { CoordinationProgress } from './CoordinationProgress';
 
 export function CoordinationCard(props: CoordinationProps) {
@@ -185,5 +186,7 @@ function Card(props: CoordinationProps) {
         const result = await perform(command);
         return result && 'grant' in result ? result : undefined;
       }}/>}
+    {record?.progress && (record.ended || record.phase==='interrupted') && props.onLeadDraft &&
+      <GoalFollowup key={record.grant.id} record={record} disabled={busy||stale} append={props.onLeadDraft}/>}
   </section>;
 }

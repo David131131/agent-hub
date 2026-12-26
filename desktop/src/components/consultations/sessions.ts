@@ -12,7 +12,7 @@ export type Page = 'lead' | 'consult' | 'work';
 export type Entry = {
   key: string; page: Page; id: string; title: string; member: string;
   stamp: string; updated: number; status: string; live: boolean;
-  urgent?: boolean; showStatus?: boolean; waiting?: boolean;
+  urgent?: boolean; showStatus?: boolean; waiting?: boolean; checkpoint?: boolean;
 };
 export type Preferences = {
   pinned: string[]; recent: string[]; seen: Record<string,string>; collapsed: boolean;
@@ -65,13 +65,25 @@ export function directory(workspace: WorkspaceState, state: ConsultationState, w
       status: phaseLabel[topic.phase] || binding(topic,state).badge || (topic.draft ? tr("草稿") : ''),
       stamp: failure ? (message?.id ?? '') + ':' + topic.phase : message?.role === 'assistant' ? message.id : '' });
   }
+  // A later stage includes the earlier changes. Keep every session reachable,
+  // but only group successful stages when a newer reviewable result exists.
+  const advanced = new Map<string, number>();
   for (const session of work?.sessions ?? []) {
     const last = session.rounds.at(-1);
+    const stage = last?.goalStage;
+    if (stage && last?.head && last.canReview && (last.phase === 'pending' || last.phase === 'published')) {
+      advanced.set(stage.id, Math.max(advanced.get(stage.id) ?? -1, stage.index));
+    }
+  }
+  for (const session of work?.sessions ?? []) {
+    const last = session.rounds.at(-1);
+    const checkpoint = !!last?.goalStage && last.phase === 'pending' && last.verification !== 'failed'
+      && (advanced.get(last.goalStage.id) ?? -1) > last.goalStage.index;
     const group = work?.groups?.find(g => g.ids.includes(session.id));
     const transfer = group?.transfer;
     const offer = transfer && !transfer.accepted && transfer.from !== session.id;
     const combo = group?.combination;
-    const phase = last?.phase==='pending' && last.canReview ? tr("待审阅") : last ? phaseName[last.phase] : '';
+    const phase = checkpoint ? tr("阶段成果") : last?.phase==='pending' && last.canReview ? tr("待审阅") : last ? phaseName[last.phase] : '';
     const member=work?.members.find(m=>m.id===session.member.id);
     const unavailable=!member ? (work?.warning ? tr("待核对") : tr("成员已移除"))
       : member.fingerprint!==session.member.fingerprint ? tr("旧配置")
@@ -82,7 +94,8 @@ export function directory(workspace: WorkspaceState, state: ConsultationState, w
     entries.push({ key: 'work:' + session.id, page: 'work', id: session.id, title: session.title,
       member: session.member.label, updated: session.updated, live: active(last),
       status,
-      urgent: !!offer || !!last?.canReview || last?.phase === 'waiting',
+      ...(checkpoint ? { checkpoint: true } : {}),
+      urgent: !!offer || (!checkpoint && !!last?.canReview) || last?.phase === 'waiting',
       waiting: last?.phase === 'confirming' || last?.phase === 'waiting',
       showStatus: !!offer || last?.phase === 'failed' || last?.phase === 'interrupted' || (!last && !!session.draft),
       stamp: [last && (!active(last) || last.phase === 'waiting') ? last.id + ':' + last.phase : '',

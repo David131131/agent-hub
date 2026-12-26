@@ -75,6 +75,7 @@ const check = z.object({
 const round = z.object({
   id: runId,
   taskId: z.literal('work'),
+  goalStage: z.object({ id: z.string().uuid(), index: z.number().int().min(0).max(7) }).optional(),
   prompt: text,
   started: count,
   approvedAt: count.optional(),

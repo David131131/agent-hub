@@ -1,3 +1,5 @@
+import { GoalInbox } from './components/goals';
+import type { GoalNotice } from './shared/goals';
 import { tr } from './i18n/index.js';
 import { ActivityContext } from './components/workSessions/WorkScene';
 import { useProjectPins } from './components/useProjectPins';
@@ -130,6 +132,8 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
       ? { consultations:client.consultations, onConsultations:client.onConsultations } : undefined, [client]);
   const workClient=useMemo<WorkClient|undefined>(()=>client.workSessions && client.onWorkSessions ?
     {workSessions:client.workSessions,onWorkSessions:client.onWorkSessions,filePatch:client.filePatch}:undefined,[client]);
+  const goalClient=useMemo(()=>client.goalInbox && client.onGoalInbox && client.onOpenGoal ?
+    {goalInbox:client.goalInbox,onGoalInbox:client.onGoalInbox,onOpenGoal:client.onOpenGoal}:undefined,[client]);
   const coordinationClient=useMemo(()=>client.coordinate && client.onWorkSessions ?
     {coordinate:client.coordinate,onWorkSessions:client.onWorkSessions}:undefined,[client]);
   const [workProgress, setWorkProgress]=useState<Record<string,WorkProgress>>({});
@@ -643,9 +647,10 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
   // Native clicks are explicit navigation. Passive assistance events never switch tabs.
   const latest = useRef({ sessions, drafts, mediaDrafts });
   latest.current = { sessions, drafts, mediaDrafts };
+  const transferredDraft=useRef<{key:string;text:string}|null>(null);
   const pendingLead=useRef<{key:string;flush:()=>void}|null>(null);
   const shortcuts=useRef<Record<'newSession'|'usage',()=>void>|null>(null);
-  const openSearchHit=async (hit:WorkspaceHit)=>{
+  const openSearchHit=async (hit:WorkspaceHit,goal?:GoalNotice)=>{
     const expired=()=>Error(tr("项目或会话已变化，请重新搜索。"));
     if(configDirty && activeTab==='config')throw Error(tr("请先保存当前设置。"));
     const here=path===hit.dir && currentProject?.projectKey===hit.projectKey;
@@ -668,11 +673,28 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
       if(!data||navigated()||data.projectKey!==hit.projectKey||
          !('sessions' in data?data.sessions:data.topics).some(t=>t.id===hit.id))throw expired();
     }
+    if (goal?.kind==='assistance') {
+      const state=(await client.getOpenWorkspaces()).find(s=>s.path===goal.dir);
+      const card=state?.requests?.find(c=>c.repairId===goal.runId && c.phase==='waiting');
+      if(navigated() || !state || state.conversationId!==goal.conversationId || !card)
+        throw Error(tr("这项请求已经处理或失效。"));
+      setSessions(prev=>mergeWorkspace(prev,state));
+      assistance.select(state,card);
+    }
     setTarget(hit.kind==='lead'&&hit.matchId?{conversationId:hit.id,messageId:hit.matchId}:undefined);
     if(hit.kind!=='project')showChat(hit.dir,hit.kind==='lead'?'':hit.id,hit.kind==='work');
     inspector.close();
     setActiveTab('chat');
   };
+  const openGoal = (n:GoalNotice) => {
+    const work=n.sessionId && (n.kind==='approval'||n.kind==='quiet');
+    void openSearchHit({dir:n.dir, projectKey:n.projectKey, projectName:n.title, title:n.title,
+      kind:work?'work':'lead', id:work?n.sessionId!:n.conversationId, matchId:work?undefined:n.messageId,
+      updatedAt:n.at,status:'waiting'},n).catch(reportError);
+  };
+  const navigateGoal=useRef(openGoal);
+  navigateGoal.current=openGoal;
+  useEffect(()=>goalClient?.onOpenGoal(n=>navigateGoal.current(n)),[goalClient]);
   const globalSearch:GlobalSearch|undefined=client.workspaceSearch && !setupRequired ? {
     search:client.workspaceSearch,open:openSearchHit,
     action(command){
@@ -708,6 +730,11 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
   }, [client, path, cid, draftKey, draftText, reportError]);
   useEffect(() => {
     if (!path || !client.leadDraft || draftText===undefined || !transfers.current.has(draftKey)) return;
+    const transferred=transferredDraft.current;
+    transferredDraft.current=null;
+    // The initial transfer is already written synchronously through the IPC.
+    // A second autosave could collide with a review that just began.
+    if (transferred?.key===draftKey && transferred.text===draftText)return;
     const save = () => void client.leadDraft!(path,cid,draftText).catch(reportError);
     if (!draftText) {
       transfers.current.delete(draftKey);
@@ -764,6 +791,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
     const text = [latest.current.drafts[draftKey],quote].filter(Boolean).join('\n\n');
     transfers.current.add(draftKey);
     setDrafts(prev=>({...prev,[draftKey]:text}));
+    transferredDraft.current={key:draftKey,text};
     void client.leadDraft?.(path,cid,text).catch(reportError);
     showChat(path);
   };
@@ -1205,6 +1233,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
       >
       <SearchShortcuts actions={shortcuts}/>
       <Sidebar
+        goalInbox={goalClient && <GoalInbox client={goalClient} onOpen={openGoal}/>}
         projectAnchor={projectAnchor}
         pins={pins}
         projectTools={configSnap && path ?
@@ -1389,6 +1418,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
               focus={chatFocus?.path===path&&!chatFocus.work?chatFocus:undefined}>
             <CoordinationContext.Provider value={coordinationClient?{
               client:coordinationClient,roster:consultationClient,resultVersion,dir:path,conversationId:active.conversationId,
+              onLeadDraft:bringBack,
               locate:messageId=>setTarget({conversationId:active.conversationId,messageId}),
               onOpenWork:id=>{showChat(path,id,true);setActiveTab('chat');},
               onConsultDraft:reviewDraft,

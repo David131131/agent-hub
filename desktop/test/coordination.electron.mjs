@@ -7,6 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 
+const goal = process.argv.includes('--goal');
 const handoff = process.argv.includes('--handoff-test');
 const { data, projectsDir, agents } = isolatedDesktop({ review: false });
 const config = join(data, 'config.json');
@@ -119,7 +120,7 @@ dialog.showMessageBox = async (...args) => {
     return {response:1};
   }
   if (buttons[1] === '授权并开始') {
-    assert.ok(detail.includes('搜索午餐') && detail.includes('第二位成员'));
+    assert.ok(detail.includes('搜索午餐') && detail.includes(goal?'持续开发':'第二位成员'));
     approved++;
     return { response: 1 };
   }
@@ -166,6 +167,10 @@ app.once('browser-window-created', (_, win) => {
       await js('agentHub.chat(' + JSON.stringify(dir) + ',"修复搜索明细",undefined,' + JSON.stringify(cid) + ')');
       await click('交给 Lead 协调');
       await until("document.body.innerText.includes('核对授权')");
+      if (goal) {
+        await js("document.querySelector('[data-goal-options] input[type=checkbox]').click()");
+        await click('逐步确认');
+      }
       await click('调整分工');
       await until("!!document.querySelector('input[aria-label=\"本次委托 Token 提醒\"]')");
       // Exercise the real input, renderer, preload and approval boundary.
@@ -179,6 +184,21 @@ app.once('browser-window-created', (_, win) => {
       const last = await js(scope + '.then(s=>s.messages.at(-1))');
       const id = last.coordinationId;
       const status = 'agentHub.coordinate(...' + JSON.stringify([dir, cid, last.id, { type: 'status', id }]) + ')';
+      if(goal){
+        await until(status + '.then(r=>!!r.progress?.canResume || !!r.ended)');
+        const boundary=await js(status);
+        assert.equal(boundary.progress.state,'waiting',JSON.stringify(boundary));
+        assert.equal(boundary.calls,1);
+        const items="agentHub.goalInbox({type:'list'}).then(s=>s.items)";
+        assert.equal((await js(items))[0].kind,'decision');
+        await js("document.querySelector('button[aria-label=\"待处理中心\"]').click()");
+        await until("document.body.innerText.includes('打开只定位到目标')");
+        await capture('waiting');
+        await js("Array.from(document.querySelectorAll('button')).find(b=>b.innerText.includes('Ledger · 同步搜索结果')).click()");
+        assert.equal((await js(status)).calls,1);
+        await click('继续推进');
+        await click('确认继续推进');
+      }
       await until(status + '.then(r=>!!r.ended)');
       const record = await js(status);
       if (handoff) {
@@ -222,6 +242,37 @@ app.once('browser-window-created', (_, win) => {
       const rows = ledger.records.filter(r => r.grantId === id);
       assert.equal(rows.length, 2);
       assert.ok(rows.every(r => r.tokens === 26 && r.contextChars.prompt > 0 && r.tokenUsage.input === 18));
+      if (goal) {
+        assert.equal(record.progress.state,'review');
+        assert.deepEqual(record.tasks.map(t => t.round.goalStage), [{ id, index: 0 }, { id, index: 1 }]);
+        assert.deepEqual(record.progress.done,['filter','view']);
+        assert.equal(record.tasks[1].round.from,record.tasks[0].round.head);
+        assert.equal(record.combination,undefined);
+        const items="agentHub.goalInbox({type:'list'}).then(s=>s.items)";
+        assert.equal((await js(items))[0].kind,'review');
+        const candidate=record.tasks[1].round;
+        const decide=action=>js('agentHub.decideReview(...'+JSON.stringify([candidate.id,candidate.head,action])+')');
+        await until("document.body.innerText.includes('规划下一步')");
+        await capture('review');
+        await click('规划下一步');
+        await until("[...document.querySelectorAll('textarea')].some(t=>t.value.includes('筛选账单')&&t.value.includes('同步搜索结果'))");
+        assert.equal(readFileSync(calls,'utf8').trim().split('\n').length,3);
+        assert.equal(await search(),before);
+        await decide('accept');
+        const accepted=await js(status);
+        assert.equal(accepted.tasks.at(-1).round.phase,'published');
+        assert.ok(accepted.tasks.at(-1).round.canReview);
+        assert.ok(!accepted.advice.signals.some(s=>s.kind==='review'));
+        assert.deepEqual(await js(items),[]);
+        assert.equal(await search(),'午餐');
+        await decide('undo');
+        assert.equal(await search(),before);
+        assert.equal(readFileSync(calls,'utf8').trim().split('\n').length,3);
+        console.log('PASS continuous goal, real inbox navigation and explicit consent, token alert, acceptance and undo');
+        clearTimeout(timer);
+        app.exit(0);
+        return;
+      }
       const member = record.tasks[1];
       const again = {type:'recheck', projectKey:record.grant.projectKey, id:member.sessionId, candidateId:member.round.id,head:member.round.head};
       const sessions = await js('agentHub.workSessions(...'+JSON.stringify([dir,again])+')');

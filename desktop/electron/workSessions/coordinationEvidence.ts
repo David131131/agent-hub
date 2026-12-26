@@ -119,9 +119,17 @@ export async function verifySnapshot(ledger: Ledger, view: WorkState, book: Work
       if (combo.phase === 'discarded' || combo.phase === 'reverted') staleCombo(combo);
     }
   }
-  // After acceptance the project points at the combined output. Keep the
-  // two inputs pinned and checked, but no longer offer them individually.
-  const applied = combo?.phase === 'published' && !combo.stale ? combo.head : undefined;
+  // A goal publishes the last candidate, not a separate combination.
+  // Check the final receipt before treating its head as the project revision.
+  const final=tasks.at(-1);
+  const end=final?.round;
+  let applied = combo?.phase === 'published' && !combo.stale ? combo.head : undefined;
+  if (result.progress?.state==='review' && end?.phase==='published' && end.head &&
+      end.head===ledger.tasks.at(-1)?.resultHead && final?.sessionId && end.canReview) {
+    try {
+      if (matchesDelivery(end,book,result,final.sessionId)) applied=end.head;
+    } catch { /* The per-round proof below will mark missing evidence. */ }
+  }
   // Read the project once per snapshot, and only when there are actual
   // candidates. Ordinary queued/running updates should never launch Git.
   let root: Promise<string | undefined> | undefined;
@@ -188,7 +196,7 @@ export async function verifySnapshot(ledger: Ledger, view: WorkState, book: Work
       const status = await prove(r, t.sessionId!);
       if (!currentRound()) return invalidate(t, 'stale');
       if (status !== 'current') return invalidate(t, status);
-      if (applied) r.canReview = false;
+      if (applied && (combo || r!==end)) r.canReview = false;
       t.evidence = 'current';
     }),
   );
@@ -199,7 +207,10 @@ export async function verifySnapshot(ledger: Ledger, view: WorkState, book: Work
   )
     staleCombo(combo);
   if (result.phase === 'completed') {
-    if (combo?.stale) result.message = combo.message;
+    if (result.progress?.state==='review' && end?.phase==='published' && final?.evidence==='current') {
+      result.message='已采纳到项目。';
+      result.progress.reason=result.message;
+    } else if (combo?.stale) result.message = combo.message;
     else if (combo?.phase === 'published') result.message = combo.message;
     else if (tasks.some((t) => t.evidence === 'stale' || t.evidence === 'unknown'))
       result.message = '本次委托已结束，部分检查仅供历史参考，请核对当前版本。';

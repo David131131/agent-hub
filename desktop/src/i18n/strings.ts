@@ -1,3 +1,5 @@
+import { goalHost98 } from './goalHost98.js';
+import { goals98 } from './goals98.js';
 import { lead97 } from './lead97.js';
 import { workbench95 } from './workbench95.js';
 import { handoff95 } from './handoff95.js';
@@ -7,6 +9,8 @@ import { workspace95 } from './workspace95.js';
 // English UI copy, keyed by the original Simplified Chinese message.
 export const english: Readonly<Record<string, string>> = {
   ...lead97,
+  ...goalHost98,
+  ...goals98,
   "第二项需要第一项的成果。": "Task 2 requires the output of task 1.",
   "可能改动相同的文件，后者基于前者的候选继续。": "Both tasks may change the same files. The second starts from the first candidate.",
   "组合检查通过，请审阅后决定是否采纳。": "Combined checks passed. Review the candidate before accepting it.",

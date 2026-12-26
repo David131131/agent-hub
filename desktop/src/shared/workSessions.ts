@@ -27,6 +27,7 @@ export type WorkPhase =
   | 'stopped'
   | 'interrupted';
 export interface WorkRound {
+  goalStage?: { id: string; index: number }; // Display grouping only, never a grant or review permission.
   awaitingApproval?: boolean; // transient, never a new permission
   id: string; // runId, also the request identifier
   taskId: string;

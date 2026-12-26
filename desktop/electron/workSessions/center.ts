@@ -17,6 +17,8 @@ import { checkBudget, dailyBudget, usageReport } from '../../../src/core/usageSt
 import type { WorkCommand, WorkRound, WorkState, WorkSession } from '../../src/shared/workSessions.js';
 import type { ProjectSessions } from '../sessions.js';
 import { redact } from '../runtime/process.js';
+import { readLedger } from './coordinationStore.js';
+import { goalNotice } from '../goals/notice.js';
 import { active, WorkBook, workCommand, type StoredWork } from './store.js';
 import type { Guide } from './guidance.js';
 import { perform, targets, type WorkTarget } from './worker.js';
@@ -121,6 +123,35 @@ export class WorkCenter {
       execute: (dir, action, binding) => this.execute(dir, action, binding),
       notify: (dir) => this.notify(dir),
     });
+  }
+  savedGoals(dir:string,cid:string,ids:Map<string,string>) {
+    if(!ids.size || this.isCoordinating(dir)) return [];
+    const book=this.books.get(this.command(dir,{type:'list'}).projectKey);
+    if(!book || book.dir!==dir) return [];
+    return Array.from(ids).flatMap(([id,mid])=>{
+      try {
+        const ledger=readLedger(book,id);
+        const p=ledger.progress;
+        if(!p || ledger.grant.conversationId!==cid || ledger.grant.messageId!==mid) return [];
+        const t=ledger.tasks[p.current];
+        const session=book.entries.get(t.sessionId!)?.session;
+        const r=session?.rounds.find(round=>round.id===t.roundId);
+        if(p.state==='review' && (!r || r.id!==session?.candidateId)) return [];
+        const n=goalNotice(dir,ledger,r);
+        return n ? [{...n,at:ledger.ended??p.events.at(-1)?.at??ledger.started}] : [];
+      } catch { return []; }
+    });
+  }
+  activeGoal(dir:string) {
+    const pending=this.coordination.goal(dir,false);
+    return pending?.entry?.kind==='assistance' && pending.entry.sessionId &&
+      this.searchStatus(dir,pending.entry.sessionId)!=='waiting' ? this.coordination.goal(dir,true) : pending;
+  }
+  controlGoal(dir:string,action:import('../../src/shared/goals.js').GoalAction) {
+    return this.coordination.control(dir,action);
+  }
+  recoverGoal(dir:string,record:CoordinationRecord,hooks:CoordinationHooks) {
+    return this.coordination.recover(dir,record,hooks);
   }
   isCoordinating(dir: string) {
     return this.coordination.has(dir);
@@ -485,7 +516,10 @@ export class WorkCenter {
       const pair = group?.ids.includes(s.id) ? group : undefined;
       const view = state(true);
       if (pair?.id !== action.groupId || view.sessions.find((m) => m.id === s.id)?.blocked) throw stale();
-      const maybeSource = inheritedSource(book, pair, s);
+      const seed=binding?.autonomy;
+      const cross=seed && seed.kind!=='repair' ? seed:undefined;
+      if(cross && (pair || s.rounds.length || s.candidateId || row.checkout || s.forkedFrom || cross.owner===s.id)) throw stale();
+      const maybeSource = cross ?? inheritedSource(book, pair, s);
       const fork = !s.candidateId && s.forkedFrom;
       if (fork && (pair || row.checkout || binding)) throw stale();
       const priorRound = maybeSource && book.entries.get(maybeSource.owner)?.session.rounds.find(r => r.id === maybeSource.runId);
@@ -613,6 +647,17 @@ export class WorkCenter {
         binding,
         validateGroup: (source) => {
           binding?.checkSource(source);
+          const seed=binding?.autonomy;
+          if(seed) {
+            const src=book.entries.get(seed.owner);
+            const latest=src?.session.rounds.at(-1);
+            const origin=src?.session.rounds.find(r=>r.id===seed.runId);
+            if(!src || source.runId!==seed.runId || source.head!==seed.head ||
+              src.session.candidateId!==seed.runId || source.candidateKey!==src.candidateKey ||
+              origin?.head!==seed.head || origin.phase!=='pending' || !origin.ended ||
+              (seed.kind==='repair' ? (src!==item || latest!==round) :
+                (src===item || (latest!==origin && !(seed.kind==='handoff' && latest?.ended && latest.phase==='failed'))))) throw stale();
+          }
           if (!s.candidateId && s.forkedFrom) {
             pinnedSource(book, s.forkedFrom, s.member.fingerprint);
             if (!source.candidateKey || book.entries.get(s.forkedFrom.sessionId)?.candidateKey !== source.candidateKey)

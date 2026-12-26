@@ -126,6 +126,7 @@ export interface CoordinationClient {
 }
 export interface CoordinationProps {
   preferAutonomy?: boolean;
+  onLeadDraft?:(text:string)=>void;
   dir: string;
   conversationId: string;
   messageId: string;

@@ -137,7 +137,10 @@ export function progressAdvice(record: CoordinationRecord, now = Date.now()): Le
   });
   if (combined && combo?.phase === 'pending' && combo.verification !== 'failed')
     add(criteria[0].state === 'checksPassed' ? 'review' : 'unverified');
-  if (record.phase === 'completed' && tasks.length > 1 && !combo && tasks.some((t) => t.phase === 'pending'))
+  const final=tasks.at(-1);
+  if(record.progress?.state==='review' && final?.phase==='pending' && final.evidence==='current')
+    add('review',final.taskId);
+  if (!record.progress && record.phase === 'completed' && tasks.length > 1 && !combo && tasks.some((t) => t.phase === 'pending'))
     add('separate');
   if (record.phase === 'interrupted' || record.phase === 'stopped') {
     if (!signals.some((s) => s.kind === record.phase)) add(record.phase);

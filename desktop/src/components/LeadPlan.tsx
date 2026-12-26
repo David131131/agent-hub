@@ -54,12 +54,12 @@ export function LeadPlan({ message, children, refreshRequest }: { refreshRequest
   if (message.coordinationId && !host)
     return <p className="text-xs text-ink-muted">{tr("这项计划已委托，请在原桌面项目查看。")}</p>;
   if (!host || (!pending && !message.coordinationId)) return children();
-  if (message.plan.tasks.length > 2)
+  if (message.plan.tasks.length > 8)
     return (
       <>
         {children()}
         <p className="mt-2 text-xs text-ink-muted">
-          {tr("这份计划有多项分工，将沿用批量执行。Lead 工作会话支持一至两项任务。")}
+          {tr("本次计划超过八个阶段，可使用批量执行或拆成较小的目标。")}
         </p>
       </>
     );

@@ -6,6 +6,7 @@ import { taskCommandSchema } from '../../src/core/taskControl.js';
 import {responseSchema} from '../../src/core/assistance.js';
 import { PERMISSION_MODES } from '../../src/core/permissions.js';
 import { agentIdSchema } from '../../src/core/agentSchema.js';
+import { inboxAction } from './goals/schema.js';
 import { coordinationAction } from './coordinationSchema.js';
 import { workCommand } from './workSessions/store.js';
 import { consultationCommand } from './consultationStore.js';
@@ -120,6 +121,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   workspaceAction: [path, action],
   listConversations: [path, z.string()],
   currentWork: [],
+  goalInbox: [inboxAction],
   coordinate: [path, id, messageId, coordinationAction],
   workSessions: [path, workCommand],
   consultations: [path, consultationCommand],

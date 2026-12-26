@@ -1,5 +1,7 @@
 import { tr } from '../src/i18n/index.js';
 import { hasNewReply } from '../src/shared/workspace.js';
+import { createGoalInbox } from './goalNotifications/index.js';
+import type { GoalInboxAction } from '../src/shared/goals.js';
 import { LeadCoordinator } from './coordination.js';
 import { ProjectStatus } from './projectStatus.js';
 import { projectKey } from '../../src/core/projectIdentity.js';
@@ -177,6 +179,17 @@ function notifyTask(update: import('../src/shared/types.js').WorkspaceUpdate) {
     else if (!notice && !entry.target.requestId) markRead(path);
   }
   if (!alert || quitting) return;
+  // The round enters "waiting" before its question exists. Re-read it at
+  // the workspace event so a native slot is never mistaken for a question.
+  if (update.reason==='assistance' && work.isCoordinating(path)) {
+    const current=work.activeGoal(path);
+    if (current) {
+      if (current.entry) inbox().upsert(current.entry);
+      else goalInbox?.remove(current.id);
+      if (current.entry?.kind==='assistance' && update.state.requests?.some(r=>
+        r.id===alert.target.requestId && r.repairId===current.entry?.runId)) return;
+    }
+  }
   showAlert(alert.target,alert.title);
 }
 function showAlert(target:NotificationTarget, title:string) {
@@ -323,9 +336,42 @@ const work=new WorkCenter(sessions,async(dir,detail,signal)=>{
   });
   return !quitting && !signal.aborted && result.response===1;
 });
-const coordinator=new LeadCoordinator(sessions,work,async (detail,signal)=>{
+let goalInbox:ReturnType<typeof createGoalInbox>|undefined;
+function inbox() {
+  return goalInbox??=createGoalInbox({
+    visible:()=>!!mainWindow?.isFocused(),
+    open:notice=>{
+      if(quitting)return;
+      focusWindow();
+      mainWindow?.webContents.send('hub:openGoal',notice);
+    },
+    changed:state=>{
+      const view=mainWindow?.webContents;
+      if(!quitting && view&&!view.isDestroyed()&&!view.isCrashed())view.send('hub:goalInboxChanged',state);
+    }
+  });
+}
+const coordinator=new LeadCoordinator(sessions,work,async (detail,signal,continuous)=>{
   const alert=!!signal;
   if(signal?.aborted)return false;
+  // The inbox has already notified the user. A hidden window must not
+  // take focus or implicitly decline a pending per-call budget decision.
+  if(continuous && signal && !quitting && mainWindow && !mainWindow.isDestroyed() &&
+      (!mainWindow.isVisible()||mainWindow.isMinimized())) {
+    const window=mainWindow;
+    await new Promise<void>(resolve=>{
+      function done(){
+        signal!.removeEventListener('abort',done);
+        window.off('focus',done);
+        window.off('closed',done);
+        resolve();
+      }
+      signal.addEventListener('abort',done,{once:true});
+      window.once('focus',done);
+      window.once('closed',done);
+    });
+    if(signal.aborted || mainWindow!==window)return false;
+  }
   if(quitting || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())return false;
   const result=await dialog.showMessageBox(mainWindow,{
     type:'question',message:alert?tr("已达到用量提醒值，继续下一次调用？"):tr("按这份分工授权 Lead 协调？"),detail,signal,
@@ -353,6 +399,12 @@ work.onChange=(dir,completed)=>{
   if(quitting){if(!sessions.busy)setImmediate(()=>app.quit());return;}
   const view=mainWindow?.webContents;
   if(view&&!view.isDestroyed()&&!view.isCrashed())view.send('hub:workChanged',dir,work.progress()[dir]);
+  const goal=work.activeGoal(dir);
+  if(goal) {
+    if(goal.entry) inbox().upsert(goal.entry);
+    else goalInbox?.remove(goal.id);
+    return;
+  }
   if(!completed || mainWindow?.isFocused())return;
   const state=sessions.states.find(s=>s.path===dir);
   if(!state || completed.rounds.at(-1)?.phase==='stopped')return;
@@ -659,6 +711,7 @@ function registerIpc() {
   handle('hub:listProjects', () => listProjects());
   // Opening a project and listing its siblings must never wait on Git.
   const projectStatus = new ProjectStatus();
+  app.once('will-quit', () => goalInbox?.dispose());
   app.once('will-quit', () => projectStatus.dispose());
   handle('hub:openingDraft', (_e, dir:string, key:string) => {
     // Only the workspace already opened after migration and configuration review.
@@ -791,6 +844,15 @@ function registerIpc() {
     const lastOpenedAt = registerProject(resolved);
     picked.delete(resolved);
     const session = await openWithRecovery(mainWindow!, sessions, resolved);
+    const saved=session.workspace.state;
+    const targets=saved.messages.filter(m=>m.coordinationId).slice(-50);
+    if(targets.length)setImmediate(()=>{
+      if(quitting || session.workspace.state.conversationId!==saved.conversationId)return;
+      try {
+        const ids=new Map(targets.map(m=>[m.coordinationId!,m.id]));
+        for(const n of work.savedGoals(resolved,saved.conversationId,ids)) inbox().upsert(n);
+      } catch { /* A closed or replaced project has no actionable notices here. */ }
+    });
     desktop?.changed();
     const changed = session.hub && !session.workspace.busy && (session.connectionsChanged ||
       JSON.stringify(config.effective.agents) !== JSON.stringify(session.hub.config.agents));
@@ -905,6 +967,7 @@ function registerIpc() {
   });
   handle('hub:getOpenWorkspaces', () => sessions.states);
   handle('hub:workspaceAction', (_e, dir: string, action: WorkspaceAction) => sessions.action(dir, action));
+  handle('hub:goalInbox', (_e,action:GoalInboxAction)=>inbox().handle(action));
   handle('hub:currentWork',()=>work.progress());
   handle('hub:coordinate',(_e,dir:string,cid:string,mid:string,command:import('../src/shared/coordination.js').CoordinationAction)=>{
     assertOpenProject(dir);
@@ -1132,7 +1195,11 @@ function registerIpc() {
     if (answer.response !== 0 || quitting) return null;
     if (decisionFor(id, action).cwd !== cwd) throw new Error('项目发生变化。');
     await trials.stopProject(cwd);
-    return sessions.decide(cwd, id, head, action).finally(()=>work.notify(cwd));
+    const decided=await sessions.decide(cwd, id, head, action).finally(()=>work.notify(cwd));
+    for(const n of goalInbox?.handle({type:'list'}).items??[]) {
+      if(n.dir===cwd && n.runId===id && n.kind==='review')goalInbox?.remove(n.id);
+    }
+    return decided;
   });
   handle('hub:getRunDetail', (_e, runId: string) => getHistoricalRunDetail(runId, true));
   handle('hub:readRunLog', (_e, runId: string, name: string) => readRunLog(runId, name));

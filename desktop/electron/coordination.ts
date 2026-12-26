@@ -25,6 +25,8 @@ import type { ProjectSessions } from './sessions.js';
 import { coordinationAction } from './coordinationSchema.js';
 
 interface Work {
+  controlGoal(dir:string,action:import('../src/shared/goals.js').GoalAction):Promise<CoordinationRecord>;
+  recoverGoal(dir:string,record:CoordinationRecord,hooks:import('./workSessions/coordination.js').CoordinationHooks):Promise<CoordinationRecord>;
   searchStatus(dir:string, id:string): string | undefined;
   reassignCoordination(dir:string, input:Reassignment): Promise<CoordinationRecord>;
   command(dir: string, action: WorkCommand): WorkState;
@@ -44,8 +46,8 @@ const changed = () => Error('计划、项目版本、成员或授权已经变化
 const settings = (dir: string) => applyUsageSettings(loadConfig(dir), usageSettings(dir));
 function ordered(msg: ChatMessage) {
   const { plan } = normalizePlan(msg.plan);
-  if (!plan || plan.tasks.length > 2 || msg.planErrors?.length)
-    throw Error('请使用原计划执行入口，或先把分工调整为一到两项。');
+  if (!plan || plan.tasks.length > 8 || msg.planErrors?.length)
+    throw Error('请使用原计划执行入口，或先把持续开发调整为一到八个阶段。');
   const { waves, collisions } = schedule(plan);
   return {
     plan: { ...plan, tasks: waves.flat() },
@@ -60,6 +62,8 @@ export function bindTasks(plan: Plan, setup: CoordinationSetup, choice: Coordina
   const { tasks, callLimit, afterFirst, combine } = choice;
   if (callLimit < tasks.length || (tasks.length === 1 && (afterFirst || combine)))
     throw Error('请检查任务数、顺序和授权次数。');
+  if (choice.autonomy ? combine || afterFirst !== (tasks.length > 1) || tasks.slice(1).some(t=>t.sessionId)
+       : tasks.length>2 || plan.tasks.length>2) throw changed();
   const seen = new Set<string>();
   const used = new Set<string>();
   let prior = -1;
@@ -114,10 +118,17 @@ export function bindTasks(plan: Plan, setup: CoordinationSetup, choice: Coordina
 export function approvalText(dir: string, setup: CoordinationSetup, grant: CoordinationGrant) {
   return [
     dir + ' · ' + grant.ref + ' · ' + grant.base.slice(0, 12),
-    grant.tasks.length === 1
+    ...(grant.autonomy ? [
+      tr('持续开发 · 按顺序在隔离候选上推进，直至完成、受阻或授权到期。'),
+      tr('自主程度')+' · '+tr(({confirm:'逐步确认',smart:'智能推进',auto:'授权内自主'})[grant.autonomy.mode]),
+      tr('修复上限')+' '+grant.autonomy.repairs+' · '+tr('调整上限')+' '+grant.autonomy.adjustments+' · '+
+        tr('交接上限')+' '+grant.autonomy.handoffs,
+      ...(grant.backupMembers?.length?[tr('可接收原任务和候选文件的接手成员')+' · '+grant.backupMembers.map(m=>m.label).join(' / ')]:[]),
+      tr('每个后续阶段会读取上一阶段的候选文件。不会自行发布、安装依赖或扩大权限。'),
+    ] : [grant.tasks.length === 1
       ? tr("单人工作")
       : (grant.afterFirst ? tr("第二位成员将读取第一位的候选文件，按顺序修改。") : tr("两项独立工作，按可用名额启动。")) +
-        (grant.combine ? tr("完成后尝试组合并检查。") : tr("分别保留候选。")),
+        (grant.combine ? tr("完成后尝试组合并检查。") : tr("分别保留候选。"))]),
     tr("最多 ") + grant.callLimit + tr(" 次模型调用 · ") + grant.minutes + tr(" 分钟 · ") + tr(setup.permission),
     ...(grant.tokenAlert ? [tr("本次委托累计报告 ") + grant.tokenAlert.toLocaleString() + tr(" Token 后，后续每次派发前询问。已在执行的调用仍会消耗用量。")] : []),
     tr("沿用项目验收设置。仅在可信项目中继续，运行代码可能访问本机文件和网络。所选成员可读取项目，工作内容可能发送至其服务。不会自动采纳。"),
@@ -143,7 +154,7 @@ export class LeadCoordinator {
   constructor(
     private sessions: Sessions,
     private work: Work,
-    private confirm: (detail: string, signal?: AbortSignal) => Promise<boolean>,
+    private confirm: (detail: string, signal?: AbortSignal, continuous?:boolean) => Promise<boolean>,
   ) {}
   private context(dir: string, cid: string, messageId: string) {
     const { workspace, identity } = this.sessions.coordinationContext(dir, cid);
@@ -227,7 +238,7 @@ export class LeadCoordinator {
         policy === 'full' ? '完全访问，可能修改工作目录外的文件' : policy === 'ask' ? '请求批准' : '自动批准（限常规操作）',
       suggested: {
         tasks,
-        afterFirst: !!forcedSequence,
+        afterFirst: !!forcedSequence || tasks.length>2,
         combine: tasks.length === 2,
         minutes: 30,
         ...(tokenAlert ? { tokenAlert } : {}),
@@ -266,6 +277,11 @@ export class LeadCoordinator {
     const tasks = bindTasks(plan, setup, action.choice);
     const grant: CoordinationGrant = {
       ...action.choice,
+      ...(action.choice.autonomy ? {authorization, backupMembers:action.choice.autonomy.backups.map(id=>{
+        const m=setup.members.find(m=>m.id===id&&!m.blocked);
+        if(!m)throw changed();
+        return m;
+      })}:{}),
       id: randomUUID(),
       conversationId: cid,
       messageId: mid,
@@ -329,7 +345,7 @@ export class LeadCoordinator {
             ...(missing ? [missing + tr(" 次调用未单独报告用量。")] : []),
             tr("下一次将调用 ") + member + tr("。本次确认只允许继续一次，正在执行的工作仍会产生消耗。"),
             tr("可取消这次派发，回到工作会话缩小范围。"),
-          ].join('\n\n'), signal);
+          ].join('\n\n'), signal,!!grant.autonomy);
           signal.throwIfAborted();
           check();
           return yes;
@@ -346,6 +362,43 @@ export class LeadCoordinator {
       draft,
     );
   }
+  private async recover(dir:string,cid:string,mid:string,record:CoordinationRecord) {
+    const {grant,progress}=record;
+    if(!progress?.canRecover || !grant.autonomy || !grant.authorization || this.confirming.has(grant.projectKey)) throw changed();
+    const check=()=>{
+      const {workspace,identity,message}=this.context(dir,cid,mid);
+      if(identity!==grant.projectKey || message.coordinationId!==grant.id ||
+        digest([cid,mid,identity,workspace.state.permissionMode,ordered(message).plan,message.overrides,settings(dir)])!==grant.authorization ||
+        Date.now()>=grant.expiresAt)throw Error(tr('原授权已到期或配置已变化，请重新规划。'));
+    };
+    check();
+    this.confirming.add(grant.projectKey);
+    try {
+      const state=this.work.command(dir,{type:'list'});
+      const remaining=grant.tasks.slice(progress.current);
+      if(remaining.some(t=>t.lastId || t.sessionId || t.candidateId ||
+        !state.members.some(m=>m.id===t.member && m.fingerprint===t.fingerprint && !m.blocked)))throw changed();
+      checkBudget(dir,remaining.length);
+      if(!await this.confirm([
+        tr('恢复未派发的阶段，不重做已完成的工作。'),dir,grant.goal,
+        tr('沿用原授权，到期时间')+' '+new Date(grant.expiresAt).toLocaleString(),
+        tr('剩余调用')+' '+(grant.callLimit-record.calls),
+        ...remaining.map(t=>t.label+' · '+t.prompt),
+        tr('修复上限')+' '+grant.autonomy.repairs+' · '+tr('交接上限')+' '+grant.autonomy.handoffs,
+        ...(grant.backupMembers?.map(m=>m.label)??[]),
+      ].join('\n\n'))) throw Error(tr('已取消恢复。'));
+      check();
+      return await this.work.recoverGoal(dir,record,{
+        claim:()=>{throw changed();},validate:async()=>check(),
+        confirmBudget:async(used,_,member,signal)=>{
+          check();
+          const ok=await this.confirm([tr('达到 Token 提醒值。仅授权下一次调用？'),dir,member,String(used)].join('\n'),signal,true);
+          check();
+          return ok && !signal.aborted;
+        },
+      });
+    } finally {this.confirming.delete(grant.projectKey);}
+  }
   private advise(dir: string, cid: string, mid: string, record: CoordinationRecord) {
     const {identity,workspace,message}=this.context(dir,cid,mid);
     const {grant}=record;
@@ -353,7 +406,13 @@ export class LeadCoordinator {
       throw changed();
     // In a work round "waiting" also covers the native concurrency queue.
     // Keep the stored phase unchanged, and only point to a real assistance request.
-    const tasks=record.tasks.map(task=>{
+    const tasks=record.tasks.map((task,i)=>{
+      // Each stage is a checkpoint. Only the latest candidate represents
+      // the entire chain and should offer one-click review here.
+      if (record.progress && i < record.tasks.length-1 && task.round?.phase==='pending' &&
+          record.tasks.slice(i+1).some(t=>t.round?.head && t.evidence==='current')) {
+        return {...task,round:{...task.round,canReview:false}};
+      }
       if (task.phase==='waiting' && task.sessionId && this.work.searchStatus(dir,task.sessionId)==='queued')
         return {...task,phase:'queued' as const};
       return task;
@@ -385,6 +444,9 @@ export class LeadCoordinator {
       }
     }
     if (message.coordinationId !== action.id) throw changed();
+    // Do not wait for a potentially expensive Git snapshot before taking control.
+    if(action.type==='goal' && action.action!=='recover')
+      return this.work.controlGoal(dir,action);
     const record = await this.work.coordinationStatus(dir, action.id);
     const { grant } = record;
     if (
@@ -397,6 +459,10 @@ export class LeadCoordinator {
     const latest = this.context(dir, cid, mid);
     if (latest.identity !== identity || latest.message.coordinationId !== action.id) throw changed();
     if (action.type === 'status') return record;
+    if (action.type === 'goal') {
+      if(record.progress?.revision!==action.revision)throw changed();
+      return this.recover(dir,cid,mid,record);
+    }
     if (action.taskId && !grant.tasks.some((t) => t.taskId === action.taskId)) throw changed();
     if (action.type === 'stop') return this.work.stopCoordination(dir, action.id, action.taskId);
     if (action.type==='reassign') {

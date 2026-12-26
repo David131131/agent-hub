@@ -1,3 +1,4 @@
+import { attentionRows } from '../desktop/src/components/consultations/followUps.js';
 import { pinnedFirst, togglePin } from '../desktop/src/shared/pins.js';
 import { describe, expect, it } from 'vitest';
 import type { WorkRound, WorkSession, WorkState } from '../desktop/src/shared/workSessions.js';
@@ -29,6 +30,27 @@ const entries = directory(lead,topics,state);
 const baseline = visit(preferences(null),entries,'lead:lead','lead',state.projectKey,true);
 
 describe('project conversation directory', () => {
+  it('groups earlier stages only for the same goal and preserves independent or failed reviews', () => {
+    const stage = (id:string, index:number, goal?:string): WorkSession => ({
+      ...session, id, rounds:[{
+        ...round, id, phase:'pending', head:id, canReview:true,
+        goalStage: goal ? {id:goal,index} : undefined,
+      }],
+    });
+    const work = {...state, sessions:[stage('first',0,'goal'), stage('last',1,'goal'), stage('other',0,'another'), stage('legacy',0)]};
+    const list = () => directory(lead,topics,work);
+    const rows = () => attentionRows(list(), baseline, 'lead:lead', lead, topics, work)
+      .filter(row => row.entry.page==='work').map(row => row.entry.id).sort();
+    expect(list().filter(e=>e.page==='work')).toHaveLength(4);
+    expect(list().find(e=>e.id==='first')?.checkpoint).toBe(true);
+    expect(rows()).toEqual(['last','legacy','other']);
+    work.sessions[0].rounds[0].verification='failed';
+    expect(rows()).toContain('first');
+    work.sessions[0].rounds[0].verification=undefined;
+    work.sessions[1].rounds[0].canReview=false;
+    expect(rows()).toContain('first');
+  });
+
   it('keeps pinned chats in manual order across visits, replies and reloads, including legacy favorites', () => {
     const first = preferences(JSON.stringify({...baseline, pinned:['consult:one']}));
     const both = {...first, pinned:togglePin(first.pinned, 'work:one')};

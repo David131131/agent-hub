@@ -21,6 +21,7 @@ export function attentionRows(entries: Entry[], prefs: Preferences, current: str
     const request=lead?leadRequest:round?workspace.requests?.find(r=>(r.repairId??r.runId)===round.id):undefined;
     const failure=outcome==='failed'||outcome==='interrupted'||outcome==='partial'||
       (outcome==='pending' && round?.verification==='failed')||request?.phase==='interrupted';
+    if (entry.checkpoint && !entry.urgent && !request && !failure && outcome==='pending') return [];
     const waiting=request?.phase==='waiting';
     const review=outcome==='pending' || (lead ? workspace.notice==='待审阅' && !workspace.requests?.length : entry.urgent && !entry.live);
     const fresh=!!prefs.conversation && unread(entry,prefs,current);

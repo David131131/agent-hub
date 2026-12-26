@@ -6,7 +6,18 @@ export interface GoalPolicy {
   adjustments: number; // 0–3
   backups: AgentId[]; // explicitly allowed, 0–3
 }
-export type GoalEventKind = 'start'|'stage'|'repair'|'handoff'|'pause'|'resume'|'wait'|'stop'|'review'|'recover'|'decision';
+export type GoalEventKind =
+  | 'start'
+  | 'stage'
+  | 'repair'
+  | 'handoff'
+  | 'pause'
+  | 'resume'
+  | 'wait'
+  | 'stop'
+  | 'review'
+  | 'recover'
+  | 'decision';
 export interface GoalEvent {
   at: number;
   kind: GoalEventKind;
@@ -19,7 +30,7 @@ export interface GoalEvent {
 }
 export interface GoalProgress {
   revision: number;
-  state: 'running'|'pausing'|'paused'|'waiting'|'interrupted'|'review'|'stopped'|'failed';
+  state: 'running' | 'pausing' | 'paused' | 'waiting' | 'interrupted' | 'review' | 'stopped' | 'failed';
   current: number; // zero based
   done: string[]; // task IDs
   repairs: number;
@@ -29,18 +40,35 @@ export interface GoalProgress {
   reason: string;
   canResume?: boolean;
   canRecover?: boolean;
-  decision?: 'stage'|'repair'|'handoff'|'unchecked'|'blocked'|'budget';
+  decision?: 'stage' | 'repair' | 'handoff' | 'unchecked' | 'blocked' | 'budget';
 }
-export type GoalAction = {type:'goal';id:string;revision:number;action:'pause'|'takeover'|'resume'|'recover'|'stop'};
+export type GoalAction = {
+  type: 'goal';
+  id: string;
+  revision: number;
+  action: 'pause' | 'takeover' | 'resume' | 'recover' | 'stop';
+};
 export interface GoalNotice {
-  id:string; dir:string; projectKey:string; conversationId:string; messageId:string;
-  title:string; message:string; at:number; kind:'decision'|'assistance'|'approval'|'blocked'|'review'|'interrupted'|'budget';
-  sessionId?: string; runId?:string;
+  id: string;
+  dir: string;
+  projectKey: string;
+  conversationId: string;
+  messageId: string;
+  title: string;
+  message: string;
+  at: number;
+  kind: 'quiet' | 'decision' | 'assistance' | 'approval' | 'blocked' | 'review' | 'interrupted' | 'budget';
+  sessionId?: string;
+  runId?: string;
 }
-export interface GoalInboxState { items:GoalNotice[]; muted:boolean }
-export type GoalInboxAction = {type:'list'} | {type:'mute'; muted:boolean} | {type:'snooze'|'dismiss';id:string};
+export interface GoalInboxState {
+  items: GoalNotice[];
+  muted: boolean;
+}
+export type GoalInboxAction =
+  { type: 'list' } | { type: 'mute'; muted: boolean } | { type: 'snooze' | 'dismiss'; id: string };
 export interface GoalInboxClient {
-  goalInbox(action:GoalInboxAction):Promise<GoalInboxState>;
-  onGoalInbox(fn:(state:GoalInboxState)=>void):()=>void;
-  onOpenGoal(fn:(notice:GoalNotice)=>void):()=>void;
+  goalInbox(action: GoalInboxAction): Promise<GoalInboxState>;
+  onGoalInbox(fn: (state: GoalInboxState) => void): () => void;
+  onOpenGoal(fn: (notice: GoalNotice) => void): () => void;
 }

@@ -49,6 +49,7 @@ import { Signal } from './LiveActivity';
 export type ProjectAnchor = { path: string; offset: number; search: string };
 interface SidebarProps {
   projectAnchor?: { current: ProjectAnchor | null };
+  goalInbox?:React.ReactNode;
   projectTools?:React.ReactNode;
   onSessionDock?: (node: HTMLDivElement | null) => void;
   updateBlocker: string;
@@ -360,6 +361,7 @@ function TeamSummary({
 
 export function Sidebar({
   projectAnchor,
+  goalInbox,
   projectTools,
   onSessionDock,
   updateBlocker,
@@ -532,6 +534,7 @@ export function Sidebar({
 
       {/* Primary navigation */}
       <nav className="px-2.5 shrink-0 space-y-0.5" aria-label={tr("主导航")}>
+        {goalInbox}
         {(shell ? NAV_ITEMS.slice(0,3) : NAV_ITEMS).map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;

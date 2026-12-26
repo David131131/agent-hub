@@ -29,6 +29,17 @@ const api: HubClient = {
     return () => ipcRenderer.removeListener('hub:connectionChange', listener);
   },
   currentWork: () => ipcRenderer.invoke('hub:currentWork'),
+  goalInbox: action => ipcRenderer.invoke('hub:goalInbox',action),
+  onGoalInbox: fn => {
+    const listener=(_:Electron.IpcRendererEvent,state:import('../src/shared/goals.js').GoalInboxState)=>fn(state);
+    ipcRenderer.on('hub:goalInboxChanged',listener);
+    return ()=>ipcRenderer.removeListener('hub:goalInboxChanged',listener);
+  },
+  onOpenGoal: fn => {
+    const listener=(_:Electron.IpcRendererEvent,notice:import('../src/shared/goals.js').GoalNotice)=>fn(notice);
+    ipcRenderer.on('hub:openGoal',listener);
+    return ()=>ipcRenderer.removeListener('hub:openGoal',listener);
+  },
   coordinate: (dir,cid,mid,command)=>ipcRenderer.invoke('hub:coordinate',dir,cid,mid,command),
   workSessions: (dir,command)=>ipcRenderer.invoke('hub:workSessions',dir,command),
   onWorkSessions: fn=>{
