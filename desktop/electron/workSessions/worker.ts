@@ -1,5 +1,5 @@
 import { tr } from '../../src/i18n/index.js';
-import { checkContinuation, type AutonomyBinding } from './autonomy/turn.js';
+import { checkContinuation, rememberNativeTurn, type AutonomyBinding } from './autonomy/turn.js';
 import { requireFailedChecks } from './autonomy/checks.js';
 import { noChange } from './autonomy/failure.js';
 import { checkPlanKey } from './recheck.js';
@@ -73,7 +73,7 @@ type Input = {
   cid: string;
   item: StoredWork;
   grouped?: 'A' | 'B';
-  binding?: Binding & { autonomy?: AutonomyBinding; requireNativeResume?: boolean };
+  binding?: Omit<Binding, 'autonomy'> & { autonomy?: AutonomyBinding };
   evidence?: { runId: string; head: string; bytes: Uint8Array };
   inherited?: Handoff;
   validateGroup: (source: RepairSource) => void;
@@ -106,7 +106,11 @@ export async function perform(input: Input) {
   const { member, recipient, version } = target;
   const seed = input.inherited;
   const pin = input.binding?.autonomy && { ...input.binding.autonomy };
-  const continuation = checkContinuation(pin, !!input.binding?.requireNativeResume, item, round, seed);
+  const continuing = pin?.kind === 'continue';
+  const continuation = checkContinuation(pin, !!input.binding?.requireNativeResume, item, round, seed, input.binding?.grantId);
+  if (continuing && (input.grouped || member.engine !== 'native' || member.resume !== 'native' ||
+      member.id !== session.member.id || member.fingerprint !== session.member.fingerprint ||
+      item.checkout?.mode !== mode)) throw stale();
   const fork = session.forkedFrom;
   if (fork && !session.candidateId &&
     (!seed || fork.sessionId !== seed.owner || fork.candidateId !== seed.runId || fork.head !== seed.head))
@@ -280,7 +284,9 @@ export async function perform(input: Input) {
       if (!(await G.isClean(cwd))) throw Error('上轮工作目录存在未保存改动，已保留现场。请检查运行记录。');
       continuation.checkCheckout();
       const resumeId = checkout.nativeId;
-      const { prompt: initialPrompt, tag } = workPrompt(round, pin ? [] : session.rounds, resumeId, seed, input.evidence?.head);
+      const { prompt: initialPrompt, tag } = workPrompt(
+        round, pin ? [] : session.rounds, resumeId, seed, input.evidence?.head, continuing,
+      );
       const priorUsage = checkout.codexUsage;
       const codex: CodexMeter = { version, thread: resumeId, total: resumeId ? priorUsage : undefined };
       const sharedSlot = {
@@ -318,6 +324,7 @@ export async function perform(input: Input) {
               round.phase = 'running';
               step('已取得执行名额，正在调用原成员');
             }
+            if (continuing && (!resumeId || options.resumeId !== resumeId || options.cwd !== cwd)) throw stale();
             if (options.resumeId) input.bindNative(options.resumeId);
             markDispatch();
             const invoke = async (images?: string[]) => {
@@ -567,6 +574,8 @@ export async function perform(input: Input) {
                 ? '请先登录原成员。'
                 : '成员执行未成功，没有自动重试。',
           );
+        if (continuing && (result.sessionId !== resumeId || round.continuity !== 'verified'))
+          throw Error('未收到同一原生会话的回执，已停止后续阶段。');
         Object.assign(round, workReply(result.text));
         nextId = member.resume === 'native' ? result.sessionId : undefined;
         if (nextId && nextId === codex.thread && !round.liveInput) nextUsage = codex.total;
@@ -608,6 +617,7 @@ export async function perform(input: Input) {
   round.head = delivery.head;
   round.canReview = true;
   round.phase = 'pending';
+  rememberNativeTurn(item, round, input.binding?.grantId);
   round.message =
     round.verification === 'failed' ? '检查未通过，可继续修正。当前版本不能采纳。' : '已保留候选，请审阅或继续修改。';
 }
