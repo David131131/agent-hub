@@ -68,6 +68,14 @@ app.whenReady().then(async()=>{
   await wait('window.btn && btn("核对授权")');
   await dark(false);
   await check('!el("[data-goal-options] input").checked && !field("修复上限")');
+  await click("调整分工");
+  await step('change("工作会话 2","two")');
+  await click("返回计划");
+  await step('el("[data-goal-options] input").click()');
+  await step('el("[data-goal-options] input").click()');
+  await click("调整分工");
+  await check('field("工作会话 2").value==="two"');
+  await click("返回计划");
   await step('el("[data-goal-options] input").click()');
   await check('field("修复上限").value==="1" && btn("智能推进").ariaPressed==="true"');
   await click('逐步确认');
@@ -87,7 +95,7 @@ app.whenReady().then(async()=>{
   await doubleClick('按此计划协调');
   await wait('all("start").length===1 && btn("暂停推进")');
   assert.deepEqual(await run('all("start")[0].choice.autonomy'),{mode:'auto',repairs:2,adjustments:3,handoffs:1,backups:['gemini']});
-  await check('all("start")[0].choice.afterFirst && !all("start")[0].choice.combine');
+  await check('all("start")[0].choice.afterFirst && !all("start")[0].choice.combine && !all("start")[0].choice.tasks[1].sessionId');
   await click('暂停推进');
   await wait('btn("继续推进") && has("已暂停")');
   await click('继续推进');

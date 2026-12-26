@@ -1,5 +1,5 @@
 import { tr } from '../../i18n/index.js';
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { FilePenLine, ListChecks, Pencil, RefreshCw, ShieldCheck, Undo2, X } from 'lucide-react';
 import type { CoordinationChoice, CoordinationProps, CoordinationSetup, TaskChoice } from '../../shared/coordination';
 import type { AgentId } from '../../shared/types';
@@ -36,10 +36,23 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
   const [original, reset] = useState(setup.suggested);
   const busy = !!pending;
   const pair = !choice.autonomy && choice.tasks.length === 2;
+  // Switching to a cumulative candidate temporarily hides the old second
+  // session and the parallel/combine controls. Restore only the same owner.
+  const prior=useRef<CoordinationChoice | undefined>(undefined);
+  function setGoal(updated:CoordinationChoice) {
+    if (!choice.autonomy && updated.autonomy) prior.current=choice;
+    update(updated);
+  }
   function disableGoal() {
     const {autonomy,...next}=choice;
-    const normal=initialChoice(setup,plan);
-    update({...next,afterFirst:next.tasks.length>1 && normal.afterFirst,combine:next.tasks.length>1 && normal.combine});
+    const normal=prior.current ?? initialChoice(setup,plan);
+    const tasks=next.tasks.map((task,i)=>{
+      const old=normal.tasks[i];
+      if (i!==1 || old?.member!==task.member || old.taskId!==task.taskId || !old.sessionId) return task;
+      return {...task,sessionId:old.sessionId};
+    });
+    prior.current=undefined;
+    update({...next,tasks,afterFirst:tasks.length>1 && normal.afterFirst,combine:tasks.length>1 && normal.combine});
   }
   const diff = changes(setup,choice,plan,preferAutonomy);
   const issue = problem(plan,setup,choice);
@@ -52,6 +65,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     close();
     // Retain user edits, but never transfer a stale confirmation to another preflight.
     if (original !== setup.suggested) {
+      prior.current=undefined;
       if (!changes({...setup,suggested:original},choice,plan,preferAutonomy).length) update(initialChoice(setup,plan,preferAutonomy));
       reset(setup.suggested);
     }
@@ -112,7 +126,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
       </div>
       <Button variant="ghost" size="sm" disabled={busy} aria-label={tr("重新检查协调条件")} onClick={refresh}><RefreshCw size={14}/></Button>
     </header>
-    <GoalOptions choice={choice} setup={setup} change={update} disable={disableGoal}
+    <GoalOptions choice={choice} setup={setup} change={setGoal} disable={disableGoal}
       fixed={plan.tasks.length>2} disabled={busy||stale}/>
     <PlanAdvice setup={setup} choice={choice}/>
     <div className="px-4 divide-y divide-line">{rows}</div>
@@ -137,7 +151,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     </footer>
 
     {screen==='edit' && <GroupSurface title={tr("调整分工")} close={close} footer={<>
-      <Button size="sm" variant="ghost" onClick={()=>update(initialChoice(setup,plan,preferAutonomy))}><Undo2 size={14}/>{tr("恢复建议")}</Button>
+      <Button size="sm" variant="ghost" onClick={()=>{prior.current=undefined;update(initialChoice(setup,plan,preferAutonomy));}}><Undo2 size={14}/>{tr("恢复建议")}</Button>
       <Button className="ml-auto" variant="primary" onClick={close}>{tr("返回计划")}</Button>
     </>}>
       <p className={hint}>{tr("调整仅保留在此计划中。更换负责人后，请重新选择会话。未确认前不会派发。")}</p>

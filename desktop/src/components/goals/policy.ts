@@ -33,8 +33,8 @@ export const modeName=(mode:GoalPolicy['mode'])=>({
 export function scope(mode:GoalPolicy['mode']) {
   return {
     confirm:tr("下一阶段、修复和改派都先征求你的确认。"),
-    smart:tr("自动推进阶段并修复。改派或检查不完整时等你确认。"),
-    auto:tr("自动推进、修复并由指定成员接手。未配置或跳过检查时可继续，仍需人工验证。"),
+    smart:tr("按上限自动推进和修复。允许改派时需确认，检查不完整时会暂停。"),
+    auto:tr("在所设上限内自动推进、修复和交接。未配置或跳过检查时可继续，仍需人工验证。"),
   }[mode];
 }
 
