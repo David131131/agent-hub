@@ -1,5 +1,6 @@
 import { language, tr } from '../../i18n';
 import { usageSummary } from '../leadRouting/usage';
+import { agentMeta } from '../../shared/types';
 import type { GoalUsage } from '../../shared/coordination';
 
 const count=(n?:number)=>n==null ? tr("未报告") : n.toLocaleString(language());
@@ -14,17 +15,18 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
   const kind=new Map([
     ['lead',tr("对话与规划")],['task',tr("执行任务")],['consultation',tr("成员咨询")],['meeting',tr("全员评审")],
     ['adaptive',tr("动态复核")],['repair',tr("自动修复")],['conflict',tr("解决冲突")],['review',tr("总结")],
-    ['direct',tr("直接执行")],['media',tr("媒体与附件")],['tool-test',tr("工具验证")],
+    ['handoff',tr("交接")],['retry',tr("重试")],['direct',tr("直接执行")],['media',tr("媒体与附件")],['tool-test',tr("工具验证")],
   ]);
   const result=new Map([['ok',tr("已完成")],['cancelled',tr("已取消")],['failed',tr("失败")],['started',tr("已开始，结果未记录")]]);
   const summary=usageSummary(u);
   const planning=summary.local ? tr("本地推荐 · 规划 0 次") :
     u.planningCalls ? tr("规划 {0} 次",u.planningCalls) : tr("规划记录缺失");
-  return <details className="rounded-lg bg-canvas px-3 py-2 text-ink-secondary tabular-nums" data-request-usage="">
+  return <details className="rounded-lg bg-canvas px-3 py-2 text-ink-secondary tabular-nums [overflow-wrap:anywhere]" data-request-usage="">
     <summary className="cursor-pointer text-ink">
       <strong>{tr("完整需求用量")} · {tokens(summary.tokens)}</strong>
       {summary.incomplete && <span className="text-warn"> · {tr("报告不完整")}</span>}
       <span className="block text-ink-secondary">{planning} · {tokens(summary.planning)}
+        {!!summary.executionCalls && <> · {tr("执行 {0} 次",summary.executionCalls)} · {tokens(summary.execution)}</>}
         {!!u.failedCalls && <span className="text-warn"> · {tr("失败 {0} 次",u.failedCalls)}</span>}
         {!!summary.missing && <span> · {tr("未上报 {0} 次",summary.missing)}</span>}
       </span>
@@ -36,12 +38,12 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
       <div className="grid grid-cols-2 gap-x-2 gap-y-1">
         <span>{tr("输入")} · {count(u.input)}</span>
         <span>{tr("输出")} · {count(u.output)}</span>
-        <span>{tr("缓存读取")} · {count(u.cacheRead)}</span>
+        <span>{tr("缓存读取")} · {count(u.cacheRead)}{summary.cacheInInput && <>{' '}{tr("（已计入输入）")}</>}</span>
         <span>{tr("累计调用耗时")} · {time(summary.duration)}</span>
         <span>{tr("需求总耗时")} · {time(u.elapsedMs)}</span>
         <span>{tr("调用外时间（含等待）")} · {time(u.overheadMs)}</span>
       </div>
-      <div className="space-y-1 text-ink-secondary">
+      <div className="space-y-1 text-ink-secondary text-[11px] leading-relaxed">
         <p>{tr("统计已关联的规划和执行。缓存读取单列，不重复计入总量。")}</p>
         {!!u.failedCalls && <p>{tr("失败也可能消耗 Token，已报告的部分计入总量。")}</p>}
         {summary.incomplete && <p className="text-warn">{tr("记录不完整。未上报的用量未计入，实际消耗可能更高。")}</p>}
@@ -49,14 +51,33 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
       </div>
       {!!u.rows.length && <details>
         <summary className="cursor-pointer">{tr("调用明细")} · {u.rows.length}</summary>
-        <ol className="max-h-56 overflow-y-auto divide-y divide-line select-text">
-          {u.rows.map((row,i)=><li className="flex flex-wrap items-center gap-x-3 py-1.5" key={i}>
-            <span className="font-medium text-ink">{row.agent} · {kind.get(row.kind)??row.kind}</span>
-            <span className={row.status==='failed'?'text-err':''}>{result.get(row.status)??row.status}</span>
-            <span className="ml-auto">{row.tokens==null?tr("Token 未报告"):tokens(row.tokens)} · {row.durationMs==null?tr("耗时未报告"):time(row.durationMs)}</span>
-            {row.cacheRead!=null && <span>{tr("缓存读取")} · {count(row.cacheRead)}</span>}
-          </li>)}
+        <ol tabIndex={0} aria-label={tr("调用明细")} className="max-h-64 overflow-y-auto divide-y divide-line select-text">
+          {u.rows.map((row,i)=>{
+            const native=!!agentMeta(row.agent).cli;
+            const stage=row.stage==='planning' ? tr("规划") : row.stage==='execution' ? tr("执行阶段") : undefined;
+            const breakdown=row.input!=null || row.output!=null || row.cacheRead!=null;
+            return <li className="space-y-0.5 py-2" key={i}>
+              <div className="flex flex-wrap gap-x-2">
+                <span className="font-medium text-ink">{row.agent} · {stage ?? kind.get(row.kind) ?? row.kind}</span>
+                {stage && !['lead','task'].includes(row.kind) && <span>{kind.get(row.kind)??row.kind}</span>}
+                <span className={row.status==='failed'?'text-err':''}>{result.get(row.status)??row.status}</span>
+                <span className="ml-auto">{row.tokens==null?tr("Token 未报告"):tokens(row.tokens)} · {row.durationMs==null?tr("耗时未报告"):time(row.durationMs)}</span>
+              </div>
+              {breakdown ? <p className="flex flex-wrap gap-x-3">
+                <span>{native ? tr("原生输入") : tr("输入")} {count(row.input)}
+                  {row.cacheRead!=null && row.cacheInInput===true && <> {tr("（含缓存读取 {0}）",count(row.cacheRead))}</>}</span>
+                <span>{tr("输出")} {count(row.output)}</span>
+                {row.cacheRead!=null && row.cacheInInput!==true && <span>{tr("缓存读取")} {count(row.cacheRead)} · {
+                  row.cacheInInput===false ? tr("未计入输入") : tr("与输入的关系未报告")
+                }</span>}
+              </p> : <p>{tr("客户端未报告输入和输出明细。")}</p>}
+              {row.promptChars!=null && <p className="text-ink-muted">{tr("Hub 传入指令 {0} 字符",count(row.promptChars))}</p>}
+            </li>;
+          })}
         </ol>
+        {u.rows.some(row=>row.promptChars!=null) && <p className="text-[11px]">
+          {tr("原生客户端可能另带历史和工具结果。指令字符数不能换算为 Token。")}
+        </p>}
       </details>}
     </div>
   </details>;

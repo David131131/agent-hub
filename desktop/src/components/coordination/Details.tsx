@@ -4,8 +4,10 @@ import type { CoordinationProps, CoordinationRecord } from '../../shared/coordin
 import type { WorkCombination, WorkRound } from '../../shared/workSessions';
 import { Button } from '../ui/Button';
 import { GroupSurface } from '../workSessions/GroupSurface';
-import { checkName, continuityName, usage, verificationName } from '../workSessions/model';
-import { combinationLabel, reviewText, taskLabel } from './model';
+import { activityLabel, progressMessage } from '../workSessions/progress';
+import { Phase, RoundUsage } from '../workSessions/ProgressLine';
+import { active, checkName, continuityName, verificationName } from '../workSessions/model';
+import { combinationLabel, reviewText } from './model';
 
 type Result = WorkRound | WorkCombination;
 const box = 'rounded-xl border border-line bg-surface p-3 space-y-2 text-xs leading-relaxed';
@@ -23,18 +25,22 @@ export function Evidence({result, title, close, prompt, acceptance, unconfirmed}
   result: Result; title: string; close:()=>void; unconfirmed?:boolean; prompt?:string; acceptance?:string;
 }) {
   const combo = 'inputs' in result;
+  const message = combo ? tr(result.message) : progressMessage(result);
   return <GroupSurface title={tr("版本与证据")} close={close}>
     <div className="space-y-1">
       <strong>{title}</strong>
-      <p>{combo ? combinationLabel[result.phase] : taskLabel(result.phase)} · {unconfirmed ? tr("版本未核实，检查仅供参考") : verification(result)}</p>
-      {result.message && <p className="text-ink-secondary">{tr(result.message)}</p>}
+      <p>{combo ? combinationLabel[result.phase] : <Phase round={result}/>}
+        {(combo || unconfirmed || !active(result) || result.verification) &&
+          <> · {unconfirmed ? tr("版本未核实，检查仅供参考") : verification(result)}</>}</p>
+      {message && <p className="text-ink-secondary">{message}</p>}
     </div>
     <div className={box + ' select-text'}>
       <p>{tr("运行号　")}{result.id}</p>
       {combo ? result.inputs.map((id,i)=><p key={id}>{tr("输入 ")}{i+1}　{id} · {result.heads[i]}</p>)
         : <>
           <p>{tr("起点　")}{result.from || tr("未记录")}</p>
-          <p>{result.continuity ? continuityName[result.continuity] : tr("续接情况未记录")} · {usage(result)}</p>
+          <p>{result.continuity ? continuityName[result.continuity] : tr("续接情况未记录")}</p>
+          <RoundUsage round={result}/>
         </>}
       <p>{tr("版本　")}{result.head || tr("未记录")}</p>
       {combo && !!result.overlaps.length && <p className="text-warn">{tr("交叠文件　")}{result.overlaps.join('、')}</p>}
@@ -61,7 +67,7 @@ export function Evidence({result, title, close, prompt, acceptance, unconfirmed}
     </div>
     {!combo && !!result.activity.length && <details className={box}>
       <summary className="cursor-pointer">{tr("成员活动 · ")}{result.activity.length}</summary>
-      <ol className="list-decimal pl-5 select-text">{result.activity.map((label,i)=><li key={i}>{label}</li>)}</ol>
+      <ol className="list-decimal pl-5 select-text">{result.activity.map((label,i)=><li key={i}>{activityLabel(label)}</li>)}</ol>
     </details>}
     {prompt && <details className={box}>
       <summary className="cursor-pointer">{tr("获准的任务说明")}</summary>

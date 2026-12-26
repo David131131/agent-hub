@@ -1,3 +1,4 @@
+import { needsHelp, queued } from './progress';
 import { tr } from '../../i18n/index.js';
 import { RepeatNotice } from './RepeatNotice';
 import { ForkSession } from './ForkSession';
@@ -165,7 +166,7 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
               closed ? tr("备注仅保存在本机，不会发送给成员") : (candidateId ? tr("修改后会重新检查") : tr("在隔离环境执行，开始前需确认"))}
             {steering ? ' · ' + text.length + '/' + maxGuidance + tr(" 字 · 剩余 ") + Math.max(0, remaining) + tr(" 条") : text.length > maxPrompt - 500 && ' · ' + text.length + '/' + maxPrompt}
           </span>
-          {last?.phase === 'waiting' && !/排队|等待名额|并发|前置任务/.test(last.message) && <Button size="sm" className="shrink-0" onClick={() => assist(last.id)}>
+          {last && needsHelp(last) && <Button size="sm" className="shrink-0" onClick={() => assist(last.id)}>
             <CircleHelp size={13}/>{tr("前往协助")}
           </Button>}
           {steering && <Button size="sm" disabled={!canSend} className="shrink-0" title={problem} onClick={steer}>{tr("补充本轮")}</Button>}
@@ -174,7 +175,7 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
               onClick={() => actions.act(id,async () => {
                 ++interruption.current;
                 await channel.change({type:'stop',projectKey:state.projectKey,id,requestId:last.id});
-              },true)}><Square size={11}/>{last.phase === 'stopping' ? tr("正在停止") : last.phase === 'waiting' && /排队|等待名额|并发/.test(last.message) ? tr("取消排队") : tr("停止本轮")}</Button>
+              },true)}><Square size={11}/>{last.phase === 'stopping' ? tr("正在停止") : queued(last) ? tr("取消排队") : tr("停止本轮")}</Button>
             : !closed && <Button size="sm" variant="primary" className="shrink-0" disabled={!allowed} title="⌘ / Ctrl + Enter" onClick={run}>
               {candidateId ? tr("继续修改") : session.forkedFrom ? tr("从候选开始工作") : tr("开始工作")}<ArrowUp size={14}/>
             </Button>}

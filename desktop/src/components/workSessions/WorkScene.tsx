@@ -4,9 +4,10 @@ import { createPortal } from 'react-dom';
 import { Activity, FileCode2, FileDiff, ListChecks, MonitorPlay, X } from 'lucide-react';
 import type { WorkRound, WorkSession, WorkSessionProps } from '../../shared/workSessions';
 import { Button } from '../ui/Button';
-import { CheckActivity, Phase } from './RoundView';
+import { ActivityClock, CheckActivity, Phase, RoundUsage } from './ProgressLine';
+import { activityLabel, progressMessage, recentActivity } from './progress';
 import { PatchExcerpt } from './PatchExcerpt';
-import { active, checkName, currentCandidate, usage, verificationName } from './model';
+import { active, checkName, currentCandidate, verificationName } from './model';
 import type { Channel } from './useWorkState';
 
 export type ActivityDock = {id:string; runId?:string; node:HTMLElement; close:()=>void};
@@ -60,6 +61,8 @@ function CheckList({round}:{round: WorkRound}) {
 export function WorkScene({session,channel,review,preview,wide,close,docked}:SceneProps) {
   const round = session.rounds.at(-1);
   const candidate = currentCandidate(session);
+  const message = round && progressMessage(round);
+  const recent = round ? recentActivity(round) : [];
   const inspect = candidate?.head && candidate.canReview && candidate.phase !== 'published' ? candidate : undefined;
   const leave = (action:()=>void) => { if (!wide) close(); action(); };
   const panel = <div className="flex flex-col h-full leading-relaxed">
@@ -71,21 +74,22 @@ export function WorkScene({session,channel,review,preview,wide,close,docked}:Sce
     <div className="flex-1 min-h-0 overflow-auto text-ink-secondary divide-y divide-line [overflow-wrap:anywhere] [&>div]:px-4 [&>div]:py-3">
       {round ? <>
         <div>
-          <div className="flex items-center gap-2 mb-1.5">
+          <div className="flex flex-wrap items-center gap-x-2 mb-1.5" role="status">
             <strong className="text-ink">{tr("第 ")}{session.rounds.length}{tr(" 轮")}</strong><Phase round={round}/>
           </div>
-          <p className="select-text">{round.message || (active(round) ? tr("等待新的活动") : tr("未记录状态说明"))}</p>
-          <p className="mt-2">{usage(round)}</p>
+          {active(round) && channel.ready && <ActivityClock started={round.started} round={round} label={tr("本轮已过")}/>}
+          {message && <p className="select-text">{message}</p>}
+          <div className="mt-2"><RoundUsage round={round} engine={session.member.engine}/></div>
           <p className="text-[11px] text-ink-muted select-text">{tr("运行号 · ")}{round.id}</p>
         </div>
         <div>
           <h4 className={heading}><Activity size={14}/>{tr("工具与活动")}</h4>
-          {round.activity.length ? <ol className="space-y-1.5 select-text">
-            {round.activity.slice(-6).reverse().map((entry,i) => <li key={i} className="flex items-baseline gap-2">
-              <span className={'size-1.5 rounded-full shrink-0 ' + (i ? 'bg-ink-muted/40' : 'bg-activity')}/>{entry}
+          {recent.length ? <ol className="space-y-1.5 select-text">
+            {recent.slice(-6).reverse().map((entry,i) => <li key={i} className="flex items-baseline gap-2">
+              <span className={'size-1.5 rounded-full shrink-0 ' + (i ? 'bg-ink-muted/40' : 'bg-activity')}/>{activityLabel(entry)}
             </li>)}
           </ol> : <p>{tr("暂无活动记录")}</p>}
-          {round.activity.length > 6 && <p className="mt-2 text-ink-muted">{tr("最近 6 条，完整记录见本轮详情。")}</p>}
+          {recent.length > 6 && <p className="mt-2 text-ink-muted">{tr("最近 6 条，完整记录见本轮详情。")}</p>}
         </div>
         <div>
           <h4 className={heading}><FileCode2 size={14}/>{tr("本轮文件变动")}{(round.files.length > 0 || !active(round)) && ` · ${round.files.length}`}</h4>
