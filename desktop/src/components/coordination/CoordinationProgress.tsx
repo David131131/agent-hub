@@ -10,7 +10,9 @@ import { InlineResults } from '../deliverables/InlineResults';
 import { AgentDot } from '../ui/Icons';
 import { Button } from '../ui/Button';
 import { GroupSurface } from '../workSessions/GroupSurface';
-import { continuityName, usage } from '../workSessions/model';
+import { active as liveRound, continuityName, usage } from '../workSessions/model';
+import { ActivityClock, CheckActivity, Phase } from '../workSessions/ProgressLine';
+import { activityLabel, needsHelp, progressMessage, queued } from '../workSessions/progress';
 import { modeLabel } from '../strategy/model';
 import { RequestUsage } from '../strategy/RequestUsage';
 import { ScopeSummary } from '../goals/GoalOptions';
@@ -30,11 +32,6 @@ interface ProgressProps extends CoordinationProps {
 type Screen = {type:'evidence';taskId?:string} | {type:'stop';taskId?:string} |
   {type:'repair';taskId:string} | {type:'consult'} |
   {type:'reassign';taskId:string;source:CoordinationRecord};
-
-function activityLabel(label: string) {
-  const skipped = "已跳过 · ";
-  return label.startsWith(skipped) ? tr(skipped)+label.slice(skipped.length) : tr(label);
-}
 
 const stoppable = (task: CoordinatedTask) =>
   ['queued','running','waiting','checking','confirming'].includes(task.phase);
@@ -155,6 +152,9 @@ export function CoordinationProgress(props: ProgressProps) {
         const worker=workingMember(record,item);
         const task = tasks.find(t=>t.taskId===item.taskId);
         const round = task?.round;
+        const current = active && !stale && round && liveRound(round) && round.ended == null &&
+          (round.phase === task?.phase || (task?.phase === 'queued' && queued(round)));
+        const message = current ? progressMessage(round) : task?.message && tr(task.message);
         const session = worker.sessionId;
         const offer=offerFor(record,item.taskId);
         const receipt=draftDestination(record,item.taskId);
@@ -166,24 +166,30 @@ export function CoordinationProgress(props: ProgressProps) {
               aria-label={tr("打开工作会话 ") + worker.label + ' ' + item.title} onClick={()=>onOpenWork(session)}>{worker.label}</button>
               : <strong>{worker.label}</strong>}
             <span className="flex-1 min-w-0 text-[13px]">{item.title}</span>
-            <span className={task && ['failed','blocked','waiting','interrupted'].includes(task.phase)?'text-warn':'text-ink-secondary'}>
-              {!task ? tr("尚无任务记录") : phase==='draft' && task.phase==='queued' ? tr("草稿未发送") : taskLabel(task.phase)}
+            <span role={active ? 'status' : undefined} className={task && ['failed','blocked','waiting','interrupted'].includes(task.phase)?'text-warn':'text-ink-secondary'}>
+              {current ? <Phase round={round}/> : !task ? tr("尚无任务记录") :
+                phase==='draft' && task.phase==='queued' ? tr("草稿未发送") : taskLabel(task.phase)}
             </span>
           </div>
-          {task?.message && <p className="text-ink-secondary">{tr(task.message)}</p>}
+          {message && <p className="text-ink-secondary">{message}</p>}
           {round && <>
-            {!!round.activity.length && <p className="text-ink-secondary truncate" title={round.activity.at(-1)}>{tr("最近活动 · ")}{activityLabel(round.activity.at(-1)!)}</p>}
+            {current && <ActivityClock round={round} started={round.started} label={tr("本轮已过")}/>}
+            {current && round.phase==='checking' && round.checkProgress && <CheckActivity progress={round.checkProgress}/>}
+            {!liveRound(round) && !!round.activity.length && activityLabel(round.activity.at(-1)!)!==message &&
+              <p className="text-ink-secondary truncate" title={round.activity.at(-1)}>{tr("最近活动 · ")}{activityLabel(round.activity.at(-1)!)}</p>}
             <p className="flex gap-x-2 flex-wrap items-center text-ink-muted">
               {round.head && <code title={round.head}>{round.head.slice(0,10)}</code>}
-              <span>{round.files.length===1 ? tr("1 个变更文件") : tr("{0} 个变更文件",round.files.length)}</span>
-              <span className={uncertain?'text-warn':''}>{uncertain ? tr("版本未核实，检查仅供参考") : verification(round)}</span>
+              {(!current || round.files.length>0) &&
+                <span>{round.files.length===1 ? tr("1 个变更文件") : tr("{0} 个变更文件",round.files.length)}</span>}
+              {(!current || uncertain || round.verification) &&
+                <span className={uncertain?'text-warn':''}>{uncertain ? tr("版本未核实，检查仅供参考") : verification(round)}</span>}
               {grant.strategy && round.continuity && <span>{continuityName[round.continuity]}</span>}
               <span>{usage(round)}</span>
             </p>
           </>}
           <div className="flex flex-wrap items-center gap-1.5">
             {session && <Button size="sm" onClick={()=>onOpenWork(session)}>{tr("原会话")}<ArrowUpRight size={13}/></Button>}
-            {task?.phase==='waiting' && round && <Button size="sm" onClick={()=>onAssistance(round.id)}><CircleHelp size={13}/>{tr("前往协助")}</Button>}
+            {current && task?.phase==='waiting' && round && needsHelp(round) && <Button size="sm" onClick={()=>onAssistance(round.id)}><CircleHelp size={13}/>{tr("前往协助")}</Button>}
             {round && buttons(round,item.taskId)}
             {!progress && task && active && stoppable(task) && <Button size="sm" variant="ghost" className="ml-auto"
               disabled={locked} aria-label={tr("停止 ") + item.title} onClick={()=>show({type:'stop',taskId:item.taskId})}>{tr("停止此项")}</Button>}

@@ -1,0 +1,78 @@
+import { tr } from '../../i18n/index.js';
+import type { WorkRound } from '../../shared/workSessions.js';
+import { active, phaseName } from './model.js';
+
+// Only the pre-live protocol used the status text to describe queue admission.
+const legacyQueue = /排队|等待名额|并发|前置任务|同一账号(?:不允许并行|正在咨询)/;
+export function queued(round?: WorkRound) {
+  if (!round || round.ended != null || !['running', 'waiting'].includes(round.phase)) return false;
+  return round.live ? round.live.stage === 'queued' : round.phase === 'waiting' && legacyQueue.test(round.message);
+}
+
+export function needsHelp(round: WorkRound) {
+  return round.phase === 'waiting' && round.ended == null && !round.awaitingApproval && !queued(round);
+}
+
+export function approving(round: WorkRound) {
+  return round.ended == null && round.phase !== 'stopping' && active(round) &&
+    (round.awaitingApproval || round.phase === 'confirming' ||
+      (round.phase === 'checking' && !!round.checkProgress && !round.checkProgress.started));
+}
+
+export function progressLabel(round: WorkRound) {
+  if (approving(round)) return round.phase === 'checking' ? tr("检查待确认") : tr("等待确认");
+  if (queued(round)) return tr("排队中");
+  if (needsHelp(round)) return tr("待协助");
+  if (round.phase === 'running' && round.ended == null) {
+    switch (round.live?.stage) {
+      case 'preparing': return tr("正在准备");
+      case 'dispatching': return tr("正在派发");
+      case 'finishing': return tr("正在整理改动");
+    }
+  }
+  return phaseName[round.phase];
+}
+
+export function activityLabel(label: string) {
+  const skipped = '已跳过 · ';
+  return label.startsWith(skipped) ? tr(skipped) + label.slice(skipped.length) : tr(label);
+}
+
+// A pre-dispatch entry may still be the last log line minutes into a quiet
+// process. Keep it in the turn history, never present it as the current step.
+const early = new Set(['等待成员执行', '已请求原生续接', '核对委托额度和本次授权',
+  '正在准备原生续接', '正在派发本轮工作', '等待你批准本次执行', '已取得执行名额，正在调用原成员', '准备独立工作目录', '正在核对来源，等待确认',
+  '已收到答复，正在重新核对工作版本', '等待你在主对话中回应协助请求']);
+export function recentActivity(round: WorkRound) {
+  return active(round) && !queued(round)
+    ? round.activity.filter(line => !legacyQueue.test(line) && !['等待成员执行', '等待你批准本次执行', '等待你在主对话中回应协助请求'].includes(line))
+    : round.activity;
+}
+
+export function progressMessage(round: WorkRound) {
+  if (!active(round) || round.ended != null || round.phase === 'stopping') return tr(round.message);
+  if (approving(round)) return tr("请查看 Agent Hub 的确认窗口。");
+  if (queued(round) || needsHelp(round)) return tr(round.message);
+  if (round.phase === 'checking') return '';
+  if (round.live && round.live.stage !== 'executing') return '';
+  const message = round.message || round.activity.at(-1);
+  if (!message || early.has(message) || legacyQueue.test(message)) return '';
+  return activityLabel(message);
+}
+
+export function activitySince(round: WorkRound, now: number) {
+  const live = round.live;
+  if (round.phase !== 'running' || round.ended != null || approving(round) ||
+      (live && live.stage !== 'executing')) return;
+  const start = Math.max(round.started, live?.since ?? round.started);
+  const observations = [
+    { kind: 'tool', at: round.lastToolAt },
+    { kind: 'file', at: live?.lastFileAt },
+    { kind: 'output', at: live?.lastOutputAt },
+  ] as const;
+  let latest: { kind: typeof observations[number]['kind']; at: number } | undefined;
+  for (const {kind, at} of observations) {
+    if (at != null && at >= start && at <= now && (!latest || at > latest.at)) latest = {kind, at};
+  }
+  return { latest, quiet: !!live && now - (latest?.at ?? start) >= 300_000 };
+}

@@ -1,3 +1,4 @@
+import { queued } from './progress';
 import { SourceReceiver } from '../inspection/SourceDraft';
 import { maxPrompt as sourceLimit } from './model';
 import { tr } from '../../i18n/index.js';
@@ -239,8 +240,7 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
             disabled={stopping || session.rounds.at(-1)?.phase==='stopping'} aria-label={tr("停止当前工作")}
             onClick={()=>act(session.id,async()=>{
               await channel.change({type:'stop',projectKey,id:session.id,requestId:session.rounds.at(-1)!.id});
-            },true)}><Square size={11}/>{stopping ? tr("正在停止") : session.rounds.at(-1)?.phase==='waiting' &&
-              /排队|等待名额|并发/.test(session.rounds.at(-1)!.message) ? tr("取消排队") : tr("停止")}</Button>}
+            },true)}><Square size={11}/>{stopping ? tr("正在停止") : queued(session.rounds.at(-1)) ? tr("取消排队") : tr("停止")}</Button>}
         </TitleSlot>
         <GroupBar key={groupOf(state,session.id)?.id ?? 'solo'} {...{session,state,channel,drafts,go,review,
           reviewers,onConsultDraft,onLeadDraft,onPreview:previewVersion,focus,dock,act,stoppingRound}} actionError={error}/>
@@ -453,7 +453,7 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
         {session.member.note && <p>{session.member.note}</p>}
       </div>}
       {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>{tr("查看更早轮次")}</Button>}
-      {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round} member={agentMeta(session.member.id).shortName}
+      {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round} member={agentMeta(session.member.id).shortName} engine={session.member.engine}
         consult={checks && round.id===last?.id && !runningCheck ? consult : null}
         {...(shell?.onInspect && shell.dir ? {onInspect:(tab:NonNullable<WorkbenchTarget['tab']>)=>
           shell.onInspect?.({...workTarget(shell.dir!,session,round),tab})} : {})}
