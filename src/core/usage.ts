@@ -44,6 +44,7 @@ export interface UsageTag {
   /** Opaque comparison key for a specifically configured model, never a credential. */
   modelKey?: string;
   grantId?: string;
+  demandId?: string;
   continuation?: 'native' | 'history' | 'fresh' | 'steer';
   contextChars?: { prompt?: number; system?: number; summary?: number; references?: number; instructions?: number; attachments?: number };
   kind: UsageKind;

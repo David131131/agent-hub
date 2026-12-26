@@ -62,6 +62,7 @@ import { writeFile } from 'node:fs/promises';
 import { MODES, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
 import { notificationIsCurrent, notificationKey, taskNotice, type NotificationTarget } from '../src/shared/notifications.js';
 import { resolveCommand, system32, windows } from '../../src/core/commands.js';
+import { skillSettings, saveSkills, type SkillPreferences } from '../../src/core/leadSkills/index.js';
 import { onUsageChanged, usageReport, saveUsageSettings, usageSettings, usageModelKeys } from '../../src/core/usageStore.js';
 import type { UsagePeriod, UsageSettings } from '../../src/core/usage.js';
 import { app, Menu, Tray, Notification, BrowserWindow, dialog, ipcMain, shell, protocol } from 'electron';
@@ -638,7 +639,7 @@ function registerIpc() {
         'hub:getOpenWorkspaces', 'hub:workspaceSearch', 'hub:projectOverview'].includes(channel)) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
+        /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|leadSkills|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -1345,6 +1346,7 @@ function registerIpc() {
       return shell.trashItem(file);
     }));
   });
+  handle('hub:leadSkills', (_e, value?: SkillPreferences) => value === undefined ? skillSettings() : saveSkills(value));
   handle('hub:getUsage', async (_e, dir: string, period?: UsagePeriod) => {
     assertOpenProject(dir);
     sessions.previewRoot(dir);

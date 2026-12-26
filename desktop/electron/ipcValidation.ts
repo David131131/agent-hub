@@ -1,3 +1,4 @@
+import { preferencesSchema } from '../../src/core/leadSkills/index.js';
 import { changeSchema as caseChangeSchema } from './desktopChecks/cases.js';
 import { desktopPlan } from './desktopChecks/schema.js';
 import { apiChange, localProvider, localSelection } from '../../src/core/connections.js';
@@ -204,6 +205,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   changeMemory: [path, changeSchema],
   getStorage: [path, retention],
   cleanStorage: [path, retention, z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).max(500)],
+  leadSkills: [preferencesSchema.optional()],
   getUsage: [path, z.enum(['today', 'week', 'month']).optional()],
   saveUsage: [path, settingsSchema],
   setHubEngine: [path, agent, z.boolean()],

@@ -5,6 +5,8 @@ import { checkBudget, meteredAdapters, usageSettings } from '../../src/core/usag
 import { TaskControls, type TaskCommand } from '../../src/core/taskControl.js';
 import { AssistanceQueue, type HelpTools } from './assistance.js';
 import { questionSchema, type HelpRecipient, type HelpResponse, type Interaction, type RecipientIdentity } from '../../src/core/assistance.js';
+import { randomUUID as newDemand } from 'node:crypto';
+import { demand } from '../../src/core/leadSkills/index.js';
 import { leadRecipient } from '../../src/core/leadRecipient.js';
 import { agentMeta, providerId, type AgentId, type ProviderId } from '../../src/core/registry.js';
 import { pausedStatus, providerPaused, requireConnection } from '../../src/core/providerAccess.js';
@@ -634,6 +636,14 @@ export class ProjectSessions {
     const hub = creation ? session.hub : this.forJob(dir).hub;
     if (!creation || creator) checkBudget(dir);
     const files = media?.files.map((f) => storeAsset(workspace.state, f.bytes, f.name, inputKind(f.name)));
+    const log = workspace.state.messages;
+    const prior = log.at(-1);
+    const previousUser = [...log].reverse().find(m => m.role === 'user');
+    const retry = !media && previousUser?.content === text && previousUser.demandId === prior?.demandId &&
+      (prior?.isError || prior?.planErrors?.length);
+    const id = reviseId ? log.find(m=>m.id===reviseId)?.demandId :
+      restored || retry ? previousUser?.demandId : undefined;
+    const scope = { id:id && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id) ? id : newDemand(), skills:[] };
     return workspace.chat(
       text,
       reviseId,
@@ -673,7 +683,7 @@ export class ProjectSessions {
           };
         }
         if (!hub) throw new Error('Lead 尚未就绪。');
-        const { turn, meeting: result } = await hub.chatWithMeeting(text, {
+        const { turn, meeting: result } = await demand.run(scope,()=>hub.chatWithMeeting(text, {
           assist: async (request, controller) => {
             const reply = await session.assistance.ask(request, controller);
             // Acceptance and verification can be asynchronous. Revalidate after
@@ -686,7 +696,7 @@ export class ProjectSessions {
           signal,
           meeting: !reviseId && !restored && (hub.config.workMode === 'quality' || meeting),
           onMeetingEvent: emit,
-        });
+        }));
         return {
           reply: turn.reply,
           plan: turn.plan,
@@ -702,6 +712,7 @@ export class ProjectSessions {
       media ? { files, mediaMode: media.mode } : undefined,
       creation ? creator : hub?.lead.readyAgent(),
       !!restored,
+      creation ? undefined : scope,
     );
   }
 

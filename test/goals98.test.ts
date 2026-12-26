@@ -31,6 +31,7 @@ let invalid = false;
 let hold: Promise<void> | undefined;
 let askForHelp = false;
 let noChange = false;
+let addPlaceholder = false;
 let reviewer: MockAdapter;
 async function open() {
   reviewer = new MockAdapter('claude', (_p, o) => {
@@ -73,6 +74,7 @@ beforeEach(async () => {
   invalid = false;
   askForHelp = false;
   noChange = false;
+  addPlaceholder=false;
   writes = [];
   hold = undefined;
   vi.stubEnv('AGENT_HUB_HOME', home);
@@ -107,6 +109,8 @@ beforeEach(async () => {
           tokens: 3,
         };
       if (noChange) return { sessionId: randomUUID(), text: 'no change', tokens: 3 };
+      if(addPlaceholder && writes.length===1)
+        writeFileSync(join(o.cwd,'phase.test.js'),"assert.equal(result, 'NOT_IMPLEMENTED');");
       const file = join(o.cwd, 'stage-' + (o.resumeId ? 1 : writes.length) + '.json');
       writeFileSync(file, invalid && !o.resumeId ? '{' : JSON.stringify({ stage: writes.length }));
       return { sessionId: o.resumeId ?? randomUUID(), text: 'ok', tokens: 8 };
@@ -358,4 +362,63 @@ it('rechecks the project after waiting instead of consuming another call on chan
   expect(done.calls).toBe(1);
   expect(writes).toHaveLength(1);
   expect(readFileSync(join(dir, 'user.txt'), 'utf8')).toBe('unrelated');
+});
+
+it('keeps one authorized native session through linked stages and counts planning exactly once', async () => {
+  plan.tasks.push({...plan.tasks[0],id:'b',title:'补充搜索用法',dependsOn:['a']});
+  const {revision,suggested,strategy}=await prepare('分阶段实现账单搜索并补齐测试');
+  expect(strategy?.recommended).toBe('continue');
+  expect(strategy?.skills).toContain('strategy');
+  const choice={...suggested,strategy:'continue',afterFirst:true,combine:false,
+    autonomy:{mode:'auto',repairs:1,adjustments:0,handoffs:0,backups:[]}} as const;
+  const input:CoordinationAction={type:'start',revision,choice:{...choice,autonomy:{...choice.autonomy,backups:[]}}};
+  validateIpc('hub:coordinate',[dir,cid,mid,input]);
+  const record=await act(input) as CoordinationRecord;
+  const id=record.grant.id;
+  const {revision:rev}=await pending(id); // no configured project check
+  await act({type:'goal',id,revision:rev,action:'resume'});
+  const final=await finish(id);
+  expect(final.progress?.state,JSON.stringify(final.progress)).toBe('review');
+  expect(final.tasks[0].sessionId).toBe(final.tasks[1].sessionId);
+  expect(final.tasks[0].round?.id).not.toBe(final.tasks[1].round?.id);
+  expect(writes).toEqual([[],['stage-1.json']]);
+  expect(final.usage).toMatchObject({calls:3,planningCalls:1,tokens:16});
+});
+
+it('folds a long dependent plan into one authorized request without losing acceptance criteria',async()=>{
+  plan.tasks.push({...plan.tasks[0],id:'b',title:'第二项',dependsOn:['a'],acceptance:'第二项验收'},
+    {...plan.tasks[0],id:'c',title:'第三项',dependsOn:['b'],acceptance:'第三项验收'});
+  const {revision,suggested}=await prepare();
+  const cmd={type:'start',revision,choice:{...suggested,callLimit:1,afterFirst:false,combine:false,strategy:'solo'}} as const;
+  validateIpc('hub:coordinate',[dir,cid,mid,cmd]);
+  const {grant}=await act(cmd) as CoordinationRecord;
+  const result=await finish(grant.id);
+  expect(result.grant.tasks).toHaveLength(1);
+  expect(result.grant.tasks[0].prompt).toContain('第三项验收');
+  expect(writes).toHaveLength(1);
+});
+
+it('pauses even in auto before handing a temporary test expectation to the next developer',async()=>{
+  addPlaceholder=true;
+  const id=await start(2);
+  const status=await pending(id);
+  expect(status.reason).toContain('phase.test.js:1');
+  expect(writes).toHaveLength(1);
+  await act({type:'stop',id});
+  await finish(id);
+  expect(writes).toHaveLength(1);
+});
+
+it('puts all unexecuted stages in the same draft with no extra session or dispatch',async()=>{
+  plan.tasks.push({...plan.tasks[0],id:'second',title:'第二步',instructions:'补齐文档',dependsOn:['a']});
+  const {revision,suggested}=await prepare();
+  const result=await act({type:'draft',revision,choice:{...suggested,strategy:'continue',afterFirst:true,combine:false,
+    autonomy:{mode:'smart',repairs:1,adjustments:0,handoffs:0,backups:[]}}}) as CoordinationRecord;
+  expect(result.phase).toBe('draft');
+  expect(new Set(result.tasks.map(t=>t.sessionId)).size).toBe(1);
+  const list=work.command(dir,{type:'list'}).sessions;
+  expect(list).toHaveLength(1);
+  expect(list[0].draft).toContain('新增 search.js');
+  expect(list[0].draft).toContain('补齐文档');
+  expect(writes).toHaveLength(0);
 });

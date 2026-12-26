@@ -1,3 +1,4 @@
+import {strategyFor,checkStrategy,mergedAssignment,goalUsage} from './strategy.js';
 import { planAdvice, progressAdvice, reassignmentOffers, uncertainDelivery } from './leadAdvice.js';
 import type { Reassignment } from '../src/shared/coordination.js';
 import { tr } from '../src/i18n/index.js';
@@ -60,10 +61,12 @@ function ordered(msg: ChatMessage) {
 }
 export function bindTasks(plan: Plan, setup: CoordinationSetup, choice: CoordinationChoice): TaskGrant[] {
   const { tasks, callLimit, afterFirst, combine } = choice;
-  if (callLimit < tasks.length || (tasks.length === 1 && (afterFirst || combine)))
+  const folded=choice.strategy==='solo'||choice.strategy==='review';
+  checkStrategy(plan,setup,choice);
+  if (callLimit < (folded?1:tasks.length) || (tasks.length === 1 && (afterFirst || combine)))
     throw Error('请检查任务数、顺序和授权次数。');
   if (choice.autonomy ? combine || afterFirst !== (tasks.length > 1) || tasks.slice(1).some(t=>t.sessionId)
-       : tasks.length>2 || plan.tasks.length>2) throw changed();
+       : !folded && (tasks.length>2 || plan.tasks.length>2)) throw changed();
   const seen = new Set<string>();
   const used = new Set<string>();
   let prior = -1;
@@ -76,11 +79,11 @@ export function bindTasks(plan: Plan, setup: CoordinationSetup, choice: Coordina
     return { ...plan.tasks[i], title: t.title };
   });
   if (
-    !afterFirst &&
+    !folded && !afterFirst &&
     ((tasks.length > 1 && setup.forcedSequence) || schedule({ ...plan, tasks: selected }).waves.length > 1)
   )
     throw Error('两项有依赖或修改相同文件，请按顺序执行。');
-  return tasks.map((item, i) => {
+  const bound=tasks.map((item, i) => {
     const member = setup.members.find((m) => m.id === item.member && !m.blocked);
     if (!member || (item.liveInput && !member.liveInput)) throw Error('所选成员当前不可用或不支持实时补充。');
     const session = setup.sessions.find((s) => s.id === item.sessionId);
@@ -114,10 +117,14 @@ export function bindTasks(plan: Plan, setup: CoordinationSetup, choice: Coordina
           : '用户调整分工',
     };
   });
+  return folded ? mergedAssignment(plan,bound) : bound;
 }
 export function approvalText(dir: string, setup: CoordinationSetup, grant: CoordinationGrant) {
   return [
     dir + ' · ' + grant.ref + ' · ' + grant.base.slice(0, 12),
+    ...(grant.strategy==='continue' ? [tr('由同一成员在原工作目录续接。无法确认原生会话时停止。')] :
+      grant.strategy==='review' ? [tr('本次只授权开发。独立复核需另行确认。')] :
+      grant.strategy==='solo' ? [tr('将所有任务合成一次开发请求。')] : []),
     ...(grant.autonomy ? [
       tr('持续开发 · 按顺序在隔离候选上推进，直至完成、受阻或授权到期。'),
       tr('自主程度')+' · '+tr(({confirm:'逐步确认',smart:'智能推进',auto:'授权内自主'})[grant.autonomy.mode]),
@@ -138,7 +145,7 @@ export function approvalText(dir: string, setup: CoordinationSetup, grant: Coord
         String(i + 1) +
           '. ' +
           t.label +
-          (t.sessionId ? tr(" · 续接 ") + setup.sessions.find((s) => s.id === t.sessionId)?.title : tr(" · 新会话")),
+          (i>0 && grant.strategy==="continue" ? tr(" · 续接上一阶段的原生会话") : t.sessionId ? tr(" · 续接 ") + setup.sessions.find((s) => s.id === t.sessionId)?.title : tr(" · 新会话")),
         t.candidateHead ? tr("候选 ") + t.candidateHead.slice(0, 12) : '',
         t.liveInput ? tr("启用实时补充，发送仍需确认。") : '',
         t.prompt,
@@ -256,6 +263,9 @@ export class LeadCoordinator {
       remaining: state.remaining,
     };
     setup.advice = planAdvice(plan,setup);
+    const request = workspace.state.messages.slice(0,workspace.state.messages.indexOf(message)).reverse().find(m=>m.role==='user')?.content ?? '';
+    const pins = plan.tasks.flatMap(t=>overrideFor(message.overrides,t.id)??t.agent??[]);
+    setup.strategy=strategyFor(plan,setup,pins,message.leadSkills,request);
     return { setup, plan, authorization };
   }
   private async authorize(
@@ -271,7 +281,7 @@ export class LeadCoordinator {
     const verify = () => {
       this.sessions.assertFree(dir);
       if (this.work.isCoordinating(dir)) throw Error('本项目已有协调任务。');
-      if (!draft) checkBudget(dir, action.choice.tasks.length);
+      if (!draft) checkBudget(dir, action.choice.strategy==='solo'||action.choice.strategy==='review'?1:action.choice.tasks.length);
     };
     verify();
     const tasks = bindTasks(plan, setup, action.choice);
@@ -428,7 +438,10 @@ export class LeadCoordinator {
   }
   async handle(dir:string, cid:string, mid:string, input:CoordinationAction): Promise<CoordinationSetup | CoordinationRecord> {
     const result=await this.execute(dir,cid,mid,input);
-    return 'grant' in result ? this.advise(dir,cid,mid,result) : result;
+    if(!('grant' in result))return result;
+    const advised=this.advise(dir,cid,mid,result);
+    const usage=await goalUsage(dir,result,this.context(dir,cid,mid).message.demandId);
+    return {...advised, usage};
   }
   private async execute(dir: string, cid: string, mid: string, input: CoordinationAction) {
     const action = coordinationAction.parse(input);

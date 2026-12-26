@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { tr } from '../../src/i18n/index.js';
+import { inspectStageTests, stageWarningText } from '../workSessions/validation99/index.js';
+import { language, tr } from '../../src/i18n/index.js';
 import type { GoalAction, GoalProgress, GoalEventKind } from '../../src/shared/goals.js';
 import type { CoordinationRecord, TaskGrant } from '../../src/shared/coordination.js';
 import type { WorkRound, WorkState } from '../../src/shared/workSessions.js';
@@ -273,15 +274,23 @@ export class GoalRunner {
           previous.verification !== 'passed' ||
           !previous.checks.length ||
           previous.checks.some((c) => c.state !== 'passed');
-        if (!recovered)
+        const same = grant.strategy==='continue';
+        if (!recovered) {
+          const warnings=await inspectStageTests(this.ctx.book.dir,grant.base,previous.head);
+          this.guard();
+          const locations=warnings.filter(w=>w.file).slice(0,4).map(w=>w.file.slice(-72)+(w.line?':'+w.line:'')).join(', ');
+          const warning=warnings.length ? (language()==='zh-CN' ? stageWarningText(warnings) :
+            'Review test changes before continuing. Existing tests may have changed, a placeholder may remain, or verification was incomplete. Continuing does not authorize editing tests.') : '';
           await this.gate(
             unchecked ? 'unchecked' : 'stage',
-            grant.autonomy!.mode === 'confirm' || (unchecked && grant.autonomy!.mode !== 'auto'),
-            unchecked ? tr('上一阶段未完整验证，是否沿用该候选继续？') : tr('阶段已完成，等待确认下一阶段。'),
+            !!warning || grant.autonomy!.mode === 'confirm' || (unchecked && (same || grant.autonomy!.mode !== 'auto')),
+            [warning, locations, unchecked ? tr('上一阶段未完整验证，是否沿用该候选继续？') : tr('阶段已完成，等待确认下一阶段。')].filter(Boolean).join(' '),
           );
+        }
         recovered = false;
-        seed = { kind: 'stage', owner: ledger.tasks[i - 1].sessionId!, runId: previous.id, head: previous.head };
+        seed = { kind: same?'continue':'stage', owner: ledger.tasks[i - 1].sessionId!, runId: previous.id, head: previous.head };
         Object.assign(grant.tasks[i], {
+          ...(same ? {lastId:previous.id} : {}),
           candidateId: seed.runId,
           candidateHead: seed.head,
           sessionId: ledger.tasks[i].sessionId,

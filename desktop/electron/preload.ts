@@ -141,6 +141,7 @@ const api: HubClient = {
     ipcRenderer.on('hub:usageChanged', listener);
     return () => ipcRenderer.removeListener('hub:usageChanged', listener);
   },
+  leadSkills: value => ipcRenderer.invoke('hub:leadSkills',value),
   getUsage: (dir, period) => ipcRenderer.invoke('hub:getUsage', dir, period),
   saveUsage: (dir, settings) => ipcRenderer.invoke('hub:saveUsage', dir, settings),
   setHubEngine: (dir, agent, enabled) => ipcRenderer.invoke('hub:setHubEngine', dir, agent, enabled),

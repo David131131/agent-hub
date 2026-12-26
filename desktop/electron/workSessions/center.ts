@@ -517,7 +517,7 @@ export class WorkCenter {
       const view = state(true);
       if (pair?.id !== action.groupId || view.sessions.find((m) => m.id === s.id)?.blocked) throw stale();
       const seed=binding?.autonomy;
-      const cross=seed && seed.kind!=='repair' ? seed:undefined;
+      const cross=seed && seed.kind!=='repair' && seed.kind!=='continue' ? seed:undefined;
       if(cross && (pair || s.rounds.length || s.candidateId || row.checkout || s.forkedFrom || cross.owner===s.id)) throw stale();
       const maybeSource = cross ?? inheritedSource(book, pair, s);
       const fork = !s.candidateId && s.forkedFrom;
@@ -655,7 +655,7 @@ export class WorkCenter {
             if(!src || source.runId!==seed.runId || source.head!==seed.head ||
               src.session.candidateId!==seed.runId || source.candidateKey!==src.candidateKey ||
               origin?.head!==seed.head || origin.phase!=='pending' || !origin.ended ||
-              (seed.kind==='repair' ? (src!==item || latest!==round) :
+              (seed.kind==='repair'||seed.kind==='continue' ? (src!==item || latest!==round) :
                 (src===item || (latest!==origin && !(seed.kind==='handoff' && latest?.ended && latest.phase==='failed'))))) throw stale();
           }
           if (!s.candidateId && s.forkedFrom) {

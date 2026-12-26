@@ -1,4 +1,5 @@
 import { goalHost98 } from './goalHost98.js';
+import { lead99 } from './lead99.js';
 import { goals98 } from './goals98.js';
 import { lead97 } from './lead97.js';
 import { workbench95 } from './workbench95.js';
@@ -11,6 +12,12 @@ export const english: Readonly<Record<string, string>> = {
   ...lead97,
   ...goalHost98,
   ...goals98,
+  ...lead99,
+  '重启后无法确认上一阶段的原生会话，已停止。请核对候选后手动继续。':'Stopped after restarting because the native session could not be verified. Review the candidate before continuing manually.',
+  '由同一成员在原工作目录续接。无法确认原生会话时停止。':'The same developer continues in the original working directory. Work stops if the native session cannot be verified.',
+  '本次只授权开发。独立复核需另行确认。':'This authorizes implementation only. Independent review requires separate confirmation.',
+  '将所有任务合成一次开发请求。':'Combine all tasks into one development request.',
+  ' · 续接上一阶段的原生会话':' · Continue the previous native session',
   "第二项需要第一项的成果。": "Task 2 requires the output of task 1.",
   "可能改动相同的文件，后者基于前者的候选继续。": "Both tasks may change the same files. The second starts from the first candidate.",
   "组合检查通过，请审阅后决定是否采纳。": "Combined checks passed. Review the candidate before accepting it.",

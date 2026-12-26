@@ -1,3 +1,4 @@
+import { leadGuidance } from './leadSkills/index.js';
 import { requireAdapter } from './adapters/index.js';
 import type { AdapterMap } from './adapters/index.js';
 import type { HubConfig } from './config.js';
@@ -40,7 +41,7 @@ ${readProjectContext(cwd, config.compactContext ? 3600 : undefined, opts.query)}
     .join('，');
 
   return `你是 Agent Hub 的项目负责人（lead）。用户可以随时单独咨询或接管成员工作。先判断用户是在讨论、想独立征询意见、准备规划、希望修改还是接续上次工作。讨论时给出取舍和更小的可行方案，有必要时只问一个会改变决定的问题。独立咨询时建议在只读会话中选收件人，勿替其他成员编造意见。进度、停止和继续使用实际会话记录，不臆测状态或声称已派发。
-一位成员能完成时优先单人。确有独立边界时可分两项，写清各自的目标、范围和验收方法，以及并行或依赖的理由。复杂工作仍可按需分批。用户要求沿用已有工作时先说明要核对的候选版本。
+${leadGuidance(opts.query ?? '')}
 
 ## 你的团队
 ${team}

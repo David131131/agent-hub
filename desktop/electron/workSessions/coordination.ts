@@ -28,7 +28,7 @@ export type CoordinationHooks = {
 };
 // Passed only by the coordinator, never parsed from WorkCommand or stored.
 export interface Binding extends TurnLimit {
-  autonomy?: { kind: 'stage' | 'repair' | 'handoff'; owner: string; runId: string; head: string };
+  autonomy?: { kind: 'stage' | 'repair' | 'handoff' | 'continue'; owner: string; runId: string; head: string };
   requireNativeResume?: boolean;
   fileChecks: FileChecks;
   controller: AbortController;
@@ -195,6 +195,7 @@ class Job {
     private readonly hooks: CoordinationHooks,
     restore?: Ledger,
   ) {
+    const primary = grant.strategy==='continue' ? grant.tasks[0].sessionId ?? randomUUID() : undefined;
     this.ledger = restore ?? {
       grant,
       phase: 'running',
@@ -203,7 +204,7 @@ class Job {
       started: Date.now(),
       tasks: grant.tasks.map((t, i) => ({
         taskId: t.taskId,
-        sessionId: t.sessionId ?? randomUUID(),
+        sessionId: primary ?? t.sessionId ?? randomUUID(),
         phase: 'queued',
         message: i > 0 && grant.afterFirst ? '等待上游新候选' : '等待派发',
       })),
@@ -360,7 +361,8 @@ class Job {
   };
   private rows(state: WorkState, draft: boolean) {
     const group = groupOwner(this.book)?.group;
-    const rows = this.grant.tasks.map((task, i): StoredWork => {
+    const assignments = this.grant.strategy==='continue' ? this.grant.tasks.slice(0,1) : this.grant.tasks;
+    const rows = assignments.map((task, i): StoredWork => {
       const member = state.members.find((m) => m.id === task.member && m.fingerprint === task.fingerprint);
       if (!member || member.blocked || (!draft && task.liveInput && !member.liveInput))
         throw Error('成员、模型或能力已改变，请重新选择。');
@@ -435,7 +437,10 @@ class Job {
     this.check();
     this.host.projects.assertFree(this.dir, true);
     const rows = this.rows(this.state(), draft);
-    const drafts = rows.map((r, i) => [r.session.draft, grant.tasks[i].prompt].filter(Boolean).join('\n\n'));
+    const drafts = rows.map((r, i) => {
+      const prompts = draft && grant.strategy==='continue' ? grant.tasks.map(t=>t.prompt) : [grant.tasks[i].prompt];
+      return [r.session.draft, ...prompts].filter(Boolean).join('\n\n');
+    });
     if (draft && drafts.some((t) => t.length > 16000)) throw Error('追加后草稿超出 16000 字，请先整理原草稿。');
     // The exclusive record precedes the shared plan claim. A crash or exception
     // at either boundary can leave an interrupted plan, never a second writer.
@@ -453,7 +458,8 @@ class Job {
             row.session.draft = before;
             throw e;
           }
-          ledger.tasks[i].message = '已追加到工作会话草稿，尚未发送。';
+          for(const item of ledger.tasks) if(item.sessionId===row.session.id)
+            item.message = '已追加到工作会话草稿，尚未发送。';
         } else if (!grant.tasks[i].sessionId) book.save(row);
       }
       if (draft) {
@@ -611,7 +617,7 @@ class Job {
     try {
       binding.autonomy = seed;
       binding.requireNativeResume =
-        seed?.kind === 'repair' && this.book.entries.get(t.sessionId!)?.session.member.resume === 'native';
+        (seed?.kind === 'repair'||seed?.kind==='continue') && this.book.entries.get(t.sessionId!)?.session.member.resume === 'native';
       await binding.validate();
       if (this.runner && ledger.progress?.state === 'pausing') {
         await this.runner.beforeDispatch();
@@ -635,7 +641,7 @@ class Job {
           groupId: this.groupId,
           fingerprint: task.fingerprint,
           lastId: task.lastId,
-          candidateId: seed && seed.kind !== 'repair' ? undefined : task.candidateId,
+          candidateId: seed && seed.kind !== 'repair' && seed.kind !== 'continue' ? undefined : task.candidateId,
           liveInput: task.liveInput,
           text: task.prompt,
         },

@@ -7,7 +7,8 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 
-const goal = process.argv.includes('--goal');
+const same = process.argv.includes('--continue');
+const goal = same || process.argv.includes('--goal');
 const handoff = process.argv.includes('--handoff-test');
 const { data, projectsDir, agents } = isolatedDesktop({ review: false });
 const config = join(data, 'config.json');
@@ -77,7 +78,7 @@ function fixture(plan, calls, handoff) {
   const input = args.at(-1) === '-' ? fs.readFileSync(0, 'utf8') : args.at(-1);
   const out = args[args.indexOf('-o') + 1];
   fs.appendFileSync(calls, process.cwd() + '\n');
-  console.log(JSON.stringify({ type: 'thread.started', thread_id: require('node:crypto').randomUUID() }));
+  console.log(JSON.stringify({ type: 'thread.started', thread_id: args.includes('resume') ? args.find(a=>/^[\da-f-]{36}$/.test(a)) : require('node:crypto').randomUUID() }));
   if (readonly) fs.writeFileSync(out, JSON.stringify({ reply: '我建议两步完成，第二项沿用第一项的筛选逻辑。', plan }));
   else if (handoff) { console.error('fixture failed'); process.exit(4); }
   else if (input.includes('在输入时重新渲染')) {
@@ -89,7 +90,7 @@ function fixture(plan, calls, handoff) {
     fs.writeFileSync('search.js', 'function filter(rows,q){return rows.filter(x=>x.includes(q))}');
     fs.writeFileSync(out, '已实现按文字筛选。');
   }
-  console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 18, output_tokens: 8 } }));
+  console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: args.includes('resume')?36:18, output_tokens: args.includes('resume')?16:8 } }));
 }
 writeFileSync(
   agents.codex.bin,
@@ -161,14 +162,23 @@ app.once('browser-window-created', (_, win) => {
       win.setSize(980, 640);
       win.showInactive();
       const before = await search();
+      const defaults=await js("agentHub.leadSkills()");
+      assert.deepEqual(defaults,{disabled:[],preference:''});
+      await js("agentHub.leadSkills({disabled:['memory'],preference:'Brief.'})");
+      assert.equal((await js("agentHub.leadSkills()")).preference,"Brief.");
+      await js("agentHub.leadSkills({disabled:[],preference:''})");
       assert.equal(before, '咖啡,午餐');
       const scope = 'agentHub.getOpenWorkspaces().then(all=>all.find(s=>s.path===' + JSON.stringify(dir) + '))';
       const cid = await js(scope + '.then(s=>s.conversationId)');
       await js('agentHub.chat(' + JSON.stringify(dir) + ',"修复搜索明细",undefined,' + JSON.stringify(cid) + ')');
       await click('交给 Lead 协调');
       await until("document.body.innerText.includes('核对授权')");
+      const picker="document.querySelector('[data-strategy] select')";
+      await until('!!'+picker);
+      assert.equal(await js(picker+'.value'),'continue');
+      if (!same) await js("(()=>{const s="+picker+";s.value='manual';s.dispatchEvent(new Event('change',{bubbles:true}))})()");
       if (goal) {
-        await js("document.querySelector('[data-goal-options] input[type=checkbox]').click()");
+        if (!same) await js("document.querySelector('[data-goal-options] input[type=checkbox]').click()");
         await click('逐步确认');
       }
       await click('调整分工');
@@ -232,6 +242,15 @@ app.once('browser-window-created', (_, win) => {
         return;
       }
       assert.equal(record.phase, 'completed', JSON.stringify(record));
+      if(same) {
+        assert.equal(record.grant.strategy,'continue');
+        assert.equal(record.tasks[0].sessionId,record.tasks[1].sessionId);
+        assert.equal(record.usage.calls,3);
+        assert.equal(record.usage.tokens,78);
+        assert.equal(record.usage.planningCalls,1);
+        const paths=readFileSync(calls,'utf8').trim().split('\n');
+        assert.equal(paths[1],paths[2]);
+      }
       assert.equal(record.calls, 2);
       assert.equal(approved, 1);
       assert.equal(reminders, 1);

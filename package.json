@@ -1,6 +1,6 @@
 {
   "name": "agent-hub",
-  "version": "0.9.8",
+  "version": "0.9.9",
   "description": "Coordinate Claude Code, Codex, Gemini and DeepSeek Harness in local project teams.",
   "private": true,
   "type": "module",
@@ -14,7 +14,7 @@
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsx src/cli/index.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node scripts/lead-skills.mjs --check && tsc --noEmit",
     "desktop:install": "npm --prefix desktop install",
     "desktop:dev": "npm --prefix desktop run dev:electron",
     "desktop:web": "npm --prefix desktop run dev",

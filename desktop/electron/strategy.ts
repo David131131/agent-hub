@@ -1,0 +1,94 @@
+import type {Plan,AgentId} from '../src/shared/types.js';
+import type {CoordinationChoice,CoordinationSetup,StrategyAdvice,TaskGrant,GoalUsage,CoordinationRecord} from '../src/shared/coordination.js';
+import {writeTargets} from '../../src/core/scheduling.js';
+import {skillIds,skillSettings} from '../../src/core/leadSkills/index.js';
+import {usageReport} from '../../src/core/usageStore.js';
+import type {UsageRecord} from '../../src/core/usage.js';
+
+// Advice only. Renderer choices are validated again against a fresh setup.
+export function strategyFor(plan:Plan,setup:CoordinationSetup,pinned:AgentId[]=[],loaded:string[]=[],request=''):StrategyAdvice|undefined {
+  let disabled;
+  try {disabled=skillSettings().disabled;} catch {return;}
+  if(disabled.includes('strategy')) return;
+  const skills=Array.isArray(loaded)?skillIds.filter(id=>loaded.includes(id)):[];
+  const choices=setup.suggested.tasks;
+  const available=setup.members.filter(m=>!m.blocked);
+  const recent=available.find(m=>m.id===choices[0]?.member);
+  const member=pinned.length?available.find(m=>m.id===pinned[0]):recent??available[0];
+  const primary=member?.id;
+  const manual:StrategyAdvice={skills,primary,recommended:'manual',reason:'uncertain'};
+  const named=new Set(pinned);
+  const explicitTeam=/(分别交给|每[人位]负责|多人分工|不同成员|分别负责|different (?:agents|members))/i.test(request);
+  if(named.size>1 || (pinned.length && !primary) || explicitTeam || disabled.includes('team')&&plan.tasks.length>1)
+    return {...manual,reason:'assigned'};
+  if(!primary)return manual;
+  if(!disabled.includes('quality') && /独立(?:复核|检查|评审|审查)|交叉(?:检查|审核)|independent(?:ly)? (?:code )?(?:review|verify|validation)|second opinion/i.test(request||plan.goal))
+    return {...manual,recommended:'review',reason:'review'};
+  if(plan.tasks.length===1)return {...manual,recommended:'solo',reason:'one'};
+  const linked=!!setup.forcedSequence || plan.tasks.some(task=>task.dependsOn.length);
+  if(linked || /分阶段|持续开发|按阶段|multi.?stage|continu(?:ous|e) development/i.test(request||plan.goal)){
+    const native=(m:typeof member)=>m?.engine==='native' && m.resume==='native';
+    const next=native(member)?member:!pinned.length?available.find(native):undefined;
+    if(next&&!disabled.includes('continuous'))return {...manual,primary:next.id,recommended:'continue',reason:'linked'};
+    return {...manual,recommended:'solo',reason:'linked'};
+  }
+  const paths=plan.tasks.map(writeTargets);
+  if(plan.tasks.length===2 && !pinned.length && available.length>=2 && paths.every(set=>set.size>0) &&
+      ![...paths[0]].some(file=>paths[1].has(file)) && new Set(choices.map(t=>t.member)).size===2)
+    return {...manual,recommended:'parallel',reason:'independent'};
+  return manual;
+}
+
+export function checkStrategy(plan:Plan,setup:CoordinationSetup,c:CoordinationChoice){
+  const mode=c.strategy;
+  if(!mode)return;
+  const first=c.tasks[0];
+  const mismatch=()=>Error('请重新核对执行策略与计划。');
+  if(!setup.strategy||!first||c.tasks.length!==plan.tasks.length||
+    c.tasks.some((t,i)=>t.taskId!==plan.tasks[i].id))throw mismatch();
+  if(mode==='parallel'){
+    if(c.tasks.length!==2||setup.forcedSequence||c.autonomy||c.afterFirst||first.member===c.tasks[1].member)throw mismatch();
+    return;
+  }
+  if(c.tasks.some((t,i)=>t.member!==first.member||i>0&&!!t.sessionId)||c.combine)throw mismatch();
+  if(mode==='continue'){
+    const m=setup.members.find(m=>m.id===first.member);
+    if(!c.autonomy||c.autonomy.handoffs||c.autonomy.backups.length||m?.engine!=='native'||m.resume!=='native')throw mismatch();
+  } else if(c.afterFirst || c.autonomy || c.tasks.slice(1).some(t=>t.liveInput))throw mismatch();
+}
+export function mergedAssignment(plan:Plan,rows:TaskGrant[]):TaskGrant[]{
+  if(rows.length===1)return rows;
+  const prompt=['目标：'+plan.goal, ...rows.map((r,i)=>{
+    const item=plan.tasks[i];
+    return [(i+1)+'. '+r.title,item.instructions!==r.title && item.instructions!==plan.goal?item.instructions:'',
+     item.acceptance?'验收条件：'+item.acceptance:''].filter(Boolean).join('\n');
+  }), '在同一工作副本中完成以上全部要求。汇报改动、验收和未完成项。不要发布或采纳。'].join('\n\n');
+  if(prompt.length>16000)throw Error('单轮材料超过上限，请精简或使用分阶段执行。');
+  return [{...rows[0],prompt,acceptance:rows.map(t=>t.acceptance).filter(Boolean).join('\n')||undefined,
+    title:plan.goal.trim().replace(/\s+/g,' ').slice(0,120)||rows[0].title}];
+}
+
+// Filter exact IDs, never approximate by project-wide totals or nearby timestamps.
+export function goalTotals(rows:UsageRecord[],grantId:string,demandId?:string,partial=false,workerCalls=0):GoalUsage{
+  const match=rows.filter(r=>r.grantId===grantId || (!!demandId && r.demandId===demandId&&!r.grantId))
+    .sort((a,b)=>a.start-b.start)
+    // A provider can report a cumulative thread count with no verifiable baseline.
+    // Leave the original record intact but never sum it as a fresh turn.
+    .map(r=>r.tokenUsage?.scope==='unknown' ? {...r,tokens:undefined,tokenUsage:undefined} : r);
+  const planning=match.filter(r=>!r.grantId);
+  const sum=(fn:(r:UsageRecord)=>number|undefined)=>match.reduce((s,r)=>s+(fn(r)??0),0);
+  const detail=(k:'input'|'output'|'cacheRead')=>match.some(r=>r.tokenUsage?.[k]!=null)?sum(r=>r.tokenUsage?.[k]):undefined;
+  return {calls:match.length,reported:match.filter(r=>r.tokens!=null).length,tokens:sum(r=>r.tokens),
+    durationMs:sum(r=>r.duration),planningCalls:planning.length,planningTokens:sum(r=>!r.grantId?r.tokens:0),
+    failedCalls:match.filter(r=>r.result==='failed').length,input:detail('input'),output:detail('output'),cacheRead:detail('cacheRead'),
+    incomplete:partial||!demandId||match.length-planning.length<workerCalls||match.some(r=>r.tokens==null),
+    rows:match.map(r=>({agent:r.agent,kind:r.kind,status:r.result,tokens:r.tokens,durationMs:r.duration,cacheRead:r.tokenUsage?.cacheRead}))};
+}
+export async function goalUsage(dir:string,record:CoordinationRecord,demandId?:string){
+  try {
+    const report=await usageReport(dir,'month');
+    const data=goalTotals(report.records,record.grant.id,demandId,report.incomplete,record.calls);
+    if(demandId && !data.planningCalls)data.incomplete=true;
+    return data.calls ? data:undefined;
+  }catch{return undefined;}
+}

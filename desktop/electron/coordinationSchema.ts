@@ -19,6 +19,7 @@ const task = z
 const choice = z
   .object({
     tasks: z.array(task).min(1).max(8),
+    strategy: z.enum(['solo','continue','review','parallel']).optional(),
     autonomy: goalPolicy.optional(),
     afterFirst: z.boolean(),
     combine: z.boolean(),
@@ -30,7 +31,7 @@ const choice = z
   .refine((c) =>
     c.autonomy
       ? !c.combine && c.afterFirst === c.tasks.length > 1 && c.tasks.slice(1).every((t) => !t.sessionId)
-      : c.tasks.length <= 2,
+      : c.tasks.length <= 2 || c.strategy==='solo'||c.strategy==='review',
   );
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
 const id = z.string().uuid();

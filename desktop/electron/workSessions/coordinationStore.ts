@@ -42,6 +42,7 @@ export const coordinationGrant = z
     ref: z.string().startsWith('refs/heads/').max(1024).or(z.literal('')),
     goal: z.string().max(32000),
     tasks: z.array(task).min(1).max(8),
+    strategy: z.enum(['solo','continue','review','parallel']).optional(),
     autonomy: goalPolicy.optional(),
     backupMembers: z.array(backupMember).max(3).optional(),
     authorization: key.optional(),
@@ -62,7 +63,10 @@ export const coordinationGrant = z
       g.tasks.length <= g.callLimit &&
       (g.autonomy || g.tasks.length === 2 || (!g.afterFirst && !g.combine)) &&
       new Set(g.tasks.map((t) => t.taskId)).size === g.tasks.length &&
-      (!g.tasks[0].sessionId || g.tasks[0].sessionId !== g.tasks[1]?.sessionId) &&
+      (g.strategy==='continue' ?
+        !!g.autonomy && !g.autonomy.handoffs && !g.autonomy.backups.length &&
+        g.tasks.every(t=>t.member===g.tasks[0].member && t.fingerprint===g.tasks[0].fingerprint) :
+        !g.tasks[0].sessionId || g.tasks[0].sessionId !== g.tasks[1]?.sessionId) &&
       g.tasks.every((t) => !!t.candidateId === !!t.candidateHead && (t.sessionId || (!t.lastId && !t.candidateId))),
     '任务或版本绑定无效，请刷新计划。',
   );
@@ -175,7 +179,7 @@ export function readLedger(book: WorkBook, token: string): Ledger {
     if (p) {
       // Only an idle, persisted boundary may be offered for re-approval. An
       // in-flight worker might have received a request even without a receipt.
-      p.canRecover =
+      p.canRecover = r.grant.strategy!=='continue' &&
         !!p.canResume &&
         ['paused', 'waiting'].includes(p.state) &&
         ['stage', 'unchecked'].includes(p.decision ?? '') &&
@@ -198,6 +202,7 @@ export function readLedger(book: WorkBook, token: string): Ledger {
       p.state = 'interrupted';
       p.reason = p.canRecover
         ? '上次停在阶段之间，可核对剩余工作后继续。'
+         : r.grant.strategy==='continue' ? '重启后无法确认上一阶段的原生会话，已停止。请核对候选后手动继续。'
         : '上次执行中断，请检查已有成果。不会自动重发。';
     }
     r.phase = 'interrupted';

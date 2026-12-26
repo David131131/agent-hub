@@ -456,6 +456,7 @@ export class ProjectWorkspace {
     extra?: Pick<ChatMessage, 'mediaMode' | 'files' | 'direct'>,
     agent?: AgentId,
     recovering = false,
+    demand?: {id:string;skills:string[]},
   ) {
     if (reviseId) this.pendingPlan(reviseId);
     const meeting = !reviseId && !extra?.direct && this.current.meetingEnabled;
@@ -464,7 +465,7 @@ export class ProjectWorkspace {
       requests: [],
       phase: extra?.direct ? '正在直接操作本机' : '',
       activeAgent: agent ?? this.readLead?.()?.activeAgent,
-      messages: recovering ? prev : [...prev, message('user', text, extra)],
+      messages: recovering ? prev : [...prev, message('user', text, {...extra, demandId:demand?.id})],
     });
     try {
       const turn = await call({
@@ -490,6 +491,7 @@ export class ProjectWorkspace {
         );
       messages.push(
         message('lead', turn.reply, {
+          demandId:demand?.id, leadSkills:demand?.skills,
           artifact: turn.artifact,
           plan: turn.plan ?? undefined,
           planErrors: turn.planErrors.length ? turn.planErrors : undefined,
@@ -507,7 +509,7 @@ export class ProjectWorkspace {
     } catch (err) {
       const stopped = controller.signal.aborted || (err as Error)?.name === 'AssistanceDeclined';
       const messages = this.current.messages.filter((m) => !m.meetingLive);
-      messages.push(message('system', stopped ? '已停止本次对话。' : (err as Error).message, { isError: !stopped }));
+      messages.push(message('system', stopped ? '已停止本次对话。' : (err as Error).message, { isError: !stopped, demandId:demand?.id }));
       this.finish(stopped ? '已取消' : '失败', {
         messages: reviseId ? decision(messages, reviseId, 'pending') : messages,
       });

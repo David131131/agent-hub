@@ -70,6 +70,7 @@ export interface HubClient extends Partial<import('./goals.js').GoalInboxClient>
   getStorage(dir: string, days: Retention): Promise<ProjectStorage>;
   cleanStorage(dir: string, days: Retention, ids: string[]): Promise<CleanupResult>;
   onUsageChanged?(listener: (dir: string) => void): () => void;
+  leadSkills?(value?: import('../../../src/core/leadSkills/index.js').SkillPreferences): Promise<import('../../../src/core/leadSkills/index.js').SkillPreferences>;
   getUsage(dir: string, period?: UsagePeriod): Promise<UsageReport>;
   saveUsage(dir: string, settings: UsageSettings): Promise<void>;
   setHubEngine?(dir: string, agent: AgentId, enabled: boolean): Promise<ConfigSnapshot>;

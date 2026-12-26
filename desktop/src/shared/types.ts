@@ -352,6 +352,8 @@ export interface LiveTaskRecord {
 export type PlanDecision = 'pending' | 'running' | 'executed' | 'revised' | 'cancelled';
 
 export interface ChatMessage {
+  demandId?: string;
+  leadSkills?: string[];
   assistance?: import('../../../src/core/assistance.js').AssistanceHistory;
   direct?: boolean;
   files?: Asset[];
