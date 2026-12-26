@@ -1,4 +1,5 @@
 export const progress911: Readonly<Record<string, string>> = {
+  "已观察到文件活动，变更清单待核对。": "File activity detected. The final changes have yet to be verified.",
   "检查尚未开始": "Checks have not started",
   "查看详情 · 本轮记录": "View turn details",
   "已观察到 {0} 个文件有活动": "Files with activity · {0}",

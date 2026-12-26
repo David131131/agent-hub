@@ -10,7 +10,7 @@ import { WorkPrompt } from '../briefs/Brief';
 import { CheckSummary, ResultReply } from '../briefs/Report';
 import { checkEvidence, type Inspect } from '../briefs/result';
 import { active, checkName, continuityName, usage } from './model';
-import { activityLabel, extraActivity, progressMessage } from './progress';
+import { activityLabel, extraActivity, observedFiles, progressMessage } from './progress';
 import { ActivityClock, CheckActivity, Phase, RoundUsage } from './ProgressLine';
 
 export { ActivityClock, CheckActivity, Phase };
@@ -174,7 +174,8 @@ export function RoundView({
         >
           <summary className="flex items-center gap-1 cursor-pointer hover:text-ink">
             <ChevronRight size={13} className="group-open:rotate-90 shrink-0" />
-            {inProgress ? <span>{tr("查看详情 · 本轮记录")}{!!files.length && ' · ' + tr("已观察到 {0} 个文件有活动",files.length)}</span> :
+            {inProgress ? <span>{tr("查看详情 · 本轮记录")}{files.length ? ' · ' + tr("已观察到 {0} 个文件有活动",files.length)
+                : observedFiles(round) && ' · ' + tr("工作目录有文件活动")}</span> :
               <span>{tr("查看详情 · 版本与检查记录 · ")}{files.length}{tr(" 个变更文件")}</span>}
           </summary>
           <div className="mt-2 pt-2 border-t border-line space-y-2 select-text">
