@@ -8,7 +8,7 @@ import {usageReport} from '../../src/core/usageStore.js';
 import type {UsageRecord} from '../../src/core/usage.js';
 
 // Advice only. Renderer choices are validated again against a fresh setup.
-export function strategyFor(plan:Plan,setup:CoordinationSetup,pinned:AgentId[]=[],loaded:string[]=[],request=''):StrategyAdvice|undefined {
+export function strategyFor(plan:Plan,setup:CoordinationSetup,pinned:AgentId[]=[],loaded:string[]=[],request='',manualOverride=false):StrategyAdvice|undefined {
   let disabled;
   try {disabled=skillSettings().disabled;} catch {return;}
   if(disabled.includes('strategy')) return;
@@ -24,19 +24,28 @@ export function strategyFor(plan:Plan,setup:CoordinationSetup,pinned:AgentId[]=[
   // An unnamed second opinion already has its own review flow. Keep other
   // assignments (including a specific tester) intact in the same request.
   const assignments = request.replace(/另(?:一(?:人|(?:名|位)(?:成员|同事|开发者)?)|请|派)\s*(?:来|做|负责)?独立(?:复核|评审|审查|检查)|\banother (?:agent|member|developer) (?:to |for )?(?:(?:an? )?independent(?:ly)? (?:code )?review|(?:a )?second opinion)\b/gi,'');
-  const preserveRoles = separateTester(assignments) || plan.tasks.some((t,i)=>
-    (i>0 && !!t.agent && choices.some(row=>row.member!==t.agent)) ||
-    (t.type==='testing' && separateTester(t.title+' '+t.instructions+' '+(t.acceptance??''))));
-  if(preserveRoles || named.size>1 || (pinned.length && !primary) || explicitTeam || disabled.includes('team')&&plan.tasks.length>1)
+  const tester = separateTester(assignments) || plan.tasks.some(t=>
+    t.type==='testing' && separateTester(t.title+' '+t.instructions+' '+(t.acceptance??'')));
+  if(tester || (pinned.length && !primary) || explicitTeam || disabled.includes('team')&&plan.tasks.length>1)
     return {...manual,reason:'assigned'};
   if(!primary)return manual;
-  if(!disabled.includes('quality') && /独立(?:复核|检查|评审|审查)|交叉(?:检查|审核)|independent(?:ly)? (?:code )?(?:review|verify|validation)|second opinion/i.test(request||plan.goal))
+  const goal=request||plan.goal;
+  const review=/独立(?:复核|检查|评审|审查)|交叉(?:检查|审核)|independent(?:ly)? (?:code )?(?:review|verify|validation)|second opinion/i.test(goal);
+  // The Lead can name both owners. Preserve the exact mapping while recommending
+  // parallel work, without overriding a manual edit or collapsing distinct roles.
+  const pair=choices.slice(0,2);
+  const leadPair=!manualOverride && pinned.length===2 && named.size===2 && pair.length===2 &&
+    pair.every((row,i)=>row.taskId===plan.tasks[i]?.id && row.member===pinned[i] && row.member===plan.tasks[i].agent);
+  if((!pinned.length || leadPair) && !review && !stagesRequested(goal) &&
+     pair.length===2 && pair[0].member!==pair[1].member && pair.every(t=>available.some(m=>m.id===t.member)) &&
+     (setup.joinCheck || (plan.tasks.length===2 && !setup.forcedSequence && !setup.suggested.afterFirst &&
+       plan.tasks.every(t=>writeTargets(t).size>0) && schedule(plan).waves.length===1)))
+    return {...manual,recommended:'parallel',reason:'independent'};
+  if(named.size>1 || plan.tasks.some((t,i)=>i>0 && !!t.agent && choices.some(row=>row.member!==t.agent)))
+    return {...manual,reason:'assigned'};
+  if(!disabled.includes('quality') && review)
     return {...manual,recommended:'review',reason:'review'};
   if(plan.tasks.length===1)return {...manual,recommended:'solo',reason:'one'};
-  const goal=request||plan.goal;
-  if(!pinned.length && !stagesRequested(goal) && setup.joinCheck && available.length>=2 &&
-     choices.slice(0,2).every(t=>available.some(m=>m.id===t.member)) && choices[0].member!==choices[1].member)
-    return {...manual,recommended:'parallel',reason:'independent'};
   if(hasSupportingTasks(plan,goal))
     return {...manual,recommended:'solo',reason:'supporting'};
   const linked=!!setup.forcedSequence || plan.tasks.some(task=>task.dependsOn.length);
@@ -46,10 +55,6 @@ export function strategyFor(plan:Plan,setup:CoordinationSetup,pinned:AgentId[]=[
     if(next&&!disabled.includes('continuous'))return {...manual,primary:next.id,recommended:'continue',reason:'linked'};
     return {...manual,recommended:'solo',reason:'linked'};
   }
-  const paths=plan.tasks.map(writeTargets);
-  if(plan.tasks.length===2 && !pinned.length && available.length>=2 && paths.every(set=>set.size>0) &&
-      schedule(plan).waves.length===1 && choices.every(t=>available.some(m=>m.id===t.member)) && new Set(choices.map(t=>t.member)).size===2)
-    return {...manual,recommended:'parallel',reason:'independent'};
   return manual;
 }
 

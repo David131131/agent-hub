@@ -7,7 +7,8 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 
-const split = process.argv.includes('--split-check');
+const namedPair = process.argv.includes('--named-pair');
+const split = namedPair || process.argv.includes('--split-check');
 const same = process.argv.includes('--continue');
 const goal = same || process.argv.includes('--goal');
 const handoff = process.argv.includes('--handoff-test');
@@ -64,11 +65,11 @@ const calls = join(data, 'calls');
 if (split) {
   plan.summary='两个独立模块共用只读的页面接口，最后联调。';
   for (const t of plan.tasks) {
-    t.agent=null;
+    t.agent=namedPair ? (t.id==='filter'?'codex':'claude') : null;
     t.dependsOn=[];
     t.instructions='参考 index.html 并'+t.instructions;
   }
-  plan.tasks.push({id:'verify',type:'testing',title:'核对最终搜索效果',agent:null,dependsOn:['filter','view'],
+  if (!namedPair) plan.tasks.push({id:'verify',type:'testing',title:'核对最终搜索效果',agent:null,dependsOn:['filter','view'],
     instructions:'只读验证。检查搜索午餐后的真实页面。',acceptance:'仅显示午餐。'});
   function renderWorker(path) {
     const fs=require('node:fs');
@@ -145,8 +146,9 @@ dialog.showMessageBox = async (...args) => {
     return {response:1};
   }
   if (buttons[1] === '授权并开始') {
-    assert.ok(detail.includes('搜索午餐') && detail.includes(split?'组合验收清单':goal?'持续开发':'第二位成员'));
-    if(split)assert.ok(detail.includes(plan.tasks[2].instructions)&&detail.includes(plan.tasks[2].acceptance));
+    assert.ok(detail.includes('搜索午餐') && detail.includes(namedPair?'两项独立工作':split?'组合验收清单':goal?'持续开发':'第二位成员'));
+    if(namedPair)assert.ok(detail.includes('完成后尝试组合并检查')&&!detail.includes('组合验收清单'));
+    else if(split)assert.ok(detail.includes(plan.tasks[2].instructions)&&detail.includes(plan.tasks[2].acceptance));
     approved++;
     return { response: 1 };
   }
@@ -173,7 +175,7 @@ app.once('browser-window-created', (_, win) => {
     await js(query + '.click()');
   }
   async function capture(name) {
-    if (!process.argv[2]) return;
+    if (!process.argv[2] || process.argv[2].startsWith('--')) return;
     mkdirSync(process.argv[2], { recursive: true });
     await js("document.querySelector('[data-coordination]')?.scrollIntoView({block:'start'})");
     await wait(380);
@@ -229,10 +231,11 @@ app.once('browser-window-created', (_, win) => {
       await until('!!'+picker);
       assert.equal(await js(picker+'.value'),split?'parallel':'continue');
       if(split){
-        await until("!!document.querySelector('[data-join-check]')");
+        const checklist="!!document.querySelector('[data-join-check]')";
+        assert.equal(await js(checklist),!namedPair);
         await capture('split-plan');
         await click('调整分工');
-        await until("!![...document.querySelectorAll('input[type=checkbox]')].find(e=>e.disabled&&e.checked&&e.parentNode.innerText.includes('组合两个候选'))");
+        await until(`!![...document.querySelectorAll('input[type=checkbox]')].find(e=>e.disabled===${!namedPair}&&e.checked&&e.parentNode.innerText.includes('组合两个候选'))`);
         await click('返回计划');
         await click('核对授权');
         await until("document.body.innerText.includes('按此计划协调')");
@@ -244,7 +247,7 @@ app.once('browser-window-created', (_, win) => {
         await until(status+'.then(r=>!!r.ended)');
         const rec=await js(status);
         assert.equal(rec.phase,'completed',JSON.stringify(rec));
-        assert.equal(rec.grant.joinCheck.taskId,'verify');
+        assert.equal(rec.grant.joinCheck?.taskId,namedPair?undefined:'verify');
         assert.equal(rec.grant.strategy,'parallel');
         assert.deepEqual(rec.grant.tasks.map(t=>t.member),['codex','claude']);
         assert.equal(approved,1);
@@ -253,14 +256,15 @@ app.once('browser-window-created', (_, win) => {
         assert.equal(rec.usage.rows.filter(row=>row.stage==='execution'&&row.promptChars>0).length,2);
         assert.equal(rec.combination.phase,'pending');
         assert.equal(await search(),before);
-        await until("!!document.querySelector('[data-join-check]')&&document.body.innerText.includes('协调结束')");
+        await until("document.body.innerText.includes('协调结束')");
+        assert.equal(await js(checklist),!namedPair);
         await capture('split-result');
         const decide=action=>js('agentHub.decideReview(...'+JSON.stringify([rec.combination.id,rec.combination.head,action])+')');
         await decide('accept');
         assert.equal(await search(),'午餐');
         await decide('undo');
         assert.equal(await search(),before);
-        console.log('PASS split tasks in two native checkouts, original checklist, shared usage, actual render, adoption and undo');
+        console.log('PASS',namedPair?'named Lead pair':'split with original checklist','in two native checkouts, shared usage, actual render, adoption and undo');
         clearTimeout(timer);
         app.exit(0);
         return;

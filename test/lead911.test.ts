@@ -45,6 +45,52 @@ const split:Plan={goal:'实现按文档约定的预约功能',summary:'先后端
   {...task('不修改任何文件。检查原有 app.mjs 的连接方式，运行 npm test，核对两端新增测试。','c'),
     type:'testing',title:'验证原应用接通与全量测试',dependsOn:['a','b'],acceptance:'预约和展示实际接通。'},
 ]};
+// The installed build received these two owners explicitly from the Lead.
+function namedPair(includeCheck=false):Plan {
+  const plan=structuredClone(split);
+  if(!includeCheck)plan.tasks.pop();
+  plan.tasks[0].agent='codex';
+  plan.tasks[1].agent='gemini';
+  return plan;
+}
+
+it.each([false,true])('recommends parallel work for the exact pair in the Lead plan, joint check %s',join=>{
+  const plan=namedPair(join);
+  const s=setup(plan);
+  s.joinCheck=joinCheckFor(plan,'');
+  const request='后端只改 server/booking.mjs，前端只改 web/view.mjs。两端按已固定的接口独立完成，最后通过原有 app.mjs 接通。';
+  s.strategy=strategyFor(plan,s,['codex','gemini'],['team'],request);
+  expect(s.strategy).toMatchObject({recommended:'parallel',reason:'independent'});
+  const choice=initialChoice(s,plan);
+  expect(choice).toMatchObject({strategy:'parallel',afterFirst:false,combine:true});
+  expect(problem(plan,s,choice)).toBeUndefined();
+  expect(bindTasks(plan,s,choice).map(t=>[t.taskId,t.member])).toEqual([['a','codex'],['b','gemini']]);
+});
+
+it('keeps assignment locks when the Lead pair cannot safely run unchanged',()=>{
+  const plan=namedPair();
+  const source=(p:Plan,s=setup(p),request='')=>strategyFor(p,s,['codex','gemini'],[],request)?.recommended;
+  for(const request of ['按阶段确认','请按顺序执行这两个任务','不要并行开发','请串行处理','Run both tasks sequentially.', 'Work on these tasks one at a time.', '额外请第三人独立验收','完成后请另一位同事独立复核。'])expect(source(plan,setup(plan),request)).toBe('manual');
+  expect(strategyFor(plan,setup(plan),['codex','gemini'],[],'',true)?.recommended).toBe('manual');
+  const unavailable=setup(plan);
+  unavailable.members[0].blocked='暂停';
+  expect(source(plan,unavailable)).toBe('manual');
+  const reassigned=setup(plan);
+  reassigned.suggested.tasks[0].member='gemini';
+  reassigned.suggested.tasks[1].member='codex';
+  expect(source(plan,reassigned)).toBe('manual');
+  const linked=namedPair();
+  linked.tasks[1].dependsOn=['a'];
+  expect(source(linked)).toBe('manual');
+  const conflict=namedPair();
+  conflict.tasks[1].instructions+='修改 server/booking.mjs。';
+  expect(source(conflict)).toBe('manual');
+  const noPaths=namedPair();
+  noPaths.tasks[1].instructions='更新界面。';
+  expect(source(noPaths)).toBe('manual');
+  expect(source(namedPair(true))).toBe('manual');
+});
+
 it('keeps a shared reference out of both write sets, preserving the final barrier',()=>{
   expect([...writeTargets(split.tasks[0])]).toEqual(['server/booking.mjs','server/booking.test.mjs']);
   expect(schedule(split).waves.map(w=>w.map(t=>t.id))).toEqual([['a','b'],['c']]);
@@ -219,6 +265,8 @@ it.each([
 it('respects explicit checkpoints, dependencies, shared files and final ownership',()=>{
   expect(joinCheckFor(split,'请第三位成员来验收')).toBeUndefined();
   expect(joinCheckFor(split,'每阶段单独验收')).toBeUndefined();
+  expect(joinCheckFor(split,'两项任务请依次完成，最后只读检查。')).toBeUndefined();
+  expect(joinCheckFor(split,'Do not run these tasks in parallel.')).toBeUndefined();
   expect(joinCheckFor(split,'',true)).toBeUndefined();
   for (const apply of [
     (p:Plan)=>p.tasks[2].agent='gemini', (p:Plan)=>p.tasks[2].dependsOn.pop(),

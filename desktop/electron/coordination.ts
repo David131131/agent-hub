@@ -1,4 +1,4 @@
-import {joinCheckFor} from './strategyShape.js';
+import {joinCheckFor,stagesRequested} from './strategyShape.js';
 import {strategyFor,checkStrategy,mergedAssignment,goalUsage,acceptanceLine} from './strategy.js';
 import { planAdvice, progressAdvice, reassignmentOffers, uncertainDelivery } from './leadAdvice.js';
 import type { Reassignment } from '../src/shared/coordination.js';
@@ -257,7 +257,7 @@ export class LeadCoordinator {
         policy === 'full' ? '完全访问，可能修改工作目录外的文件' : policy === 'ask' ? '请求批准' : '自动批准（限常规操作）',
       suggested: {
         tasks,
-        afterFirst: !!forcedSequence || tasks.length>2,
+        afterFirst: !!forcedSequence || tasks.length>2 || (tasks.length===2 && stagesRequested(request)),
         combine: tasks.length === 2,
         minutes: 30,
         ...(tokenAlert ? { tokenAlert } : {}),
@@ -275,8 +275,9 @@ export class LeadCoordinator {
       remaining: state.remaining,
     };
     setup.advice = planAdvice(plan,setup);
-    const pins = plan.tasks.flatMap(t=>overrideFor(message.overrides,t.id)??t.agent??[]);
-    setup.strategy=strategyFor(plan,setup,pins,message.leadSkills,request);
+    const pins = plan.tasks.flatMap(t=>named[t.id]??[]);
+    const manualOverride=plan.tasks.some(t=>!!overrideFor(message.overrides,t.id));
+    setup.strategy=strategyFor(plan,setup,pins,message.leadSkills,request,manualOverride);
     if(message.leadRoute?.reason==='manual' && setup.strategy)
       setup.strategy={...setup.strategy,recommended:'manual',reason:'assigned'};
     // A change of recommendation, eligibility or skill settings between
