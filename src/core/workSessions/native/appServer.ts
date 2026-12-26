@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { isAbsolute } from 'node:path';
 import { resolveCommand, windows } from '../../commands.js';
-import { stopWindowsTree } from '../../exec.js';
+import { observeProcess, stopWindowsTree } from '../../exec.js';
 import { extractJson } from '../../json.js';
 import { codexTurnUsage } from './codexUsage.js';
 import { assertProject, projectKey } from '../../projectIdentity.js';
@@ -117,6 +117,7 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
     return failure('无法启动 Codex，请检查客户端安装。');
   }
 
+  observeProcess(child, opts);
   return new Promise<AgentRunResult>((resolve) => {
     let thread = '',
       turn = '',

@@ -33,7 +33,26 @@ export interface ExecOptions {
   timeoutMs?: number;
   signal?: AbortSignal;
   maxOutputChars?: number;
+  onProcess?: (event: 'spawn' | 'output') => void;
   onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
+}
+
+// Observe the actual child, including silent CLI startup and streams that
+// adapters consume privately. Do not forward arguments, PID, paths or bytes.
+export function observeProcess(child: ChildProcess, { onProcess, signal }: ExecOptions) {
+  if (!onProcess) return;
+  const report = (event: 'spawn' | 'output') => {
+    if (signal?.aborted) return;
+    try {
+      onProcess(event);
+    } catch {
+      /* Telemetry must not affect the process or its protocol. */
+    }
+  };
+  const output = () => report('output');
+  child.once('spawn', () => report('spawn'));
+  child.stdout?.on('data', output);
+  child.stderr?.on('data', output);
 }
 
 export interface ExecResult {
@@ -86,6 +105,7 @@ export function runCommand(cmd: string, args: string[], opts: ExecOptions = {}):
       });
       return;
     }
+    observeProcess(child, opts);
     child.stdin.on('error', () => {
       /* CLI may close stdin without reading it. */
     });

@@ -169,6 +169,7 @@ export class CodexAdapter extends CliAdapter {
         signal:
           receipt && opts.signal ? AbortSignal.any([opts.signal, receipt.signal]) : (receipt?.signal ?? opts.signal),
         maxOutputChars: 2_000_000,
+        onProcess: opts.onProcess,
         onOutput: stream.push,
       });
       let text = '';

@@ -13,7 +13,8 @@ import type { AgentAdapter } from '../../../src/core/adapters/base.js';
 import { requestedHelp } from '../../../src/core/assistance.js';
 import { inspectRepairSource, makeRepairCandidate, type RepairSource } from '../../../src/core/desktopRepair.js';
 import * as G from '../../../src/core/git.js';
-import { trackEdits, toolActivity } from '../../../src/core/journal.js';
+import { withWorkerCapacity } from '../../../src/core/consultationSlots.js';
+import { workProgress } from './progress.js';
 import { runWorker, type WorkerPolicy } from '../../../src/core/permissions.js';
 import { assertProject, projectKey } from '../../../src/core/projectIdentity.js';
 import { checkedTaskTree } from '../../../src/core/recovery.js';
@@ -100,6 +101,15 @@ function compare(source: RepairSource, item: StoredWork) {
 // The writable checkout has a stable location for native CLIs. Each reviewed
 // version lives on its own immutable branch, never the live working directory.
 export async function perform(input: Input) {
+  const progress = workProgress(input.round, input.signal, input.notify);
+  try {
+    await performRound(input, progress);
+  } finally {
+    progress.dispose();
+  }
+}
+
+async function performRound(input: Input, progress: ReturnType<typeof workProgress>) {
   const { sessions, dir, cid, item, round, target, signal, save, notify, confirm } = input;
   const { session } = item;
   const { hub, mode, approve, ask } = sessions.repairContext(dir, cid);
@@ -153,12 +163,7 @@ export async function perform(input: Input) {
     await G.assertPublishable(dir, source.base, source.ref);
     checkMember();
   };
-  const step = (message: string) => {
-    if (signal.aborted) return;
-    if (round.activity.at(-1) !== message) round.activity = [...round.activity, message].slice(-24);
-    round.message = message;
-    notify();
-  };
+  const { step, stage } = progress;
   checkMember();
   checkBudget(dir);
   if (
@@ -203,7 +208,8 @@ export async function perform(input: Input) {
     mode: 'ask',
     approve: async (request, abort) => {
       round.awaitingApproval = true;
-      notify();
+      if (request.kind === 'worker') stage('preparing', '等待你批准本次执行');
+      else notify();
       try {
         const yes = await approve?.(request, abort);
         if (yes) await validate();
@@ -230,6 +236,7 @@ export async function perform(input: Input) {
       title: session.title,
       checkout: () => item.checkout && { runId: item.checkout.runId, key: item.checkout.key },
       verify: async (targetDir, head, files) => {
+        progress.clear();
         round.phase = 'checking';
         step('核对改动与检查结果');
         save();
@@ -313,6 +320,7 @@ export async function perform(input: Input) {
         parallelWorkers: hub.config.parallelWorkers,
         queued: (why: string) => {
           round.phase = 'waiting';
+          stage('queued', '等待成员执行');
           step(why);
           save();
         },
@@ -335,7 +343,7 @@ export async function perform(input: Input) {
               guard();
               checkBudget(dir);
               round.phase = 'running';
-              step('已取得执行名额，正在调用原成员');
+              stage('preparing', '已取得执行名额，正在调用原成员');
             }
             if (continuing && (!resumeId || options.resumeId !== resumeId || options.cwd !== cwd)) throw stale();
             if (options.resumeId) input.bindNative(options.resumeId);
@@ -378,6 +386,7 @@ export async function perform(input: Input) {
                   cliVersion: version,
                 });
               } finally {
+                progress.clear();
                 await bridge?.close();
               }
             };
@@ -394,7 +403,7 @@ export async function perform(input: Input) {
                 },
                 dispatch,
               )
-            : await dispatch();
+            : await withWorkerCapacity(member.id, signal, () => undefined, sharedSlot.queued, dispatch);
           // A failed protocol handshake never opened a turn. Preserve the
           // original binding only on a proven non-dispatch and unchanged tree.
           if (round.liveInput && !response.ok && response.dispatched === false && calls === 1) {
@@ -426,7 +435,6 @@ export async function perform(input: Input) {
         },
       };
       let calls = 0;
-      let lastToolNotice = 0;
       const invalidateCheckout = () => {
         // Persist before sending. A later crash must never recover a thread
         // or counter whose last receipt is uncertain.
@@ -440,21 +448,17 @@ export async function perform(input: Input) {
           throw error;
         }
         dispatched = true;
-        step(resumeId ? '已请求原生续接' : '等待成员执行');
+        stage('dispatching', member.engine === 'hub'
+          ? '正在调用 Hub 执行引擎'
+          : resumeId ? '正在准备原生续接' : '正在派发本轮工作');
       };
       const markDispatch = () => {
         round.phase = 'running';
         calls++;
-        if (!input.binding) {
-          if (!dispatched) invalidateCheckout();
-        } else if (!dispatched) step(resumeId ? '核对委托额度和本次授权' : '等待成员执行');
+        if (dispatched) stage('dispatching', '正在派发本轮工作');
+        else if (input.binding) stage('preparing', '核对委托额度和本次授权');
+        else invalidateCheckout();
       };
-      const stopWatch = trackEdits(cwd, (paths) => {
-        if (!signal.aborted) {
-          round.files = [...new Set([...round.files, ...paths])].slice(0, 100);
-          notify();
-        }
-      });
       try {
         const workerPolicy: WorkerPolicy = {
           mode,
@@ -464,13 +468,14 @@ export async function perform(input: Input) {
               ? undefined
               : async (request, stop) => {
                   guard();
+                  progress.clear();
                   round.phase = 'waiting';
                   step('等待你在主对话中回应协助请求');
                   save();
                   const reply = await ask(round.id, request, stop);
                   guard();
                   round.phase = 'running';
-                  step('已收到答复，正在重新核对工作版本');
+                  stage('preparing', '已收到答复，正在重新核对工作版本');
                   return reply;
                 },
         };
@@ -523,25 +528,14 @@ export async function perform(input: Input) {
                 await checkedTaskTree(dir, 'work', checkout.runId, head, dir);
                 if (
                   member.engine === 'native' &&
-                  (input.grouped ? !calls : calls === 1) &&
+                  !calls &&
                   (head !== source.head || !(await G.isClean(cwd)))
                 )
                   throw stale();
                 guard();
               },
               usageTag: tag,
-              onOutput: (chunk, _stream, tool) => {
-                const label = toolActivity(chunk, tool);
-                if (!label || signal.aborted || round.phase !== 'running') return;
-                const now = Date.now();
-                round.lastToolAt = now;
-                // Identical tool labels used to leave the user with no indication of later events.
-                // Bound notifications instead of sending a fresh workspace snapshot for every chunk.
-                if (label !== round.activity.at(-1) || now - lastToolNotice >= 5000) {
-                  lastToolNotice = now;
-                  step(label);
-                }
-              },
+              ...progress.observe(cwd, checkout.key),
             },
           );
         const execute = () => member.engine === 'hub' && input.grouped ? withHubCapacity(sharedSlot, work) : work();
@@ -595,8 +589,9 @@ export async function perform(input: Input) {
         nextId = member.resume === 'native' ? result.sessionId : undefined;
         if (nextId && nextId === codex.thread && !round.liveInput) nextUsage = codex.total;
       } finally {
-        stopWatch();
+        progress.clear();
       }
+      stage('finishing', '成员已返回，正在整理改动');
       await validate();
       guard();
       const before = await G.headSha(cwd);
