@@ -21,7 +21,7 @@ function result(kind: Assessment['kind'], reason: string, keys: string[] = []): 
 }
 
 const environment =
-  /(?:验收超时|超时|取消|已拒绝|权限不足|未授权|未登录|请先登录|无法登录|额度|网络异常|缺少依赖|未安装|无法连接|环境变量|\b(?:ETIME(?:DOUT)?|EACCES|EPERM|ENOENT|ENOMEM|ENOSPC|ECONN\w+|ENET\w+|EADDRINUSE|ENOTFOUND|EAI_AGAIN|EMFILE|MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|SIGKILL|SIGTERM|OOM|TS2307|TS2688|TS7016)\b|command not found|no such file or directory|no module named|cannot find (?:package|module)|failed to (?:resolve import|fetch|download)|could not (?:resolve|find)|permission denied|not permitted|unauthorized|authentication required|not (?:installed|logged in)|rate limit|network error|out of memory|timed? ?out|time ?limit exceeded|cancel(?:led|ed)|aborted|exit (?:12[67]|137|143)\b)/i;
+  /(?:验收超时|超时|取消|已拒绝|权限不足|未授权|未登录|请先登录|无法登录|额度|网络异常|缺少依赖|依赖缺失|环境故障|未安装|无法连接|环境变量|\b(?:ETIME(?:DOUT)?|EACCES|EPERM|ENOENT|ENOMEM|ENOSPC|ECONN\w+|ENET\w+|EADDRINUSE|ENOTFOUND|EAI_AGAIN|EMFILE|MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|SIGKILL|SIGTERM|OOM|TS2307|TS2688|TS7016)\b|command not found|fetch failed|access denied|login required|not found in path|disk full|missing (?:dependency|dependencies|environment variable)|no such file or directory|no module named|cannot find (?:package|module)|failed to (?:resolve import|fetch|download)|could not (?:resolve|find)|permission denied|not permitted|unauthorized|authentication required|not (?:installed|logged in)|rate limit|network error|out of memory|timed? ?out|time ?limit exceeded|cancel(?:led|ed)|aborted|exit (?:12[67]|137|143)\b)/i;
 const automaticGap = (c: Check) =>
   c.state === 'skipped' &&
   ((c.name === '功能验收' && c.detail === '没有可运行的项目检查，需人工核对完成标准') ||

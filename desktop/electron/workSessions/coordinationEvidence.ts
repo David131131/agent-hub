@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { sameChecks } from './autonomy/checks.js';
 import { isClean, rootRevision } from '../../../src/core/git.js';
 import { projectKey } from '../../../src/core/projectIdentity.js';
 import { checkCandidate, reviewRecord } from '../../../src/core/review.js';
@@ -19,22 +20,6 @@ function invalidate(t: CoordinatedTask, evidence: 'unknown' | 'stale', message?:
   t.evidence = evidence;
   t.message = message ?? (evidence === 'unknown' ? unavailable : outdated);
   if (t.round) t.round.canReview = false;
-}
-
-function sameChecks(a: Version['checks'], b: Version['checks']) {
-  // The in-memory worker can include optional keys set to undefined.
-  return (
-    a.length === b.length &&
-    a.every((c, i) => {
-      const other = b[i];
-      return (
-        c.name === other.name &&
-        c.state === other.state &&
-        c.durationMs === other.durationMs &&
-        c.detail === other.detail
-      );
-    })
-  );
 }
 
 // Only the original run may supply evidence. A recheck is informational, even
