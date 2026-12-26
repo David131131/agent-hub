@@ -9,7 +9,7 @@ import { AgentDot } from '../ui/Icons';
 import { GroupSurface } from '../workSessions/GroupSurface';
 import { GoalOptions, ScopeSummary } from '../goals/GoalOptions';
 import { PlanAdvice } from './LeadGuidance';
-import { StrategyPicker, StrategyScope } from '../strategy/StrategyPicker';
+import { StrategyPicker, StrategyScope, StrategyTask, strategySession } from '../strategy/StrategyPicker';
 import { combined, minimumCalls, modeLabel, oneOwner, selectStrategy, type Mode } from '../strategy/model';
 import { modelLabel } from '../workSessions/model';
 import { changes, draftOnly, initialChoice, manualChoice, problem, required } from './model';
@@ -80,7 +80,8 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     if (original !== setup) {
       variants.current.clear();
       prior.current=undefined;
-      if (!changes(original,choice,plan,preferAutonomy).length) update(initialChoice(setup,plan,preferAutonomy));
+      if (!setup.strategy && choice.strategy) update(manualChoice(setup,plan,preferAutonomy));
+      else if (!changes(original,choice,plan,preferAutonomy).length) update(initialChoice(setup,plan,preferAutonomy));
       reset(setup);
     }
   }, [setup,stale]);
@@ -107,7 +108,11 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
     const member = setup.members.find(m=>m.id===task.member);
     const session = setup.sessions.find(s=>s.id===task.sessionId && s.member===task.member);
     const suggested = setup.suggested.tasks.find(t=>t.taskId===task.taskId);
-    const reason = single ? '' : suggested?.member===task.member ? setup.reasons[task.taskId] : tr("已手动指定负责人");
+    if (single) return <StrategyTask key={task.taskId} task={task} index={i} acceptance={acceptance}
+      session={strategySession(choice,i) ?? (session ? sessionLabel(session) : tr("新建独立工作会话"))}>
+      {materials(plan,task)}
+    </StrategyTask>;
+    const reason = suggested?.member===task.member ? setup.reasons[task.taskId] : tr("已手动指定负责人");
     return <div key={task.taskId} className="py-2.5 space-y-1.5">
       <div className="flex items-center gap-2">
         <span className="rounded-md bg-hover px-1.5 text-ink-secondary">{i+1}</span>
@@ -117,13 +122,13 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
         </span>
       </div>
       <div className={hint}>
-        {!single && <p>{reason ? tr(reason) : tr("分工理由未提供")}</p>}
+        <p>{reason ? tr(reason) : tr("分工理由未提供")}</p>
         {(setup.advice || setup.strategy) && <p className="whitespace-pre-wrap select-text"><span className="text-ink-muted">{tr("验收")} · </span>
           {acceptance || tr("原计划未列出验收条件")}</p>}
       </div>
       <details className={hint}>
         <summary className="cursor-pointer hover:text-ink">
-          {merged && i>0 ? tr("同一次开发请求") : task.sessionId ? (session ? tr("复用 ") + sessionLabel(session) : tr("工作会话已变化")) :
+          {task.sessionId ? (session ? tr("复用 ") + sessionLabel(session) : tr("工作会话已变化")) :
             choice.autonomy && i>0 ? tr("新建会话，从上一阶段的候选版本继续。") : tr("新建独立工作会话")}
           {task.liveInput && tr(" · 申请实时补充")} · {tr("任务范围与验收条件")}
         </summary>
@@ -134,7 +139,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
   return <>
     <header className="flex gap-2 items-start px-4 pt-3">
       <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-2 text-ink-secondary"><ListChecks size={14}/>{tr("Lead 协调计划 · ")}{strategy}</p>
+        <p className="flex items-center gap-2 text-ink-secondary"><ListChecks size={14}/>{choice.strategy ? tr("Lead 协调") : tr("Lead 协调计划 · ")+strategy}</p>
         <h4 className="mt-1 font-semibold text-[14px]">{plan.goal || plan.summary}</h4>
         {plan.summary && plan.summary!==plan.goal && <p className="text-ink-secondary mt-1">{plan.summary}</p>}
       </div>
@@ -192,7 +197,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
             {setup.members.map(m=><option key={m.id} value={m.id} disabled={!!m.blocked}>
               {m.label} · {m.id}{m.blocked && ' · '+m.blocked}</option>)}
           </select></label>}
-          {merged && index>0 ? <p className={hint}>{tr("同一次开发请求")}</p> :
+          {single && index>0 ? <p className={hint}>{strategySession(choice,index)}</p> :
             choice.autonomy && index>0 ?
             <p className={hint}>{tr("新建会话，从上一阶段的候选版本继续。")}</p> :
             <label className="block">{tr("工作会话")}<select aria-label={tr("工作会话 ") + (index+1)} className={field} value={task.sessionId ?? ''}
@@ -249,7 +254,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
           : <p className="text-warn">{tr("未取得项目基线，仅保存草稿。")}</p>}
         <p>{strategy} · {tr(setup.permission)}</p>
         <StrategyScope choice={choice} setup={setup}/>
-        {choice.autonomy && screen==='start' && <ScopeSummary policy={choice.autonomy} members={setup.members}/>}
+        {choice.autonomy && screen==='start' && <ScopeSummary fixedOwner={choice.strategy==='continue'} policy={choice.autonomy} members={setup.members}/>}
         {screen==='draft' ? <p>{tr("只将分工放入对应会话，保留已有草稿。不会发送或调用模型。")}</p> :
           <><p>{calls}{tr(" · 授权 ")}{choice.minutes}{tr(" 分钟")}</p>
             <p>{alertLabel(choice.tokenAlert)}{choice.tokenAlert ? ' '+tr(alertNote) : ''}</p>
@@ -262,7 +267,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
         const session = setup.sessions.find(s=>s.id===task.sessionId);
         return <div key={task.taskId} className="space-y-2">
           <strong>{task.title}</strong>
-          <p>{member?.label} · {task.member} · {merged && index>0 ? tr("同一次开发请求") : session ? sessionLabel(session) :
+          <p>{member?.label} · {task.member} · {single && index>0 ? strategySession(choice,index) : session ? sessionLabel(session) :
             choice.autonomy && index>0 && screen==='start' ? tr("新建会话，从上一阶段的候选版本继续。") : tr("新建独立工作会话")}</p>
           {member && setup.strategy && (!single || !index) && <p className={hint}>{modelLabel(member)}</p>}
           {session && <p className={hint}>{tr("将复用已有上下文。上轮 ")}{session.lastId ?? tr("无")} · {candidate(session)}</p>}

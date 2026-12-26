@@ -4,10 +4,19 @@ import type { WorkMember } from '../../shared/workSessions';
 import type { GoalPolicy } from '../../shared/goals';
 import { enableGoal, modeName, scope } from './policy';
 
-export function ScopeSummary({policy,members}:{policy:GoalPolicy;members:WorkMember[]}) {
+function policyText(policy:GoalPolicy, fixedOwner=false) {
+  if (!fixedOwner) return scope(policy.mode);
+  return {
+    confirm:tr("进入下一阶段或修复前确认。"),
+    smart:tr("按上限自动推进和修复。检查不完整时等你确认。"),
+    auto:tr("按上限自动推进和修复。未配置或跳过检查时仍需人工验证。"),
+  }[policy.mode];
+}
+
+export function ScopeSummary({policy,members,fixedOwner}:{policy:GoalPolicy;members:WorkMember[];fixedOwner?:boolean}) {
   const allowed=policy.backups.map(id=>members.find(m=>m.id===id)?.label || id);
   return <div className="space-y-1 text-xs leading-relaxed text-ink-secondary">
-    <p><strong>{modeName(policy.mode)}</strong> · {scope(policy.mode)}</p>
+    <p><strong>{modeName(policy.mode)}</strong> · {policyText(policy,fixedOwner)}</p>
     <p>{tr("最多修复 {0} 次 · 调整 {1} 次 · 交接 {2} 次",policy.repairs,policy.adjustments,policy.handoffs)}</p>
     <p>{policy.handoffs ? tr("仅可交给 {0}",allowed.join(' / ')) : tr("不允许交接给其他成员")}</p>
     <p>{tr("这些操作共用调用上限与时限。Token 是提醒值，未上报的消耗无法计入。")}</p>
@@ -54,7 +63,7 @@ export function GoalOptions({setup,choice,fixed,disabled,change,disable}:Props) 
             'border-line-strong bg-surface font-semibold text-ink':'border-transparent hover:bg-hover text-ink-secondary')}
           onClick={()=>patch({mode})}>{modeName(mode)}</button>)}
       </div>
-      <p className="text-ink-secondary">{scope(p.mode)}</p>
+      <p className="text-ink-secondary">{policyText(p,fixedOwner)}</p>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {limit('repairs',tr("修复上限"),2)}
         {limit('adjustments',tr("调整上限"),3)}
@@ -76,7 +85,7 @@ export function GoalOptions({setup,choice,fixed,disabled,change,disable}:Props) 
               onClick={()=>patch({backups:p.backups.filter(x=>x!==id)})}>{tr("移除不可用成员 {0}",id)}</button>)}
         </div>
       </fieldset>}
-      <p className="text-ink-muted">{tr("在「调整分工」中设置负责人、调用上限、时长与 Token 提醒。")}</p>
+      {!fixedOwner && <p className="text-ink-muted">{tr("在「调整分工」中设置负责人、调用上限、时长与 Token 提醒。")}</p>}
     </div>}
   </fieldset>;
 }

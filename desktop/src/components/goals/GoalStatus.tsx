@@ -59,6 +59,8 @@ export function GoalStatus({record,disabled,open,act}:Props) {
   const actions=controls(p);
   const waiting=['paused','waiting','interrupted','failed'].includes(p.state);
   const next=!result && decision(p);
+  const stageDecision=p.state==='waiting' && p.decision==='stage';
+  const stageNote=stageDecision && <p className="text-warn">{tr("继续仅确认进入下一阶段，不授权修改测试。")}</p>;
   async function execute(action:Action) {
     if (disabled || !p || lock.current || !actions.includes(action)) return;
     lock.current=true;
@@ -94,6 +96,7 @@ export function GoalStatus({record,disabled,open,act}:Props) {
       </div>}
       {next && <strong className="block text-warn">{next}</strong>}
       {!result && p.reason && <p className="whitespace-pre-wrap select-text">{tr(p.reason)}</p>}
+      {stageNote}
       {counts}
       {!!actions.length && <div className="flex gap-1.5 flex-wrap">
         {actions.map(action=>{
@@ -132,8 +135,9 @@ export function GoalStatus({record,disabled,open,act}:Props) {
       {next && <strong className="block">{next}</strong>}
       <p className="whitespace-pre-wrap">{tr(p.reason)}</p>
       <p>{consequence(confirm)}</p>
+      {confirm==='resume' && stageNote}
       {(confirm==='resume'||confirm==='recover') && <>
-        <ScopeSummary policy={policy} members={grant.backupMembers??[]}/>
+        <ScopeSummary fixedOwner={grant.strategy==='continue'} policy={policy} members={grant.backupMembers??[]}/>
         {counts}
         <p className={hint}>{tr("已调用 {0} / {1} 次 ·",record.calls,grant.callLimit)}{tr(" 授权截止 ")}{new Date(grant.expiresAt).toLocaleString(language())}</p>
       </>}

@@ -10,7 +10,9 @@ import { InlineResults } from '../deliverables/InlineResults';
 import { AgentDot } from '../ui/Icons';
 import { Button } from '../ui/Button';
 import { GroupSurface } from '../workSessions/GroupSurface';
-import { usage } from '../workSessions/model';
+import { continuityName, usage } from '../workSessions/model';
+import { modeLabel } from '../strategy/model';
+import { RequestUsage } from '../strategy/RequestUsage';
 import { ScopeSummary } from '../goals/GoalOptions';
 import { deliveryState, workingMember } from '../goals/policy';
 import { GoalStatus } from '../goals/GoalStatus';
@@ -41,6 +43,10 @@ export function CoordinationProgress(props: ProgressProps) {
   const { record, pending, stale, plan, act, refresh, onOpenWork, onReview, onPreview, onAssistance } = props;
   const {grant, phase, tasks, combination, calls} = record;
   const active = running(record);
+  const independent=grant.strategy==='review';
+  const readyForReview=independent && phase==='completed';
+  const reviewers=independent ? props.reviewers.filter(m=>!grant.tasks.some(t=>t.member===m.id)) : props.reviewers;
+  const canReview=reviewers.some(m=>!!m.fingerprint && !m.blocked);
   const progress=grant.autonomy && phase!=='draft' ? record.progress : undefined;
   const locked = !!pending && pending!=='status';
   const [screen, show] = useState<Screen>();
@@ -98,6 +104,14 @@ export function CoordinationProgress(props: ProgressProps) {
           <RefreshCw className={pending==='status'?'animate-spin':''} size={13}/>{tr("查看进度")}</Button>
       </div>
       <h4 className="font-semibold text-sm">{grant.goal}</h4>
+      {grant.strategy && <p className="text-ink-secondary">{modeLabel(grant.strategy)}</p>}
+      {readyForReview && <div className="flex flex-wrap items-center gap-2 rounded-lg bg-canvas px-3 py-2">
+        <span className="flex-1 min-w-0 text-ink-secondary">{canReview ?
+          tr("开发已结束。选择另一位成员，只起草复核请求，不自动发送。") :
+          tr("暂无其他可用的只读复核成员。")}</span>
+        <Button size="sm" variant="primary" disabled={!canReview||stale||locked}
+          onClick={()=>show({type:'consult'})}>{tr("起草独立评审")}</Button>
+      </div>}
       {progress && <GoalStatus key={JSON.stringify([grant.id,progress.revision,progress.state,progress.current,stale])}
         record={record} disabled={!!pending||stale} open={onOpenWork} act={act}/>}
       <LeadGuidance record={record} stale={stale} assist={onAssistance} work={onOpenWork}
@@ -106,12 +120,13 @@ export function CoordinationProgress(props: ProgressProps) {
       <p className="text-ink-secondary tabular-nums">{tr("已调用 {0} / {1} 次 ·",calls,grant.callLimit)}
         {phase==='draft'?tr(" 仅生成草稿，未派发"):tr(" 授权截止 ") + new Date(grant.expiresAt).toLocaleString()}</p>
       {phase!=='draft' && <p className="text-ink-secondary tabular-nums">
-        {record.reportedTokens===undefined
+        {record.usage && tr("执行阶段 · ")}{record.reportedTokens===undefined
           ? tasks.some(t=>t.round?.tokens !== undefined) ? tr("仅有成员用量记录，未汇总总量") : active ? tr("等待用量报告") : tr("Token 总量未报告")
           : tr("已报告 ")+record.reportedTokens.toLocaleString()+' Token'}
         {!!record.unreportedCalls && tr(" · 另有 ")+record.unreportedCalls+tr(" 次未报告")}
         {' · '}{alertLabel(grant.tokenAlert)}
       </p>}
+      {record.usage && <RequestUsage usage={record.usage}/>}
       {!!grant.tokenAlert && (record.reportedTokens??0)>=grant.tokenAlert &&
         <p role="status" className="text-warn">{tr("已达到提醒值。")}{active && tr("下一次可控派发前需确认，已发出的请求仍可能产生用量。")}</p>}
       {phase==='interrupted' && <p className="text-warn">{tr("请到原会话核对已送达的任务和工作版本。不会自动重做。")}</p>}
@@ -121,8 +136,8 @@ export function CoordinationProgress(props: ProgressProps) {
         <div className="space-y-1.5 mt-2 select-text">
           <p>{grant.ref}{tr(" · 基线 ")}{grant.base || tr("未记录")}</p>
           <p>{tr("委托号　")}{grant.id}{phase!=='draft' && tr(" · 授权时长 ") + grant.minutes + tr(" 分钟")}</p>
-          <p>{grant.tasks.length===1?tr("单人执行"):grant.afterFirst?tr("依次执行"):tr("允许并行")}{grant.combine && tr(" · 组合检查")}</p>
-          {grant.autonomy && <ScopeSummary policy={grant.autonomy} members={grant.backupMembers??[]}/>}
+          <p>{grant.strategy?modeLabel(grant.strategy):grant.tasks.length===1?tr("单人执行"):grant.afterFirst?tr("依次执行"):tr("允许并行")}{grant.combine && tr(" · 组合检查")}</p>
+          {grant.autonomy && <ScopeSummary fixedOwner={grant.strategy==='continue'} policy={grant.autonomy} members={grant.backupMembers??[]}/>}
           {grant.tasks.map(row=><details key={row.taskId}>
             <summary className="cursor-pointer">{row.label} · {row.title}</summary>
             <p>{row.member} · {tr(row.reason)} {row.liveInput && phase!=='draft' && tr(" · 申请实时补充")}</p>
@@ -161,6 +176,7 @@ export function CoordinationProgress(props: ProgressProps) {
               {round.head && <code title={round.head}>{round.head.slice(0,10)}</code>}
               <span>{round.files.length===1 ? tr("1 个变更文件") : tr("{0} 个变更文件",round.files.length)}</span>
               <span className={uncertain?'text-warn':''}>{uncertain ? tr("版本未核实，检查仅供参考") : verification(round)}</span>
+              {grant.strategy && round.continuity && <span>{continuityName[round.continuity]}</span>}
               <span>{usage(round)}</span>
             </p>
           </>}
@@ -197,7 +213,7 @@ export function CoordinationProgress(props: ProgressProps) {
       </> : <p className="text-ink-muted">{tr("个人检查不代表最终版本已通过验收。")}</p>}
     </div>}
     <footer className="px-4 py-2.5 bg-canvas border-t border-line flex flex-wrap items-center gap-2">
-      {!!props.reviewers.length && <Button size="sm" disabled={stale||locked} onClick={()=>show({type:'consult'})}>{tr("起草独立评审")}</Button>}
+      {!readyForReview && !!reviewers.length && <Button size="sm" disabled={stale||locked} onClick={()=>show({type:'consult'})}>{tr("起草独立评审")}</Button>}
       {active && !progress && <Button size="sm" variant="danger" className="ml-auto" disabled={locked}
         onClick={()=>show({type:'stop'})}><Square size={11}/>{tr("停止全部")}</Button>}
       {!active && record.ended && <span className="text-ink-muted ml-auto">{tr("结束于 ")}{new Date(record.ended).toLocaleString()}</span>}
@@ -207,7 +223,7 @@ export function CoordinationProgress(props: ProgressProps) {
       unconfirmed={stale || oldEvidence(target)} prompt={selected?.prompt} acceptance={plan.tasks.find(t=>t.id===taskId)?.acceptance}/>}
     {screen?.type==='reassign' && <ReassignDraft source={screen.source} current={record}
       taskId={screen.taskId} stale={stale} busy={!!pending} close={close} submit={act}/>}
-    {screen?.type==='consult' && <Consult {...props} close={close} disabled={stale}/>}
+    {screen?.type==='consult' && <Consult {...props} reviewers={reviewers} close={close} disabled={stale}/>}
     {(screen?.type==='stop' || screen?.type==='repair') && <GroupSurface close={close}
       title={screen.type==='repair'?tr("追加修复草稿？"):taskId?tr("停止这项任务？"):tr("停止全部协调任务？")}
       footer={<><Button variant="ghost" onClick={close}>{tr("取消")}</Button>
