@@ -10,6 +10,7 @@ export interface TaskChoice {
   liveInput?: boolean;
 }
 export interface CoordinationChoice {
+  autonomy?: import('./goals.js').GoalPolicy;
   tokenAlert?: number; // 0 or omitted = off, applies across workers in this delegation
   tasks: TaskChoice[]; // ordered as proposed, one or two
   afterFirst: boolean;
@@ -28,6 +29,8 @@ export interface TaskGrant extends TaskChoice {
   reason: string;
 }
 export interface CoordinationGrant extends CoordinationChoice {
+  backupMembers?: WorkMember[];
+  authorization?: string;
   id: string;
   revision: string;
   projectKey: string;
@@ -68,6 +71,7 @@ export interface CoordinatedTask {
   round?: WorkRound;
 }
 export interface CoordinationRecord {
+  progress?: import('./goals.js').GoalProgress;
   advice?: LeadAdvice;
   reportedTokens?: number;
   unreportedCalls?: number;
@@ -105,6 +109,7 @@ export interface CoordinationSetup {
   permission: string;
 }
 export type CoordinationAction =
+  | import('./goals.js').GoalAction
   | { type: 'prepare' }
   | { type: 'start' | 'draft'; revision: string; choice: CoordinationChoice }
   | { type: 'status' | 'stop'; id: string; taskId?: string }
@@ -120,6 +125,7 @@ export interface CoordinationClient {
   onWorkSessions(fn: (dir: string) => void): () => void;
 }
 export interface CoordinationProps {
+  preferAutonomy?: boolean;
   dir: string;
   conversationId: string;
   messageId: string;
