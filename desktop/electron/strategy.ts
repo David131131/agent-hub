@@ -99,15 +99,18 @@ export function goalTotals(rows:UsageRecord[],grantId:string,demandId?:string,pa
     // A provider can report a cumulative thread count with no verifiable baseline.
     // Leave the original record intact but never sum it as a fresh turn.
     .map(r=>r.tokenUsage?.scope==='unknown' ? {...r,tokens:undefined,tokenUsage:undefined} : r);
+  // A start record can survive a crash. Only the live meter can attest an outstanding call.
+  // Planning receipts persist with chat history, so never copy transient state into them.
+  const pending=(r:UsageRecord)=>!!grantId && r.grantId===grantId && r.result==='started' && r.inFlight===true && r.tokens==null;
   const planning=match.filter(r=>!r.grantId);
   const sum=(fn:(r:UsageRecord)=>number|undefined)=>match.reduce((s,r)=>s+(fn(r)??0),0);
   const detail=(k:'input'|'output'|'cacheRead')=>match.some(r=>r.tokenUsage?.[k]!=null)?sum(r=>r.tokenUsage?.[k]):undefined;
   return {calls:match.length,reported:match.filter(r=>r.tokens!=null).length,tokens:sum(r=>r.tokens),
     durationMs:sum(r=>r.duration),planningCalls:planning.length,planningTokens:sum(r=>!r.grantId?r.tokens:0),
     failedCalls:match.filter(r=>r.result==='failed').length,input:detail('input'),output:detail('output'),cacheRead:detail('cacheRead'),
-    incomplete:partial||!demandId||match.length-planning.length<workerCalls||match.some(r=>r.tokens==null),
+    incomplete:partial||!demandId||match.length-planning.length<workerCalls||match.some(r=>r.tokens==null&&!pending(r)),
     rows:match.map(r=>({agent:r.agent,kind:r.kind,status:r.result,tokens:r.tokens,durationMs:r.duration,
-      stage:r.grantId?'execution':'planning',input:r.tokenUsage?.input,output:r.tokenUsage?.output,
+      ...(pending(r)?{inFlight:true as const}:{}),stage:r.grantId?'execution':'planning',input:r.tokenUsage?.input,output:r.tokenUsage?.output,
       promptChars:r.contextChars?.prompt,cacheRead:r.tokenUsage?.cacheRead,cacheInInput:r.tokenUsage?.cacheInInput}))};
 }
 // Concurrent native processes overlap. Sum their union for wall-clock time;

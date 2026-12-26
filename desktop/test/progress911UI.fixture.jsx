@@ -65,7 +65,12 @@ function show(page='work',lang='zh-CN',round=make(),narrow=false){
       <WorkScene session={session} channel={channel} wide/>
     </> : <section id="card" className="mx-auto py-4 text-xs leading-relaxed overflow-auto" style={{width:narrow?320:652}}>
         {page==='team'? <Team round={round} en={en}/> :
-          <RequestUsage usage={page==='missing'?{calls:1,reported:0,tokens:0,planningCalls:1,planningTokens:0,
+          <RequestUsage usage={page==='progress'?{calls:2,reported:1,tokens:35879,planningCalls:1,planningTokens:35879,
+            failedCalls:0,durationMs:361994,incomplete:false,input:23456,output:12423,cacheRead:51629,
+            rows:[{agent:'gemini',kind:'lead',status:'ok',stage:'planning',tokens:35879,input:23456,output:12423,cacheRead:51629,durationMs:361994},
+              {agent:'gemini',kind:'task',status:'started',stage:'execution',inFlight:true}]}:page==='live'?{calls:1,reported:0,tokens:0,planningCalls:0,planningTokens:0,
+            failedCalls:0,durationMs:0,localPlan:true,incomplete:false,
+            rows:[{agent:'gemini',kind:'task',status:'started',stage:'execution',inFlight:true}]}:page==='missing'?{calls:1,reported:0,tokens:0,planningCalls:1,planningTokens:0,
             failedCalls:1,durationMs:0,incomplete:true,rows:[{agent:'gemini',status:'failed',kind:'lead'}]}:usage}/>}
       </section>}
   </main>);

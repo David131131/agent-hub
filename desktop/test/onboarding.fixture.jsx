@@ -28,12 +28,13 @@ function Chat({ options }) {
   const messages = options.plan ? [{
     id:'plan', role:'lead', content:'', timestamp:Date.now(), overrides,
     plan: options.blank ? { ...plan, tasks: [{ ...plan.tasks[0], instructions:'设计页面布局' }] } : plan,
-  }] : [];
+  }] : options.waiting ? [{ id:'q',role:'user',content:'核对方案',demandId:'d',
+    timestamp:options.stamp ?? new Date(Date.now()-125000).toISOString() }] : [];
   return <main style={{width: 'min(100%, 540px)', height:'100vh', margin:'auto'}}>
     <ChatView config={config} statuses={options.statuses ?? statuses} catalogs={[]} leadReady
       signals={options.signals} planIsolation={options.isolation} input={input} setInput={setInput}
       conversation={{ id:'1', title:'个人作品集', busy:false, canCreate:true, list:async()=>[], select:noop, create:noop, rename:noop }}
-      messages={messages} liveTasks={[]} isThinking={false} isRunning={false} meetingEnabled={false}
+      messages={messages} liveTasks={[]} isThinking={!!options.waiting} isRunning={false} meetingEnabled={false}
       onToggleMeeting={noop} onUpdateAgent={noop} dir="/demo" setMedia={noop}
       draft={{mode:'chat', files:[], agent:config.lead}} onSend={window.dispatch}
       onDirect={options.full ? window.dispatch : undefined} onExecutePlan={window.dispatch}

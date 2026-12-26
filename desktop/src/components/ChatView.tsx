@@ -1,3 +1,4 @@
+import { ActivityClock } from './workSessions/ProgressLine';
 import { DraftAttachments } from './DraftAttachments';
 import { tr } from '../i18n/index.js';
 import { pairedReviews } from './inspection/chatResults';
@@ -191,6 +192,8 @@ export function ChatView({
     (!config.smartRouting.enabled || (signals?.remaining?.[providerId(id)] ?? signals?.remaining?.[id]) !== 0));
   const composer = useRef<HTMLTextAreaElement>(null);
   const mascotMode = useMascotMode();
+  const latest = messages.at(-1);
+  const submittedAt = isThinking && latest?.role === 'user' && latest.demandId ? Date.parse(latest.timestamp) : NaN;
   const busy = isThinking || isRunning || !leadReady;
   const pendingPlan = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -736,6 +739,8 @@ export function ChatView({
                   : submitted
                     ? tr("正在分析附件…")
                     : tr("Lead 正在思考并查看项目…")}
+                {Number.isFinite(submittedAt) && submittedAt > 0 && submittedAt <= Date.now() &&
+                  <> · <ActivityClock started={submittedAt} label={tr("自提交起")}/></>}
               </span>
             </div>
           ) : null}

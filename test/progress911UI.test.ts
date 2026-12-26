@@ -117,6 +117,19 @@ const report = (fields:Partial<GoalUsage> = {}): GoalUsage => ({
 });
 
 describe('Usage by linked stage',()=>{
+  it('keeps active receipts distinct from missing reports without replacing known counts',()=>{
+    const partial=report();
+    const last=partial.rows[2];
+    Object.assign(last,{status:'started',inFlight:true});
+    expect(usageSummary(partial)).toMatchObject({tokens:1200,execution:1000,pending:1,missing:0,incomplete:false});
+    expect(usageSummary({...partial,incomplete:true})).toMatchObject({pending:1,incomplete:true});
+    expect(usageSummary({...partial,calls:4})).toMatchObject({pending:1,missing:1,incomplete:true});
+    last.status='failed';
+    expect(usageSummary(partial)).toMatchObject({pending:0,missing:1,incomplete:true});
+    last.status='started';
+    delete last.inFlight;
+    expect(usageSummary(partial)).toMatchObject({pending:0,missing:1,incomplete:true});
+  });
   it('counts failed planning, execution and a missing receipt without adding cache twice',()=>{
     expect(usageSummary(report())).toMatchObject({tokens:1200,planning:200,failedTokens:200,execution:1000,
       executionCalls:2,missing:1,incomplete:true,cacheInInput:true,duration:undefined});

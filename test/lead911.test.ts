@@ -12,7 +12,9 @@ import { joinCheckFor } from '../desktop/electron/strategyShape.js';
 import { selectStrategy } from '../desktop/src/components/strategy/model.js';
 import { LeadCoordinator, bindTasks } from '../desktop/electron/coordination.js';
 import { decideRoute, localPlan } from '../desktop/electron/leadRouting.js';
-import { goalTotals, strategyFor } from '../desktop/electron/strategy.js';
+import { meterTurn } from '../src/core/usageStore.js';
+import { usageSummary } from '../desktop/src/components/leadRouting/usage.js';
+import { goalUsage, goalTotals, strategyFor } from '../desktop/electron/strategy.js';
 import { GoalActivity } from '../desktop/electron/goals/notice.js';
 import { initialChoice, problem } from '../desktop/src/components/coordination/model.js';
 import type { Plan, PlannedTask } from '../src/core/types.js';
@@ -131,6 +133,29 @@ it('shows exact acceptance text in a local plan without duplicating it in the au
   expect(prompt).toContain(request);
   expect(prompt.match(/npm test/g)).toHaveLength(1);
   expect(localPlan({level:'local',reason:'edit',member:'codex',request:'修复文案。暂时不要运行 npm test。'}).tasks[0].acceptance).toBe('');
+});
+it('shows pending usage during an actual reservation and replaces it with the receipt after completion',async()=>{
+  const dir=makeRepo(),grantId=randomUUID(),demandId=randomUUID();
+  const record={grant:{id:grantId},calls:1,phase:'running'} as CoordinationRecord;
+  const read=async()=>usageSummary((await goalUsage(dir,record,demandId,true))!);
+  await meterTurn(dir,'gemini',{kind:'task',grantId},undefined,async()=>{
+    expect(await read()).toMatchObject({pending:1,missing:0,incomplete:false,planning:0,tokens:undefined});
+    return {ok:true,stdout:'',stderr:'',exitCode:0,text:'done',durationMs:13,tokens:54};
+  });
+  expect(await read()).toMatchObject({pending:0,missing:0,incomplete:false,planning:0,tokens:54,execution:54});
+});
+it('only defers usage missing from a currently active grant, not abandoned or unrelated rows',()=>{
+  const current:UsageRecord={grantId:'g',agent:'gemini',kind:'task',start:1,result:'started',inFlight:true};
+  const live=goalTotals([current],'g','d',false,1);
+  expect(live).toMatchObject({calls:1,reported:0,incomplete:false,rows:[{status:'started',inFlight:true}]});
+  expect(goalTotals([current],'g','d',true,1).incomplete).toBe(true);
+  expect(goalTotals([current],'g','d',false,2).incomplete).toBe(true);
+  for (const old of [{...current,inFlight:undefined},{...current,result:'failed' as const},
+    {...current,grantId:undefined,demandId:'d',kind:'lead' as const}]) {
+    const summary=goalTotals([old],'g','d');
+    expect(summary.incomplete).toBe(true);
+    expect(summary.rows[0].inFlight).toBeUndefined();
+  }
 });
 it('exposes actual call scope, prompt chars and vendor-specific cache semantics without invented totals',()=>{
   const rows=[

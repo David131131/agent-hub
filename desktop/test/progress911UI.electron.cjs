@@ -149,6 +149,18 @@ app.whenReady().then(async()=>{
   await wait('has("Native input") && has("includes 9,500 cached") && has("Time outside calls") && has("2.8")');
   await check('!/[\\u4e00-\\u9fff]/.test(document.body.innerText) && !has("NaN")');
   await shot('usage-narrow-dark');
+  await step('show("live","en",make(),true)');
+  await check('has("Waiting for usage") && has("Calls in progress · 1") && !has("Incomplete reporting")');
+  await enter('[data-request-usage] summary');
+  await enter('[data-request-usage] details summary');
+  await check('!has("did not report") && !has("not recorded") && !has("Execution calls · 1 · 0 Token")');
+  await check('!has("Not reported")');
+  await shot('usage-live');
+  await step('show("progress","en",make(),true)');
+  await check('has("35,879 tokens reported") && has("Calls in progress · 1") && !has("Incomplete reporting")');
+  await enter('[data-request-usage] summary');
+  await check('!has("Total elapsed time") && !has("Unreported calls")');
+  await shot('usage-reported');
   await step('show("missing","zh-CN")');
   await enter('[data-request-usage] summary');
   await enter('[data-request-usage] details summary');

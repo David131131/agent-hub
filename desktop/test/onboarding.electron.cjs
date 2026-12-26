@@ -55,6 +55,14 @@ app.whenReady().then(async () => {
 
   for (const theme of ['light','dark']) {
     await step("document.documentElement.dataset.theme='" + theme + "'");
+    await test(theme + ' / planning elapsed time needs an actual submission', async () => {
+      await step("showCase({waiting:true})");
+      await check("el('[role=timer]').innerText.includes('自提交起 2 分') && calls.length===0");
+      await step("showCase({waiting:true, stamp:'unavailable'})");
+      await check("!el('[role=timer]') && !document.body.innerText.includes('NaN')");
+      await step("showCase({})");
+      await check("!el('[role=timer]') && !calls.length");
+    });
     await test(theme + ' / writable examples need confirmation', async () => {
       await step("showCase({full:true, input:'请先给方案'})");
       await check("el('[aria-label=消息示例]').innerText.includes('作品集首页')");
