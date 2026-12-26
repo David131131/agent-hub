@@ -12,7 +12,6 @@ export const lead99: Readonly<Record<string, string>> = {
   "现有信息不足以确定最佳分工，请核对任务与负责人。": "There is not enough evidence to choose a strategy. Check the tasks and owners.",
   "全部任务合成一次开发请求，保留每项要求与验收条件。": "Combine all tasks in one development request and keep every requirement and acceptance criterion.",
   "开发合成一次请求。完成后可起草独立复核，发送需另行确认并计量。": "One development request. Draft a separate review when complete. Sending it requires confirmation and counts as another call.",
-  "同一原生成员按阶段推进，禁止自动换人。是否续接以每轮回执为准。": "One native member handles every stage. No automatic reassignment. Each turn reports whether it resumed.",
   "两项任务同时派发，分别使用独立工作会话。": "Dispatch the two tasks in separate work sessions at the same time.",
   "自行指定每项任务的成员、会话和执行顺序。": "Choose the member, session and order for each task.",
   "策略建议已失效，请切回手动分工。": "The strategy recommendation expired. Use manual assignments.",
@@ -57,8 +56,9 @@ export const lead99: Readonly<Record<string, string>> = {
   "执行阶段 · ": "Execution · ",
   "无法原生续接": "No native resume",
   "至少 1 次调用": "At least 1 call",
-  "在上个候选版本上继续，核对原生续接回执。": "Continue from the previous candidate. Verify native resumption in the turn receipt.",
   "进入下一阶段或修复前确认。": "Ask before starting the next stage or making a repair.",
   "按上限自动推进和修复。检查不完整时等你确认。": "Advance and repair within the limits. Ask if checks are incomplete.",
-  "按上限自动推进和修复。未配置或跳过检查时仍需人工验证。": "Advance and repair within the limits. Skipped or unconfigured checks still need manual verification."
+  "按上限自动推进和修复。未配置或跳过检查时仍需人工验证。": "Advance and repair within the limits. Skipped or unconfigured checks still need manual verification.",
+  "同一成员在同一工作会话中分阶段推进，禁止自动换人。原生续接以每轮回执为准。": "One member works in the same session across stages. No automatic reassignment. Check each turn’s receipt for native resumption.",
+  "沿用第一阶段的工作会话，从上一阶段的候选版本继续。": "Use the first stage’s work session and continue from the previous candidate."
 };

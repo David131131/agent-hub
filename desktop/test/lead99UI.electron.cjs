@@ -112,6 +112,32 @@ app.whenReady().then(async()=>{
   assert.ok(choice.tasks.every(t=>t.member==='claude'&&!t.sessionId&&!t.liveInput));
   assert.ok(!choice.autonomy && !choice.afterFirst && !choice.combine && choice.callLimit===1);
 
+  // A recommended continuation must share its work session in all four views.
+  await step('show("continue")');
+  await wait('field("执行策略")?.value==="continue"');
+  await check('has("Lead 推荐 · 单人持续开发") && has("同一工作会话")');
+  await step('document.querySelectorAll("details.group summary")[1].click()');
+  await check('has("沿用第一阶段的工作会话") && !has("新建会话，从上一阶段")');
+  await click('调整分工');
+  await check('!field("工作会话 2") && el("dialog").innerText.includes("沿用第一阶段的工作会话")');
+  await step('change("工作会话 1","old")');
+  await click('返回计划');
+  for(const entry of ['核对授权','仅生成草稿']){
+    await click(entry);
+    await check('el("dialog").innerText.includes("Core · old") && el("dialog").innerText.split("沿用第一阶段的工作会话").length===3');
+    await check('!el("dialog").innerText.includes("新建会话") && !el("dialog").innerText.includes("新建独立工作会话")');
+    if(entry==='核对授权') await shot('continuation-approval-light');
+    await click('取消');
+  }
+  await mode('manual');
+  await check('has("新建会话，从上一阶段") && !has("沿用第一阶段的工作会话")');
+  await click('核对授权');
+  await check('el("dialog").innerText.includes("新建会话，从上一阶段") && !el("dialog").innerText.includes("Core · old")');
+  await click('取消');
+  await mode('continue');
+  await click('核对授权');
+  await check('el("dialog").innerText.includes("Core · old") && !el("dialog").innerText.includes("新建会话")');
+  await click('取消');
   await step('show("parallel")');
   await wait('field("执行策略")?.value==="parallel"');
   await click('调整分工');
@@ -158,6 +184,7 @@ app.whenReady().then(async()=>{
   await wait('field("Execution strategy")');
   await step('change("Execution strategy","continue")');
   await check('has("Single developer across stages") && has("No automatic reassignment")');
+  await check('has("same session across stages")');
   await shot('continue-dark-en');
   await step('show("result","en")');
   await wait('el("[data-request-usage]")');

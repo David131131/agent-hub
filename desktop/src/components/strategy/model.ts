@@ -25,7 +25,7 @@ export const rationale=(reason:StrategyAdvice['reason'])=>({
 export const description=(mode:Mode)=>({
   solo:tr("全部任务合成一次开发请求，保留每项要求与验收条件。"),
   review:tr("开发合成一次请求。完成后可起草独立复核，发送需另行确认并计量。"),
-  continue:tr("同一原生成员按阶段推进，禁止自动换人。是否续接以每轮回执为准。"),
+  continue:tr("同一成员在同一工作会话中分阶段推进，禁止自动换人。原生续接以每轮回执为准。"),
   parallel:tr("两项任务同时派发，分别使用独立工作会话。"),
   manual:tr("自行指定每项任务的成员、会话和执行顺序。"),
 })[mode];
@@ -89,6 +89,7 @@ export function selectStrategy(setup:CoordinationSetup, base:CoordinationChoice,
 
 export function recommend(setup:CoordinationSetup, plan:Plan|undefined, manual:CoordinationChoice, prefer:boolean) {
   if (!setup.strategy || setup.strategy.reason==='assigned') return manual;
+  if (prefer && new Set(manual.tasks.map(t=>t.member)).size>1) return manual;
   const mode=prefer?'continue':setup.strategy.recommended;
   if (mode==='manual'||unavailable(setup,plan,mode)) return manual;
   return selectStrategy(setup,manual,mode);

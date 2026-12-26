@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CoordinationChoice, CoordinationSetup, LeadStrategy } from '../desktop/src/shared/coordination.js';
 import type { Plan } from '../desktop/src/shared/types.js';
-import { initialChoice, manualChoice, problem } from '../desktop/src/components/coordination/model.js';
+import { changes, initialChoice, manualChoice, problem } from '../desktop/src/components/coordination/model.js';
 import { assignOwner, minimumCalls, selectStrategy, unavailable } from '../desktop/src/components/strategy/model.js';
 
 function sample(recommended:LeadStrategy='solo', n=3) {
@@ -75,6 +75,17 @@ describe('Lead strategy authorization',()=>{
     const fallback=initialChoice(setup,plan,true);
     expect(fallback.strategy).toBeUndefined();
     expect(fallback.autonomy).toBeDefined();
+  });
+  it('keeps a multi-owner continuous plan manual and avoids phantom sessions when switching',()=>{
+    const {setup,plan}=sample('continue',2);
+    const manual=initialChoice(setup,plan,true);
+    expect(manual.strategy).toBeUndefined();
+    expect(manual.autonomy).toBeDefined();
+    expect(manual.tasks.map(t=>t.member)).toEqual(['codex','claude']);
+    const selected=selectStrategy(setup,manualChoice(setup,plan),'continue');
+    expect(selected.tasks.map(t=>t.sessionId)).toEqual(['existing',undefined]);
+    setup.strategy!.reason='assigned';
+    expect(changes(setup,selected,plan).join(' ')).not.toContain('改为新建会话');
   });
   it('preserves assigned members, old setups and manually reduced task lists',()=>{
     const {setup,plan}=sample('solo',2);
