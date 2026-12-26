@@ -174,7 +174,8 @@ export class WorkCenter {
   searchStatus(dir:string,id:string){
     for(const job of this.jobs.values()) if(job.dir===dir && job.id===id){
       const round=job.session.rounds.at(-1);
-      if(round?.phase==='confirming')return 'waiting' as const;
+      if(round?.phase==='confirming'||round?.awaitingApproval)return 'waiting' as const;
+      if(round?.live?.stage==='queued')return 'queued' as const;
       if(round?.phase==='waiting'){
         // Waiting on the native concurrency limit does not require user action.
         const request=this.projects.states.find(s=>s.path===dir)?.requests?.find(r=>r.repairId===round.id);
@@ -714,15 +715,25 @@ export class WorkCenter {
         if (!usage.incomplete) {
           round.calls = totals.calls;
           round.tokens = totals.reported === totals.calls ? totals.tokens : undefined;
-          if (reports.length && reports.every(r => r.result==='ok' && r.tokenUsage?.input!=null &&
-              r.tokenUsage.scope!=='unknown' && Number.isSafeInteger(r.tokenUsage.input))) {
-            const input = reports.reduce((n,r)=>n+r.tokenUsage!.input!,0);
-            if (Number.isSafeInteger(input)) round.inputTokens = input;
+          // Never display a partial breakdown as the total for a round. Some
+          // providers count cache reads separately, even above the input count.
+          function detail(field: 'input'|'output'|'cacheRead') {
+            if (!reports.length) return;
+            let total=0;
+            for(const r of reports){
+              const n=r.tokenUsage?.[field];
+              if (r.tokenUsage?.scope==='unknown'||n==null||n<0||!Number.isSafeInteger(n))return;
+              total+=n;
+            }
+            if (Number.isSafeInteger(total)) return total;
           }
-          if (round.tokens && reports.every(r => r.tokenUsage?.cacheInInput === true &&
+          round.inputTokens = detail('input');
+          round.outputTokens = detail('output');
+          round.cacheRead = detail('cacheRead');
+          if (round.tokens!=null && reports.length && reports.every(r => r.tokenUsage?.cacheInInput === true &&
               r.tokenUsage.scope !== 'unknown' && r.tokenUsage.cacheRead != null &&
               r.tokenUsage.cacheRead <= (r.tokenUsage.input ?? -1) && r.tokenUsage.cacheRead <= r.tokens!)) {
-            round.includedCacheRead = reports.reduce((n, r) => n + r.tokenUsage!.cacheRead!, 0);
+            round.includedCacheRead = round.cacheRead;
           }
         }
       } catch {

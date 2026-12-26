@@ -109,9 +109,10 @@ export function progressAdvice(record: CoordinationRecord, now = Date.now()): Le
     }
     const r = t.round;
     if (uncertainDelivery(t)) add('deliveryUnknown', taskId);
-    if (t.phase === 'waiting') add('waiting', taskId);
+    if (t.phase === 'waiting' && r?.live?.stage!=='queued' && !r?.awaitingApproval) add('waiting', taskId);
     if (!record.ended && r?.awaitingApproval) add('confirmation', taskId);
-    else if (t.phase === 'running' && r && !r.ended && now - (r.lastToolAt ?? r.approvedAt ?? r.started) >= 300000)
+    else if (t.phase === 'running' && r && !r.ended && (!r.live || r.live.stage==='executing') &&
+      now - Math.max(r.started,r.approvedAt??0,r.lastToolAt??0,r.live?.since??0,r.live?.lastOutputAt??0,r.live?.lastFileAt??0) >= 300000)
       add('quiet', taskId);
     if (t.phase === 'blocked' || t.phase === 'stopped' || t.phase === 'interrupted') add(t.phase, taskId);
     if (t.phase === 'failed' && !r?.head && !r?.message.includes('本轮没有新文件改动')) add('failed', taskId);

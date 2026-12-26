@@ -37,10 +37,10 @@ export function goalNotice(
   } else if (round?.awaitingApproval) {
     kind = 'approval';
     message = tr('需要你批准当前操作。');
-  } else if (round?.phase === 'waiting' && !queued) {
+  } else if (round?.phase === 'waiting' && !queued && round.live?.stage !== 'queued') {
     kind = 'assistance';
     message = tr('成员正在等待你的协助。');
-  } else if (quiet && round?.phase === 'running') {
+  } else if (quiet && round?.phase === 'running' && (!round.live || round.live.stage==='executing')) {
     kind = 'quiet';
     message = tr('五分钟没有新活动。成员可能仍在运行，请查看进度。');
   } else if (p.state === 'waiting') {
@@ -71,8 +71,8 @@ export class GoalActivity {
   quiet = false;
   sample(r: WorkRound | undefined, now = Date.now()) {
     const key =
-      r?.phase === 'running' && !r.ended && !r.awaitingApproval
-        ? [r.id, r.lastToolAt, r.activity.length, r.activity.at(-1)].join('|')
+      r?.phase === 'running' && !r.ended && !r.awaitingApproval && (!r.live || r.live.stage==='executing')
+        ? [r.id, r.live?.since, r.live?.lastOutputAt, r.live?.lastFileAt, r.lastToolAt, r.activity.length, r.activity.at(-1)].join('|')
         : '';
     if (
       !key ||

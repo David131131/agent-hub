@@ -82,7 +82,9 @@ export function goalTotals(rows:UsageRecord[],grantId:string,demandId?:string,pa
     durationMs:sum(r=>r.duration),planningCalls:planning.length,planningTokens:sum(r=>!r.grantId?r.tokens:0),
     failedCalls:match.filter(r=>r.result==='failed').length,input:detail('input'),output:detail('output'),cacheRead:detail('cacheRead'),
     incomplete:partial||!demandId||match.length-planning.length<workerCalls||match.some(r=>r.tokens==null),
-    rows:match.map(r=>({agent:r.agent,kind:r.kind,status:r.result,tokens:r.tokens,durationMs:r.duration,cacheRead:r.tokenUsage?.cacheRead}))};
+    rows:match.map(r=>({agent:r.agent,kind:r.kind,status:r.result,tokens:r.tokens,durationMs:r.duration,
+      stage:r.grantId?'execution':'planning',input:r.tokenUsage?.input,output:r.tokenUsage?.output,
+      promptChars:r.contextChars?.prompt,cacheRead:r.tokenUsage?.cacheRead,cacheInInput:r.tokenUsage?.cacheInInput}))};
 }
 // Concurrent native processes overlap. Sum their union for wall-clock time;
 // the sum of individual durations is only an effort metric.

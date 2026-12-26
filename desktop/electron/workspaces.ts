@@ -207,7 +207,8 @@ const planningUsage=z.object({
   calls:count, reported:count, tokens:count, input:count.optional(), output:count.optional(), cacheRead:count.optional(),
   durationMs:count, planningTokens:count, planningCalls:count, failedCalls:count, incomplete:z.boolean(),
   rows:z.array(z.object({agent:z.custom(isAgentId),kind:z.string(),status:z.string(),tokens:count.optional(),
-    durationMs:count.optional(),cacheRead:count.optional()})),
+    durationMs:count.optional(),cacheRead:count.optional(),stage:z.enum(['planning','execution']).optional(),
+    input:count.optional(),output:count.optional(),cacheInInput:z.boolean().optional(),promptChars:count.optional()})),
 });
 export function parseConversation(raw: string, id?: string, allowLegacy = false): PersistedWorkspace {
   const chat: PersistedWorkspace = JSON.parse(raw);

@@ -426,7 +426,8 @@ export class LeadCoordinator {
           record.tasks.slice(i+1).some(t=>t.round?.head && t.evidence==='current')) {
         return {...task,round:{...task.round,canReview:false}};
       }
-      if (task.phase==='waiting' && task.sessionId && this.work.searchStatus(dir,task.sessionId)==='queued')
+      if ((task.phase==='waiting'||task.phase==='running') && !task.round?.awaitingApproval &&
+          (task.round?.live?.stage==='queued'||(task.sessionId && this.work.searchStatus(dir,task.sessionId)==='queued')))
         return {...task,phase:'queued' as const};
       return task;
     });
