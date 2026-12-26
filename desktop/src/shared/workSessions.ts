@@ -44,6 +44,13 @@ export interface WorkRound {
   answerTruncated?: boolean;
   activity: string[]; // bounded safe labels, oldest first
   checkProgress?: CheckProgress & { candidateFiles?: number };
+  // Observations from this run only. Do not persist them or use them for authorization.
+  live?: {
+    stage: 'preparing' | 'queued' | 'dispatching' | 'executing' | 'finishing';
+    since: number;
+    lastOutputAt?: number;
+    lastFileAt?: number;
+  };
   lastToolAt?: number; // last observed tool event, not a progress estimate
   files: string[]; // changes for this round
   checks: Check[];
