@@ -5,7 +5,7 @@ import type {
 import type { Plan } from '../../shared/types.js';
 import { alertLabel, validAlert } from '../briefs/usage.js';
 import { phaseName, verificationName } from '../workSessions/model.js';
-import { combined, minimumCalls, modeLabel, recommend, strategyIssue } from '../strategy/model.js';
+import { combined, minimumCalls, modeLabel, oneOwner, recommend, strategyIssue } from '../strategy/model.js';
 import { enableGoal, policyIssue, workingMember } from '../goals/policy.js';
 import { oldEvidence } from './guidance.js';
 
@@ -100,7 +100,8 @@ export function changes(setup: CoordinationSetup, choice: CoordinationChoice, pl
     if (!row) { result.push(tr("移除「") + task.title + '」'); continue; }
     if (row.title !== task.title) result.push('「' + task.title + tr("」改为「") + row.title + '」');
     if (row.member !== task.member) result.push(row.title + tr(" · 负责人由 ") + task.member + tr(" 改为 ") + row.member);
-    if (row.sessionId !== task.sessionId) result.push(row.title + ' · ' + (row.sessionId ? tr("复用选定的工作会话") : tr("改为新建会话")));
+    if (row.sessionId !== task.sessionId && (!oneOwner(choice.strategy) || row===choice.tasks[0]))
+      result.push(row.title + ' · ' + (row.sessionId ? tr("复用选定的工作会话") : tr("改为新建会话")));
     if (row.liveInput) result.push(row.title + tr(" · 申请本轮实时补充"));
   }
   if (!combined(choice.strategy) && choice.tasks.length > 1 && choice.afterFirst !== initial.afterFirst)

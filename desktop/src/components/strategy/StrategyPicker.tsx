@@ -78,7 +78,7 @@ export function StrategyPicker({setup,plan,choice,disabled,issue,muted,select,ch
 
 export function strategySession(choice:CoordinationChoice,index:number) {
   if (!index) return;
-  if (choice.strategy==='continue') return tr("在上个候选版本上继续，核对原生续接回执。");
+  if (choice.strategy==='continue') return tr("沿用第一阶段的工作会话，从上一阶段的候选版本继续。");
   if (oneOwner(choice.strategy)) return tr("同一次开发请求");
 }
 

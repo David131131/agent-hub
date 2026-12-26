@@ -43,6 +43,11 @@ const sample=(mode,en)=>{
     suggested,strategy:{primary:'codex',recommended:parallel?'parallel':'review',reason:parallel?'independent':'linked',
       skills:['strategy','tokens','quality','team']}};
   if(mode==='legacy')delete setup.strategy;
+  if(mode==='continue'){
+    setup.strategy.recommended='continue';
+    setup.advice={strategy:'sequence',signals:[],criteria:[]};
+    rows.forEach(t=>{t.member='codex';});
+  }
   const receipt={id:'turn',taskId:'schema',phase:'pending',started:1,ended:2,head:'fca12e',tokens:17480,calls:1,canReview:false,continuity:'verified',
     message:'',prompt:'private material',activity:[],files:['inventory.ts'],checks:[],verification:'passed'};
   const record={grant:{...suggested,id:'grant',projectKey:'demo',conversationId:'chat',messageId:'proposal',revision:'latest',
