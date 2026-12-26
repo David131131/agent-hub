@@ -1,4 +1,4 @@
-import { tr } from '../../i18n/index.js';
+import { language, tr } from '../../i18n/index.js';
 import type { WorkCommand, WorkMember, WorkPhase, WorkRound, WorkSession, WorkState } from '../../shared/workSessions.js';
 
 export const phaseName: Record<WorkPhase, string> = {
@@ -70,14 +70,17 @@ export function matching(session: WorkSession, query: string) {
 
 export function usage(round: WorkRound) {
   if (round.revalidatedFrom && round.calls === 0) return tr("仅在本机检查 · 未调用模型");
+  const calls = round.calls == null ? undefined : round.calls === 1 ? tr("1 次调用") : round.calls + tr(" 次调用");
   if (active(round)) {
     if (round.calls === undefined && round.tokens === undefined) return tr("本轮用量将在结束后汇总");
-    return [round.calls === undefined ? undefined : round.calls + tr(" 次调用"),
-      round.tokens === undefined ? tr("等待 Token 回报") : round.tokens.toLocaleString() + ' Token'].filter(Boolean).join(' · ');
+    return [calls,
+      round.tokens === undefined ? tr("等待 Token 回报") : round.tokens.toLocaleString(language()) + ' Token'].filter(Boolean).join(' · ');
   }
-  return (round.calls === undefined ? tr("调用次数未记录") : round.calls + tr(" 次调用")) + ' · ' +
-    (round.tokens === undefined ? tr("Token 未上报") : round.tokens.toLocaleString() + ' Token') +
-    (round.tokens && round.includedCacheRead ? tr("（含缓存读取 ") + round.includedCacheRead.toLocaleString() + '）' : '');
+  return (calls ?? tr("调用次数未记录")) + ' · ' +
+    (round.tokens === undefined ? tr("Token 未上报") : round.tokens.toLocaleString(language()) + ' Token') +
+    (round.tokens && round.includedCacheRead
+      ? (language()==='en' ? ' ' : '') + tr("（含缓存读取 {0}）",round.includedCacheRead.toLocaleString(language()))
+      : '');
 }
 
 export function forkRequest(state: WorkState, session: WorkSession): Extract<WorkCommand,{type:'fork'}>|undefined {

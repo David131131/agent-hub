@@ -6,6 +6,8 @@ import {activitySince, approving, extraActivity, needsHelp, observedFiles, progr
   from '../desktop/src/components/workSessions/progress.js';
 import {usageSummary} from '../desktop/src/components/leadRouting/usage.js';
 import {progress911} from '../desktop/src/i18n/progress911.js';
+import {usage as roundUsage} from '../desktop/src/components/workSessions/model.js';
+import {language, setLanguage} from '../desktop/src/i18n/index.js';
 import {english} from '../desktop/src/i18n/strings.js';
 
 const turn = (fields: Partial<WorkRound> = {}): WorkRound => ({
@@ -163,6 +165,18 @@ describe('Usage by linked stage',()=>{
     zero.rows[0].stage='execution';
     expect(usageSummary(zero).planning).toBeUndefined();
   });
+});
+
+it('uses one localized cache note in the per-turn receipt without changing the reported total',()=>{
+  const prev=language();
+  const round=turn({phase:'pending',calls:1,tokens:150206,includedCacheRead:140886});
+  try {
+    setLanguage('en');
+    expect(roundUsage(round)).toBe('1 call · 150,206 Token (includes 140,886 cached)');
+    expect(roundUsage({...round,calls:2})).toContain('2 calls · ');
+    setLanguage('zh-CN');
+    expect(roundUsage(round)).toContain('150,206 Token（含缓存读取 140,886）');
+  } finally {setLanguage(prev);}
 });
 
 it('provides matching English placeholders for progress, client activity and receipt labels',()=>{
