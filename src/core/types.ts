@@ -65,6 +65,8 @@ export interface AgentRunOptions {
   systemPrompt?: string;
   /** Continue an earlier session of this agent. */
   resumeId?: string;
+  /** Local process observations only. Never a tool, receipt, or billing signal. */
+  onProcess?: (event: 'spawn' | 'output') => void;
   onOutput?: (chunk: string, stream: 'stdout' | 'stderr', tool?: import('./toolProgress.js').ToolAction) => void;
   signal?: AbortSignal;
 }

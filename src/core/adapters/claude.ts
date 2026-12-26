@@ -180,6 +180,7 @@ export class ClaudeAdapter extends CliAdapter {
       cwd: opts.cwd,
       timeoutMs: opts.timeoutMs,
       signal: opts.signal,
+      onProcess: opts.onProcess,
       onOutput: stream?.onOutput ?? opts.onOutput,
       maxOutputChars: stream ? 64000 : undefined,
     });

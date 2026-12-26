@@ -124,10 +124,19 @@ export const runNativeTurn: RunNativeTurn = async ({
   beginDispatch(member, requestId, options);
   const bound = { ...options };
   let active = true;
+  let processEvents = false;
+  if (options.onProcess)
+    bound.onProcess = (event) => {
+      if (!active || signal?.aborted || (event !== 'spawn' && event !== 'output')) return;
+      processEvents = true;
+      options.onProcess?.(event);
+    };
   if (onOutput)
-    bound.onOutput = (_chunk, _stream, tool) => {
-      if (active && !signal?.aborted && tool && activityLabel(tool))
-        reportTool(onOutput, agentMeta(member).shortName, tool);
+    bound.onOutput = (chunk, _stream, tool) => {
+      if (!active || signal?.aborted) return;
+      // Adapters without process hooks can still prove output, never its meaning.
+      if (!processEvents && chunk) options.onProcess?.('output');
+      if (tool && activityLabel(tool)) reportTool(onOutput, agentMeta(member).shortName, tool);
     };
   let result: AgentRunResult;
   try {

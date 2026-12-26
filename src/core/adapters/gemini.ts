@@ -144,6 +144,7 @@ export class GeminiAdapter extends CliAdapter {
       cwd: opts.cwd,
       timeoutMs: opts.timeoutMs,
       signal: opts.signal,
+      onProcess: opts.onProcess,
       onOutput: opts.onOutput,
     });
     const parsed = parseAntigravity(exec.stdout, opts);

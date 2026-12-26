@@ -288,6 +288,7 @@ export class DshAdapter extends CliAdapter {
         timeoutMs: opts.timeoutMs,
         signal: opts.signal,
         maxOutputChars: 8192,
+        onProcess: opts.onProcess,
         onOutput: stream.push,
       });
       const result = stream.finish();

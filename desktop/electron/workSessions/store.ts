@@ -112,6 +112,8 @@ const round = z.object({
   tokens: count.optional(),
   includedCacheRead: count.optional(),
   inputTokens: count.optional(),
+  outputTokens: count.optional(),
+  cacheRead: count.optional(),
   liveInput: z.boolean().optional(),
   guidance: z.array(z.object({
     id: uuid, text: z.string().max(4000), at: count,
