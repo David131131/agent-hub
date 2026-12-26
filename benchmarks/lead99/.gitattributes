@@ -1,0 +1,3 @@
+# These fixture bytes determine the reference Git commit and check digests.
+seed/** text eol=lf
+checks/*.mjs text eol=lf
