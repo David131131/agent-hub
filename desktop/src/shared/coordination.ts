@@ -10,6 +10,7 @@ export interface StrategyAdvice {
   skills: string[];
 }
 export interface GoalUsage {
+  localPlan?: boolean; elapsedMs?: number; overheadMs?: number;
   calls:number; reported:number; tokens:number; input?:number; output?:number; cacheRead?:number;
   durationMs:number; planningTokens:number; planningCalls:number; failedCalls:number; incomplete:boolean;
   rows:{agent:AgentId; kind:string; status:string; tokens?:number; durationMs?:number; cacheRead?:number}[];
