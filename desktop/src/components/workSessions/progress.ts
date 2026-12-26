@@ -68,6 +68,13 @@ export function extraActivity(round: WorkRound) {
   }
 }
 
+// The native observer reports activity without names. Only the final diff
+// can tell us which paths actually changed.
+export function observedFiles(round: WorkRound) {
+  return round.phase === 'running' && round.ended == null && round.live?.stage === 'executing' &&
+    round.live.lastFileAt != null && round.live.lastFileAt >= Math.max(round.started, round.live.since);
+}
+
 export function activitySince(round: WorkRound, now: number) {
   const live = round.live;
   if (round.phase !== 'running' || round.ended != null || approving(round) ||

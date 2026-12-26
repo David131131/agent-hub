@@ -115,7 +115,10 @@ app.whenReady().then(async()=>{
   await wait('has("Last file change") && has("Modify file") && has("1 min") && !has("No tool details")');
   await check('!/[\\u4e00-\\u9fff]/.test(document.body.innerText)');
   await shot('activity-dark');
-  await step('show("work","zh-CN",{...r,phase:"pending",ended:Date.now(),message:"已生成候选，请核对检查结果。",calls:1,tokens:17480,inputTokens:15980,outputTokens:1500,includedCacheRead:9500,cacheRead:9500,verification:"passed",from:"d1fd60a",head:"b881ced",canReview:true,checks:[{name:"typecheck",state:"passed"}]})');
+  await step('show("work","en",{...r,files:[],live:{...r.live,lastOutputAt:Date.now()-2000}})');
+  await wait('has("Last output") && has("File activity detected") && !has("src/export.ts")');
+  await shot('activity-unverified-dark');
+  await step('show("work","zh-CN",{...r,phase:"pending",ended:Date.now(),files:["src/export.ts"],message:"已生成候选，请核对检查结果。",calls:1,tokens:17480,inputTokens:15980,outputTokens:1500,includedCacheRead:9500,cacheRead:9500,verification:"passed",from:"d1fd60a",head:"b881ced",canReview:true,checks:[{name:"typecheck",state:"passed"}]})');
   await enter('#work summary');
   await wait('el("#work details").open && has("原生输入 15,980") && has("含缓存读取 9,500") && has("输出 1,500")');
   await check('!el("[role=timer]") && !has("0 Token 未上报") && has("17,480 Token")');

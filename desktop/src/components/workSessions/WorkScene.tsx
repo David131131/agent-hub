@@ -5,7 +5,7 @@ import { Activity, FileCode2, FileDiff, ListChecks, MonitorPlay, X } from 'lucid
 import type { WorkRound, WorkSession, WorkSessionProps } from '../../shared/workSessions';
 import { Button } from '../ui/Button';
 import { ActivityClock, CheckActivity, Phase, RoundUsage } from './ProgressLine';
-import { activityLabel, progressMessage, recentActivity } from './progress';
+import { activityLabel, observedFiles, progressMessage, recentActivity } from './progress';
 import { PatchExcerpt } from './PatchExcerpt';
 import { active, checkName, currentCandidate, verificationName } from './model';
 import type { Channel } from './useWorkState';
@@ -94,7 +94,8 @@ export function WorkScene({session,channel,review,preview,wide,close,docked}:Sce
         <div>
           <h4 className={heading}><FileCode2 size={14}/>{tr("本轮文件变动")}{(round.files.length > 0 || !active(round)) && ` · ${round.files.length}`}</h4>
           {round.files.length ? <ul className="space-y-1 max-h-44 overflow-auto font-mono text-[11px] select-text">
-            {round.files.map((file,i) => <li key={i}>{file}</li>)}</ul> : <p>{round.phase === 'checking' ? tr("本轮清单待确认") : tr("暂无文件变动记录")}</p>}
+            {round.files.map((file,i) => <li key={i}>{file}</li>)}</ul> : <p>{observedFiles(round) ? tr("已观察到文件活动，变更清单待核对。") :
+              round.phase === 'checking' ? tr("本轮清单待确认") : tr("暂无文件变动记录")}</p>}
         </div>
         <CheckList round={round}/>
       </> : <div>{tr("开始工作后，这里会显示实际活动、文件变动与检查结果。")}</div>}

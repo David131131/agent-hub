@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 import {describe, expect, it} from 'vitest';
 import type {WorkRound} from '../desktop/src/shared/workSessions.js';
 import type {GoalUsage} from '../desktop/src/shared/coordination.js';
-import {activitySince, approving, extraActivity, needsHelp, progressLabel, progressMessage, queued, recentActivity}
+import {activitySince, approving, extraActivity, needsHelp, observedFiles, progressLabel, progressMessage, queued, recentActivity}
   from '../desktop/src/components/workSessions/progress.js';
 import {usageSummary} from '../desktop/src/components/leadRouting/usage.js';
 import {progress911} from '../desktop/src/i18n/progress911.js';
@@ -77,6 +77,14 @@ describe('Current work and last observed activity',()=>{
     expect(activitySince(round,602900)).toEqual({quiet:false,latest:{kind:'output',at:602800}});
     round.lastToolAt=602900;
     expect(activitySince(round,602900)?.latest?.kind).toBe('tool');
+  });
+
+  it('distinguishes observed file activity from the eventual list of changes',()=>{
+    const live=turn({live:{stage:'executing',since:2500,lastFileAt:3000,lastOutputAt:5000}});
+    expect(live.files).toHaveLength(0);
+    expect(observedFiles(live)).toBe(true);
+    expect(observedFiles({...live,phase:'failed'})).toBe(false);
+    expect(observedFiles(turn({live:{stage:'executing',since:4000,lastFileAt:3000}}))).toBe(false);
   });
 
   it('does not attribute a signal to the wrong clock or prior invocation',()=>{
