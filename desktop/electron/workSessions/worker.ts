@@ -186,9 +186,16 @@ export async function perform(input: Input) {
   const policy: WorkerPolicy = {
     mode: 'ask',
     approve: async (request, abort) => {
-      const yes = await approve?.(request, abort);
-      if (yes) await validate();
-      return !!yes;
+      round.awaitingApproval = true;
+      notify();
+      try {
+        const yes = await approve?.(request, abort);
+        if (yes) await validate();
+        return !!yes;
+      } finally {
+        delete round.awaitingApproval;
+        if (!signal.aborted) notify();
+      }
     },
   };
   let nextId: string | undefined;

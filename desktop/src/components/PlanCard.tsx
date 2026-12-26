@@ -159,10 +159,10 @@ export function PlanCard({
       {decision === 'pending' && conflicts.length > 0 && (
         <div className="mx-4 mt-2 text-xs leading-5 text-warn" role="status">
           {conflicts.map(t => <p key={t.id}>
-            {t.title}{tr(" · Lead 建议 ")}{agentMeta(t.agent!).shortName}{tr("，自动分配为")}
-            {automatic.get(t.id)?.noneAvailable ? tr("暂不可用") : agentMeta(automatic.get(t.id)!.agent).shortName}。
+            {t.title}{tr(" · Lead 建议 ")}{agentMeta(t.agent!).shortName}{tr(" · 批量执行默认 ")}
+            {automatic.get(t.id)?.noneAvailable ? tr("暂不可用") : agentMeta(automatic.get(t.id)!.agent).shortName}
           </p>)}
-          {onCoordinate && tr("协调时按计划确认人选。")}{tr("批量执行前请在任务详情中指定负责人。")}
+          {onCoordinate ? tr("协调时按计划确认人选。批量执行前请在任务详情中指定负责人。") : tr("批量执行前请在任务详情中指定负责人。")}
           <button type="button" className="ml-1 underline" onClick={() => setShowTasks(true)}>{tr("查看分工")}</button>
         </div>
       )}

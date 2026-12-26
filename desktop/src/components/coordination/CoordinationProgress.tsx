@@ -26,6 +26,11 @@ type Screen = {type:'evidence';taskId?:string} | {type:'stop';taskId?:string} |
   {type:'repair';taskId:string} | {type:'consult'} |
   {type:'reassign';taskId:string;source:CoordinationRecord};
 
+function activityLabel(label: string) {
+  const skipped = "已跳过 · ";
+  return label.startsWith(skipped) ? tr(skipped)+label.slice(skipped.length) : tr(label);
+}
+
 const stoppable = (task: CoordinatedTask) =>
   ['queued','running','waiting','checking','confirming'].includes(task.phase);
 
@@ -91,7 +96,7 @@ export function CoordinationProgress(props: ProgressProps) {
       <h4 className="font-semibold text-sm">{grant.goal}</h4>
       <LeadGuidance record={record} stale={stale} assist={onAssistance} work={onOpenWork}
         evidence={id=>show({type:'evidence',taskId:id})}/>
-      <p className="text-ink-secondary">{record.message}</p>
+      <p className="text-ink-secondary">{tr(record.message)}</p>
       <p className="text-ink-secondary tabular-nums">{tr("已调用 {0} / {1} 次 ·",calls,grant.callLimit)}
         {phase==='draft'?tr(" 仅生成草稿，未派发"):tr(" 授权截止 ") + new Date(grant.expiresAt).toLocaleString()}</p>
       {phase!=='draft' && <p className="text-ink-secondary tabular-nums">
@@ -113,7 +118,7 @@ export function CoordinationProgress(props: ProgressProps) {
           <p>{grant.tasks.length===1?tr("单人执行"):grant.afterFirst?tr("依次执行"):tr("允许并行")}{grant.combine && tr(" · 组合检查")}</p>
           {grant.tasks.map(row=><details key={row.taskId}>
             <summary className="cursor-pointer">{row.label} · {row.title}</summary>
-            <p>{row.member} · {row.reason} {row.liveInput && phase!=='draft' && tr(" · 申请实时补充")}</p>
+            <p>{row.member} · {tr(row.reason)} {row.liveInput && phase!=='draft' && tr(" · 申请实时补充")}</p>
             <p>{tr("工作会话　")}{tasks.find(t=>t.taskId===row.taskId)?.sessionId || tr("未记录")}</p>
             {row.candidateId && <p>{tr("原候选　")}{row.candidateId} · {row.candidateHead || tr("未记录版本")}</p>}
             <p className="whitespace-pre-wrap">{row.prompt}</p>
@@ -141,9 +146,9 @@ export function CoordinationProgress(props: ProgressProps) {
               {!task ? tr("尚无任务记录") : phase==='draft' && task.phase==='queued' ? tr("草稿未发送") : taskLabel(task.phase)}
             </span>
           </div>
-          {task?.message && <p className="text-ink-secondary">{task.message}</p>}
+          {task?.message && <p className="text-ink-secondary">{tr(task.message)}</p>}
           {round && <>
-            {!!round.activity.length && <p className="text-ink-secondary truncate" title={round.activity.at(-1)}>{tr("最近活动 · ")}{round.activity.at(-1)}</p>}
+            {!!round.activity.length && <p className="text-ink-secondary truncate" title={round.activity.at(-1)}>{tr("最近活动 · ")}{activityLabel(round.activity.at(-1)!)}</p>}
             <p className="flex gap-x-2 flex-wrap items-center text-ink-muted">
               {round.head && <code title={round.head}>{round.head.slice(0,10)}</code>}
               <span>{round.files.length===1 ? tr("1 个变更文件") : tr("{0} 个变更文件",round.files.length)}</span>
@@ -178,7 +183,7 @@ export function CoordinationProgress(props: ProgressProps) {
       </div>
       {combination ? <>
         <p className={combination.stale || combination.phase==='conflict' ? 'text-warn':'text-ink-secondary'}>
-          {verification(combination)} · {combination.message}</p>
+          {verification(combination)} · {tr(combination.message)}</p>
         <div className="flex flex-wrap gap-2">{buttons(combination)}</div>
         {combination.canReview && previewable(combination) && <InlineResults runId={combination.id}/>}
       </> : <p className="text-ink-muted">{tr("个人检查不代表最终版本已通过验收。")}</p>}

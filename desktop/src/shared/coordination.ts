@@ -18,6 +18,7 @@ export interface CoordinationChoice {
   minutes: number; // 5–180
 }
 export interface TaskGrant extends TaskChoice {
+  acceptance?: string; // frozen when approved, separate from the worker prompt
   fingerprint: string;
   label: string;
   prompt: string;
@@ -38,7 +39,7 @@ export interface CoordinationGrant extends CoordinationChoice {
   tasks: TaskGrant[];
   expiresAt: number;
 }
-export type LeadSignalKind = 'duplicate' | 'overlap' | 'noCriteria' | 'waiting' | 'quiet' | 'blocked' |
+export type LeadSignalKind = 'confirmation' | 'duplicate' | 'overlap' | 'noCriteria' | 'waiting' | 'quiet' | 'blocked' |
   'conflict' | 'failed' | 'stale' | 'unverified' | 'budget' | 'unknownUsage' | 'interrupted' |
   'noChange' | 'stopped' | 'review' | 'running' | 'draft' | 'deliveryUnknown' | 'separate';
 export interface LeadSignal {
@@ -126,6 +127,7 @@ export interface CoordinationProps {
   client: CoordinationClient;
   coordinationId?: string; // persisted after start or draft
   reviewers: ConsultationMember[];
+  refreshRequest?: number; // explicit local progress request
   repairDrafts?: string[]; // task IDs already sent to the work draft
   onOpenWork: (sessionId: string) => void;
   onReview: (runId: string) => void;

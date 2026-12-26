@@ -349,7 +349,6 @@ export async function verify(opts: {
         const current = { index: checks.length + 1, total,
           name: /^(npm|pnpm|yarn|bun) run (typecheck|test|build|test:smoke)( -- --testTimeout=60000)?$/.test(cmd.name)
             ? cmd.name : '项目检查' };
-        progress(title);
         if (opts.permissions?.mode === 'ask') {
           const detail = cmd.smokeEntry || JSON.stringify(cmd.argv);
           if (batch && JSON.stringify(manifest(temp)) !== approvedScripts) batch = undefined;
@@ -358,10 +357,12 @@ export async function verify(opts: {
           if (signal?.aborted) break;
           if (!allowed) {
             opts.onProgress?.(undefined);
+            progress('已跳过 · ' + cmd.name);
             record({ name: cmd.name, state: 'skipped', detail: '你已拒绝运行这项检查' });
             continue;
           }
         }
+        progress(title);
         const started = Date.now();
         opts.onProgress?.({ ...current, started });
         let lastOutput = 0;

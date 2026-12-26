@@ -32,7 +32,7 @@ export function useProjectStatus(client:HubClient, project:ProjectEntry|null, se
   const changes=snapshot && snapshot.dir===dir && snapshot.key===key && snapshot.tick===tick ? snapshot.value : undefined;
   const notice=!hidden && (changes?.kind==='timeout'||changes?.kind==='unavailable') && (
     <div role="status" className="flex items-center gap-2 px-4 py-1 text-xs bg-warn-soft text-warn">
-      <span className="truncate flex-1">{project?.name}{tr(" 的 Git 状态")}{changes.kind==='timeout'?tr("检查超时"):tr("暂时无法读取")}{tr("，仍可查看对话。")}</span>
+      <span className="truncate flex-1">{project?.name}{changes.kind==='timeout'?tr(" 的 Git 状态检查超时"):tr(" 的 Git 状态暂时无法读取")}{tr("，仍可查看对话。")}</span>
       <Button size="sm" variant="ghost" onClick={refresh}>{tr("重试")}</Button>
       <Button size="sm" variant="ghost" onClick={()=>hide(true)}>{tr("稍后检查")}</Button>
     </div>

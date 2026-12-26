@@ -7,6 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 
+const handoff = process.argv.includes('--handoff-test');
 const { data, projectsDir, agents } = isolatedDesktop({ review: false });
 const config = join(data, 'config.json');
 writeFileSync(
@@ -14,7 +15,7 @@ writeFileSync(
   JSON.stringify({
     ...JSON.parse(readFileSync(config, 'utf8')),
     lead: 'codex',
-    enabledAgents: ['codex'],
+    enabledAgents: handoff ? ['codex','claude'] : ['codex'],
     reviewer: 'codex',
   }),
 );
@@ -56,7 +57,10 @@ const plan = {
   ],
 };
 const calls = join(data, 'calls');
-function fixture(plan, calls) {
+if (handoff) {
+  writeFileSync(agents.claude.bin, '#!/bin/sh\ncase "$1" in\n --version) echo "2.1.0 (Claude Code)" ;;\n auth) echo \'{"loggedIn":true}\' ;;\n *) echo unexpected >> "' + calls + '"; exit 1 ;;\nesac\n', {mode:0o755});
+}
+function fixture(plan, calls, handoff) {
   const fs = require('node:fs');
   const args = process.argv.slice(2);
   if (args[0] === '--version') {
@@ -74,6 +78,7 @@ function fixture(plan, calls) {
   fs.appendFileSync(calls, process.cwd() + '\n');
   console.log(JSON.stringify({ type: 'thread.started', thread_id: require('node:crypto').randomUUID() }));
   if (readonly) fs.writeFileSync(out, JSON.stringify({ reply: '我建议两步完成，第二项沿用第一项的筛选逻辑。', plan }));
+  else if (handoff) { console.error('fixture failed'); process.exit(4); }
   else if (input.includes('在输入时重新渲染')) {
     if (!fs.readFileSync('search.js', 'utf8').includes('rows.filter')) process.exit(4);
     fs.appendFileSync('view.js', "\ninput.addEventListener('input',draw);");
@@ -87,7 +92,7 @@ function fixture(plan, calls) {
 }
 writeFileSync(
   agents.codex.bin,
-  '#!/usr/bin/env node\n(' + fixture.toString() + ')(' + JSON.stringify(plan) + ',' + JSON.stringify(calls) + ')\n',
+  '#!/usr/bin/env node\n(' + fixture.toString() + ')(' + JSON.stringify(plan) + ',' + JSON.stringify(calls) + ',' + handoff + ')\n',
   { mode: 0o755 },
 );
 async function search() {
@@ -176,6 +181,36 @@ app.once('browser-window-created', (_, win) => {
       const status = 'agentHub.coordinate(...' + JSON.stringify([dir, cid, last.id, { type: 'status', id }]) + ')';
       await until(status + '.then(r=>!!r.ended)');
       const record = await js(status);
+      if (handoff) {
+        assert.equal(record.phase,'failed',JSON.stringify(record));
+        const offer=record.advice.offers.find(o=>o.taskId==='filter');
+        assert.ok(offer?.members.some(m=>m.id==='claude'));
+        await until("document.body.innerText.includes('调整分工草稿')");
+        await click('调整分工草稿');
+        const select="document.querySelector('select[aria-label=\"接收成员\"]')";
+        await until('!!'+select);
+        await js("(()=>{const el="+select+";el.value='claude';el.dispatchEvent(new Event('change',{bubbles:true}))})()");
+        await until("document.body.innerText.includes('确认生成独立草稿')");
+        await click('确认生成独立草稿');
+        await until("document.body.innerText.includes('打开独立草稿')");
+        const fresh=await js(status);
+        const receipt=fresh.tasks[0].reassigned;
+        assert.equal(receipt.member,'claude');
+        const request={type:'list'};
+        const state=await js('agentHub.workSessions(...'+JSON.stringify([dir,request])+')');
+        const draft=state.sessions.find(s=>s.id===receipt.sessionId);
+        assert.equal(draft.draft,offer.text);
+        assert.equal(draft.rounds.length,0);
+        assert.equal(readFileSync(calls,'utf8').trim().split('\n').length,2);
+        assert.equal(fresh.calls,1);
+        assert.equal(approved,1);
+        assert.equal(await search(), before);
+        await capture('handoff');
+        console.log('PASS failed turn, confirmed reassignment through preload, independent draft, zero dispatch');
+        clearTimeout(timer);
+        app.exit(0);
+        return;
+      }
       assert.equal(record.phase, 'completed', JSON.stringify(record));
       assert.equal(record.calls, 2);
       assert.equal(approved, 1);
@@ -196,6 +231,14 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(record.tasks[1].round.from, record.tasks[0].round.head);
       const combo = record.combination;
       assert.equal(combo.phase, 'pending');
+      assert.deepEqual(record.tasks.map(t=>t.evidence), ['current','current']);
+      assert.equal(record.advice.strategy, 'sequence');
+      assert.deepEqual(record.advice.criteria.map(c=>c.acceptance), ['按关键字筛选结果','搜索午餐后不再显示咖啡']);
+      assert.deepEqual(record.advice.criteria.map(c=>c.head), [combo.head,combo.head]);
+      assert.equal(record.advice.signals[0].kind,'review');
+      assert.ok(!record.advice.signals.some(s=>s.kind==='budget'));
+      await until("!!document.querySelector('[data-criteria]')");
+      await js("document.querySelector('[data-criteria]').open=true");
       assert.equal(await search(), before);
       assert.ok(!JSON.stringify(record).includes('thread_id'));
       await until("document.body.innerText.includes('协调结束')");
@@ -205,8 +248,15 @@ app.once('browser-window-created', (_, win) => {
       const decide = (action) => js('agentHub.decideReview(...' + JSON.stringify([combo.id, combo.head, action]) + ')');
       await decide('accept');
       assert.equal(await search(), '午餐');
+      const applied=await js(status);
+      assert.equal(applied.combination.phase,'published');
+      assert.ok(!applied.combination.stale);
+      assert.ok(!applied.advice.signals.some(s=>s.kind==='review'));
       await decide('undo');
       assert.equal(await search(), before);
+      const undone=await js(status);
+      assert.ok(undone.advice.signals.some(s=>s.kind==='stale'));
+      assert.ok(!undone.advice.criteria.some(c=>c.head===combo.head && c.state==='checksPassed'));
       assert.ok(existsSync(calls));
       const log = readFileSync(calls, 'utf8').trim().split('\n');
       assert.equal(log.length, 3);

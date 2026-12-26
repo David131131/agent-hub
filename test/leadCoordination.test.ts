@@ -17,9 +17,10 @@ let confirm: (s: string) => Promise<boolean>;
 let fail = false;
 const list = () => work.command(dir, { type: 'list' });
 async function open() {
+  const reviewer = new MockAdapter('claude', () => { throw Error('Unexpected reassignment dispatch'); });
   projects = new ProjectSessions(
     () => {},
-    async (path) => Hub.open(path, { adapters: { codex: worker } }),
+    async (path) => Hub.open(path, { adapters: { codex: worker, claude: reviewer } }),
     async () => true,
   );
   await projects.open(dir);
@@ -254,4 +255,39 @@ it('blocks a second job, permission change and project removal between worker tu
   const remove = vi.fn(async () => undefined);
   await expect(projects.remove(dir, remove)).rejects.toThrow();
   expect(remove).not.toHaveBeenCalled();
+});
+
+it('offers a version-bound handoff, confirms only the reviewed text, and never dispatches the new draft', async () => {
+  projects.stopAll();
+  writeFileSync(join(home, 'config.json'), JSON.stringify({lead:'codex',enabledAgents:['codex','claude'],review:false}));
+  await open();
+  plan.tasks[0].agent='codex';
+  const setup=await prepare();
+  expect(setup.advice?.criteria[0]).toMatchObject({state:'planned',acceptance:'能找到午餐'});
+  fail=true;
+  const {grant}=await act({type:'start',revision:setup.revision,choice:setup.suggested}) as CoordinationRecord;
+  const record=await finish(grant.id);
+  const offer=record.advice?.offers?.[0];
+  expect(offer?.members.map(m=>m.id)).toEqual(['claude']);
+  expect(offer?.text).toContain('能找到午餐');
+  expect(offer?.text).not.toContain('test failure');
+  const command={type:'reassign',id:grant.id,taskId:'a',member:'claude',fingerprint:offer!.members[0].fingerprint,revision:offer!.revision} as const;
+  const calls=worker.calls.length;
+  await expect(act({...command,revision:'0'.repeat(64)})).rejects.toThrow();
+  await expect(act({...command,fingerprint:'0'.repeat(64)})).rejects.toThrow();
+  await expect(act({...command,text:'do something else'} as CoordinationAction)).rejects.toThrow();
+  const first=list().sessions[0];
+  work.command(dir,{type:'draft',projectKey:grant.projectKey,id:first.id,text:'用户的原稿'});
+  await expect(act(command)).rejects.toThrow();
+  const fresh=(await finish(grant.id)).advice!.offers![0];
+  const next={...command,revision:fresh.revision};
+  const updated=await act(next) as CoordinationRecord;
+  expect(updated.tasks[0].reassigned?.member).toBe('claude');
+  expect(updated.advice?.offers ?? []).toEqual([]);
+  expect(list().sessions.find(s=>s.id===first.id)?.draft).toBe('用户的原稿');
+  expect(list().sessions.find(s=>s.id===updated.tasks[0].reassigned?.sessionId)).toMatchObject({draft:fresh.text,rounds:[]});
+  expect(worker.calls).toHaveLength(calls);
+  await expect(act(next)).rejects.toThrow();
+  await expect(act({type:'repair',id:grant.id,taskId:'a'})).rejects.toThrow();
+  expect(list().sessions).toHaveLength(2);
 });

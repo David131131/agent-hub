@@ -97,7 +97,7 @@ it('reports checks as they finish without copying command output to progress', a
       events.push(item.name + ' ' + item.state);
     },
     permissions:{mode:'ask', approve: async req => req.title.includes('typecheck')}});
-  expect(events).toEqual(['基线 · npm run typecheck','npm run typecheck passed','基线 · npm run test','npm run test skipped']);
+  expect(events).toEqual(['基线 · npm run typecheck','npm run typecheck passed','已跳过 · npm run test','npm run test skipped']);
   expect(checks.map(c => c.state)).toEqual(['passed','skipped']);
 });
 it('keeps successful test counts visible above noisy warnings, never trusts them as a verdict', async () => {

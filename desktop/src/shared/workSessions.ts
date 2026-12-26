@@ -27,6 +27,7 @@ export type WorkPhase =
   | 'stopped'
   | 'interrupted';
 export interface WorkRound {
+  awaitingApproval?: boolean; // transient, never a new permission
   id: string; // runId, also the request identifier
   taskId: string;
   prompt: string;
@@ -72,6 +73,7 @@ export interface WorkSession {
 export type WorkPair = [string, string];
 export type WorkVersions = [string | null, string | null]; // candidate run IDs, ordered like ids
 export interface WorkCombination {
+  awaitingApproval?: boolean;
   id: string; // run ID
   inputs: WorkPair;
   heads: WorkPair;

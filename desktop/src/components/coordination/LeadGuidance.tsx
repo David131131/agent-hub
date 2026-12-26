@@ -7,6 +7,7 @@ import { criterionState, needsAttention, type Criterion } from './guidance';
 
 function signalText(kind: LeadSignalKind) {
   const messages: Record<LeadSignalKind,string> = {
+    confirmation: tr("正在等待批准，请查看 Agent Hub 的确认窗口。"),
     duplicate: tr("任务可能重复，请核对分工范围。"),
     overlap: tr("可能修改相同文件，请核对先后顺序。"),
     noCriteria: tr("缺少验收标准，请先明确怎样算完成。"),
@@ -45,9 +46,10 @@ export function PlanAdvice({setup,choice}:{setup:CoordinationSetup;choice:Coordi
   if (!advice) return null;
   const strategy=choice.tasks.length===1 ? 'single' : choice.afterFirst ? 'sequence' : 'parallel';
   const reason=strategy==='single' ? tr("一项任务由一位成员完成，无需交接。") :
-    strategy==='sequence' ? setup.forcedSequence || tr("先取得第一项的候选版本，再开始第二项。") :
+    strategy==='sequence' ? (setup.forcedSequence && tr(setup.forcedSequence)) || tr("先取得第一项的候选版本，再开始第二项。") :
       tr("两项任务可各自推进，完成后核对各自的改动。");
   const signals=advice.signals.filter(s=>(!s.taskId || choice.tasks.some(t=>t.taskId===s.taskId)) &&
+    (s.kind!=='budget' || setup.remaining===undefined || setup.remaining<choice.tasks.length) &&
     (choice.tasks.length>1 || !['duplicate','overlap'].includes(s.kind)));
   return <div className="px-4 mt-1 text-ink-secondary" data-lead-advice="">
     <p>{strategy===advice.strategy ? tr("建议理由") : tr("当前安排")} · {reason}</p>

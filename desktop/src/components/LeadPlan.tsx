@@ -13,7 +13,7 @@ type Host = Omit<CoordinationProps, 'messageId' | 'plan' | 'coordinationId' | 'o
 };
 export const CoordinationContext = createContext<Host | undefined>(undefined);
 
-function OpenPlan({ host, message, onBack }: { host: Host; message: ChatMessage; onBack: () => void }) {
+function OpenPlan({ host, message, onBack, refreshRequest }: { refreshRequest?: number; host: Host; message: ChatMessage; onBack: () => void }) {
   const [reviewers, setReviewers] = useState<ConsultationMember[]>([]);
   const { roster, dir } = host;
   useEffect(() => {
@@ -35,6 +35,7 @@ function OpenPlan({ host, message, onBack }: { host: Host; message: ChatMessage;
     <CoordinationCard
       key={message.coordinationId ? host.resultVersion : 'plan'}
       {...host}
+      refreshRequest={refreshRequest}
       messageId={message.id}
       plan={{...message.plan!, tasks:schedule(message.plan!,true).waves.flat()}}
       coordinationId={message.coordinationId}
@@ -45,7 +46,7 @@ function OpenPlan({ host, message, onBack }: { host: Host; message: ChatMessage;
   );
 }
 
-export function LeadPlan({ message, children }: { message: ChatMessage; children: (open?: () => void) => ReactNode }) {
+export function LeadPlan({ message, children, refreshRequest }: { refreshRequest?: number; message: ChatMessage; children: (open?: () => void) => ReactNode }) {
   const host = useContext(CoordinationContext);
   const [open, setOpen] = useState(false);
   const pending = !message.planDecision || message.planDecision === 'pending';
@@ -62,6 +63,6 @@ export function LeadPlan({ message, children }: { message: ChatMessage; children
         </p>
       </>
     );
-  if (open || message.coordinationId) return <OpenPlan host={host} message={message} onBack={() => setOpen(false)} />;
+  if (open || message.coordinationId) return <OpenPlan refreshRequest={refreshRequest} host={host} message={message} onBack={() => setOpen(false)} />;
   return children(() => setOpen(true));
 }

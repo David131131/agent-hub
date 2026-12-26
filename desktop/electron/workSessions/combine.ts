@@ -93,9 +93,16 @@ export async function combine(
           permissions: {
             mode: 'ask',
             approve: async (req, stop) => {
-              if (!(await approve?.(req, stop))) return false;
-              await validate();
-              return true;
+              combo.awaitingApproval = true;
+              notify();
+              try {
+                if (!(await approve?.(req, stop))) return false;
+                await validate();
+                return true;
+              } finally {
+                delete combo.awaitingApproval;
+                if (!signal.aborted) notify();
+              }
             },
           },
           progress: (message) => {

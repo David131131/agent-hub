@@ -33,5 +33,6 @@ export const coordinationAction = z.discriminatedUnion('type', [
   z.object({ type: z.literal('start'), revision, choice }).strict(),
   z.object({ type: z.literal('status'), id }).strict(),
   z.object({ type: z.literal('stop'), id, taskId: taskId.optional() }).strict(),
+  z.object({type:z.literal('reassign'), id, taskId, member:agentIdSchema, fingerprint:revision, revision}).strict(),
   z.object({ type: z.literal('repair'), id, taskId }).strict(),
 ]);

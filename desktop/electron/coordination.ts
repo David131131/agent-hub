@@ -1,3 +1,5 @@
+import { planAdvice, progressAdvice, reassignmentOffers, uncertainDelivery } from './leadAdvice.js';
+import type { Reassignment } from '../src/shared/coordination.js';
 import { tr } from '../src/i18n/index.js';
 import { repairBrief } from '../src/shared/repairBrief.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -23,6 +25,8 @@ import type { ProjectSessions } from './sessions.js';
 import { coordinationAction } from './coordinationSchema.js';
 
 interface Work {
+  searchStatus(dir:string, id:string): string | undefined;
+  reassignCoordination(dir:string, input:Reassignment): Promise<CoordinationRecord>;
   command(dir: string, action: WorkCommand): WorkState;
   isCoordinating(dir: string): boolean;
   startCoordination(
@@ -97,6 +101,7 @@ export function bindTasks(plan: Plan, setup: CoordinationSetup, choice: Coordina
       fingerprint: member.fingerprint,
       label: member.label,
       prompt,
+      acceptance: task.acceptance,
       lastId: session?.lastId,
       candidateId: session?.candidateId,
       reason:
@@ -239,6 +244,7 @@ export class LeadCoordinator {
       draftOnly: !state.warning && !state.busy && !!eligible.size && !git,
       remaining: state.remaining,
     };
+    setup.advice = planAdvice(plan,setup);
     return { setup, plan, authorization };
   }
   private async authorize(
@@ -340,7 +346,32 @@ export class LeadCoordinator {
       draft,
     );
   }
-  async handle(dir: string, cid: string, mid: string, input: CoordinationAction) {
+  private advise(dir: string, cid: string, mid: string, record: CoordinationRecord) {
+    const {identity,workspace,message}=this.context(dir,cid,mid);
+    const {grant}=record;
+    if (identity!==grant.projectKey || grant.messageId!==mid || grant.conversationId!==cid || message.coordinationId!==grant.id)
+      throw changed();
+    // In a work round "waiting" also covers the native concurrency queue.
+    // Keep the stored phase unchanged, and only point to a real assistance request.
+    const tasks=record.tasks.map(task=>{
+      if (task.phase==='waiting' && task.sessionId && this.work.searchStatus(dir,task.sessionId)==='queued')
+        return {...task,phase:'queued' as const};
+      return task;
+    });
+    const snapshot={...record,tasks};
+    const advice=progressAdvice(snapshot);
+    if (record.ended && tasks.some(t=>!t.reassigned &&
+        (t.phase==='blocked' || t.phase==='failed' || t.round?.verification==='failed'))) {
+      const state=this.work.command(dir,{type:'list'});
+      advice.offers=reassignmentOffers(snapshot,state,workspace.state.permissionMode);
+    }
+    return {...snapshot,advice};
+  }
+  async handle(dir:string, cid:string, mid:string, input:CoordinationAction): Promise<CoordinationSetup | CoordinationRecord> {
+    const result=await this.execute(dir,cid,mid,input);
+    return 'grant' in result ? this.advise(dir,cid,mid,result) : result;
+  }
+  private async execute(dir: string, cid: string, mid: string, input: CoordinationAction) {
     const action = coordinationAction.parse(input);
     const { workspace, message, identity } = this.context(dir, cid, mid);
     if (action.type === 'prepare') return (await this.prepare(dir, cid, mid)).setup;
@@ -368,6 +399,25 @@ export class LeadCoordinator {
     if (action.type === 'status') return record;
     if (action.taskId && !grant.tasks.some((t) => t.taskId === action.taskId)) throw changed();
     if (action.type === 'stop') return this.work.stopCoordination(dir, action.id, action.taskId);
+    if (action.type==='reassign') {
+      // Confirmation is the explicit draft preview in the card. Nothing is
+      // dispatched here. A future worker run requires its own approval.
+      if (this.confirming.has(identity) || this.work.isCoordinating(dir)) throw changed();
+      this.sessions.assertFree(dir);
+      const offer=this.advise(dir,cid,mid,record).advice.offers?.find(o=>o.taskId===action.taskId);
+      if (!offer || action.revision!==offer.revision ||
+          !offer.members.some(m=>m.id===action.member && m.fingerprint===action.fingerprint && !m.blocked))
+        throw Error('接手草稿已失效，请刷新分工。');
+      this.confirming.add(identity);
+      try {
+        return await this.work.reassignCoordination(dir,{
+          id:grant.id,projectKey:identity,taskId:action.taskId,member:action.member,
+          fingerprint:action.fingerprint,text:offer.text,
+        });
+      } finally {
+        this.confirming.delete(identity);
+      }
+    }
     const task = record.tasks.find((t) => t.taskId === action.taskId);
     const member = grant.tasks.find((t) => t.taskId === action.taskId);
     const round = task?.round;
@@ -375,7 +425,8 @@ export class LeadCoordinator {
       !record.ended ||
       !round ||
       !member ||
-      !task?.sessionId ||
+      !task?.sessionId || task.reassigned || uncertainDelivery(task) ||
+      (round.head ? task.evidence!=='current' : !!task.evidence) ||
       !(round.phase === 'failed' || round.verification === 'failed') ||
       latest.message.repairDrafts?.includes(action.taskId)
     )

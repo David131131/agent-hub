@@ -23,6 +23,7 @@ const task = z.object({
   liveInput: z.boolean().optional(),
   fingerprint: key,
   label: name,
+  acceptance: z.string().max(16000).optional(),
   prompt: z.string().trim().min(1).max(16000),
   lastId: run.optional(),
   candidateId: run.optional(),

@@ -98,7 +98,8 @@ export function changes(setup: CoordinationSetup, choice: CoordinationChoice) {
 export const running = (record: CoordinationRecord) => ['running','combining'].includes(record.phase);
 
 export function canRepair(record: CoordinationRecord, task: CoordinatedTask) {
-  return !!record.ended && !running(record) && record.phase !== 'draft' && !!task.sessionId && !!task.round &&
+  return !task.reassigned && !task.round?.guidance?.some(g=>g.status==='unknown'||g.status==='sending') &&
+    !!record.ended && !running(record) && record.phase !== 'draft' && !!task.sessionId && !!task.round &&
     (task.round.phase === 'failed' || task.round.verification === 'failed');
 }
 

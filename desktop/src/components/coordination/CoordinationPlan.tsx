@@ -83,7 +83,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
         </span>
       </div>
       <div className={hint}>
-        <p>{reason || tr("分工理由未提供")}</p>
+        <p>{reason ? tr(reason) : tr("分工理由未提供")}</p>
         {setup.advice && <p className="whitespace-pre-wrap select-text"><span className="text-ink-muted">{tr("验收")} · </span>
           {acceptance || tr("原计划未列出验收条件")}</p>}
       </div>
@@ -174,7 +174,7 @@ export function CoordinationPlan({setup,plan,pending,stale,refresh,submit,onBack
       {pair && <div className="space-y-2">
         <label className={input}><input type="checkbox" disabled={!!dependency} checked={choice.afterFirst}
           onChange={e=>update({...choice,afterFirst:e.target.checked})}/>{tr("第二项等待第一项产出新候选")}</label>
-        {dependency && <p className="text-xs text-warn">{dependency}</p>}
+        {dependency && <p className="text-xs text-warn">{tr(dependency)}</p>}
         <label className={input}><input type="checkbox" checked={choice.combine}
           onChange={e=>update({...choice,combine:e.target.checked})}/>{tr("组合两个候选并检查")}</label>
       </div>}

@@ -27,7 +27,7 @@ export function Evidence({result, title, close, prompt, acceptance, unconfirmed}
     <div className="space-y-1">
       <strong>{title}</strong>
       <p>{combo ? combinationLabel[result.phase] : taskLabel(result.phase)} · {unconfirmed ? tr("版本未核实，检查仅供参考") : verification(result)}</p>
-      {result.message && <p className="text-ink-secondary">{result.message}</p>}
+      {result.message && <p className="text-ink-secondary">{tr(result.message)}</p>}
     </div>
     <div className={box + ' select-text'}>
       <p>{tr("运行号　")}{result.id}</p>

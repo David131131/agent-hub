@@ -121,6 +121,11 @@ function Card(props: CoordinationProps) {
     void Promise.resolve().then(() => { if (live) void refresh(); });
     return () => { live = false; };
   }, []);
+  const lastRequest = useRef(props.refreshRequest);
+  useEffect(() => {
+    if (props.refreshRequest && props.refreshRequest !== lastRequest.current) schedule();
+    lastRequest.current = props.refreshRequest;
+  }, [props.refreshRequest]);
   const watch = !record || (!record.ended && running(record));
   useEffect(() => {
     if (!watch) return;

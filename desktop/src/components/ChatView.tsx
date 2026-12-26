@@ -4,6 +4,7 @@ import { pairedReviews } from './inspection/chatResults';
 import { DirectAction } from './DirectAction';
 import { PageContext, useWorkbench } from './workbench';
 import { pageSize, transcriptPage } from '../shared/desktop';
+import { progressQuery } from '../../../src/core/leadIntent';
 import { CoordinationContext, LeadPlan } from './LeadPlan';
 import { useMemo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BookmarkPlus, AlertCircle, ArrowUp, ClipboardList, Loader2, UsersRound, X } from 'lucide-react';
@@ -242,8 +243,9 @@ export function ChatView({
   const { mode, files } = draft;
   const agent = config.enabledAgents.includes(draft.agent) ? draft.agent : config.lead;
   const leadHost=useContext(CoordinationContext);
+  const [progressRequest,requestProgress]=useState<{id:string; nonce:number}>();
   const progressTarget=leadHost && mode==='chat' && !files.length &&
-    /^(?:\/progress|(?:现在|目前)?(?:进度(?:如何|怎么样)?|做到哪(?:一步)?了|工作进度))[？?。！!]*$/i.test(input.trim())
+    progressQuery(input)
     ? [...messages].reverse().find(m=>m.coordinationId)?.id : undefined;
   const localPreview=!!onPreview && mode==='chat' && !files.length && previewCommand(input);
   const disabled = sending || (!progressTarget && !localPreview && (isThinking || isRunning || (mode === 'chat' && !leadReady)));
@@ -277,7 +279,7 @@ export function ChatView({
     const trimmed = input.trim();
     if ((!trimmed && !files.length) || disabled) return;
     setPage(undefined);
-    if(progressTarget && leadHost){setInput('');setError('');leadHost.locate(progressTarget);return;}
+    if(progressTarget && leadHost){setInput('');setError('');requestProgress(prev=>({id:progressTarget,nonce:(prev?.nonce??0)+1}));leadHost.locate(progressTarget);return;}
     if(localPreview){setInput('');setError('');onPreview?.();return;}
     if (mode === 'chat' && !files.length) return onSend(trimmed);
     setSending(true);
@@ -618,7 +620,7 @@ export function ChatView({
 
                     {msg.plan ? (
                       <div ref={msg === messages.at(-1) && (!msg.planDecision || msg.planDecision === 'pending') ? pendingPlan : undefined}>
-                        <LeadPlan message={msg}>{open=><PlanCard
+                        <LeadPlan message={msg} refreshRequest={progressRequest?.id===msg.id?progressRequest.nonce:undefined}>{open=><PlanCard
                           onCoordinate={open}
                           busy={busy}
                           plan={msg.plan!}
