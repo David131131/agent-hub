@@ -107,10 +107,16 @@ export async function perform(input: Input) {
   const seed = input.inherited;
   const pin = input.binding?.autonomy && { ...input.binding.autonomy };
   const continuing = pin?.kind === 'continue';
-  const continuation = checkContinuation(pin, !!input.binding?.requireNativeResume, item, round, seed, input.binding?.grantId);
-  if (continuing && (input.grouped || member.engine !== 'native' || member.resume !== 'native' ||
+  const continuation = checkContinuation(
+    pin, !!input.binding?.requireNativeResume, item, round, seed, input.binding?.grantId,
+  );
+  if (
+    continuing &&
+    (input.grouped || member.engine !== 'native' || member.resume !== 'native' ||
       member.id !== session.member.id || member.fingerprint !== session.member.fingerprint ||
-      item.checkout?.mode !== mode)) throw stale();
+      item.checkout?.mode !== mode)
+  )
+    throw stale();
   const fork = session.forkedFrom;
   if (fork && !session.candidateId &&
     (!seed || fork.sessionId !== seed.owner || fork.candidateId !== seed.runId || fork.head !== seed.head))
@@ -284,6 +290,13 @@ export async function perform(input: Input) {
       if (!(await G.isClean(cwd))) throw Error('上轮工作目录存在未保存改动，已保留现场。请检查运行记录。');
       continuation.checkCheckout();
       const resumeId = checkout.nativeId;
+      const checkStart = async () => {
+        const tree = await checkedTaskTree(dir, 'work', checkout.runId, source.head, dir);
+        if (tree.dir !== cwd || !(await G.isClean(cwd))) throw stale();
+        guard();
+        if (item.checkout !== checkout || checkout.head !== source.head || checkout.mode !== mode ||
+          checkout.nativeId !== resumeId) throw stale();
+      };
       const { prompt: initialPrompt, tag } = workPrompt(
         round, pin ? [] : session.rounds, resumeId, seed, input.evidence?.head, continuing,
       );
@@ -487,8 +500,7 @@ export async function perform(input: Input) {
                 guard();
                 checkBudget(dir);
                 if (!calls) {
-                  await checkedTaskTree(dir, 'work', checkout.runId, source.head, dir);
-                  if (!(await G.isClean(cwd))) throw stale();
+                  await checkStart();
                 } else {
                   const current = await G.headSha(cwd);
                   if (!current || !(await G.isAncestor(dir, source.head, current))) throw stale();
@@ -541,6 +553,9 @@ export async function perform(input: Input) {
                 await binding.validate();
                 await validate();
                 guard();
+                // Budget consent can wait after beforeDispatch. Only the first
+                // call must start clean; assistance and steer can see live edits.
+                if (!dispatched) await checkStart();
               },
               reserve: (...args: Parameters<typeof binding.reserve>) => {
                 // A grant can still be refused at the meter, even after queue
