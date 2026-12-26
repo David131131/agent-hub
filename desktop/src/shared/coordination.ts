@@ -2,6 +2,18 @@ import type { AgentId, Plan } from './types.js';
 import type { WorkMember, WorkCombination, WorkRound } from './workSessions.js';
 import type { ConsultationMember } from './consultations.js';
 
+export type LeadStrategy = 'solo' | 'continue' | 'review' | 'parallel';
+export interface StrategyAdvice {
+  recommended: LeadStrategy | 'manual';
+  reason: 'one' | 'linked' | 'independent' | 'review' | 'assigned' | 'uncertain';
+  primary?: AgentId;
+  skills: string[];
+}
+export interface GoalUsage {
+  calls:number; reported:number; tokens:number; input?:number; output?:number; cacheRead?:number;
+  durationMs:number; planningTokens:number; planningCalls:number; failedCalls:number; incomplete:boolean;
+  rows:{agent:AgentId; kind:string; status:string; tokens?:number; durationMs?:number; cacheRead?:number}[];
+}
 export interface TaskChoice {
   taskId: string;
   title: string;
@@ -10,6 +22,7 @@ export interface TaskChoice {
   liveInput?: boolean;
 }
 export interface CoordinationChoice {
+  strategy?: LeadStrategy; // absent = original manual orchestration
   autonomy?: import('./goals.js').GoalPolicy;
   tokenAlert?: number; // 0 or omitted = off, applies across workers in this delegation
   tasks: TaskChoice[]; // ordered as proposed, one or two
@@ -71,6 +84,7 @@ export interface CoordinatedTask {
   round?: WorkRound;
 }
 export interface CoordinationRecord {
+  usage?: GoalUsage;
   progress?: import('./goals.js').GoalProgress;
   advice?: LeadAdvice;
   reportedTokens?: number;
@@ -85,6 +99,7 @@ export interface CoordinationRecord {
   ended?: number;
 }
 export interface CoordinationSetup {
+  strategy?: StrategyAdvice;
   advice?: LeadAdvice;
   projectKey: string;
   revision: string; // opaque preflight, required to confirm
