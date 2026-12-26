@@ -22,6 +22,7 @@ const keyPattern = /^[a-f0-9]{64}$/;
 // re-establishes which goals are still actionable after a restart.
 export function goalInboxStore(ports: InboxPorts, saved?: Partial<Memory>) {
   const live = new Map<string, GoalNotice>();
+  const latest = new Map<string, number>();
   const memory = new Map<string, Entry>();
   const popups = new Map<string, () => void>();
   let muted = saved?.muted === true;
@@ -87,7 +88,10 @@ export function goalInboxStore(ports: InboxPorts, saved?: Partial<Memory>) {
       if (disposed) return;
       const { id,dir,projectKey,conversationId,messageId,kind,title,message,sessionId,runId }=notice;
       const previous=live.get(id);
-      if (previous && previous.at>notice.at) return;
+      if ((latest.get(id) ?? -Infinity)>notice.at) return;
+      // Repeated status reads can carry a later time without a new decision.
+      // Advance the watermark without bumping the notice or re-alerting.
+      latest.set(id,notice.at);
       const key=hash(id);
       const digest=hash(JSON.stringify([dir,projectKey,conversationId,messageId,kind,title,message,sessionId,runId]));
       const old=memory.get(key);
@@ -101,6 +105,7 @@ export function goalInboxStore(ports: InboxPorts, saved?: Partial<Memory>) {
     remove(id: string) {
       if (disposed) return;
       close(id);
+      latest.delete(id);
       const existed=live.delete(id);
       if (memory.delete(hash(id)) || existed) update();
     },
@@ -125,6 +130,7 @@ export function goalInboxStore(ports: InboxPorts, saved?: Partial<Memory>) {
       clearTimeout(timer);
       for (const id of popups.keys()) close(id);
       live.clear();
+      latest.clear();
     },
   };
 }

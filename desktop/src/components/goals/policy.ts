@@ -1,5 +1,5 @@
 import { tr } from '../../i18n/index.js';
-import type { CoordinationChoice, CoordinationSetup } from '../../shared/coordination.js';
+import type { CoordinationChoice, CoordinationSetup, CoordinationRecord, TaskGrant } from '../../shared/coordination.js';
 import type { GoalPolicy, GoalProgress, GoalAction } from '../../shared/goals.js';
 
 export function enableGoal(choice: CoordinationChoice): CoordinationChoice {
@@ -36,6 +36,26 @@ export function scope(mode:GoalPolicy['mode']) {
     smart:tr("自动推进阶段并修复。改派或检查不完整时等你确认。"),
     auto:tr("自动推进、修复并由指定成员接手。未配置或跳过检查时可继续，仍需人工验证。"),
   }[mode];
+}
+
+export function deliveryState(record:CoordinationRecord) {
+  if (record.progress?.state!=='review') return;
+  switch (record.tasks.at(-1)?.round?.phase) {
+    case 'published': return tr("已采纳");
+    case 'reverted': return tr("已撤销");
+    case 'discarded': return tr("已丢弃");
+  }
+}
+
+// A decision alone does not transfer a session. Preserve the original grant.
+export function workingMember(record:CoordinationRecord, item:TaskGrant) {
+  const task=record.tasks.find(t=>t.taskId===item.taskId);
+  const handoff=record.progress?.events.slice().reverse().find(e=>
+    e.kind==='handoff' && e.taskId===item.taskId && e.member && e.sessionId);
+  if (!handoff?.member || !handoff.sessionId || (task?.sessionId && task.sessionId!==handoff.sessionId))
+    return {member:item.member,label:item.label,sessionId:task?.sessionId};
+  const worker=record.grant.backupMembers?.find(m=>m.id===handoff.member);
+  return {member:handoff.member,label:worker?.label || handoff.member,sessionId:handoff.sessionId};
 }
 
 export function controls(p: GoalProgress): GoalAction['action'][] {

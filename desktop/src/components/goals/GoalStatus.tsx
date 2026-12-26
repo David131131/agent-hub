@@ -6,7 +6,7 @@ import type { CoordinationRecord } from '../../shared/coordination';
 import { Button } from '../ui/Button';
 import { GoalMember } from '../pixel/GoalMember';
 import { GroupSurface, hint } from '../workSessions/GroupSurface';
-import { controls, modeName } from './policy';
+import { controls, deliveryState, modeName, workingMember } from './policy';
 import { ScopeSummary } from './GoalOptions';
 
 type Action=GoalAction['action'];
@@ -50,12 +50,15 @@ export function GoalStatus({record,disabled,open,act}:Props) {
   const policy=grant.autonomy;
   if (!p || !policy) return null;
   const completed=grant.tasks.filter(t=>p.done.includes(t.taskId)).length;
-  const current=grant.tasks[p.current];
+  const result=deliveryState(record);
+  const index=p.state==='review' ? grant.tasks.length-1 : p.current;
+  const current=grant.tasks[index];
+  const worker=current && workingMember(record,current);
   const task=record.tasks.find(t=>t.taskId===current?.taskId);
-  const session=task?.sessionId;
+  const session=worker?.sessionId;
   const actions=controls(p);
   const waiting=['paused','waiting','interrupted','failed'].includes(p.state);
-  const next=decision(p);
+  const next=!result && decision(p);
   async function execute(action:Action) {
     if (disabled || !p || lock.current || !actions.includes(action)) return;
     lock.current=true;
@@ -72,7 +75,7 @@ export function GoalStatus({record,disabled,open,act}:Props) {
   return <div className="py-1.5 space-y-2" data-goal-progress="">
     <div className="rounded-xl bg-canvas p-3 space-y-2">
       <div className="flex flex-wrap gap-x-2 items-center">
-        <strong role="status" className={waiting?'text-warn':'text-ink'}>{stateLabel(p)}</strong>
+        <strong role="status" className={waiting?'text-warn':'text-ink'}>{result||stateLabel(p)}</strong>
         <span className="text-ink-secondary">{modeName(policy.mode)}</span>
         <span className="ml-auto tabular-nums">{tr("完成 {0}/{1} · 剩余 {2}",completed,grant.tasks.length,grant.tasks.length-completed)}</span>
       </div>
@@ -80,17 +83,17 @@ export function GoalStatus({record,disabled,open,act}:Props) {
         {grant.tasks.map(t=><span key={t.taskId} className={'h-1 rounded-full flex-1 '+
           (p.done.includes(t.taskId)?'bg-ink':t===current?'bg-ink-muted':'bg-line')}/>)}
       </div>
-      {current && <div className="flex items-center gap-2">
+      {current && worker && <div className="flex items-center gap-2">
         <button type="button" className="flex items-center gap-2 min-w-0 text-left enabled:cursor-pointer enabled:hover:underline"
           disabled={!session} onClick={()=>session && open(session)}>
-          <GoalMember agent={current.member} phase={task?.phase} state={p.state}/>
-          <span><span className="block text-ink-secondary">{tr("阶段 {0}",p.current+1)} · {current.label}</span>
+          <GoalMember agent={worker.member} phase={task?.phase} state={p.state}/>
+          <span><span className="block text-ink-secondary">{tr("阶段 {0}",index+1)} · {worker.label}</span>
             <strong className="text-[13px]">{current.title}</strong></span>
           {session && <ChevronRight size={14} className="shrink-0"/>}
         </button>
       </div>}
       {next && <strong className="block text-warn">{next}</strong>}
-      {p.reason && <p className="whitespace-pre-wrap select-text">{tr(p.reason)}</p>}
+      {!result && p.reason && <p className="whitespace-pre-wrap select-text">{tr(p.reason)}</p>}
       {counts}
       {!!actions.length && <div className="flex gap-1.5 flex-wrap">
         {actions.map(action=>{
@@ -107,8 +110,8 @@ export function GoalStatus({record,disabled,open,act}:Props) {
       <ol className="py-1.5 space-y-1">
         {grant.tasks.map(t=><li key={t.taskId} className="flex items-center gap-2">
           {p.done.includes(t.taskId)?<CircleCheck size={13} className="shrink-0"/>:<span className="w-3 text-center">·</span>}
-          <span>{t.title} · {t.label}</span>
-          <span className="text-ink-secondary ml-auto shrink-0">{p.done.includes(t.taskId)?tr("已完成"):t===current?stateLabel(p):tr("未完成")}</span>
+          <span>{t.title} · {workingMember(record,t).label}</span>
+          <span className="text-ink-secondary ml-auto shrink-0">{p.done.includes(t.taskId)?tr("已完成"):t===current?(result || stateLabel(p)):tr("未完成")}</span>
         </li>)}
       </ol>
       <ol className="divide-y divide-line max-h-52 overflow-y-auto select-text">
@@ -125,14 +128,14 @@ export function GoalStatus({record,disabled,open,act}:Props) {
         onClick={()=>void execute(confirm)}>{tr("确认{0}",actionName(confirm))}</Button>
     </>}>
       <h3 className="font-semibold">{grant.goal}</h3>
-      {current && <p>{current.label} · {current.title}</p>}
+      {current && <p>{worker?.label} · {current.title}</p>}
       {next && <strong className="block">{next}</strong>}
       <p className="whitespace-pre-wrap">{tr(p.reason)}</p>
       <p>{consequence(confirm)}</p>
       {(confirm==='resume'||confirm==='recover') && <>
         <ScopeSummary policy={policy} members={grant.backupMembers??[]}/>
         {counts}
-        <p className={hint}>{tr("已调用 {0} / {1} 次 ·",record.calls,grant.callLimit)} {new Date(grant.expiresAt).toLocaleString(language())}</p>
+        <p className={hint}>{tr("已调用 {0} / {1} 次 ·",record.calls,grant.callLimit)}{tr(" 授权截止 ")}{new Date(grant.expiresAt).toLocaleString(language())}</p>
       </>}
     </GroupSurface>}
   </div>;
