@@ -7,6 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 
+const split = process.argv.includes('--split-check');
 const same = process.argv.includes('--continue');
 const goal = same || process.argv.includes('--goal');
 const handoff = process.argv.includes('--handoff-test');
@@ -17,7 +18,8 @@ writeFileSync(
   JSON.stringify({
     ...JSON.parse(readFileSync(config, 'utf8')),
     lead: 'codex',
-    enabledAgents: handoff ? ['codex','claude'] : ['codex'],
+    ...(split ? {routing:{backend:'codex', frontend:'claude'}, concurrency:2} : {}),
+    enabledAgents: handoff || split ? ['codex','claude'] : ['codex'],
     reviewer: 'codex',
   }),
 );
@@ -59,6 +61,28 @@ const plan = {
   ],
 };
 const calls = join(data, 'calls');
+if (split) {
+  plan.summary='两个独立模块共用只读的页面接口，最后联调。';
+  for (const t of plan.tasks) {
+    t.agent=null;
+    t.dependsOn=[];
+    t.instructions='参考 index.html 并'+t.instructions;
+  }
+  plan.tasks.push({id:'verify',type:'testing',title:'核对最终搜索效果',agent:null,dependsOn:['filter','view'],
+    instructions:'只读验证。检查搜索午餐后的真实页面。',acceptance:'仅显示午餐。'});
+  function renderWorker(path) {
+    const fs=require('node:fs');
+    const args=process.argv.slice(2);
+    if(args[0]==='--version')return console.log('2.1.0 (Claude Code)');
+    if(args[0]==='auth')return console.log(JSON.stringify({loggedIn:true}));
+    fs.appendFileSync(path,process.cwd()+'\n');
+    if(fs.readFileSync('search.js','utf8').includes('rows.filter'))process.exit(5);
+    fs.appendFileSync('view.js',"\ninput.addEventListener('input',draw);");
+    console.log(JSON.stringify({type:'result',subtype:'success',result:'已独立接入事件',session_id:require('node:crypto').randomUUID(),
+      usage:{input_tokens:18,output_tokens:8}}));
+  }
+  writeFileSync(agents.claude.bin,'#!/usr/bin/env node\n('+renderWorker.toString()+')('+JSON.stringify(calls)+')\n',{mode:0o755});
+}
 if (handoff) {
   writeFileSync(agents.claude.bin, '#!/bin/sh\ncase "$1" in\n --version) echo "2.1.0 (Claude Code)" ;;\n auth) echo \'{"loggedIn":true}\' ;;\n *) echo unexpected >> "' + calls + '"; exit 1 ;;\nesac\n', {mode:0o755});
 }
@@ -121,7 +145,8 @@ dialog.showMessageBox = async (...args) => {
     return {response:1};
   }
   if (buttons[1] === '授权并开始') {
-    assert.ok(detail.includes('搜索午餐') && detail.includes(goal?'持续开发':'第二位成员'));
+    assert.ok(detail.includes('搜索午餐') && detail.includes(split?'组合验收清单':goal?'持续开发':'第二位成员'));
+    if(split)assert.ok(detail.includes(plan.tasks[2].instructions)&&detail.includes(plan.tasks[2].acceptance));
     approved++;
     return { response: 1 };
   }
@@ -171,7 +196,7 @@ app.once('browser-window-created', (_, win) => {
       const scope = 'agentHub.getOpenWorkspaces().then(all=>all.find(s=>s.path===' + JSON.stringify(dir) + '))';
       const cid = await js(scope + '.then(s=>s.conversationId)');
       if (process.argv.includes('--local-route')) {
-        const text = '修复 search.js 的账单查询，保持原有页面兼容。';
+        const text = '修复 search.js 的账单查询，保持原有页面兼容。新增 4 项测试并运行 npm test。';
         await js('agentHub.chat('+JSON.stringify(dir)+','+JSON.stringify(text)+',undefined,'+JSON.stringify(cid)+')');
         await until("document.body.innerText.includes('本地推荐')");
         assert.equal(existsSync(calls), false);
@@ -180,6 +205,8 @@ app.once('browser-window-created', (_, win) => {
         await click('核对授权');
         await until("document.body.innerText.includes('按此计划协调')");
         assert.equal(approved,0);
+        assert.equal(await js(scope+".then(s=>s.messages.at(-1).plan.tasks[0].acceptance)"),"新增 4 项测试并运行 npm test。");
+        assert.ok(await js("document.body.innerText.includes('新增 4 项测试并运行 npm test。')"));
         await capture('local-approval');
         await click('取消');
         await until("document.body.innerText.includes('核对授权')");
@@ -200,7 +227,44 @@ app.once('browser-window-created', (_, win) => {
       await until("document.body.innerText.includes('核对授权')");
       const picker="document.querySelector('[data-strategy] select')";
       await until('!!'+picker);
-      assert.equal(await js(picker+'.value'),'continue');
+      assert.equal(await js(picker+'.value'),split?'parallel':'continue');
+      if(split){
+        await until("!!document.querySelector('[data-join-check]')");
+        await capture('split-plan');
+        await click('调整分工');
+        await until("!![...document.querySelectorAll('input[type=checkbox]')].find(e=>e.disabled&&e.checked&&e.parentNode.innerText.includes('组合两个候选'))");
+        await click('返回计划');
+        await click('核对授权');
+        await until("document.body.innerText.includes('按此计划协调')");
+        await capture('split-confirm');
+        await click('按此计划协调');
+        await until(scope+'.then(s=>!!s.messages.at(-1).coordinationId)');
+        const last=await js(scope+'.then(s=>s.messages.at(-1))');
+        const status='agentHub.coordinate(...'+JSON.stringify([dir,cid,last.id,{type:'status',id:last.coordinationId}])+')';
+        await until(status+'.then(r=>!!r.ended)');
+        const rec=await js(status);
+        assert.equal(rec.phase,'completed',JSON.stringify(rec));
+        assert.equal(rec.grant.joinCheck.taskId,'verify');
+        assert.equal(rec.grant.strategy,'parallel');
+        assert.deepEqual(rec.grant.tasks.map(t=>t.member),['codex','claude']);
+        assert.equal(approved,1);
+        assert.equal(rec.usage.calls,3);
+        assert.equal(rec.usage.planningCalls,1);
+        assert.equal(rec.usage.rows.filter(row=>row.stage==='execution'&&row.promptChars>0).length,2);
+        assert.equal(rec.combination.phase,'pending');
+        assert.equal(await search(),before);
+        await until("!!document.querySelector('[data-join-check]')&&document.body.innerText.includes('协调结束')");
+        await capture('split-result');
+        const decide=action=>js('agentHub.decideReview(...'+JSON.stringify([rec.combination.id,rec.combination.head,action])+')');
+        await decide('accept');
+        assert.equal(await search(),'午餐');
+        await decide('undo');
+        assert.equal(await search(),before);
+        console.log('PASS split tasks in two native checkouts, original checklist, shared usage, actual render, adoption and undo');
+        clearTimeout(timer);
+        app.exit(0);
+        return;
+      }
       if (!same) await js("(()=>{const s="+picker+";s.value='manual';s.dispatchEvent(new Event('change',{bubbles:true}))})()");
       if (goal) {
         if (!same) await js("document.querySelector('[data-goal-options] input[type=checkbox]').click()");

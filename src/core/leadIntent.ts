@@ -36,3 +36,9 @@ export function progressQuery(input: string) {
     )
   );
 }
+
+// An explicit tester or sign-off role must survive the entire handoff, from
+// the cheap local route through to the choice of execution strategy.
+export function separateTester(text: string) {
+  return /另(?:一(?:名|位|人)|请|派)|第三(?:人|位|名)|单独(?:测试|验证|验收|派发)|(?:^|(?:交给|交由|安排|另请|另行|需要|请|成员|人员|同事|agent|codex|gemini|claude|dsh)\s*)独立(?:测试|验证|验收)(?!结果|数据|文件|用例|套件)|(?:由|交给|请|让|指定|最后)\s*(?:@?[\w.-]{1,50}|另一?位成员|另一名成员|[一-龥]{1,8}(?=负责))\s*(?:负责|来|做|执行)?(?:测试|检验|验收|评审|复核)|\b(?:independent(?:ly)? (?:test|validation)|separate (?:test|task|agent)|third (?:agent|member)|another (?:agent|member|developer)|(?:codex|claude|gemini|dsh)\s+(?:to )?(?:run |handle |do )?(?:the )?(?:tests?|review|validation|verify))\b/iu.test(text);
+}

@@ -1,3 +1,4 @@
+import { separateTester } from '../../src/core/leadIntent.js';
 import { schedule, writeTargets } from '../../src/core/scheduling.js';
 import type { Plan } from '../src/shared/types.js';
 import type { JoinCheck } from '../src/shared/coordination.js';
@@ -12,7 +13,7 @@ const writes = /增(?:加|补|删)|新增|添加|创建|新建|改动|修改|更
 // independent writers may be shown as a checklist. Keep the full original
 // plan for every non-parallel choice, including manual and continuous work.
 export function joinCheckFor(plan: Plan, request: string, assigned = false): JoinCheck | undefined {
-  if (assigned || plan.tasks.length !== 3 || stagesRequested(request) || separate.test(request)) return;
+  if (assigned || plan.tasks.length !== 3 || stagesRequested(request) || separateTester(request) || separate.test(request)) return;
   const [a,b,c]=plan.tasks;
   if (c.agent || c.type!=='testing' || a.dependsOn.length || b.dependsOn.length ||
       c.dependsOn.length!==2 || ![a.id,b.id].every(id=>c.dependsOn.includes(id)) ||
@@ -20,6 +21,9 @@ export function joinCheckFor(plan: Plan, request: string, assigned = false): Joi
       (c.acceptance?.length??0)>16000 || !writeTargets(a).size || !writeTargets(b).size ||
       schedule({...plan,tasks:[a,b]}).waves.length!==1) return;
   const text=c.title+'\n'+c.instructions;
+  const acceptance=c.acceptance??'';
+  if (separateTester(text) || separateTester(acceptance) || separate.test(acceptance) ||
+      writes.test(acceptance.replace(explicitReadOnly,' ').replace(/新增(?:的)?测试(?:均|全部)?通过/g,''))) return;
   const rest=text.replace(explicitReadOnly,' ');
   // "核对两端新增测试" describes existing tests. If any other action
   // remains ambiguous keep the original task, with its separate approval.

@@ -1,5 +1,6 @@
 import type {Plan,AgentId} from '../src/shared/types.js';
 import type {CoordinationChoice,CoordinationSetup,StrategyAdvice,TaskGrant,GoalUsage,CoordinationRecord} from '../src/shared/coordination.js';
+import {separateTester} from '../../src/core/leadIntent.js';
 import {schedule, writeTargets} from '../../src/core/scheduling.js';
 import { hasSupportingTasks, stagesRequested } from './strategyShape.js';
 import {skillIds,skillSettings} from '../../src/core/leadSkills/index.js';
@@ -20,7 +21,13 @@ export function strategyFor(plan:Plan,setup:CoordinationSetup,pinned:AgentId[]=[
   const manual:StrategyAdvice={skills,primary,recommended:'manual',reason:'uncertain'};
   const named=new Set(pinned);
   const explicitTeam=/(分别交给|每[人位]负责|多人分工|不同成员|分别负责|different (?:agents|members))/i.test(request);
-  if(named.size>1 || (pinned.length && !primary) || explicitTeam || disabled.includes('team')&&plan.tasks.length>1)
+  // An unnamed second opinion already has its own review flow. Keep other
+  // assignments (including a specific tester) intact in the same request.
+  const assignments = request.replace(/另(?:一(?:人|(?:名|位)(?:成员|同事|开发者)?)|请|派)\s*(?:来|做|负责)?独立(?:复核|评审|审查|检查)|\banother (?:agent|member|developer) (?:to |for )?(?:(?:an? )?independent(?:ly)? (?:code )?review|(?:a )?second opinion)\b/gi,'');
+  const preserveRoles = separateTester(assignments) || plan.tasks.some((t,i)=>
+    (i>0 && !!t.agent && choices.some(row=>row.member!==t.agent)) ||
+    (t.type==='testing' && separateTester(t.title+' '+t.instructions+' '+(t.acceptance??''))));
+  if(preserveRoles || named.size>1 || (pinned.length && !primary) || explicitTeam || disabled.includes('team')&&plan.tasks.length>1)
     return {...manual,reason:'assigned'};
   if(!primary)return manual;
   if(!disabled.includes('quality') && /独立(?:复核|检查|评审|审查)|交叉(?:检查|审核)|independent(?:ly)? (?:code )?(?:review|verify|validation)|second opinion/i.test(request||plan.goal))

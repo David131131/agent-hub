@@ -1,7 +1,7 @@
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGENT_IDS, providerId, supportsRole, type AgentId } from '../../src/core/registry.js';
-import { leadIntent, progressQuery } from '../../src/core/leadIntent.js';
+import { leadIntent, progressQuery, separateTester } from '../../src/core/leadIntent.js';
 import { singleEdit } from '../../src/core/scheduling.js';
 import type { Plan } from '../../src/core/types.js';
 import type { LeadMode, LeadRoute } from '../src/shared/leadRouting.js';
@@ -30,7 +30,7 @@ export function decideRoute(input:RouteInput):LeadRoute {
   const text=request.trim().replace(/\s+/g,' ');
   const deep:LeadRoute={level:'deep',reason:'complex',request};
   if(mode==='deep'||!text||text.length>4000||request.length>8000||request.includes('\0')||
-     leadIntent(text)!=='normal'||progressQuery(text)||noEdit.test(text)||discuss.test(text)||team.test(text)||previous.test(text)||
+     leadIntent(text)!=='normal'||progressQuery(text)||noEdit.test(text)||discuss.test(text)||team.test(text)||separateTester(text)||previous.test(text)||
      !verb.test(text)||!first) return deep;
   // Resolve exact native identities only. Never redirect a named unavailable
   // agent or guess which of several accounts a vendor name refers to.
@@ -86,8 +86,12 @@ export function projectHints(dir:string,key:string){
 export function statedAcceptance(request:string) {
   const affirmative=/验收|(?:补(?:充|齐)?|新增|添加|增加|运行|执行|编写|通过)[^。！？；\n]{0,28}(?:回归|测试|用例)|(?:运行|执行|通过)\s*(?:npm|pnpm|yarn|node|pytest|cargo|go|bun|deno)\b|\b(?:run|add|write|pass|include)\b[^.!?\n]{0,36}\b(?:tests?|coverage|checks?|pytest|regressions?)\b/i;
   const excluded=/不要|不得|不应|不能|无需|暂不|不准|不必|不许|禁止|不运行|跳过|请勿|先别|别运行|不需要|\b(?:no|not|never|don't|skip|avoid|without)\b/i;
+  // Keep a preceding “do not” attached to its object. If a sentence
+  // mixes an unrelated restriction and an explicit test, keep it verbatim.
   const lines=request.match(/[^。！？；\n]+(?:[。！？；\n]|$)/gu)??[];
-  return [...new Set(lines.map(s=>s.trim()).filter(s=>s.length<=360 && affirmative.test(s)&&!excluded.test(s)))].join('\n');
+  return [...new Set(lines.map(s=>s.trim()).filter(s=>s.length<=360 && affirmative.test(s) && (!excluded.test(s) ||
+    /(?:不得|禁止|不要|不能|不)(?:联网|安装|访问[^，。]*|操作 Git|修改(?:原有|已有)?测试)[，,]/.test(s) &&
+    !excluded.test(s.replace(/(?:不得|禁止|不要|不能|不)(?:联网|安装|访问[^，。]*|操作 Git|修改(?:原有|已有)?测试)[，,]/g,'')))))].join('\n');
 }
 
 export function localPlan(route:LeadRoute):Plan {

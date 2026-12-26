@@ -15,20 +15,30 @@ export function singleEdit(message: string): boolean {
 // path with the nearest action instead of exempting the whole sentence on a
 // single "read" or treating a shared input as an output. Consume negated verbs
 // as one action. An action must not match the "edit" in e.g. src/edit.ts.
-const zhWrite = '修改|改写|更新|调整|编辑|重构|修复|新增|添加|创建|新建|写入|删除|替换|完善|实现|改动|改为|改造|改(?=\\s|[a-z./])';
+const zhWrite = '修改|更改|改写|更新|调整|编辑|重构|修复|新增|添加|创建|新建|写入|删除|替换|完善|实现|改动|改为|改造|改(?=\\s|[a-z./])';
 const enWrite = '(?:edit|create|write|update|modify|add|fix|change|refactor|delete|replace|append|implement|changing|modifying|editing)';
-const zhRead = '(?:不要|不能|不可|不得|禁止|无需|避免|请勿|不应|不|别)\\s*(?:' + zhWrite + '|动|碰|写)|只读|参考|查阅|读取|查看|审阅|阅读|检查|参照|根据|依据|保留|不改|按(?=\\s|[a-z./])';
-const enRead = "(?:(?:do not|don['’]t|never|without|avoid)\\s+" + enWrite + '|read|inspect|review|refer to|based on|according to|check|preserve|leave)';
+const zhRead = '(?:不要|不能|不可|不得|禁止|无需|避免|请勿|不应|不|别)\\s*(?:' + zhWrite + '|动|碰|写)|只读|参考|查阅|读取|查看|审阅|阅读|检查|参照|根据|依据|保留|以适配|以匹配|遵循|对照|不改|按(?=\\s|[a-z./])';
+const enRead = "(?:(?:do not|don['’]t|never|without|avoid)\\s+" + enWrite + '|read|inspect|review|refer to|based on|according to|check|preserve|leave|follow|to match|conform to|aligned with)';
 const action = new RegExp(
-  '(?<![\\w./-])(?:(?<read>' + zhRead + '|' + enRead + '(?![\\w./-]))|' + zhWrite + '|' + enWrite + '(?![\\w./-]))', 'giu',
+  '(?<read>实现(?=\\s*[“"\\x60]?(?:[\\w./-]+)\\.md[”"\\x60]?\\s*(?:中|内|里|的)[^，。；\\n]{0,20}(?:规则|要求|约定|需求))|'+zhRead+'|(?<![\\w./-])'+enRead+'(?![\\w./-]))|'+zhWrite+'|(?<![\\w./-])'+enWrite+'(?![\\w./-])', 'giu',
 );
 const file = /^(?:\.\/)?(?:[\p{L}\p{N}_.@-]+\/)*[\p{L}\p{N}_.@-]+\.[a-z][\w-]{0,12}$/iu;
 
 export function writeTargets(task: PlannedTask): Set<string> {
   const paths = new Set<string>();
   function collect(chunk: string) {
-    for (const part of chunk.replace(/在(?=[a-z.])/gi,' ').split(/[\s、：()（）“”‘’"'\x60\[\],]+/u)) {
-      const path = part.replace(/[.!?]$/, '').replace(/^\.\//, '').normalize('NFC');
+    // Split adjacent paths, but keep conjunctions inside a Chinese filename.
+    // A field on the right of a code assignment or in a conditional can
+    // resemble a root file. Leave explicit paths and quoted names untouched.
+    const targets = chunk
+      .replace(/(?:^|\s)[a-z_$][\w$]{0,120}\s*=\s*[a-z_$][\w$]*\.[a-z_$][\w$]*(?=\s|$)/gi,' ')
+      .replace(/(?:若|如果|仍|当)\s*[a-z_$][\w$]*\.[a-z_$][\w$]*(?=\s*(?:则|的|为|时|[!=<>]=))/gi,' ');
+    const names = targets.replace(/(\.[a-z][\w-]{0,12})(?:和|与|及)(?=(?:\.\/)?[\p{L}\p{N}_.@/-]{1,500}\.[a-z])/giu,'$1 ');
+    for (const part of names.replace(/在(?=[a-z.])/gi,' ').split(/[\s、：()（）“”‘’"'\x60\[\],]+/u)) {
+      // Strip prose following the final extension ("rate.ts中的费率"),
+      // not a CJK path component such as "src/中文.ts" or "a.ts中/b.ts".
+      const path = part.replace(/[.!?]$/, '').replace(/^\.\//, '')
+        .replace(/(\.[a-z][\w-]{0,12})(?:中|内|的|与|并|和|上|或|里|用于|文件)[^./]*$/i,'$1').normalize('NFC');
       if (path.length > 512 || path.includes('..') || /\.(com|org|net|cn|io)$/i.test(path) || !file.test(path)) continue;
       paths.add(path);
     }
@@ -37,7 +47,11 @@ export function writeTargets(task: PlannedTask): Set<string> {
     for (const clause of text.replace(/\\/g,'/').split(/[\n。！？；;，]|(?<=\.)\s+(?=[A-Z])/u)) {
       let begin = 0;
       let write = false;
-      for (const m of clause.matchAll(action)) {
+      // A quoted name or a path segment can itself contain an action verb.
+      // Only mask it for verb detection, keeping offsets into the source.
+      const scan = clause.replace(/[/“‘"'\x60][\p{L}\p{N}_@-]{1,256}(?=[./])/gu,
+        segment=>segment.replace(/[\u3400-\u9fff]/g,'_'));
+      for (const m of scan.matchAll(action)) {
         // Accommodate "在 src/App.tsx 中添加标题".
         if (write || (begin===0 && !m.groups?.read)) collect(clause.slice(begin,m.index));
         write = !m.groups?.read;

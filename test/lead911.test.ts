@@ -11,7 +11,7 @@ import { WorkCenter } from '../desktop/electron/workSessions/center.js';
 import { joinCheckFor } from '../desktop/electron/strategyShape.js';
 import { selectStrategy } from '../desktop/src/components/strategy/model.js';
 import { LeadCoordinator, bindTasks } from '../desktop/electron/coordination.js';
-import { localPlan } from '../desktop/electron/leadRouting.js';
+import { decideRoute, localPlan } from '../desktop/electron/leadRouting.js';
 import { goalTotals, strategyFor } from '../desktop/electron/strategy.js';
 import { GoalActivity } from '../desktop/electron/goals/notice.js';
 import { initialChoice, problem } from '../desktop/src/components/coordination/model.js';
@@ -48,7 +48,7 @@ it('keeps a shared reference out of both write sets, preserving the final barrie
   expect(schedule(split).waves.map(w=>w.map(t=>t.id))).toEqual([['a','b'],['c']]);
 });
 it.each([
-  '参考 README.md 并修改 app.mjs。', '修改 app.mjs 但不要改 README.md。', '只改 app.mjs。',
+  '参考 README.md 并修改 app.mjs。','更改 app.mjs中的费率。', '修改 app.mjs 但不要改 README.md。', '只改 app.mjs。',
   'Read README.md and edit app.mjs without changing other.md.',
   '根据 README.md 新建 app.mjs，不能修改 index.ts。',
   '新增 app.mjs、检查 helper.js，不得修改 package.json。',
@@ -58,6 +58,49 @@ it.each([
   expect([...writeTargets(task(text))]).toEqual(['app.mjs']);
   const result=schedule({...split,tasks:[task(text),task('更新 APP.mjs','b')]});
   expect(result.waves).toHaveLength(2);
+});
+it.each(['只修改 src/中和.ts 以适配 api/shared.ts。','Update src/中和.ts to match api/shared.ts.','Follow api/shared.ts, edit src/中和.ts.'])('keeps common interface references read-only: %s',text=>{
+  expect([...writeTargets(task(text))]).toEqual(['src/中和.ts']);
+});
+it('recognizes actions inside Chinese file names and keeps required documentation read-only',()=>{
+  const edits=task('实现 README.md 的全部要求，修改 src/新增事项.ts 和 docs/更新说明.md，编辑 “检查.ts”。');
+  expect([...writeTargets(edits)]).toEqual(['src/新增事项.ts','docs/更新说明.md','检查.ts']);
+  expect(schedule({...split,tasks:[edits,task('写入 docs/更新说明.md。','b')]}).waves).toHaveLength(2);
+  expect([...writeTargets(task('在 src/只读/编辑.ts 中添加功能并更新 README.md。'))])
+    .toEqual(['src/只读/编辑.ts','README.md']);
+});
+it('separates assigned values and conditions in implementation notes from writes to a shared file',()=>{
+  const paths=writeTargets(task('修改 price.ts，更新 rate = order.discount，若 item.available 则更新 total.ts，对仍 item.active 的订单删除标志。'));
+  expect([...paths]).toEqual(['price.ts','total.ts']);
+});
+it.each(['和','与','及'])('recognizes shared paths separated by %s without spaces',connector=>{
+  const tasks=['a','b'].map(id=>task('修改'+id+'.ts'+connector+'common/spec.ts。',id));
+  expect(schedule({...split,tasks}).waves).toHaveLength(2);
+});
+it('preserves specifically requested testing roles before routing, merging or reducing final tasks',()=>{
+  const base={mode:'smart' as const,preferred:'codex' as const,first:true,hasReadme:true,
+    workers:['codex','gemini'] as ('codex'|'gemini')[],enabled:['codex','gemini'] as ('codex'|'gemini')[]};
+  const text='修改 calc/tax.ts，由 Gemini 独立测试。';
+  expect(decideRoute({...base,text}).level).toBe('deep');
+  expect(selectSkills(text,skillSettings())).toContain('team');
+  for(const text of ['修改 calc/tax.ts，请补充金额为零的回归测试，运行 npm test。','修改 calc/tax.ts。不得联网，新增三条回归并运行 npm test。']){
+    const route=decideRoute({...base,text});
+    expect(route.level).toBe('local');
+    expect(localPlan(route).tasks[0].acceptance).toContain('npm test');
+  }
+  for(const request of ['请第三位成员单独验收。','两项分别完成后，最后由 Claude 负责验收。','请实现计价，然后由另一名成员独立测试。']){
+    const s=setup(split);
+    expect(joinCheckFor(split,request)).toBeUndefined();
+    expect(strategyFor(split,s,[],[],request)?.recommended).toBe('manual');
+  }
+  const one={...split,tasks:[task('修改 calc/tax.ts。')]};
+  for(const request of ['完成后请另一位同事独立复核。','Ask another agent for an independent code review.']){
+    expect(strategyFor(one,setup(one),[],[],request)?.recommended).toBe('review');
+  }
+  expect(strategyFor(one,setup(one),[],[],'由 Gemini 独立测试。完成后请另一人独立复核。')?.recommended).toBe('manual');
+  const c=structuredClone(split);
+  c.tasks[2].acceptance='必须新增 qa/recheck.test.ts 并通过该用例。';
+  expect(joinCheckFor(c,'')).toBeUndefined();
 });
 it('assigns team guidance to fixed-contract work without treating a specified error state as a failure',()=>{
   const s=selectSkills('前端独立处理提交、冲突和网络失败。后端实现预约，不需等待对方，最后接通。补测试。',skillSettings());
