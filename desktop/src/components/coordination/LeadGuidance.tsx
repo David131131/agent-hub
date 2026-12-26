@@ -54,7 +54,7 @@ export function PlanAdvice({setup,choice}:{setup:CoordinationSetup;choice:Coordi
     (s.kind!=='budget' || setup.remaining===undefined || setup.remaining<choice.tasks.length) &&
     (choice.tasks.length>1 || !['duplicate','overlap'].includes(s.kind)));
   return <div className="px-4 mt-1 text-ink-secondary" data-lead-advice="">
-    <p>{strategy===advice.strategy ? tr("建议理由") : tr("当前安排")} · {reason}</p>
+    {!choice.strategy && <p>{strategy===advice.strategy ? tr("建议理由") : tr("当前安排")} · {reason}</p>}
     {signals.map((signal,i)=><div key={i} className="mt-1 text-warn flex items-start gap-1.5">
       <AlertCircle size={13} className="shrink-0 mt-0.5"/>
       <Signal signal={signal} owner={choice.tasks.find(t=>t.taskId===signal.taskId)?.title}/>

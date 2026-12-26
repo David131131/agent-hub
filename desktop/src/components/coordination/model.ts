@@ -5,6 +5,7 @@ import type {
 import type { Plan } from '../../shared/types.js';
 import { alertLabel, validAlert } from '../briefs/usage.js';
 import { phaseName, verificationName } from '../workSessions/model.js';
+import { combined, minimumCalls, modeLabel, recommend, strategyIssue } from '../strategy/model.js';
 import { enableGoal, policyIssue, workingMember } from '../goals/policy.js';
 import { oldEvidence } from './guidance.js';
 
@@ -19,7 +20,11 @@ export const combinationLabel = {
   get published() { return tr("已采纳"); }, get discarded() { return tr("已放弃"); }, get reverted() { return tr("已撤销"); },
 };
 
-export function initialChoice(setup: CoordinationSetup, plan?: Plan, preferAutonomy=false): CoordinationChoice {
+export function initialChoice(setup:CoordinationSetup, plan?:Plan, preferAutonomy=false) {
+  return recommend(setup,plan,manualChoice(setup,plan,preferAutonomy),preferAutonomy);
+}
+
+export function manualChoice(setup: CoordinationSetup, plan?: Plan, preferAutonomy=false): CoordinationChoice {
   const { tasks, afterFirst, combine, callLimit, minutes } = setup.suggested;
   const choice = { tasks: tasks.map(({taskId,title,member,sessionId}) => ({
     taskId, title, member, ...(sessionId ? {sessionId} : {}),
@@ -40,17 +45,21 @@ export function problem(plan: Plan, setup: CoordinationSetup, choice: Coordinati
   if (setup.blocked && !draftOnly(setup)) return setup.blocked;
   if (!setup.revision || (!setup.base && !draftOnly(setup)) || !setup.projectKey) return tr("缺少项目或基线信息，请重新核对。");
   const {tasks,callLimit,minutes} = choice;
+  const invalid=strategyIssue(plan,setup,choice);
+  if (invalid) return invalid;
+  const merged=combined(choice.strategy);
+  const minimum=minimumCalls(choice);
   if (choice.autonomy) {
     if (plan.tasks.length>8 || !tasks.length || tasks.length>8) return tr("持续开发支持 1 至 8 个阶段。");
     const issue=policyIssue(setup,choice);
     if (issue) return issue;
-  } else if (plan.tasks.length > 2 || !tasks.length || tasks.length > 2) return tr("自动协调支持一到两项任务，请返回原计划调整。");
+  } else if (!merged && (plan.tasks.length > 2 || !tasks.length || tasks.length > 2)) return tr("自动协调支持一到两项任务，请返回原计划调整。");
   if (!validAlert(choice.tokenAlert ?? 0)) return tr("Token 提醒应为 0 至 10 亿的整数。");
-  if (!Number.isInteger(callLimit) || callLimit < tasks.length || callLimit > 12)
-    return tr("调用上限必须是 ") + tasks.length + tr(" 至 12 的整数。");
+  if (!Number.isInteger(callLimit) || callLimit < minimum || callLimit > 12)
+    return tr("调用上限必须是 ") + minimum + tr(" 至 12 的整数。");
   if (!Number.isInteger(minutes) || minutes < 5 || minutes > 180) return tr("授权时长应为 5 至 180 分钟的整数。");
   if (tasks.length === 1 && (choice.combine || choice.afterFirst)) return tr("单项任务无需组合或依赖交接。");
-  if (tasks.length === 2 && setup.forcedSequence && !choice.afterFirst) return setup.forcedSequence;
+  if (!merged && tasks.length === 2 && setup.forcedSequence && !choice.afterFirst) return setup.forcedSequence;
   const sessions = new Set<string>();
   const previous = new Set<string>();
   let index = -1;
@@ -61,7 +70,7 @@ export function problem(plan: Plan, setup: CoordinationSetup, choice: Coordinati
     if (!original || position <= index || previous.has(task.taskId)) return tr("任务或顺序已改变，请重新核对计划。");
     index = position;
     if (!task.title.trim() || task.title.length > 120) return tr("每项任务的标题应为 1 至 120 字。");
-    if (original.dependsOn.some(dep => !previous.has(dep)) || (original.dependsOn.length && !choice.afterFirst))
+    if (original.dependsOn.some(dep => !previous.has(dep)) || (!merged && original.dependsOn.length && !choice.afterFirst))
       return tr("请保留原有前置任务，并按顺序执行。");
     previous.add(task.taskId);
     const member = setup.members.find(m => m.id === task.member);
@@ -83,6 +92,7 @@ export function problem(plan: Plan, setup: CoordinationSetup, choice: Coordinati
 export function changes(setup: CoordinationSetup, choice: CoordinationChoice, plan?:Plan, preferAutonomy=false) {
   const initial = initialChoice(setup,plan,preferAutonomy);
   const result: string[] = [];
+  if (choice.strategy!==initial.strategy) result.push(modeLabel(initial.strategy??'manual')+' → '+modeLabel(choice.strategy??'manual'));
   if (JSON.stringify(choice.autonomy)!==JSON.stringify(initial.autonomy))
     result.push(choice.autonomy?tr("已设置持续开发授权范围"):tr("已关闭持续开发"));
   for (const task of initial.tasks) {
@@ -93,7 +103,7 @@ export function changes(setup: CoordinationSetup, choice: CoordinationChoice, pl
     if (row.sessionId !== task.sessionId) result.push(row.title + ' · ' + (row.sessionId ? tr("复用选定的工作会话") : tr("改为新建会话")));
     if (row.liveInput) result.push(row.title + tr(" · 申请本轮实时补充"));
   }
-  if (choice.tasks.length > 1 && choice.afterFirst !== initial.afterFirst)
+  if (!combined(choice.strategy) && choice.tasks.length > 1 && choice.afterFirst !== initial.afterFirst)
     result.push(choice.afterFirst ? tr("改为依次执行") : tr("改为允许并行"));
   if (choice.combine !== initial.combine) result.push(choice.combine ? tr("加入组合检查") : tr("取消组合检查"));
   if ((choice.tokenAlert ?? 0) !== initial.tokenAlert)

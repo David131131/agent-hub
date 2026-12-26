@@ -25,6 +25,7 @@ interface Props {
 
 export function GoalOptions({setup,choice,fixed,disabled,change,disable}:Props) {
   const p=choice.autonomy;
+  const fixedOwner=choice.strategy==='continue';
   function patch(values:Partial<GoalPolicy>) {
     if (p) change({...choice,autonomy:{...p,...values}});
   }
@@ -38,14 +39,14 @@ export function GoalOptions({setup,choice,fixed,disabled,change,disable}:Props) 
     </label>;
   }
   return <fieldset disabled={disabled} className="mx-4 mt-2 min-w-0 space-y-2" data-goal-options="">
-    <div className="flex items-center gap-2 flex-wrap">
+    {!fixedOwner && <div className="flex items-center gap-2 flex-wrap">
       <label className="flex items-center gap-1.5 font-medium cursor-pointer">
         <input type="checkbox" checked={!!p} disabled={fixed} onChange={e=>e.target.checked?change(enableGoal(choice)):disable()}/>
         {tr("持续开发")}
       </label>
       <span className="text-ink-secondary">{fixed ? tr("多阶段计划按顺序推进") :
         p ? tr("按阶段推进一个候选版本") : tr("开启后可设置推进方式和上限")}</span>
-    </div>
+    </div>}
     {p && <div className="bg-canvas rounded-xl p-3 space-y-2">
       <div className="flex flex-wrap gap-1.5" role="group" aria-label={tr("自主程度")}>
         {(['confirm','smart','auto'] as const).map(mode=><button type="button" aria-pressed={mode===p.mode}
@@ -57,9 +58,9 @@ export function GoalOptions({setup,choice,fixed,disabled,change,disable}:Props) 
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {limit('repairs',tr("修复上限"),2)}
         {limit('adjustments',tr("调整上限"),3)}
-        {limit('handoffs',tr("交接上限"),1)}
+        {!fixedOwner && limit('handoffs',tr("交接上限"),1)}
       </div>
-      {p.handoffs>0 && <fieldset className="space-y-1 min-w-0">
+      {!fixedOwner && p.handoffs>0 && <fieldset className="space-y-1 min-w-0">
         <legend className="text-ink-secondary">{tr("可接手的成员 · 最多 3 位")}</legend>
         <div className="flex flex-wrap gap-x-3 gap-y-1">
           {setup.members.map(m=>{
