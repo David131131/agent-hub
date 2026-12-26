@@ -1,4 +1,5 @@
 import { language, tr } from '../../i18n';
+import { usageSummary } from '../leadRouting/usage';
 import type { GoalUsage } from '../../shared/coordination';
 
 const count=(n?:number)=>n==null ? tr("未报告") : n.toLocaleString(language());
@@ -16,24 +17,36 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
     ['direct',tr("直接执行")],['media',tr("媒体与附件")],['tool-test',tr("工具验证")],
   ]);
   const result=new Map([['ok',tr("已完成")],['cancelled',tr("已取消")],['failed',tr("失败")],['started',tr("已开始，结果未记录")]]);
-  const partial=u.incomplete || u.calls>u.reported;
-  const planning=u.planningCalls && (u.planningTokens>0 || u.rows.some(r=>r.kind==='lead' && r.tokens!=null));
-  const timed=u.durationMs>0 || u.rows.some(r=>r.durationMs!=null);
+  const summary=usageSummary(u);
+  const planning=summary.local ? tr("本地推荐 · 规划 0 次") :
+    u.planningCalls ? tr("规划 {0} 次",u.planningCalls) : tr("规划记录缺失");
   return <details className="rounded-lg bg-canvas px-3 py-2 text-ink-secondary tabular-nums" data-request-usage="">
     <summary className="cursor-pointer text-ink">
-      <strong>{tr("完整需求用量")}</strong> · {tokens(u.reported?u.tokens:undefined)}
-      {partial && <span className="text-warn"> · {tr("报告不完整")}</span>}
+      <strong>{tr("完整需求用量")} · {tokens(summary.tokens)}</strong>
+      {summary.incomplete && <span className="text-warn"> · {tr("报告不完整")}</span>}
+      <span className="block text-ink-secondary">{planning} · {tokens(summary.planning)}
+        {!!u.failedCalls && <span className="text-warn"> · {tr("失败 {0} 次",u.failedCalls)}</span>}
+        {!!summary.missing && <span> · {tr("未上报 {0} 次",summary.missing)}</span>}
+      </span>
     </summary>
     <div className="space-y-1.5 mt-2">
-      <p>{tr("规划 {0} 次",u.planningCalls)} · {tokens(planning?u.planningTokens:undefined)}
-        {' · '}{tr("用量已报告 {0}/{1} 次",u.reported,u.calls)} · {tr("失败 {0} 次",u.failedCalls)}</p>
+      <p>{tr("用量已报告 {0}/{1} 次",u.reported,u.calls)}
+        {!!u.failedCalls && <> · {tr("失败调用已报告用量")} · {tokens(summary.failedTokens)}</>}
+      </p>
       <div className="grid grid-cols-2 gap-x-2 gap-y-1">
         <span>{tr("输入")} · {count(u.input)}</span>
         <span>{tr("输出")} · {count(u.output)}</span>
         <span>{tr("缓存读取")} · {count(u.cacheRead)}</span>
-        <span>{tr("累计调用耗时")} · {time(timed?u.durationMs:undefined)}</span>
+        <span>{tr("累计调用耗时")} · {time(summary.duration)}</span>
+        <span>{tr("需求总耗时")} · {time(u.elapsedMs)}</span>
+        <span>{tr("调用外时间（含等待）")} · {time(u.overheadMs)}</span>
       </div>
-      <p className="text-ink-muted">{tr("按已关联的规划和执行记录统计。缓存读取单列，不重复相加。未报告的用量不计入合计。")}</p>
+      <div className="space-y-1 text-ink-secondary">
+        <p>{tr("统计已关联的规划和执行。缓存读取单列，不重复计入总量。")}</p>
+        {!!u.failedCalls && <p>{tr("失败也可能消耗 Token，已报告的部分计入总量。")}</p>}
+        {summary.incomplete && <p className="text-warn">{tr("记录不完整。未上报的用量未计入，实际消耗可能更高。")}</p>}
+        {u.elapsedMs!=null && <p>{tr("总耗时从首次提交算起。并行调用可能重叠，调用外时间包含等待确认的时间。")}</p>}
+      </div>
       {!!u.rows.length && <details>
         <summary className="cursor-pointer">{tr("调用明细")} · {u.rows.length}</summary>
         <ol className="max-h-56 overflow-y-auto divide-y divide-line select-text">
