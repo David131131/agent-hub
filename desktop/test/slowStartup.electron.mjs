@@ -10,7 +10,7 @@ import { isolatedDesktop } from './isolatedDesktop.mjs';
 
 const start = performance.now();
 const slowMember=process.argv.includes('--slow-member');
-const {projectsDir, data, agents} = isolatedDesktop();
+const {projectsDir, data, agents} = isolatedDesktop({ profile: process.env.AGENT_HUB_BRIDGE_PROFILE });
 const config = join(data, 'config.json');
 writeFileSync(config, JSON.stringify({...JSON.parse(readFileSync(config,'utf8')),lead:'codex', enabledAgents:['codex']}));
 writeFileSync(agents.codex.bin, '#!/bin/sh\n'+(slowMember?'sleep 1\n':'')+'case "$1" in\n --version) echo "codex-cli 0.179.0";;\n login) echo "Logged in with fixture";;\n *) exit 1;; esac\n', {mode:0o755});
