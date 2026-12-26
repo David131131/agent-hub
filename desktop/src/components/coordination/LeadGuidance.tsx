@@ -4,7 +4,6 @@ import type {
   CoordinationChoice, CoordinationRecord, CoordinationSetup, LeadSignal, LeadSignalKind,
 } from '../../shared/coordination';
 import { criterionState, needsAttention, type Criterion } from './guidance';
-
 import { deliveryState, workingMember } from '../goals/policy';
 
 function signalText(kind: LeadSignalKind) {

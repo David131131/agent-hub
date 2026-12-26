@@ -8,7 +8,6 @@ export const goals98: Readonly<Record<string, string>> = {
   "等待批准": "Awaiting approval",
   "遇到阻碍": "Blocked",
   "等待审阅": "Awaiting review",
-  "已中断": "Interrupted",
   "用量提醒": "Usage alert",
   "15 分钟后如仍需处理，将再次提醒。": "If still pending, this will remind you again in 15 minutes.",
   "待处理事项更新失败，请重试。": "Could not update your inbox. Try again.",
@@ -35,8 +34,6 @@ export const goals98: Readonly<Record<string, string>> = {
   "智能推进": "Smart",
   "授权内自主": "Autonomous",
   "下一阶段、修复和改派都先征求你的确认。": "Ask before the next stage, each repair and every handoff.",
-  "自动推进阶段并修复。改派或检查不完整时等你确认。": "Advance stages and repair automatically. Ask before handoffs or if checks are incomplete.",
-  "自动推进、修复并由指定成员接手。未配置或跳过检查时可继续，仍需人工验证。": "Advance, repair and hand off to selected backups. Skipped or unconfigured checks still require manual verification.",
   "按依赖顺序推进。后续阶段新建会话，在上一版本上继续。": "Work follows dependencies. Each later stage uses a new session based on the previous candidate.",
   "正在推进": "In progress",
   "正在暂停": "Pausing",
@@ -77,5 +74,7 @@ export const goals98: Readonly<Record<string, string>> = {
   "交接上限": "Handoff limit",
   "可接手的成员 · 最多 3 位": "Allowed backups · Up to 3",
   "移除不可用成员 {0}": "Remove unavailable member {0}",
-  "在「调整分工」中设置负责人、调用上限、时长与 Token 提醒。": "Use Edit assignments to set owners, call limit, duration and token alert."
+  "在「调整分工」中设置负责人、调用上限、时长与 Token 提醒。": "Use Edit assignments to set owners, call limit, duration and token alert.",
+  "按上限自动推进和修复。允许改派时需确认，检查不完整时会暂停。": "Advance and repair within the limits. Ask before handoffs and pause for incomplete checks.",
+  "在所设上限内自动推进、修复和交接。未配置或跳过检查时可继续，仍需人工验证。": "Advance, repair and hand off within the limits. Skipped or unconfigured checks still require manual verification."
 };
