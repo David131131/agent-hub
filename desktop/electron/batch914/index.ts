@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserWindow, session, type WebContents } from 'electron';
 import { assertProject, projectKey } from '../../../src/core/projectIdentity.js';
 import type { Check } from '../../../src/core/verification.js';
+import { unverifiedPlayer } from '../../../src/core/verification914/viewport.js';
 import { canonicalPath } from '../../../src/core/windowsPaths.js';
 import { createBrowserProbe, watchIssues } from '../checks/browser.js';
 import type { BrowserProbe } from '../checks/contract.js';
@@ -202,11 +203,13 @@ export async function checkLocalPage({ root, signal: parent, progress, extended 
         assertProject(root, identity);
       },
     }) : undefined;
-    const media = (!extra || await extra.ready()) ?
-      await checkPlayer(wc, probe, signal, activity, extra) : undefined;
-    const channel = (!extra || await extra.ready()) ?
+    // A blocked interaction cannot count as full verification of a player.
+    // Do not retry on a later frame if the initial safety check failed.
+    const ready = !extra || await extra.ready();
+    const media = ready ? await checkPlayer(wc, probe, signal, activity, extra) : undefined;
+    const channel = ready && (!extra || await extra.ready()) ?
       await checkChannel(wc, probe, signal, clean) : undefined;
-    await extra?.finish(channel?.state === 'passed');
+    if (ready) await extra?.finish(channel?.state === 'passed');
     await delay(100, undefined, { signal });
     probe.signal.throwIfAborted();
     assertProject(root, identity);
@@ -214,6 +217,8 @@ export async function checkLocalPage({ root, signal: parent, progress, extended 
     const checks = findings.check(uncaught, issues.some(x => x.kind === 'console'),
       restricted || issues.some(x => x.kind === 'network'), deniedLocal);
     if (media) checks.push(media);
+    else if (!ready && findings.hasPlayer)
+      checks.push({name:'页面验收 · 播放', state:'skipped', detail:unverifiedPlayer});
     if (channel && !extra?.results.some(c => c.name === channel.name)) checks.push(channel);
     if (extra) checks.push(...extra.results);
     return checks;

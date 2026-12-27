@@ -37,6 +37,7 @@ export class Findings {
   private uncertain = false;
   private incomplete = false;
   private hints = false;
+  hasPlayer = false;
 
   add(view: View, page: Observation, sample: Sample) {
     if (this.seen.has(view) || !views.includes(view)) return;
@@ -44,6 +45,7 @@ export class Findings {
       sample.width !== view.width || sample.height !== view.height || sample.dark !== view.dark ||
       !count(page.scrollWidth) || !page.scrollWidth) return;
     this.seen.add(view);
+    if (playerButton(page.controls, false)) this.hasPlayer = true;
     const label = view.width + '×' + view.height + (view.dark ? ' 深' : ' 浅');
     if (sample.obstructed) this.obstructed.push(label);
     if (sample.collapsed) this.collapsed.push(label);

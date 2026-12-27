@@ -8,6 +8,7 @@ const labels = new Set(viewSizes.flatMap(([w, h]) => [w + '×' + h + ' 浅', w +
 export const collapsedImage = '大图已加载但显示宽度或高度为零，请核对布局';
 export const obstructedPlayer = '播放按钮被遮挡，请核对点击区域';
 export const allViews = '7 种视口、浅深两色';
+export const unverifiedPlayer = '无法确认播放器可安全操作，已跳过自动交互。请手动核对播放、暂停和音量。';
 export const uncertainStation = '无法从页面读数确认当前频道。请手动切换频道，核对显示与声音。';
 
 /** Allow only the host's fixed findings and the exact measured sizes.

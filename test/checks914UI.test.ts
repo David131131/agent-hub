@@ -15,6 +15,7 @@ it('translates the local screen and sound checks without changing the persisted 
   expect(checkDetail({name:layout.name,detail:'大图已加载但显示宽度或高度为零，请核对布局 · 7 种视口、浅深两色'})).toBe(
     'A large image loaded with zero width or height. Check the layout · 7 viewports, light and dark');
   expect(checkDetail({name:layout.name,detail:'大图已加载但显示宽度或高度为零，请核对布局 · 390×844 深'})).toContain('390×844 dark');
+  expect(checkDetail({name:'页面验收 · 播放',detail:'无法确认播放器可安全操作，已跳过自动交互。请手动核对播放、暂停和音量。'})).toContain('Automatic interaction was skipped');
   expect(checkDetail({name:'页面验收 · 频道',detail:'无法从页面读数确认当前频道。请手动切换频道，核对显示与声音。'})).toContain('Switch stations manually');
   expect(checkDetail({name:'页面验收 · 遮挡',detail:'播放按钮被遮挡，请核对点击区域 · 375×667 浅、375×667 深'})).toBe(
     'The Play button is covered. Check the clickable area · 375×667 light, 375×667 dark');

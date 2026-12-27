@@ -1,4 +1,4 @@
-import { collapsedImage, obstructedPlayer, uncertainStation } from '../../../src/core/verification914/viewport.js';
+import { collapsedImage, obstructedPlayer, uncertainStation, unverifiedPlayer } from '../../../src/core/verification914/viewport.js';
 
 export const interactions915: Readonly<Record<string, string>> = {
   '页面验收 · 标签页': 'Page · Tabs',
@@ -6,6 +6,7 @@ export const interactions915: Readonly<Record<string, string>> = {
   '页面验收 · 遮挡': 'Page · Blocked controls',
   [collapsedImage]: 'A large image loaded with zero width or height. Check the layout',
   [obstructedPlayer]: 'The Play button is covered. Check the clickable area',
+  [unverifiedPlayer]: 'Playback controls could not be operated safely. Automatic interaction was skipped. Check play, pause and volume manually.',
   [uncertainStation]: 'Could not confirm the station from the display. Switch stations manually and check both the display and audio.',
   '页面验收 · 曲目': 'Page · Track switching',
   '页面验收 · 音量': 'Page · Volume',

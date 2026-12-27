@@ -55,11 +55,29 @@ export function inspect(adjust?: 'zero' | 'restore'): Scene | undefined {
     const r = slider.getBoundingClientRect(), parent = slider.parentElement;
     // A custom dial may place the native range over the visible wheel.
     // Require the range itself to be the actual pointer target.
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    const visibleDial = (container: HTMLElement) => {
+      if (r.width < 36 || r.height < 36 || r.width > r.height * 1.25 || r.height > r.width * 1.25) return false;
+      // Some rotary controls reserve a little extra space for tick marks.
+      // Accept a transparent range only over a visible, centered decoration.
+      // A wheel may have a nested cap, or pointer-events:none on the artwork.
+      // Its position in the pointer hit stack is not a visibility test.
+      if (container.childElementCount > 32) return false;
+      return [container, ...Array.from(container.children)].some(under => {
+        if (!(under instanceof HTMLElement) || under === slider ||
+            !under.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+        const rect = under.getBoundingClientRect();
+        const style = getComputedStyle(under);
+        if (style.backgroundImage === 'none' || rect.width < 24 || rect.height < 24 ||
+            rect.left > x || rect.right < x || rect.top > y || rect.bottom < y ||
+            Math.abs(rect.left + rect.width / 2 - x) > r.width / 4 ||
+            Math.abs(rect.top + rect.height / 2 - y) > r.height / 4) return false;
+        return r.width === r.height || (under !== container && under.ariaHidden === 'true' &&
+          Math.abs(rect.width - rect.height) < 2 && style.borderRadius === '50%');
+      });
+    };
     if (parent && rendered(parent) && r.width >= 20 && r.height >= 10 &&
-        document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === slider &&
-        (rendered(slider) || (r.width >= 36 && r.height >= 36 && r.width === r.height &&
-          (getComputedStyle(parent).backgroundImage !== 'none' || Array.from(parent.children).some(el =>
-            el !== slider && el instanceof HTMLElement && el.getBoundingClientRect().width >= 24 && getComputedStyle(el).backgroundImage !== 'none'))))) {
+        document.elementFromPoint(x, y) === slider && (rendered(slider) || visibleDial(parent))) {
       volume = slider.valueAsNumber;
     }
   }
@@ -165,7 +183,7 @@ export function inspect(adjust?: 'zero' | 'restore'): Scene | undefined {
         !trim(child.textContent) || visible(child) && getComputedStyle(child).color !== 'rgba(0, 0, 0, 0)');
   }).map(el => trim(el.innerText));
   const groups = Array.from(document.querySelectorAll<HTMLElement>('[role=group],[role=radiogroup],fieldset'))
-    .filter(el => /^(?:选择)?(?:电台|频道)$|^(?:radio )?stations?$|^channels?$/i.test(trim(el.ariaLabel)));
+    .filter(el => /^(?:选择)?(?:电台|频道)(?:预设)?$|^(?:radio )?stations?(?: presets?)?$|^channels?$/i.test(trim(el.ariaLabel)));
   const radio = groups.length === 1;
   const tracks = radio ? nodes.filter(b => groups[0].contains(b) && b.hasAttribute('aria-pressed'))
     : nodes.filter(b => b.hasAttribute('aria-current') && b.closest('li,[role=listitem]'));
