@@ -95,7 +95,7 @@ async function historyIds(files: Files, warn: () => void) {
 
 // Direct pin lookups read the current record and at most the selected archive
 // IDs. The active record always shadows an older archive of the same chat.
-export async function conversations(files: Files, selected?: Set<string>) {
+export async function conversations(files: Files, selected?: { conversationId: string; id: string }[]) {
   const items: ChatItem[] = [];
   let incomplete = false;
   const warn = () => { incomplete = true; };
@@ -103,12 +103,15 @@ export async function conversations(files: Files, selected?: Set<string>) {
   let remaining = maxItems;
   let active: FileInfo | undefined;
   const read = async (record: FileInfo, id?: string) => {
-    if (record.size > budget) throw changed();
+    if (record.size > maxTranscript || record.size > budget) throw changed();
     budget -= record.size;
     const raw = await files.read(record, maxTranscript);
     const chat = parseConversation(new TextDecoder('utf-8', { fatal: true }).decode(raw), id, !id);
     const cid = chat.conversationId;
-    if (!cid || typeof cid !== 'string' || !uuid.test(cid) || (selected && !selected.has(cid))) return cid;
+    if (cid === undefined) return; // Legacy, before assets were stored per conversation.
+    if (typeof cid !== 'string' || !uuid.test(cid)) throw changed();
+    const wanted = selected && new Set(selected.filter(a => a.conversationId === cid).map(a => a.id));
+    if (wanted && !wanted.size) return cid;
     const title = conversationTitle(chat).slice(0, 120);
     const seen = new Map<string, ChatItem | null>();
     for (let i = chat.messages.length - 1; i >= 0; i--) {
@@ -121,7 +124,8 @@ export async function conversations(files: Files, selected?: Set<string>) {
       if (!added.length) continue;
       const time = Date.parse(m.timestamp);
       for (const value of added) {
-        if (!selected && remaining-- <= 0) {
+        if (wanted && !wanted.has(value?.id)) continue;
+        if (!wanted && --remaining < 0) {
           warn();
           break;
         }
@@ -141,7 +145,7 @@ export async function conversations(files: Files, selected?: Set<string>) {
           warn();
         }
       }
-      if (!selected && remaining <= 0) break;
+      if (remaining < 0) break;
     }
     for (const asset of seen.values()) if (asset) items.push(asset);
     return cid;
@@ -154,7 +158,7 @@ export async function conversations(files: Files, selected?: Set<string>) {
     // A damaged active record cannot establish which archive is stale.
     throw new ReferenceError('当前对话记录无法核对，已保留原文件。');
   }
-  const ids = selected ? [...selected] : await historyIds(files, warn);
+  const ids = selected ? new Set(selected.map(a => a.conversationId)) : await historyIds(files, warn);
   for (const id of ids) {
     if (id === currentId) continue;
     if (!uuid.test(id)) throw changed();
