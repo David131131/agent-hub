@@ -12,7 +12,7 @@ export const files = [
 export const sha = data => createHash('sha256').update(data).digest('hex')
 export function seedFile(name) {
   if (!files.includes(name)) throw Error('Unknown fixture file')
-  const path = join(here,'seed',name)
+  const path = join(here,'seed',name.endsWith('.test.mjs')?name+'.source':name)
   if (!lstatSync(path).isFile()) throw Error('Unexpected fixture file type')
   return readFileSync(path)
 }
