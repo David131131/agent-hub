@@ -1,3 +1,4 @@
+import { imageJob, withImage } from '../nativeMedia/index.js';
 import { parseAntigravity, planning, planningHint, sessionId } from './antigravity.js';
 import { isQuotaOrRateLimitError } from '../quota.js';
 import { workerAccess } from '../permissions.js';
@@ -99,7 +100,7 @@ export class GeminiAdapter extends CliAdapter {
     prompt += suffix;
     const system = planning(opts) ? [opts.systemPrompt, planningHint].filter(Boolean).join('\n\n') : opts.systemPrompt;
     const full = system ? `${system}\n\n---\n\n${prompt}` : prompt;
-    const args = ['-p', full, '--output-format', 'json'];
+    const args = ['-p', full, '--output-format', imageJob(opts) ? 'stream-json' : 'json'];
     if (opts.mode !== 'worker' || opts.isolatedMedia)
       args.push('--sandbox', '--disable-slash-commands', '--mode', opts.mode === 'worker' ? 'accept-edits' : 'plan');
     else if (workerAccess(opts) === 'full') args.push('--dangerously-skip-permissions', '--disable-slash-commands');
@@ -129,7 +130,9 @@ export class GeminiAdapter extends CliAdapter {
   }
 
   run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
-    return runWithReferences(this.id, opts, (options) => this.invoke(prompt, options));
+    return runWithReferences(this.id, opts, (options) =>
+      withImage(this.id, options, (bound) => this.invoke(prompt, bound)),
+    );
   }
 
   private async invoke(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
@@ -144,12 +147,14 @@ export class GeminiAdapter extends CliAdapter {
         stdout: '',
         stderr: '',
       };
+    const media = imageJob(opts);
     const exec = await runCommand(this.bin, this.buildArgs(prompt, opts), {
       cwd: opts.cwd,
       timeoutMs: opts.timeoutMs,
       signal: opts.signal,
       onProcess: opts.onProcess,
-      onOutput: opts.onOutput,
+      onOutput: media ? (chunk, stream) => media.observe(chunk, stream) : opts.onOutput,
+      maxOutputChars: media ? 2_000_000 : undefined,
     });
     const parsed = parseAntigravity(exec.stdout, opts);
     const lead = planning(opts);

@@ -1,3 +1,4 @@
+import { imageJob, withImage } from '../nativeMedia/index.js';
 import { runWithReferences } from '../references/native.js';
 import { runAppServer } from '../workSessions/native/appServer.js';
 import { codexReceipt, isCodexWork, steeringListener } from '../workSessions/native/codex.js';
@@ -114,7 +115,9 @@ export class CodexAdapter extends CliAdapter {
   }
 
   run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
-    return runWithReferences(this.id, opts, (options) => this.invoke(prompt, options));
+    return runWithReferences(this.id, opts, (options) =>
+      withImage(this.id, options, (bound) => this.invoke(prompt, bound)),
+    );
   }
 
   private async invoke(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
@@ -166,6 +169,7 @@ export class CodexAdapter extends CliAdapter {
       // Windows limits the entire command line to 32K UTF-16 characters.
       const input = process.platform === 'win32' ? args.splice(-1, 1, '-')[0] : undefined;
       const receipt = isCodexWork(opts) || consultation ? codexReceipt(opts.resumeId, consultation) : undefined;
+      const media = imageJob(opts);
       const stream = codexEvents(opts.onOutput, receipt?.observe);
       const exec = await runCommand(this.bin, args, {
         input,
@@ -176,7 +180,10 @@ export class CodexAdapter extends CliAdapter {
           receipt && opts.signal ? AbortSignal.any([opts.signal, receipt.signal]) : (receipt?.signal ?? opts.signal),
         maxOutputChars: 2_000_000,
         onProcess: opts.onProcess,
-        onOutput: stream.push,
+        onOutput: media ? (chunk, source) => {
+          media.observe(chunk, source);
+          stream.push(chunk, source);
+        } : stream.push,
       });
       let text = '';
       try {
