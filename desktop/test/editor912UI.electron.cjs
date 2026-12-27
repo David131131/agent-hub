@@ -1,0 +1,225 @@
+// From the repository root after npm run build:renderer --prefix desktop:
+// desktop/node_modules/.bin/electron desktop/test/editor912UI.electron.cjs [screenshot-directory]
+const { app, BrowserWindow } = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'editor912UI-'));
+const output = process.argv[2] && path.resolve(process.argv[2]);
+const timeout=setTimeout(()=>{console.error('editor912UI timed out');app.exit(1);},90000);
+app.on('will-quit',()=>clearTimeout(timeout));
+app.setPath('userData',tmp);
+app.dock?.hide();
+app.on('quit',()=>fs.rmSync(tmp,{recursive:true,force:true}));
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+
+app.whenReady().then(async()=>{
+  const assets=path.resolve(__dirname,'../dist/assets');
+  const style=fs.readdirSync(assets).find(n=>n.endsWith('.css'));
+  fs.copyFileSync(path.join(assets,style),path.join(tmp,'theme.css'));
+  await require('esbuild').build({
+    entryPoints:[path.join(__dirname,'editor912UI.fixture.jsx')],bundle:true,jsx:'automatic',format:'esm',
+    outfile:path.join(tmp,'app.js'),define:{'process.env.NODE_ENV':'"production"'},
+  });
+
+  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8').split('<body>')[0];
+  fs.writeFileSync(path.join(tmp,'index.html'),html+'<body><link rel="stylesheet" href="theme.css"><div id="root"></div><script type="module" src="./app.js"></script></body></html>');
+  const w = new BrowserWindow({width:980,height:640,frame:false,show:false,enableLargerThanScreen:true,
+    webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,backgroundThrottling:false}});
+  const run=async js=>w.webContents.executeJavaScript(js).catch(async error=>{
+    console.error('Failed script:',js,errors,await w.webContents.executeJavaScript('document.body.innerText.slice(0,500)'));
+    throw error;
+  });
+  const errors=[];
+  w.webContents.on('console-message',event=>{if(event.level==='error' && !event.message.includes('favicon')) errors.push(event.message);});
+  await w.loadFile(path.join(tmp,'index.html'));
+  const step=async js=>{
+    await run('(()=>{'+js+'})()');
+    await run('new Promise(resolve=>{setTimeout(()=>resolve(true),120);requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))})');
+  };
+  const check=async js=>{
+    if(!await run('!!('+js+')')) throw Error(js+'\n'+await run('document.body.innerText.slice(0,650)'));
+  };
+  const wait=async js=>{
+    for(let n=0;n<120;n++){
+      if(await run('!!('+js+')')) return;
+      await delay(40);
+    }
+    await check(js);
+  };
+  const click=async label=>{
+    const name=JSON.stringify(label);
+    await wait('btn('+name+') && !btn('+name+').matches(":disabled")');
+    await step('btn('+name+').click()');
+  };
+  const key=async (keyCode,selector)=>{
+    if(selector)await step('el('+JSON.stringify(selector)+').focus()');
+    for(const type of keyCode==='Enter'?['keyDown','char','keyUp']:['keyDown','keyUp'])
+      w.webContents.sendInputEvent({type,keyCode});
+    await step('');
+  };
+  const shot=async name=>{
+    await delay(140);
+    await check(`!el('button button') && [...document.querySelectorAll('main,[data-editor-workspace],aside,header,footer,[role=tabpanel]')]
+      .every(n=>n.scrollWidth<=n.clientWidth+1 && n.getBoundingClientRect().bottom<=innerHeight+1)`);
+    if(!output)return;
+    fs.mkdirSync(output,{recursive:true});
+    fs.writeFileSync(path.join(output,name+'.png'),(await w.capturePage()).resize({width:w.getContentSize()[0]}).toPNG());
+  };
+  const type=async (value,selector='input[type=search]')=>step('input('+JSON.stringify(selector)+','+JSON.stringify(value)+')');
+  const switchTo=async value=>type(value,'select');
+  const open=async name=>{
+    const label=JSON.stringify(name);
+    await wait('path('+label+')');
+    await step('path('+label+').click()');
+  };
+  await wait('window.path && path("src")');
+  await check('all("list").length===1 && !path("src/orders.ts") && !all("open").length');
+  await step('window.original=el("[data-document]");path("src").focus()');
+  await key('Right');
+  await wait('path("src/orders.ts")');
+  await key('Right');
+  await check('document.activeElement===path("src/components")');
+  await key('Left');
+  await check('document.activeElement===path("src")');
+  await click('加载更多');
+  await wait('path("tsconfig.json")');
+  await check('all("list").at(-1).query.offset===6 && has("已选 40 字符")');
+  await shot('editor-light');
+  await click('切换文件树');
+  await check('!path("src") && el("[data-activity]") && el("[data-document]")===original');
+  await click('切换文件树');
+  await wait('path("src/orders.ts")');
+  await type('pending');
+  await wait('window.finish');
+  await type('order');
+  await wait('path("src/orders.ts") && !path("src")');
+  await step('finish()');
+  await check('!path("late.txt")');
+  await click('加载更多');
+  await wait('path("test/orders.spec.ts")');
+  await check('all("list").at(-1).query.offset===2 && has("只显示了部分结果") && [...document.querySelectorAll("[data-editor-path]")].filter(n=>n.getClientRects().length).length===2');
+  await key('Enter','input[type=search]');
+  await check('all("open").at(-1).value==="src/orders.ts"');
+  await type('broken');
+  await wait('has("Read interrupted")');
+  await click('重试');
+  await wait('path("src/orders.ts")');
+  await type('empty');
+  await wait('has("未找到匹配文件")');
+  await type('');
+  await wait('path("src")');
+  await check('path("src/orders.ts") && path("tsconfig.json") && all("list").filter(e=>e.query.folder==="src").length===1');
+  await click('在 src 中新建文件');
+  await check('el("form input").value==="src/"');
+  await type('src/../escape.ts','form input');
+  await click('创建文件标签');
+  await check('!all("new").length && has("有效的相对文件路径")');
+  await type('src/taken.ts','form input');
+  await key('Enter','form input');
+  await wait('has("File already open")');
+  await type('src/new.ts','form input');
+  await click('创建文件标签');
+  await wait('!el("form") && el("[aria-selected=true]").dataset.editorTab==="src/new.ts"');
+  await check('!all("save").length && btn("重新读取文件").disabled && !btn("保存").disabled');
+  await click('保存');
+  await check('all("save").at(-1).value==="src/new.ts"');
+  await key('Home','[aria-selected=true]');
+  await check('all("select").at(-1).value==="README.md"');
+  await key('Right');
+  await check('all("select").at(-1).value==="src/orders.ts"');
+  await key('Delete');
+  await check('all("close").at(-1).value==="src/orders.ts"');
+  await step('changeActive({conflict:"磁盘文件已更改。请重新读取或保留选段。"})');
+  await check('has("磁盘文件已更改") && btn("保存").disabled');
+  await click('引用到 Codex 的草稿');
+  await click('重新读取文件');
+  await click('在文件中查找');
+  await click('Compare');
+  await check('all("quote").length===1 && all("reload").length===1 && all("find").length===1 && all("compare").length===1');
+  await step('patch({selection:{line:8,column:7,length:0}})');
+  await check('btn("引用到 Codex 的草稿").disabled');
+  await step('patch({selection:{line:1,column:1,length:10},recipient:undefined})');
+  await check('btn("当前没有可接收选段的会话").disabled');
+  await step('changeActive({conflict:undefined,readOnly:"混合换行"})');
+  await check('has("混合换行") && !btn("保存")');
+  await step('changeActive({readOnly:undefined,saving:true})');
+  await check('btn("保存中").disabled && btn("重新读取文件").disabled');
+  await step('changeActive({saving:false});patch({notice:"已保存"})');
+  await click('关闭提示');
+  await check('!has("已保存")');
+  await step('window.finish=undefined');
+  await type('pending');
+  await wait('window.finish');
+  await switchTo('candidate');
+  await wait('path("review.ts")');
+  await step('finish()');
+  await check('!path("late.txt") && !btn("新建文件") && !el("input[type=search]").value');
+  await open('src/orders.ts');
+  await check('!btn("保存") && has("只读") && el("[aria-selected=true]").dataset.editorTab==="c:src/orders.ts"');
+  await shot('candidate-light');
+  await switchTo('project');
+  await wait('path("src")');
+  await check('!btn("保存") && btn("新建文件") && original===el("[data-document]")');
+  await click('新建文件');
+  await key('Escape','form input');
+  await wait('!el("form")');
+  await click('新建文件');
+  await type('pending.ts','form input');
+  await step('const b=btn("创建文件标签");b.click();b.click()');
+  await wait('window.finishNew');
+  await check('all("new").filter(e=>e.value==="pending.ts").length===1');
+  await switchTo('candidate');
+  await wait('path("review.ts")');
+  await step('finishNew()');
+  await check('path("review.ts") && !el("form")');
+  await step('window.listCount=all("list").length;show({en:true,dark:true,activity:true,width:400})');
+  await wait('btn("Toggle files") && !path("src")');
+  await check('btn("Save") && el("[data-activity]") && !btn("Save").disabled && all("list").length===listCount');
+  await step('many()');
+  await wait('btn("Scroll tabs left") && !btn("Scroll tabs left").disabled');
+  await check('el("[aria-selected=true]").getBoundingClientRect().right<=el("[data-editor-workspace]").getBoundingClientRect().right');
+  await click('Scroll tabs left');
+  await check('!btn("Scroll tabs right").disabled');
+  await step('patch({searchSignal:1})');
+  await wait('document.activeElement===el("input[type=search]") && path("src")');
+  await type('order');
+  await wait('path("src/orders.ts")');
+  await key('Escape','input[type=search]');
+  await wait('path("src")');
+  await key('Escape','input[type=search]');
+  await wait('!path("src")');
+  await click('Expand editor');
+  await wait('path("src") && btn("Restore editor size")');
+  await click('Restore editor size');
+  await wait('!path("src")');
+  await check('el("[aria-selected=true]").getBoundingClientRect().right<=el("[data-editor-workspace]").getBoundingClientRect().right');
+  await click('Hide editor');
+  await check('all("hide").length===1');
+  await step('show({en:true,dark:true,activity:true,width:400})');
+  await step('changeActive({conflict:"The file changed on disk. Reload to see the latest version."})');
+  await check('btn("Save").disabled && !btn("Reload file").disabled');
+  await shot('compact-conflict-dark');
+  await click('Toggle files');
+  await open('src');
+  await wait('path("src/orders.ts")');
+  await shot('compact-files-dark');
+  await open('src/inventory.ts');
+  await wait('!path("src") && el("[aria-selected=true]").dataset.editorTab==="src/inventory.ts"');
+  await step('show({tabs:[],activeId:undefined,width:410,selection:undefined})');
+  await wait('path("src")');
+  await check('!btn("保存")');
+  await step('show({en:true,dark:true,activity:true,searchSignal:2,width:420})');
+  await wait('document.activeElement===el("input[type=search]")');
+  w.setContentSize(1440,880);
+  await step('show({en:true,dark:true,activity:true,width:1200})');
+  await wait('innerWidth===1440 && path("src")');
+  await open('src');
+  await wait('path("src/orders.ts")');
+  await shot('editor-dark');
+  assert.deepEqual(errors,[]);
+  console.log('PASS editor · lazy pages, stale replies, tab keys, selection, conflict, draft files, read-only candidates, zh/en 980×640 and 1440×880');
+  w.destroy();
+  app.quit();
+}).catch(error=>{console.error(error);app.exit(1);});

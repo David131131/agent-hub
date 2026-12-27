@@ -36,15 +36,16 @@ export function EditorWorkspace(props:Props) {
   const readOnly = !!active?.readOnly || !!active?.candidate;
   const dirty = !!active?.dirty || !!active?.unsavedNew;
   const savable = dirty && !readOnly && !active?.conflict && !active?.saving && !loading;
+  const canQuote=!!recipient && (selection?.length ?? 0)>0 && !loading;
   const quote = recipient ? tr("引用到 {0} 的草稿",recipient) : tr("当前没有可接收选段的会话");
   const panel=useId();
   const root=useRef<HTMLElement>(null);
   const toggle=useRef<HTMLButtonElement>(null);
-  const [compact,narrow]=useState(false);
+  const [compact,narrow]=useState<boolean>();
   const [pinned,pin]=useState(true);
   const [drawer,show]=useState(false);
   const [intent,ask]=useState<{source:string;command:TreeCommand}>();
-  const visible=compact ? drawer || !active : pinned;
+  const visible=compact===undefined ? false : compact ? drawer || !active : pinned;
   const overlay=compact && visible && !!active;
   const command=intent?.source===sourceKey ? intent.command : undefined;
   useLayoutEffect(()=>{
@@ -60,6 +61,7 @@ export function EditorWorkspace(props:Props) {
     else pin(true);
     ask({source:sourceKey,command:{type}});
   }
+  useLayoutEffect(()=>{ask(undefined);},[sourceKey]);
   useLayoutEffect(()=>{
     if (activeId) show(false);
   },[activeId]);
@@ -68,7 +70,10 @@ export function EditorWorkspace(props:Props) {
   },[searchSignal]);
 
   function closeDrawer() {
-    if (compact) show(false);
+    if (compact) {
+      show(false);
+      if (root.current?.querySelector('aside')?.contains(document.activeElement)) toggle.current?.focus();
+    }
   }
   function toggleFiles() {
     if (!visible) reveal('search');
@@ -105,7 +110,7 @@ export function EditorWorkspace(props:Props) {
       {overlay && <button type="button" tabIndex={-1} className="absolute inset-0 z-10 bg-black/15" aria-label={tr("关闭文件树")}
         onClick={()=>{show(false);toggle.current?.focus();}}/>}
       <aside aria-label={tr("文件树")} hidden={!visible} className={'min-h-0 shrink-0 bg-canvas '+shade}>
-        <FileTree key={sourceKey} command={command} selected={selected} list={props.list}
+        <FileTree key={sourceKey} visible={visible} command={command} selected={selected} list={props.list}
           onOpen={path=>{props.onOpen(path);closeDrawer();}}
           onNew={source==='candidate'?undefined:props.onNew}
           close={closeDrawer}/>
@@ -122,7 +127,7 @@ export function EditorWorkspace(props:Props) {
           </span>}
           {props.tools}
           <IconButton label={tr("在文件中查找")} disabled={loading} onClick={props.onFind}><Search size={14}/></IconButton>
-          <IconButton label={tr("重新读取文件")} disabled={active.saving||loading||active.unsavedNew} onClick={props.onReload}><RefreshCw size={14}/></IconButton>
+          <IconButton label={tr("重新读取文件")} disabled={active.saving||loading||(active.unsavedNew && !active.conflict)} onClick={props.onReload}><RefreshCw size={14}/></IconButton>
           {!readOnly && <button type="button" className={'flex shrink-0 gap-1.5 items-center h-7 px-2 '+row+(savable?' bg-active font-medium':'')}
             disabled={!savable} onClick={props.onSave}>
             {active.saving ? <LoaderCircle size={13} className="motion-safe:animate-spin"/> : <Save size={13}/>}
@@ -153,12 +158,12 @@ export function EditorWorkspace(props:Props) {
             {[selection && tr("行 {0}，列 {1}",selection.line,selection.column),
               selection?.length ? tr("已选 {0} 字符",selection.length):'',props.language,props.eol].filter(Boolean).join(' · ')}
           </span>
-          <button type="button" disabled={!recipient || !selection?.length || loading}
+          <button type="button" disabled={!canQuote}
             onMouseDown={e=>e.preventDefault()} onClick={props.onQuote} title={quote} aria-label={quote}
             className={'ml-auto flex shrink-0 max-w-[48%] items-center gap-1.5 px-2 h-7 text-xs '+row+
-              (recipient && selection?.length?' text-ink bg-active':'')}>
+              (canQuote?' text-ink bg-active':'')}>
             <TextQuote size={14} className="shrink-0"/>
-            <span className="truncate">{recipient?tr("引用给 {0}",recipient):tr("引用选段")}</span>
+            <span className="truncate">{recipient?tr("引用到 {0} 草稿",recipient):tr("引用选段")}</span>
           </button>
         </footer>}
       </div>

@@ -9,25 +9,35 @@ type Props = Pick<EditorWorkspaceProps,'tabs'|'activeId'|'onSelect'|'onCloseTab'
 
 export function EditorTabs({tabs,activeId,onSelect,onCloseTab,panel}:Props) {
   const list = useRef<HTMLDivElement>(null);
-  const [edges, set] = useState({left:false,right:false});
-  const overflow = edges.left || edges.right;
+  const [edges, set] = useState({left:false,right:false,overflow:false});
+  const {overflow}=edges;
   function measure() {
-    const el = list.current!;
+    const el = list.current;
+    if (!el) return;
+    const overflow = el.scrollWidth - el.parentElement!.clientWidth > 1;
     const left = el.scrollLeft > 1;
     const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 1;
-    set(s => s.left===left && s.right===right ? s : {left,right});
+    set(s => s.left===left && s.right===right && s.overflow===overflow ? s : {left,right,overflow});
+  }
+  function reveal() {
+    const el=list.current;
+    const active=el?.querySelector('[aria-selected="true"]')?.parentElement;
+    if (!el || !active) return;
+    // Only move this strip, never the containing chat or editor.
+    const strip=el.getBoundingClientRect();
+    const item=active.getBoundingClientRect();
+    if (item.left < strip.left) el.scrollLeft+=item.left-strip.left;
+    else if (item.right > strip.right) el.scrollLeft+=item.right-strip.right;
   }
   useLayoutEffect(()=>{
     const el = list.current!;
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(()=>{reveal();measure();});
     observer.observe(el);
     if (el.firstElementChild) observer.observe(el.firstElementChild);
     measure();
     return ()=>observer.disconnect();
   },[]);
-  useLayoutEffect(()=>{
-    list.current?.querySelector('[aria-selected="true"]')?.parentElement?.scrollIntoView({block:'nearest',inline:'nearest'});
-  },[activeId,tabs.length,overflow]);
+  useLayoutEffect(()=>{reveal();measure();},[activeId,tabs.length,overflow]);
   const shift = (direction:number) => list.current!.scrollBy({left:direction*list.current!.clientWidth*0.75});
   return <div className="flex min-w-0 shrink-0 items-center bg-canvas">
     {overflow && <IconButton label={tr("向左滚动标签")} disabled={!edges.left} onClick={()=>shift(-1)}><ChevronLeft size={14}/></IconButton>}
@@ -52,7 +62,7 @@ export function EditorTabs({tabs,activeId,onSelect,onCloseTab,panel}:Props) {
               onKeyDown={e=>{
                 if (e.nativeEvent.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
                 const next=nextTab(e.key,i,tabs.length);
-                if (e.key==='Delete' && !tab.saving) {
+                if (e.key==='Delete' && !tab.saving && !e.repeat) {
                   e.preventDefault();
                   onCloseTab(tab.id);
                 } else if (next!==undefined) {

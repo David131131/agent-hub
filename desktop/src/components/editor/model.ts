@@ -5,8 +5,8 @@ export const parent = (path:string) => path.slice(0, Math.max(0, path.lastIndexO
 
 // Validate shape only. The host decides which folders exist and can be written.
 export function relativeFile(path:string) {
-  return path.trim() === path && !/^[a-z]:/i.test(path) && !/[\\\x00-\x1f\x7f]/.test(path) &&
-    path.split('/').every(part => part.trim() && part !== '.' && part !== '..');
+  return path.length<=1024 && path.trim() === path && !/^[a-z]:/i.test(path) && !/[\\\x00-\x1f\x7f]/.test(path) &&
+    path.split('/').every(part => part && part.trim()===part && part !== '.' && part !== '..');
 }
 
 export function mergePage(previous: EditorListing, page: EditorListing, offset:number):EditorListing {
