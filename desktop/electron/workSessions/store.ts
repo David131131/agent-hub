@@ -82,6 +82,7 @@ const validation = z.object({
   mode: z.enum(validationModes),
   scope: z.enum(['focused','standard','investigation']),
   checks: count, local: count.optional(), extended: z.boolean().optional(),
+  sleepObserved: z.boolean().optional(),
   repeat: z.object({
     level: z.enum(['observe','repeat','wrap']),
     kind: z.enum(['test','typecheck','build','lint']),

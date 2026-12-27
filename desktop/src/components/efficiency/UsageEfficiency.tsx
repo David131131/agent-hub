@@ -33,7 +33,7 @@ export function ValidationRecord({entry}:{entry: ValidationSummary}) {
   return <div data-validation-record="" className="space-y-1 min-w-0 text-xs leading-relaxed tabular-nums text-ink-secondary [overflow-wrap:anywhere]">
     <p className="flex flex-wrap gap-x-3">
       <span className="text-ink font-medium">{tr("验收策略")} · {modeName(entry.mode)} · {scope}</span>
-      <span>{tr("观察到原生自测完成 {0} 次",number(entry.checks))}</span>
+      {entry.checks>0 && <span>{tr("观察到原生自测完成 {0} 次",number(entry.checks))}</span>}
       {entry.local!=null && <span>{tr("本机检查 {0} 项，未调用模型",number(entry.local))}</span>}
     </p>
     <p className="flex flex-wrap gap-x-2">
@@ -47,6 +47,7 @@ export function ValidationRecord({entry}:{entry: ValidationSummary}) {
     {self?.method==='estimated' && <p className="text-ink-muted">
       {tr("估算仅统计本轮首次写入并完成项目检查后，后续模型请求上报的用量，含调整和总结。本机检查本身不消耗 Token。")}
     </p>}
+    {entry.sleepObserved && <p>{tr("电脑在本轮工作期间进入过休眠。用时包含休眠时间，若任务中断，请先核对已有成果。")}</p>}
     {entry.extended && <p className="text-ink-muted">{tr("授权包含离线交互抽查。执行情况和结果见检查记录。")}</p>}
     {repeat && <p>{evidenceText(repeat)}</p>}
   </div>;

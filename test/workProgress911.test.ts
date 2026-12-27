@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, utimesSync, watch, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { workProgress } from '../desktop/electron/workSessions/progress.js';
+import { noteWorkSuspension, workProgress } from '../desktop/electron/workSessions/progress.js';
 import { WorkBook, type StoredWork } from '../desktop/electron/workSessions/store.js';
 import { workspacePaths } from '../desktop/electron/workspaces.js';
 import type { WorkRound } from '../desktop/src/shared/workSessions.js';
@@ -43,6 +43,40 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+});
+
+it('breaks a self-test streak only on observed system sleep without losing counts or retrying work', () => {
+  round.validation = { mode:'smart', scope:'standard', checks:4,
+    repeat:{count:4, kind:'test', result:'passed', level:'repeat'} };
+  round.tokens = 1187;
+  const events = progress.observe(cwd,key,true);
+  progress.stage('dispatching');
+  events.onProcess('spawn');
+  const event = { kind:'test', key:'e'.repeat(64), result:'passed' } as const;
+  events.onOutput('command','stdout','command');
+  round.validation.repeat = { count:4, kind:'test', result:'passed', level:'repeat' };
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(round.started + 60 * 60 * 1000);
+  expect(round.validation.sleepObserved).toBeUndefined();
+  noteWorkSuspension();
+  events.onNativeCheck(event);
+  expect(round.validation).toEqual({ mode:'smart',scope:'standard',checks:4,sleepObserved:true });
+  expect(round.phase).toBe('running');
+  expect(round.tokens).toBe(1187);
+  expect(controller.signal.aborted).toBe(false);
+  clock.mockReturnValue(round.started + 60 * 60 * 1000 + 15000);
+  events.onOutput('command','stdout','command');
+  events.onNativeCheck(event);
+  expect(round.validation.checks).toBe(5);
+  expect(round.validation.repeat).toBeUndefined();
+});
+
+it.each(['abort','dispose','ended'])('never attributes a later sleep event to work after %s', kind => {
+  round.validation = { mode:'smart', scope:'standard', checks:1 };
+  if (kind === 'abort') controller.abort();
+  if (kind === 'dispose') progress.dispose();
+  if (kind === 'ended') round.ended=Date.now();
+  noteWorkSuspension();
+  expect(round.validation.sleepObserved).toBeUndefined();
 });
 
 it('accepts only real stage events and bounds output updates without inventing tool events', () => {

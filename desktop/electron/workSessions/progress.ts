@@ -14,6 +14,15 @@ const activeFiles = new WeakMap<WorkRound, Observed>();
 export function observedCheckout(round: WorkRound) {
   return activeFiles.get(round);
 }
+// A clock jump alone is not evidence of sleep. The desktop host invokes
+// this only for the OS suspend event. Never restart a member or infer cost.
+const onSleep = new Set<() => void>();
+export function noteWorkSuspension() {
+  for (const note of onSleep) {
+    try { note(); } catch { /* a disposed window cannot affect other rounds */ }
+  }
+}
+
 function codePath(name: string) {
   return name.length <= 512 && /\.(?:[mc]?[tj]sx?|py|go|rs|c|cpp|hpp|h|cs|java|swift|rb|php|kt|sh|html?|css|scss|vue|svelte|md|json|yaml|yml|toml|sql|txt)$/i.test(name)
     && name.split('/').every(legalPart);
@@ -127,13 +136,24 @@ export function workProgress(round: WorkRound, signal: AbortSignal, notify: () =
       },
     };
   }
+  function suspended() {
+    if (!active() || !round.validation) return;
+    round.validation.sleepObserved = true;
+    // Do not connect two consecutive observations across an unobserved gap.
+    resetValidation();
+  }
+  function stop() {
+    onSleep.delete(suspended);
+    clear();
+  }
   stage('preparing');
-  signal.addEventListener('abort', clear, { once: true });
+  if (!signal.aborted) onSleep.add(suspended);
+  signal.addEventListener('abort', stop, { once: true });
   return {
     step, stage, clear, observe, resetValidation,
     dispose() {
-      signal.removeEventListener('abort', clear);
-      clear();
+      signal.removeEventListener('abort', stop);
+      stop();
     },
   };
 }

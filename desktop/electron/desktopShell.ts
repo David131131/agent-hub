@@ -3,6 +3,7 @@ import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, powerMonit
 import type { WorkspaceState, WorkspaceUpdate } from '../src/shared/types.js';
 import type { DesktopCommand, DesktopStatus, QuietTask } from '../src/shared/desktop.js';
 import type { NotificationTarget } from '../src/shared/notifications.js';
+import { noteWorkSuspension } from './workSessions/progress.js';
 import { DesktopStore } from './desktopStore.js';
 import { setLanguage } from '../src/i18n/index.js';
 import { trackWindow } from './windowPlacement.js';
@@ -70,6 +71,7 @@ export class DesktopShell {
     }
     process.on('uncaughtExceptionMonitor', this.fatal);
     app.on('child-process-gone', this.childGone);
+    powerMonitor.on('suspend', noteWorkSuspension);
     powerMonitor.on('resume', this.resumed);
     this.timer = setInterval(() => this.refresh(), 15_000);
     if (process.platform === 'darwin') {
@@ -302,6 +304,7 @@ export class DesktopShell {
     clearTimeout(this.refreshTimer);
     process.off('uncaughtExceptionMonitor', this.fatal);
     app.off('child-process-gone', this.childGone);
+    powerMonitor.off('suspend', noteWorkSuspension);
     powerMonitor.off('resume', this.resumed);
     this.saveWindow?.();
     this.store.close();

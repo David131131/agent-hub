@@ -22,6 +22,8 @@ export interface ValidationSummary {
   scope: 'focused' | 'standard' | 'investigation';
   checks: number; // completed native checks observed, not a total across all tools
   local?: number;
+  /** Host observed suspension during this round. Duration and usage are unchanged. */
+  sleepObserved?: boolean;
   repeat?: ValidationProgress;
   extended?: boolean;
   self?: { tokens: number; method: 'reported' | 'estimated'; total: number };

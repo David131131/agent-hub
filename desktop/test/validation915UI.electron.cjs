@@ -146,6 +146,8 @@ app.whenReady().then(async()=>{
   await check('has("本轮占比 <0.1%")');
   await step('patch({receipt:{self:{method:"reported",total:100000,tokens:99999}}})');
   await check('has("本轮占比 >99.9%")');
+  await step('patch({receipt:{sleepObserved:true,checks:0},trend:false})');
+  await check('has("用时包含休眠时间") && !has("原生自测完成 0 次")');
   await step('patch({receipt:{self:undefined,local:undefined},trend:false})');
   await check('has("未单独上报") && !has("带摘要新开") && !has("0 Token") && !has("本机检查")');
   await step('patch({legacy:true})');

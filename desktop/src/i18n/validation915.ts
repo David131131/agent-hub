@@ -26,6 +26,7 @@ export const validation915: Readonly<Record<string, string>> = {
   "重点验证": "Focused",
   "常规验证": "Standard",
   "问题排查": "Investigation",
+  "电脑在本轮工作期间进入过休眠。用时包含休眠时间，若任务中断，请先核对已有成果。": "The computer went to sleep during this round. Elapsed time includes sleep. If work was interrupted, check existing results before retrying.",
   "观察到原生自测完成 {0} 次": "Completed native self-tests observed · {0}",
   "自测与调整": "Self-tests and adjustments",
   "阶段估算": "Phase estimate",
