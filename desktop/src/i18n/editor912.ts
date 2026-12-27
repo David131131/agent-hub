@@ -16,7 +16,6 @@ export const editor912: Readonly<Record<string, string>> = {
   "选择文件开始浏览": "Select a file to open it",
   "行 {0}，列 {1}": "Ln {0}, Col {1}",
   "已选 {0} 字符": "{0} selected",
-  "引用给 {0}": "Quote to {0}",
   "引用选段": "Quote selection",
   "操作失败，请重试。": "Something went wrong. Try again.",
   "未找到匹配文件": "No matching files",
@@ -33,5 +32,6 @@ export const editor912: Readonly<Record<string, string>> = {
   "已打开的文件": "Open files",
   "未保存": "Unsaved",
   "关闭标签 {0}": "Close tab {0}",
-  "向右滚动标签": "Scroll tabs right"
+  "向右滚动标签": "Scroll tabs right",
+  "引用到 {0} 草稿": "Quote to {0} draft"
 };

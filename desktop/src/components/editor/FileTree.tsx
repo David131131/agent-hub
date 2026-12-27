@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Check, ChevronDown, ChevronRight, FilePlus2, Folder, FolderOpen, LoaderCircle, RefreshCw, Search, X } from 'lucide-react';
 import { tr } from '../../i18n';
 import type { EditorListing, EditorWorkspaceProps } from '../../shared/editor';
@@ -68,6 +68,8 @@ function Branch({folder,search,depth,...props}:BranchProps) {
     {page.truncated && <p className="px-2 py-1.5 text-warn">{tr("只显示了部分结果")}</p>}
   </div>;
 }
+
+const Listing = memo(Branch);
 
 function Directory({path,depth,...props}:BrowserProps & {path:string;depth:number}) {
   const [open,toggle]=useState(false);
@@ -145,7 +147,7 @@ function NewFile({folder,save,cancel,done}:{
       if (live.current) {fail(failure(e));wait(false);lock.current=false;}
     }
   }
-  return <form className="p-2 space-y-1.5 bg-surface [overflow-wrap:anywhere]" onSubmit={e=>{
+  return <form className="p-2 space-y-1.5 bg-surface [overflow-wrap:anywhere]" aria-busy={busy} onSubmit={e=>{
     e.preventDefault();
     void submit();
   }} onKeyDown={e=>{
@@ -169,37 +171,54 @@ function NewFile({folder,save,cancel,done}:{
 }
 
 export type TreeCommand = {type:'new'|'search'};
-export function FileTree({command,list,selected,onOpen,onNew,close}:BrowserProps & {
-  command?:TreeCommand; onNew?:EditorWorkspaceProps['onNew']; close:()=>void;
+export function FileTree({visible,command,list,selected,onOpen,onNew,close}:BrowserProps & {
+  visible:boolean; command?:TreeCommand; onNew?:EditorWorkspaceProps['onNew']; close:()=>void;
 }) {
   const [query,search]=useState('');
   const [revision,refresh]=useState(0);
   const [folder,create]=useState<string>();
   const input=useRef<HTMLInputElement>(null);
   const results=useRef<HTMLDivElement>(null);
+  const tree=useRef<HTMLDivElement>(null);
+  const [visited,visit]=useState(false);
+  const [composing,compose]=useState(false);
   const needle=query.trim();
+  // Cursor updates in CodeMirror should not rerender hundreds of file buttons.
+  const callbacks=useRef({list,onOpen});
+  useLayoutEffect(()=>{callbacks.current={list,onOpen};});
+  const handlers=useMemo<BrowserProps>(()=>({
+    list:q=>callbacks.current.list(q), onOpen:path=>callbacks.current.onOpen(path),
+  }),[]);
+  useLayoutEffect(()=>{if (visible) visit(true);},[visible]);
   useLayoutEffect(()=>{
     if (!command) return;
-    if (command.type==='new') create('');
-    else {input.current?.focus(); input.current?.select();}
+    if (command.type==='new') {
+      const existing=tree.current?.parentElement?.querySelector<HTMLInputElement>('form input');
+      if (existing) existing.focus();
+      else create('');
+    } else {input.current?.focus(); input.current?.select();}
   },[command]);
+  if (!visible && !visited) return null;
   return <div className="h-full flex flex-col min-w-0 text-ink-secondary" onKeyDown={e=>{
     if (e.key!=='Escape' || e.nativeEvent.isComposing) return;
     e.preventDefault();e.stopPropagation();
-    if (folder!==undefined) create(undefined);
+    if (folder!==undefined) {
+      if (!e.currentTarget.querySelector('form[aria-busy=true]')) {create(undefined);input.current?.focus();}
+    }
     else if (query) {search(''); input.current?.focus();}
     else close();
   }}>
     <div className="flex gap-1 items-center px-2 py-1.5">
       <label className="flex-1 min-w-0 flex items-center gap-1.5 px-2 rounded-lg bg-hover focus-within:ring-1 ring-line-strong">
         <Search size={13} className="shrink-0 text-ink-muted"/>
-        <input ref={input} type="search" className="w-full min-w-0 h-7 outline-none text-ink" spellCheck={false}
+        <input ref={input} type="search" maxLength={1024} onCompositionStart={()=>compose(true)}
+          onCompositionEnd={()=>compose(false)} className="w-full min-w-0 h-7 outline-none text-ink" spellCheck={false}
           value={query} placeholder={tr("搜索文件名")} aria-label={tr("搜索文件名")} onChange={e=>search(e.target.value)}
           onKeyDown={e=>{
             if (e.nativeEvent.isComposing) return;
             if (e.key==='ArrowDown' || e.key==='Enter') {
               e.preventDefault();
-              const first=results.current?.querySelector<HTMLButtonElement>('[data-editor-path]');
+              const first=(needle?results:tree).current?.querySelector<HTMLButtonElement>('[data-editor-path]');
               if (e.key==='ArrowDown') first?.focus(); else if (needle) first?.click();
             }
           }}/>
@@ -208,10 +227,12 @@ export function FileTree({command,list,selected,onOpen,onNew,close}:BrowserProps
     </div>
     {onNew && folder!=null && <NewFile key={folder} folder={folder} save={onNew}
       done={()=>{create(undefined);close();}} cancel={()=>{create(undefined);input.current?.focus();}}/>}
-    <div ref={results} key={JSON.stringify([revision,needle])} className="px-1.5 pb-2 flex-1 min-h-0 overflow-y-auto"
-      onKeyDown={navigate}>
-      <Branch depth={0} selected={selected} list={list} search={needle||undefined}
-        onOpen={onOpen} create={onNew?create:undefined}/>
+    <div ref={tree} key={revision} hidden={!!needle} className="px-1.5 pb-2 flex-1 min-h-0 overflow-y-auto" onKeyDown={navigate}>
+      <Listing depth={0} selected={selected} {...handlers} create={onNew && folder==null ? create : undefined}/>
     </div>
+    {needle && !composing && <div ref={results} key={JSON.stringify([revision,needle])}
+      className="px-1.5 pb-2 flex-1 min-h-0 overflow-y-auto" onKeyDown={navigate}>
+      <Listing depth={0} selected={selected} {...handlers} search={needle}/>
+    </div>}
   </div>;
 }
