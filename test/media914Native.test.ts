@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CodexAdapter, ConfigSchema, GeminiAdapter } from '../src/core/index.js';
 import { completeNativeImage, generateMedia, NativeImageError, type ImageVerified } from '../src/core/media.js';
 import { meteredAdapters, usageReport } from '../src/core/usageStore.js';
-import { fakeBin, tempDir } from './helpers.js';
+import { fakeBin, tempDir, MockAdapter } from './helpers.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 // One grayscale block. DQT, SOF, two single-symbol Huffman tables, SOS and entropy.
@@ -54,6 +54,7 @@ assert(!args.includes('--conversation'));
 const agy = args.includes('-p');
 if(agy) {
   assert.equal(get('--mode'),'accept-edits');
+  assert(!args.includes('--no-server'));
   assert.equal(get('--output-format'),'stream-json');
   assert(args.includes('--disable-slash-commands'));
 } else {
@@ -64,7 +65,7 @@ if(agy) {
 fs.writeFileSync(join(root,'sandbox'),'ok');
 const session = agy ? join(root,'.gemini','antigravity-cli','brain',id) : join(root,'.codex','generated_images',id);
 const store = join(session,'.tempmediaStorage');
-const nonce = agy ? get('-p').match(/ImageName [^\\n]+?(hub[a-f0-9]{32})/)[1] : '';
+const nonce = agy ? get('-p').match(/ImageName [^\n]+?(hub[a-f0-9]{32})/)[1] : '';
 const origin = join(session, agy ? nonce+'_'+Date.now()+'.jpg' : 'ig_abc123.jpg');
 const mirror = join(store,'media_'+hash+'.jpg');
 const save = () => {
@@ -94,10 +95,14 @@ const fail = (message='HTTP 503 No capacity '+leak) => {
 };
 `;
 type Artist = 'codex' | 'gemini';
-function run(artist: Artist, body: string, verified?: ImageVerified, signal?: AbortSignal) {
+function run(artist: Artist, body: string, verified?: ImageVerified, signal?: AbortSignal, timeoutMs?: number) {
   const bin = fakeBin(dir, artist, cli + body);
   const adapter = artist === 'gemini' ? new GeminiAdapter({ ...config.gemini, bin })
     : new CodexAdapter({ ...config.codex, bin });
+  if (timeoutMs) {
+    const invoke = adapter.run.bind(adapter);
+    adapter.run = (p,o) => invoke(p,{...o,timeoutMs});
+  }
   return generateMedia('test', { mode: artist === 'gemini' ? 'gemini-image' : 'codex-image',
     files: [{ name: 'design.png', bytes: png }] }, meteredAdapters(dir, { [artist]: adapter }), signal, verified);
 }
@@ -158,4 +163,148 @@ it('checks full image containers and PNG checksums',()=>{
   const broken=Buffer.from(png);
   broken[41]^=1;
   expect(completeNativeImage(broken)).toBe(false);
+});
+
+it.each([
+  ['wrong nonce', "save();fs.renameSync(origin,join(session,'other_'+Date.now()+'.jpg'))"],
+  ['stale timestamp', "save();fs.renameSync(origin,join(session,nonce+'_1000000000000.jpg'))"],
+  ['multiple outputs', "save();fs.copyFileSync(origin,join(session,'second.jpg'))"],
+  ['incorrect digest', "save();fs.renameSync(mirror,join(store,'media_wrong.jpg'))"],
+  ['missing mirror', "save();fs.unlinkSync(mirror)"],
+  ['changed mirror', "save();fs.writeFileSync(mirror,Buffer.from('not my picture'))"],
+  ['shared inode', "save();fs.linkSync(origin,join(root,'linked-output'))"],
+  ['symlink output', "save();fs.renameSync(origin,join(root,'sensitive'));fs.symlinkSync(join(root,'sensitive'),origin)"],
+  ['symlink session', "save();fs.renameSync(session,join(root,'elsewhere'));fs.symlinkSync(join(root,'elsewhere'),session,'dir')"],
+  ['symlink mirror', "save();fs.renameSync(store,join(root,'elsewhere'));fs.symlinkSync(join(root,'elsewhere'),store,'dir')"],
+  ['impostor', "save();send({type:'result',conversation_id:randomUUID(),status:'SUCCESS',response:'ok'})"],
+  ['unrelated session', "save();fs.renameSync(session,join(session,'..',randomUUID()))"],
+  ['truncated image', "save();fs.truncateSync(origin,image.length-1)"],
+  ['different direct output', "save();fs.copyFileSync('input-1.png','result.png')"],
+  ['original submitted again', "fs.copyFileSync('input-1.png','result.png')"],
+  ['oversized output', "save();fs.truncateSync(origin,32*1024*1024+1)"],
+  ['hardlinked workspace', "fs.writeFileSync('result.png',image);fs.linkSync('result.png','linked.jpg')"],
+  ['invalid signal', "save();send({type:'result',conversation_id:id,denied_actions:['generate_image'],response:'ok'})"],
+])('rejects Gemini %s even on exit zero', async (label, body) => {
+  if (label.startsWith('symlink') && process.platform === 'win32') return;
+  const verified = vi.fn();
+  const result = run('gemini','init();' + body + ';finish();',verified);
+  await expect(result).rejects.toBeInstanceOf(NativeImageError);
+  expect(verified).not.toHaveBeenCalled();
+  await once();
+});
+
+it.each([
+  ['plain model answer','save();send({response:origin,status:"SUCCESS"});'],
+  ['nested result','save();send({type:"assistant",message:{type:"result",session_id:id}});'],
+  ['stderr only','save();console.error(JSON.stringify({type:"init",session_id:id}));'],
+  ['pasted JSON','save();send({response:JSON.stringify({type:"init",session_id:id}),status:"SUCCESS"});'],
+])('ignores a %s without a native session envelope', async (_label,body) => {
+  await expect(run('gemini',body)).rejects.toMatchObject({code:'missing'});
+  await once();
+});
+
+it.each([
+  ['missing tool receipt','init();save();'],
+  ['pasted reply', "init();save();send({type:'item.completed',item:{type:'agent_message',text:origin}});"],
+  ['failed tool', "init();save();receipt({status:'failed'});"],
+  ['identity conflict', "init();save();receipt();send({type:'thread.started',thread_id:randomUUID()});"],
+  ['wrong output path', "init();save();receipt({saved_path:join(root,'image.jpg')});"],
+  ['wrong output ID', "init();save();receipt({id:'ig_other'});"],
+  ['tool receipt after turn', 'init();save();finish();receipt();'],
+  ['session mismatch', "init();save();receipt({thread_id:randomUUID()});"],
+  ['ambiguous result', "init();save();receipt();fs.copyFileSync(origin,join(session,'ig_other.jpg'));"],
+])('rejects Codex %s', async (_label, body) => {
+  await expect(run('codex',body+'finish();')).rejects.toBeInstanceOf(NativeImageError);
+  await once();
+});
+
+it.each(['codex','gemini'] as const)('gives caller cancellation priority over a verified %s output',async artist=>{
+  const abort = new AbortController();
+  const verified = vi.fn(() => abort.abort());
+  const pending = run(artist,'init();save();if(!agy)receipt();setTimeout(finish,15000);',verified,abort.signal);
+  await expect(pending).rejects.toMatchObject({name:'AbortError'});
+  expect(verified).toHaveBeenCalledTimes(1);
+  expect((await once()).records).toMatchObject([{result:'cancelled'}]);
+},20000);
+
+it('does not publish a late replacement after notifying the user', async () => {
+  const verified=vi.fn();
+  const result=run('gemini',`
+    init();save();
+    process.once('SIGINT',()=>{
+      fs.writeFileSync(origin,image);
+      finish();
+      process.exit(0);
+    });
+    setTimeout(finish,15000);
+  `,verified);
+  if(process.platform === 'win32') await result;
+  else await expect(result).rejects.toMatchObject({code:'invalid'});
+  expect(verified).toHaveBeenCalledTimes(1);
+  await once();
+},20000);
+
+it.each([['HTTP 429','capacity'],['HTTP 403','denied'],['401 unauthorized','auth'],['deadline exceeded','timeout'],['unknown','missing']])(
+  'reports a bounded %s failure without returning private output',async(message,code)=>{
+    const result=run('gemini','init();fail('+JSON.stringify(message)+'+" "+leak);');
+    await expect(result).rejects.toMatchObject({code});
+    await expect(result).rejects.not.toThrow(/secret-personal-path/);
+    await once();
+  },
+);
+
+it('does not let a model error escape when the file is invalid',async()=>{
+  const result=run('codex',"init();fs.writeFileSync('result.png','broken');fail();");
+  await expect(result).rejects.toMatchObject({code:'invalid'});
+  await expect(result).rejects.not.toThrow(/secret-personal-path/);
+  await once();
+});
+
+it('never announces an unverified legacy file', async()=>{
+  const gemini=new MockAdapter('gemini',(_p,o)=>{
+    writeFileSync(join(o.cwd,'result.png'),png.subarray(0,-10));
+    return {text:'ok'};
+  });
+  const verified=vi.fn();
+  await expect(generateMedia('test',{mode:'gemini-image',files:[]},{gemini},undefined,verified)).rejects.toThrow();
+  expect(verified).not.toHaveBeenCalled();
+});
+
+it.each(['codex','gemini'] as const)('salvages the verified %s output after a real process deadline',async artist=>{
+  const verified=vi.fn();
+  const result=await run(artist,`
+    init();save();if(!agy)receipt();
+    process.once('SIGINT',()=>{finish();process.exit(0);});
+    setTimeout(finish,15000);
+  `,verified,undefined,2250);
+  expect(result).toMatchObject({bytes:jpg,native:{evidence:'tool',finish:'timeout'}});
+  expect(verified).toHaveBeenCalledTimes(1);
+  const report=await once();
+  expect(report.records[0].result).toBe('failed');
+},20000);
+
+it('accepts an identical delayed tool copy only once, preserving the initially verified file',async()=>{
+  const verified=vi.fn();
+  const result=await run('gemini',`
+    init();fs.writeFileSync('result.png',image);
+    setTimeout(()=>{save();finish();},1800);
+  `,verified);
+  expect(result.bytes).toEqual(jpg);
+  expect(result.native).toEqual({evidence:'workspace',finish:'completed'});
+  expect(verified.mock.calls).toEqual([['workspace']]);
+  await once();
+},10000);
+
+it('leaves an unrelated sibling untouched and never chooses it by recency',async()=>{
+  const result=await run('gemini',`
+    init();save();
+    const other=join(session,'..',randomUUID());
+    fs.mkdirSync(other);
+    fs.writeFileSync(join(other,'newer.jpg'),'unrelated');
+    fs.writeFileSync(join(root,'other'),join(other,'newer.jpg'));
+    finish();
+  `);
+  expect(result.bytes).toEqual(jpg);
+  expect(readFileSync(readFileSync(join(dir,'other'),'utf8'),'utf8')).toBe('unrelated');
+  await once();
 });
