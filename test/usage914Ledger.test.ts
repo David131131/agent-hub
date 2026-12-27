@@ -142,3 +142,82 @@ it('follows confirmed task, prior checkpoint, repair and combination IDs without
   const receipts = (await usageReport(dir)).records.filter(r => r.runId === runId);
   expect(receipts).toMatchObject([{ kind: 'task', grantId, demandId, phase: 'repair' }]);
 });
+
+it('retains the unknown scope when another counter is invalid and never treats the thread total as fresh', async () => {
+  await write({ kind: 'task', runId }, {
+    tokens: 845, tokenUsage: { scope: 'unknown', input: 800, reasoning: -1 },
+  });
+  const read = () => goalUsageForRun(dir, demandId, runId, submitted, base + 500, true);
+  const data = await read();
+  expect(data).toMatchObject({ reported: 0, incomplete: true, calls: 1 });
+  expect(data?.rows[0].tokens).toBeUndefined();
+  expect(data?.input).toBeUndefined();
+  expect((await usageReport(dir)).records[0]).toMatchObject({ tokens: 845, tokenUsage: { scope: 'unknown' } });
+});
+
+it('does not let a serialized in-flight flag make a crashed request look active', async () => {
+  const day = new Date(base);
+  const key = [day.getFullYear(), String(day.getMonth()+1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-');
+  const store = join(usageFolder(dir), key);
+  mkdirSync(store, { recursive: true });
+  writeFileSync(join(store, '1.json'), JSON.stringify({
+    runId, demandId, agent: 'claude', kind: 'task', start: base + 1, result: 'started', inFlight: true,
+  }));
+  writeFileSync(join(store, '2.json'), JSON.stringify({
+    runId, agent: 'claude', kind: 'task', start: base + 20, result: 'ok', duration: 10, tokens: 200,
+    tokenUsage: { scope: 'unknown', cacheRead: 'corrupt' },
+  }));
+  const data = await goalUsageForRun(dir, demandId, runId, submitted, base + 200, true, base);
+  expect(data).toMatchObject({ reported: 0, calls: 2, incomplete: true });
+  expect(data?.handoffMs).toBeUndefined();
+  expect(data?.overheadMs).toBeUndefined();
+  expect(data?.rows[0].inFlight).toBeUndefined();
+});
+
+it('charges a cancellation only after dispatch and preserves the returned partial receipt', async () => {
+  const abort = new AbortController();
+  await meterTurn(dir, 'codex', { kind: 'task', runId }, abort.signal, async () => {
+    abort.abort();
+    return receipt({ ok: false, tokens: 9, tokenUsage: { scope: 'request', input: 7, reasoning: 1 } });
+  });
+  const never = vi.fn(async () => receipt());
+  await expect(meterTurn(dir, 'codex', { kind: 'task', runId }, abort.signal, never)).rejects.toThrow();
+  expect(never).not.toHaveBeenCalled();
+  const data = await goalUsageForRun(dir, demandId, runId, submitted, base + 20, true);
+  expect(data).toMatchObject({
+    calls: 1, reported: 1, failedCalls: 0, tokens: 9, rows: [{ status: 'cancelled', input: 7, reasoning: 1 }],
+  });
+});
+
+it('drops only invalid fields from a scoped receipt and does not manufacture uncached input', async () => {
+  await write({ kind: 'task', runId }, {
+    tokens: 12, tokenUsage: { scope: 'request', input: 5, cacheRead: -1, cacheInInput: true, reasoning: 0 },
+  });
+  const data = await goalUsageForRun(dir, demandId, runId, submitted, base + 20, true);
+  expect(data).toMatchObject({ reported: 1, incomplete: false, tokens: 12, input: 5, reasoning: 0 });
+  expect(data?.uncachedInput).toBeUndefined();
+  expect(data?.cacheRead).toBeUndefined();
+});
+
+it('attributes steering to the active guarded repair without copying its tokens or leaking its phase to other rounds', async () => {
+  const grantId = randomUUID();
+  const limit = { grantId, validate: async () => {}, reserve: () => () => {} };
+  const steer = (id: string) => write({ kind: 'task', runId: id, continuation: 'steer' }, { tokens: 0 });
+  const other = randomUUID();
+  await withTurnLimit(dir, 'codex', runId, limit, () =>
+    meterTurn(dir, 'codex', { kind: 'task', runId, phase: 'repair' }, undefined, async () => {
+      vi.setSystemTime(base + 30);
+      await steer(runId);
+      vi.setSystemTime(base + 40);
+      await withTurnLimit(dir, 'codex', other, limit, () => steer(other));
+      return receipt({ tokens: 15, durationMs: 50 });
+    }));
+  const data = await goalUsage(dir, {
+    grant: { id: grantId }, calls: 3, ended: base + 200,
+  } as CoordinationRecord, demandId, true, submitted, base);
+  expect(data?.rows.map(r => [r.phase, r.tokens])).toEqual([
+    ['repair', 15], ['repair', 0], ['development', 0],
+  ]);
+  expect(data).toMatchObject({ calls: 3, reported: 3, tokens: 15, overheadMs: 150 });
+  expect(data?.handoffMs).toBeUndefined();
+});

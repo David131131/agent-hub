@@ -38,18 +38,22 @@ export const settingsSchema = z
   })
   .strict();
 const metric = z.number().int().nonnegative().safe().optional();
+// A broken subcounter must not remove the scope marker. Losing 'unknown'
+// would silently turn an unverifiable cumulative count into per-turn usage.
+const tokenMetric = metric.catch(undefined);
+const tokenFlag = z.boolean().optional().catch(undefined);
 const tokenDetails = z.object({
-  scope: z.enum(['turn', 'request', 'delta', 'unknown']),
-  input: metric, output: metric, cacheRead: metric, cacheWrite: metric, reasoning: metric,
-  cacheInInput: z.boolean().optional(), reasoningInOutput: z.boolean().optional(),
-});
+  scope: z.enum(['turn', 'request', 'delta', 'unknown']).catch('unknown'),
+  input: tokenMetric, output: tokenMetric, cacheRead: tokenMetric, cacheWrite: tokenMetric, reasoning: tokenMetric,
+  cacheInInput: tokenFlag, reasoningInOutput: tokenFlag,
+}).optional().catch({ scope: 'unknown' });
 const recordSchema = z.object({
   modelKey: z.string().regex(/^[a-f0-9]{64}$/).optional().catch(undefined),
   grantId: z.string().uuid().optional(),
   demandId: z.string().uuid().optional(),
   phase: z.enum(['development', 'repair', 'verification']).optional(),
   continuation: z.enum(['native', 'history', 'fresh', 'steer']).optional(),
-  tokenUsage: tokenDetails.optional().catch(undefined),
+  tokenUsage: tokenDetails,
   contextChars: z.object({
     prompt: metric, system: metric, summary: metric, references: metric, instructions: metric, attachments: metric,
   }).optional().catch(undefined),
@@ -151,8 +155,8 @@ function finishReservation(file: string, entry: UsageRecord, result: AgentRunRes
   entry.result = aborted ? 'cancelled' : result?.ok ? 'ok' : 'failed';
   const tokens = result?.tokens;
   if (tokens !== undefined && Number.isSafeInteger(tokens) && tokens >= 0) entry.tokens = tokens;
-  const details = tokenDetails.safeParse(result?.tokenUsage);
-  if (details.success) entry.tokenUsage = details.data;
+  const details = tokenDetails.parse(result?.tokenUsage);
+  if (details) entry.tokenUsage = details;
   // A failed telemetry write must never cause a completed command to run again.
   try {
     atomicJson(file, entry);
@@ -171,7 +175,7 @@ export interface TurnLimit {
   validate(): Promise<void>;
   reserve(acknowledged?: boolean): () => void; // refund only if dispatch definitely did not happen
 }
-const limits = new Map<string, { dir: string; agent: AgentId; limit: TurnLimit }>();
+const limits = new Map<string, { dir: string; agent: AgentId; limit: TurnLimit; activePhase?: UsageTag['phase'] }>();
 export async function withTurnLimit<T>(
   dir: string, agent: AgentId, runId: string, limit: TurnLimit, work: () => Promise<T>,
 ): Promise<T> {
@@ -222,15 +226,22 @@ export async function meterTurn<T extends AgentRunResult>(
     // Both reservations are synchronous. Another ready task cannot spend
     // the last grant between validation, the daily slot and the call.
     const refund = guard.limit.reserve(acknowledged);
+    // Steering comes from a separate IPC callback. Only the enclosing live
+    // turn for this exact round may supply its phase, never a previous run.
+    const steer = tag.continuation === 'steer';
+    if (!steer) guard.activePhase = tag.phase;
     let started = false;
     let response: T | undefined;
     try {
-      response = await dispatch(dir, key, { ...tag, grantId: guard.limit.grantId }, signal, () => {
+      response = await dispatch(dir, key, {
+        ...tag, phase: tag.phase ?? guard.activePhase, grantId: guard.limit.grantId,
+      }, signal, () => {
         started = true;
         return send();
       });
       return response;
     } finally {
+      if (!steer) delete guard.activePhase;
       if (!started || response?.dispatched === false) refund();
       else guard.limit.onUsage?.(response?.tokens);
     }
