@@ -114,6 +114,8 @@ export interface HubClient extends ReferenceClient, EditorClient, Partial<import
   respond(dir:string,conversationId:string,input:import('./types.js').HelpResponse, confirmation?:string):Promise<void>;
   direct(dir: string, message: string, conversationId: string): Promise<void>;
   chat(dir: string, message: string, reviseId?: string, conversationId?: string, media?: MediaRequest): Promise<void>;
+  recoverImagePlan?(dir:string, conversationId:string, messageId:string,
+    file:import('../../../src/core/mediaTypes.js').Upload):Promise<void>;
   readAsset?(dir: string, conversationId: string, id: string): Promise<Uint8Array>;
   saveAsset?(dir: string, conversationId: string, id: string): Promise<void>;
   controlTask?(dir: string, conversationId: string, command: import('./types.js').TaskCommand): Promise<void>;

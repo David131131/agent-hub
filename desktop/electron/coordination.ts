@@ -6,7 +6,15 @@ import type { Reassignment } from '../src/shared/coordination.js';
 import { tr } from '../src/i18n/index.js';
 import { repairBrief } from '../src/shared/repairBrief.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { providerId } from '../../src/core/registry.js';
+import { agentMeta, providerId, type AgentId } from '../../src/core/registry.js';
+import { leadRecipient } from '../../src/core/leadRecipient.js';
+import { acceptsReference } from '../../src/core/references/capabilities.js';
+import { skillSettings } from '../../src/core/leadSkills/index.js';
+import type { ImageApproval, ImageDecision, ImageOffer } from './imageHandoff.js';
+import type { ReferencePin } from '../src/shared/references.js';
+import { referenceLine } from './taskReferences.js';
+import { resolveSealedChatFiles } from './referenceLibrary/index.js';
+import { requestsOriginal } from './workSessions/assetChecks.js';
 import { loadConfig } from '../../src/core/config.js';
 import { inspectRepairSource } from '../../src/core/desktopRepair.js';
 import { normalizePlan } from '../../src/core/plan.js';
@@ -165,6 +173,23 @@ export function approvalText(dir: string, setup: CoordinationSetup, grant: Coord
   ].join('\n\n');
 }
 
+export type ImageConfirm = (title:string,detail:string,signal:AbortSignal)=>Promise<ImageDecision>;
+type ApprovedImage = {
+  demandId:string; userId:string; artist:AgentId; deadline:number; config:string;
+  route:string; pins:ReferencePin[]; decisionAt:number;
+};
+const imageRoute = (setup:CoordinationSetup, plan:Plan, choice:CoordinationChoice) =>
+  digest([setup.projectKey,setup.base,setup.ref,setup.permission,plan,choice,setup.suggested.tokenAlert,
+    choice.tasks.map(t=>setup.members.find(m=>m.id===t.member))]);
+const imageConfig = (dir:string, artist: AgentId) => {
+  const config = settings(dir);
+  return digest([config,leadRecipient(config,artist).recipient,skillSettings()]);
+};
+// Sealing and schema validation can enumerate the same fields in different
+// orders. Compare the identity, content and presentation fields explicitly.
+const imagePins = (pins:ReferencePin[]) => digest(pins.map(p =>
+  [p.scope,p.conversationId,p.id,p.name,p.kind,p.size,p.source,p.revision]));
+
 export class LeadCoordinator {
   private confirming = new Set<string>();
   constructor(
@@ -178,15 +203,28 @@ export class LeadCoordinator {
     if (!message?.plan || message.role !== 'lead') throw changed();
     return { workspace, identity, message };
   }
-  private async prepare(dir: string, cid: string, mid: string) {
-    const before = this.context(dir, cid, mid);
-    before.workspace.pendingPlan(mid);
+  private async prepare(dir: string, cid: string, mid: string, proposal?:ImageOffer) {
+    // Only the host may preview an assignment before the image is available.
+    // An unfinished proposal never enters the normal pending-plan API.
+    const read = () => {
+      if (!proposal) {
+        const current = this.context(dir,cid,mid);
+        current.workspace.pendingPlan(mid);
+        return current;
+      }
+      const current = this.sessions.coordinationContext(dir,cid);
+      const user = current.workspace.state.messages.at(-1);
+      if (!current.workspace.busy || user?.id!==proposal.userId || user.role!=='user' ||
+          user.demandId!==proposal.demandId || proposal.signal.aborted) throw changed();
+      return {...current, message:{role:'lead', id:mid, content:'', timestamp:user.timestamp,
+        plan:proposal.plan} as ChatMessage};
+    };
+    const before = read();
     const [routing, git] = await Promise.all([
       this.sessions.getRouting(dir),
       inspectRepairSource(dir, undefined, 'coordination').catch(() => undefined),
     ]);
-    const { workspace, message, identity } = this.context(dir, cid, mid);
-    workspace.pendingPlan(mid);
+    const { workspace, message, identity } = read();
     if (before.identity !== identity || (git && git.key !== identity)) throw changed();
     const { plan, forcedSequence } = ordered(message);
     const state = this.work.command(dir, { type: 'list' });
@@ -229,9 +267,10 @@ export class LeadCoordinator {
     }));
     const base = git?.base ?? '',
       ref = git?.ref ?? '';
-    const references = boundReferences(workspace.state, message);
+    const references = proposal?.references ?? boundReferences(workspace.state, message);
     const authorization = digest([cid, mid, identity, policy, plan, message.overrides, config, ...(references.length ? [references] : [])]);
-    const request = workspace.state.messages.slice(0,workspace.state.messages.indexOf(message)).reverse().find(m=>m.role==='user')?.content ?? '';
+    const request = proposal ? workspace.state.messages.at(-1)!.content :
+      workspace.state.messages.slice(0,workspace.state.messages.indexOf(message)).reverse().find(m=>m.role==='user')?.content ?? '';
     const joinCheck = joinCheckFor(plan,request,!!named[plan.tasks[2]?.id]);
     const revision = digest([
       authorization,
@@ -267,7 +306,7 @@ export class LeadCoordinator {
       },
       blocked:
         state.warning ||
-        state.busy ||
+        (!proposal && state.busy) ||
         (!eligible.size
           ? '没有可用的执行成员，请先配置项目团队。'
           : !git
@@ -287,15 +326,112 @@ export class LeadCoordinator {
     setup.revision=digest([revision,setup.strategy]);
     return { setup, plan, authorization, references };
   }
+
+  // Offer one scoped authorization for the native image call, isolated
+  // development and a bounded check/repair. It lives only in this closure.
+  async proposeImage(request:ImageOffer, confirm:ImageConfirm):Promise<ImageApproval|undefined> {
+    const {dir,cid,artist,signal, references, demandId, userId} = request;
+    let prepared;
+    try {
+      if (request.plan.tasks.length > 2 || request.plan.tasks.some(t=>!t.agent) ||
+          skillSettings().disabled.includes('artifact-handoff') || this.work.isCoordinating(dir)) return;
+      prepared = await this.prepare(dir,cid,userId,request);
+    } catch { signal.throwIfAborted(); return; }
+    const {setup,plan}=prepared;
+    const tasks=setup.suggested.tasks;
+    if (setup.blocked || !setup.base || !setup.ref || references.length>=5 ||
+        (setup.remaining!=null && setup.remaining<tasks.length+1) ||
+        tasks.some((t,i)=>t.member!==plan.tasks[i].agent || !acceptsReference(t.member,'output.png') ||
+          !setup.members.some(m=>m.id===t.member && !m.blocked && m.engine==='native' && m.images))) return;
+    const config = settings(dir);
+    const single = tasks.length===1;
+    const repairs = single && config.verification.enabled && config.verification.maxRepairRounds > 0 &&
+      !skillSettings().disabled.includes('targeted-repair') &&
+      setup.members.some(m=>m.id===tasks[0].member && m.resume==='native') &&
+      (setup.remaining==null || setup.remaining>=3) ? 1 : 0;
+    const choice:CoordinationChoice={
+      ...setup.suggested, callLimit:tasks.length + repairs,
+      ...(repairs ? {autonomy:{mode:'smart', repairs, handoffs:0, adjustments:0, backups:[]}} : {}),
+    };
+    let bound;
+    try { bound=bindTasks(plan,setup,choice); } catch {return;}
+    const route=imageRoute(setup,plan,choice);
+    const configKey=imageConfig(dir,artist);
+    const details=[
+      tr('先由 {0} 使用原生工具生图一次。仅转交通过核验的新图。',agentMeta(artist).name),
+      request.input.length ? tr('生图参考')+' · '+request.input.join(' / ') : tr('仅发送下列生图描述'),
+      request.prompt,
+      tr('新图接收者')+' · '+[...new Set(bound.map(t=>t.label))].join(' / '),
+      ...(references.length ? [tr('另行转交已选择的原件'), ...bound.map(t=>referenceLine(t.member,references))] : []),
+      tr('以下开发授权只对这次生成的图片生效。生成失败、重启或内容变化后需要重新确认。'),
+      ...(this.batchPage && config.verification.enabled && config.verification.browserChecks!==false ? [tr('如有静态首页，将在离线隔离页面检查布局、控制台和播放控件。')] : []),
+      approvalText(dir,setup,{...choice,id:'',revision:setup.revision,projectKey:setup.projectKey,
+        conversationId:cid,messageId:userId,goal:plan.goal,base:setup.base,ref:setup.ref,tasks:bound,expiresAt:0}),
+    ].join('\n\n');
+    signal.throwIfAborted();
+    const answer = await confirm(tr('生成图片后按这份分工继续开发？'),details,signal);
+    signal.throwIfAborted();
+    if (answer!=='develop') return {decision:answer==='image'?'image':'cancel'};
+    const decisionAt=Date.now();
+    const approved:ApprovedImage={artist,demandId,userId,config:configKey,route,pins:references,
+      decisionAt, deadline:decisionAt+choice.minutes*60000};
+    let spent=false;
+    return {decision:'develop',authorizedAt:decisionAt,start:async message=>{
+      if (spent || this.confirming.has(setup.projectKey)) throw changed();
+      spent=true;
+      this.confirming.add(setup.projectKey);
+      try {
+        signal.throwIfAborted();
+        const live=this.context(dir,cid,message.id);
+        if (live.message!==message || live.workspace.state.messages.at(-1)!==message) throw changed();
+        await this.authorize(dir,cid,message.id,{type:'start',revision:setup.revision,choice},approved);
+      } finally { this.confirming.delete(setup.projectKey); }
+    }};
+  }
+
+  batchPage?: import('./workSessions/coordination.js').CoordinationHooks['batchPage'];
+
+  private extraChecks(dir:string,grant:CoordinationGrant,pins:ReferencePin[]) {
+    const {workspace,message}=this.context(dir,grant.conversationId,grant.messageId);
+    const primary=pins[0];
+    const user=workspace.state.messages.slice(0,workspace.state.messages.indexOf(message)).reverse().find(m=>m.role==='user');
+    const isImage=primary?.kind==='image' && primary.id===message.artifact?.id &&
+      (message.imageJob?.status==='generated' || message.imageJob?.flow?.state==='recovered');
+    return {
+      batchPage:settings(dir).verification.browserChecks===false ? undefined : this.batchPage,
+      primaryImage:isImage ? {
+        exact:grant.tasks.length===1 && !!user && requestsOriginal(user.content) &&
+          acceptsReference(grant.tasks[0].member,primary.name),
+        bytes:async()=> (await resolveSealedChatFiles(dir,grant.projectKey,grant.conversationId,[primary]))[0].bytes,
+      } : undefined,
+    };
+  }
+
   private async authorize(
     dir: string,
     cid: string,
     mid: string,
     action: Extract<CoordinationAction, { choice: unknown }>,
+    image?:ApprovedImage,
   ) {
     const draft = action.type === 'draft';
     const { setup, plan, authorization, references } = await this.prepare(dir, cid, mid);
-    if (setup.revision !== action.revision) throw changed();
+    const matchImage = (current:typeof setup, currentPlan:Plan, pins:ReferencePin[]) => {
+      if (!image) return;
+      const {workspace,message}=this.context(dir,cid,mid);
+      const user=workspace.state.messages.at(-2);
+      if (draft || image.deadline<=Date.now() || image.decisionAt>Date.now() ||
+          message!==workspace.state.messages.at(-1) || user?.id!==image.userId || user.demandId!==image.demandId ||
+          message.demandId!==image.demandId || !message.imageJob || message.imageJob.agent!==image.artist ||
+          message.imageJob.status!=='generated' || message.imageJob.flow?.state!=='ready' ||
+          message.imageJob.flow.authorizedAt!==image.decisionAt || message.overrides || !message.artifact ||
+          message.artifact.kind!=='image' || message.artifact.id!==pins[0]?.id ||
+          imagePins(pins.slice(1))!==imagePins(image.pins) ||
+          imageRoute(current,currentPlan,action.choice)!==image.route ||
+          imageConfig(dir,image.artist)!==image.config) throw changed();
+    };
+    if (image) matchImage(setup,plan,references);
+    else if (setup.revision !== action.revision) throw changed();
     if (setup.blocked && !(draft && setup.draftOnly)) throw Error(setup.blocked);
     const verify = () => {
       this.sessions.assertFree(dir);
@@ -335,12 +471,16 @@ export class LeadCoordinator {
           if (pin.key !== grant.projectKey || pin.base !== grant.base || pin.ref !== grant.ref) throw changed();
           if (t.candidateHead !== pin.head) throw changed();
         }
-      if (!(await this.confirm(approvalReferences(grant, references) + approvalText(dir, setup, grant)))) throw Error('已取消，没有开始协调。');
+      if (!image && !(await this.confirm(approvalReferences(grant, references) +
+        (this.batchPage && settings(dir).verification.enabled && settings(dir).verification.browserChecks!==false ?
+          tr('如有静态首页，将在离线隔离页面检查布局、控制台和播放控件。')+'\n\n' : '') +
+        approvalText(dir, setup, grant)))) throw Error('已取消，没有开始协调。');
       const again = await this.prepare(dir, cid, mid);
       if (again.setup.revision !== grant.revision || again.setup.blocked) throw changed();
+      matchImage(again.setup,again.plan,again.references);
       verify();
     }
-    grant.expiresAt = Date.now() + grant.minutes * 60000;
+    grant.expiresAt = image?.deadline ?? Date.now() + grant.minutes * 60000;
     let claimed = false;
     const check = () => {
       const { message, identity, workspace } = this.context(dir, cid, mid);
@@ -369,6 +509,7 @@ export class LeadCoordinator {
       grant,
       {
         references: draft ? undefined : referenceDispatch(dir, grant, references),
+        ...(!draft && this.extraChecks(dir,grant,references)),
         confirmBudget: async (used, missing, member, signal) => {
           check();
           const yes = await this.confirm([
@@ -415,6 +556,8 @@ export class LeadCoordinator {
       checkBudget(dir,remaining.length);
       if(!await this.confirm([
         ...(references.length ? [approvalReferences(grant, references)] : []),
+        ...(this.batchPage && settings(dir).verification.enabled && settings(dir).verification.browserChecks!==false
+          ? [tr('如有静态首页，将在离线隔离页面检查布局、控制台和播放控件。')] : []),
         tr('恢复未派发的阶段，不重做已完成的工作。'),dir,grant.goal,
         tr('沿用原授权，到期时间')+' '+new Date(grant.expiresAt).toLocaleString(),
         tr('剩余调用')+' '+(grant.callLimit-record.calls),
@@ -425,6 +568,7 @@ export class LeadCoordinator {
       check();
       return await this.work.recoverGoal(dir,record,{
         references: referenceDispatch(dir, grant, references),
+        ...this.extraChecks(dir,grant,references),
         claim:()=>{throw changed();},validate:async()=>check(),
         confirmBudget:async(used,_,member,signal)=>{
           check();

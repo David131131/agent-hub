@@ -78,6 +78,7 @@ export function taskPrompt(opts: {
   peers?: string[];
   compact?: boolean;
   economy?: boolean;
+  validation?: string;
 }): string {
   const { plan, task, deps, projectContext } = opts;
   const goal = plan.goal || plan.summary;
@@ -107,7 +108,7 @@ ${opts.peers?.length ? '同批其他任务（只用于划清边界，不要重�
 
 ${projectContext ? `# 项目说明\n${projectContext}\n` : ''}
 # 规则
-- 只在当前目录里工作，把成果写成文件。不要改与你的任务无关的文件。
+${opts.validation ? '- ' + opts.validation + '\n' : ''}- 只在当前目录里工作，把成果写成文件。不要改与你的任务无关的文件。
 - 不要执行 git commit / git push，程序会替你提交。
 ${opts.guiScripts?.length ? `- 当前为 macOS 后台任务。不要直接启动 Electron 图形程序或运行这些启动脚本（${opts.guiScripts.join('、')}），也不要通过 headless、重复启动或提权重试。请执行不启动界面的单元测试、语法检查或模拟测试，在最终汇报中列出未验证的界面检查和原因。\n` : ''}- 如果项目的图形进程出现 SIGABRT，请停止重复启动它，保留失败信息并继续可独立完成的检查。
 ${opts.economy ? '- 节省模式：依据交接中的文件和接口定向读取，已有检查在输入未变时直接引用结果，避免重复扫描。汇报控制在 200 字内。\n' : ''}- 先查依赖结果与文件，复用已完成工作。只做职责内的定向验证，全量验收由交付阶段统一进行。界面改动优先交付可本地打开的页面或真实截图，页面资源使用本目录或子目录内的相对路径。预览不得伪造后端结果，不要提交敏感数据。

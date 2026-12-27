@@ -238,8 +238,41 @@ export class ProjectWorkspace {
       this.update({ conversationTitle: snapshot.conversationTitle });
   }
 
+  // A crash while the native artist is finishing must not lose an already
+  // planned task. Keep the inert prompt on disk, out of the live chat, and
+  // never store the separate, one-use approval.
+  private imageCheckpoint?: ChatMessage;
   private snapshot(): PersistedWorkspace {
-    return this.persisted(this.current, this.readLead?.() ?? { totalCostUsd: this.current.totalCostUsd });
+    const data = this.persisted(this.current, this.readLead?.() ?? { totalCostUsd: this.current.totalCostUsd });
+    if (this.imageCheckpoint) data.messages = [...data.messages, this.imageCheckpoint];
+    return data;
+  }
+
+  checkpointImage(message: ChatMessage) {
+    const last = this.current.messages.at(-1);
+    if (!this.controller || this.controller.signal.aborted || !message.pendingImage || this.imageCheckpoint ||
+        !last || last.role !== 'user' || last.id !== message.pendingImage.userId ||
+        message.pendingImage.conversationId !== this.current.conversationId ||
+        last.demandId !== message.demandId || message.plan || message.planDecision)
+      throw Error('原计划已失效。');
+    this.save({...this.snapshot(), messages:[...this.current.messages,message]});
+    this.imageCheckpoint = message;
+  }
+
+  restoreImagePlan(original: ChatMessage, restored: ChatMessage) {
+    if (this.busy || !this.current.messages.includes(original) || !original.pendingImage || !restored.plan ||
+        original.id !== restored.id || original.demandId !== restored.demandId || restored.coordinationId ||
+        restored.planDecision !== 'pending') throw Error('原计划已失效。');
+    const messages = this.current.messages.map(m=>m===original ? restored : m);
+    this.save({...this.snapshot(), messages});
+    this.update({messages, saveError:undefined, notice:'待确认'});
+  }
+
+  markHandoffIssue(messageId:string, reason:string) {
+    const target = this.current.messages.find(m=>m.id===messageId);
+    if (!target?.imageJob?.flow || target.coordinationId || target.planDecision !== 'pending') return;
+    const messages = this.current.messages.map(m=>m===target ? {...m,imageJob:{...target.imageJob!,reason}} : m);
+    this.update({messages, notice:'待确认'},true);
   }
 
   private persisted(state: WorkspaceState, lead?: PersistedLeadState): PersistedWorkspace {
@@ -492,8 +525,12 @@ export class ProjectWorkspace {
             `负责人 ${turn.handoff.fromAgent} 暂不可用，已交接给 ${turn.handoff.toAgent}（已同步先前对话上下文）`,
           ),
         );
+      const staged = this.imageCheckpoint;
+      this.imageCheckpoint = undefined;
       messages.push(
         message('lead', turn.reply, {
+          ...(staged && {id:staged.id}),
+          ...(turn.pendingImage && {pendingImage:turn.pendingImage}),
           demandId:demand?.id, leadSkills:demand?.skills,
           leadRoute:demand?.route, planningUsage:demand?.usage,
           artifact: turn.artifact,
@@ -515,6 +552,10 @@ export class ProjectWorkspace {
     } catch (err) {
       const stopped = controller.signal.aborted || (err as Error)?.name === 'AssistanceDeclined';
       const messages = this.current.messages.filter((m) => !m.meetingLive);
+      if (this.imageCheckpoint) {
+        messages.push({...this.imageCheckpoint, planningUsage:demand?.usage});
+        this.imageCheckpoint = undefined;
+      }
       messages.push(message('system', stopped ? '已停止本次对话。' : (err as Error).message, { isError: !stopped, demandId:demand?.id, planningUsage:demand?.usage, leadRoute:demand?.route }));
       this.finish(stopped ? '已取消' : '失败', {
         messages: reviseId ? decision(messages, reviseId, 'pending') : messages,

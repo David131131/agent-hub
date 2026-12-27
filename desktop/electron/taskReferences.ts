@@ -19,7 +19,8 @@ export function boundReferences(state: Pick<WorkspaceState, 'conversationId'|'me
   if (index < 1 || message.role !== 'lead' || !message.plan || !message.demandId ||
       !origin || origin.demandId !== message.demandId) throw stale();
   const allowed = [...(origin.files ?? [])];
-  if (message.imageJob?.status === 'generated' && message.artifact?.kind === 'image') allowed.push(message.artifact);
+  if ((message.imageJob?.status === 'generated' || message.imageJob?.flow?.state === 'recovered') &&
+      message.artifact?.kind === 'image') allowed.push(message.artifact);
   const pins = message.references.map(p => referencePin.parse(p));
   if (new Set(pins.map(p => p.id)).size !== pins.length || pins.some(p =>
       p.scope !== 'chat' || p.conversationId !== state.conversationId ||

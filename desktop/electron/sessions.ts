@@ -43,6 +43,8 @@ import {
 } from '../../src/core/index.js';
 import { chatRecipients } from '../../src/core/references/capabilities.js';
 import { creativeTools, createLeadImage } from './leadMedia.js';
+import { followUpPlan, imageFlow, makeImageCheckpoint, importForPlan,
+  type ProposeHandoff, type ImageApproval } from './imageHandoff.js';
 import { boundReferences, readForTask, referenceLine } from './taskReferences.js';
 import { sealChatFiles } from './referenceLibrary/index.js';
 import { musicStyle } from '../../src/core/musicReference.js';
@@ -138,6 +140,26 @@ export class ProjectSessions {
     dir:string; group?:string; controllers: Map<string,AbortController>;
   }>();
   coordinating: (dir:string) => boolean = () => false;
+  proposeHandoff?: ProposeHandoff;
+  private imageImports = new Set<string>();
+
+  async recoverImagePlan(dir:string, cid:string, mid:string, file:import('../../src/core/mediaTypes.js').Upload) {
+    const {workspace,identity} = this.coordinationContext(dir,cid);
+    const key = JSON.stringify([identity,cid,mid]);
+    if (this.imageImports.has(key)) throw Error('正在恢复这份计划。');
+    this.imageImports.add(key);
+    try {
+      const get = () => {
+        this.assertFree(dir);
+        const current = this.coordinationContext(dir,cid);
+        if (current.workspace !== workspace || current.identity !== identity) throw Error('原计划已失效。');
+        return workspace.state;
+      };
+      const {original,restored} = await importForPlan(get,identity,mid,file);
+      get();
+      workspace.restoreImagePlan(original,restored);
+    } finally { this.imageImports.delete(key); }
+  }
   coordinationContext(dir:string,cid:string) {
     const {workspace,identity}=this.get(dir);
     workspace.assertConversation(cid);
@@ -686,6 +708,8 @@ export class ProjectSessions {
       restored || retry ? previousUser?.demandId : undefined;
     const scope: {id:string;skills:import('../../src/core/leadSkills/index.js').LeadSkill[];
       route?:ChatMessage['leadRoute']; lightIndex?:string; usage?:ChatMessage['planningUsage']} = { id:id && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id) ? id : newDemand(), skills:[] };
+    let automatic: ImageApproval | undefined;
+    let staged: ChatMessage | undefined;
     return workspace.chat(
       text,
       reviseId,
@@ -829,13 +853,36 @@ export class ProjectSessions {
           if(!restored && !signal.aborted)await collect();
           throw error;
         });
+        const proposal = turn.plan ?? (turn.image && !turn.planErrors.length
+          ? followUpPlan(text,hub.config.enabledAgents) : null);
+        const user = workspace.state.messages.at(-1);
+        if (proposal && turn.image && !turn.planErrors.length && user?.role === 'user' && user.demandId === scope.id) {
+          staged = makeImageCheckpoint(workspace.state,session.identity,user,turn.image.agent,proposal,selected,turn.agent);
+          if (this.proposeHandoff) {
+            onActivity(tr('核对生图与开发分工'),turn.image.agent);
+            automatic = await this.proposeHandoff({
+              dir,cid,userId:user.id, demandId:scope.id, plan:proposal,references:selected,
+              artist:turn.image.agent,prompt:turn.image.prompt,
+              input:media?.shareReferences ? media.files.filter(f=>inputKind(f.name)==='image').map(f=>f.name) : [], signal,
+            });
+            signal.throwIfAborted();
+          }
+        }
+        let checkpointed = false;
+        const checkpoint = () => {
+          if (!staged || checkpointed) return;
+          workspace.checkpointImage({...staged,leadSkills:scope.skills,leadRoute:scope.route});
+          checkpointed = true;
+        };
         const generated = turn.image && await demand.run(scope, () => createLeadImage({
           hub, text, call: turn.image!, media, signal, state: workspace.state, activity: onActivity,
           policy: this.policy(workspace), projectKey: session.identity,
+          preapproved:automatic?.decision,
+          checkpoint:staged ? checkpoint : undefined,
         }));
         signal.throwIfAborted();
         const { artifact, imageJob } = generated ?? {};
-        let plan = imageJob && !artifact ? null : turn.plan;
+        let plan = imageJob && !artifact ? null : proposal;
         const references = plan ? [...selected] : [];
         let reply = turn.reply;
         if (tools?.artists && !imageJob && !turn.planErrors.length) {
@@ -866,9 +913,23 @@ export class ProjectSessions {
             }
           }
         }
+        if (imageJob && staged && proposal && imageJob.status !== 'declined') {
+          if (plan && artifact) {
+            imageJob.flow = {...imageFlow(plan,'ready'), ...generated?.native, verifiedAt:generated?.verifiedAt,
+              authorizedAt:automatic?.authorizedAt};
+            if (generated?.native?.finish === 'late-failure' || generated?.native?.finish === 'timeout')
+              imageJob.reason='原生客户端收尾异常，已保留本轮核验通过的图片。';
+          } else if (imageJob.status === 'failed') {
+            // A policy or quota change can stop the request before the CLI
+            // starts. Persist the same identity used by manual recovery.
+            checkpoint();
+            imageJob.flow = imageFlow(proposal,'waiting');
+          }
+        }
         if ((turn.plan || turn.planErrors.length || imageJob || media?.files.length) && !restored) await collect();
         return {
           reply, artifact, imageJob, references, plan,
+          pendingImage:imageJob?.flow?.state === 'waiting' ? staged?.pendingImage : undefined,
           planErrors: turn.planErrors,
           costUsd: turn.raw.costUsd,
           totalCostUsd: hub.lead.totalCostUsd,
@@ -882,7 +943,19 @@ export class ProjectSessions {
       creation ? creator : hub?.lead.readyAgent(),
       !!restored,
       creation ? undefined : scope,
-    );
+    ).then(async () => {
+      const message = workspace.state.messages.at(-1);
+      if (!automatic?.start || !staged || !message || message.id!==staged.id || !message.plan ||
+          message.imageJob?.flow?.state!=='ready' || message.demandId!==scope.id) return;
+      try {
+        if (workspace.state.saveError) throw Error();
+        await automatic.start(message);
+      } catch {
+        // The durable claim takes precedence over a late failure. Never
+        // retry a possibly dispatched task or replace a completed candidate.
+        workspace.markHandoffIssue(message.id,'图片已保留，自动交接未启动。请核对项目、成员和预算后确认计划。');
+      }
+    });
   }
 
   controlTask(dir: string, cid: string, command: TaskCommand) {

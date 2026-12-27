@@ -32,7 +32,11 @@ export function problem(c: Check): string | undefined {
   const detail = diagnostic(c);
   if (environment.test(detail)) return;
   if (c.name === '文件完整性' || c.name === '静态入口与本地资源') {
-    return detail.match(/JSON 格式无效|存在冲突标记|内容为空|缺少资源/)?.[0];
+    return detail.match(/JSON 格式无效|存在冲突标记|内容为空|缺少资源|JavaScript 语法错误/)?.[0];
+  }
+  if (c.name === '新图原件' && detail === '未在候选文件中找到本次要求的原图') return '缺少原图';
+  if (/^页面验收 · (布局|资源|控制台|播放)$/.test(c.name)) {
+    return detail.match(/横向溢出|图片加载失败|页面脚本错误|页面空白/)?.[0];
   }
   const code = detail.match(/\b(?:TS\d{4,5}|E\d{4})\b/i)?.[0];
   if (code) return code.toUpperCase();

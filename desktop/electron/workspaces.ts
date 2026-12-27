@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { referencePin } from './referenceCommands.js';
+import { normalizePlan } from '../../src/core/plan.js';
 import { memoryFile } from '../../src/core/memoryStore.js';
 import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
 export { pendingProjectData } from './projectMigration.js';
@@ -205,7 +206,17 @@ const leadRoute=z.object({
   member:z.custom(isAgentId).optional(),
 });
 const creativeReceipt = z.object({ agent: z.custom(isAgentId), status: z.enum(['generated','declined','failed']),
-  reason: z.string().max(512).optional() });
+  reason: z.string().max(512).optional(),
+  flow:z.object({
+    state:z.enum(['waiting','ready','recovered']), recipients:z.array(z.custom(isAgentId)).max(8),
+    tasks:count.int().min(1).max(8), finish:z.enum(['completed','early','late-failure','timeout']).optional(),
+    evidence:z.enum(['workspace','tool']).optional(), verifiedAt:count.optional(),authorizedAt:count.optional(),
+  }).strict().optional() });
+const pendingImage = z.object({
+  projectKey:z.string().regex(/^[a-f0-9]{64}$/), conversationId:z.string().uuid(), userId:z.string().uuid(),
+  binding:z.string().regex(/^[a-f0-9]{64}$/), references:z.array(referencePin).max(5),
+  plan:z.custom(v=>!!normalizePlan(v).plan),
+}).strict();
 const references = z.array(referencePin).min(1).max(5);
 const planningUsage=z.object({
   calls:count, reported:count, tokens:count, input:count.optional(), output:count.optional(), cacheRead:count.optional(),
@@ -235,6 +246,9 @@ export function parseConversation(raw: string, id?: string, allowLegacy = false)
         typeof m.id !== 'string' ||
         typeof m.timestamp !== 'string' ||
         (m.imageJob !== undefined && !creativeReceipt.safeParse(m.imageJob).success) ||
+        (m.pendingImage !== undefined && (!pendingImage.safeParse(m.pendingImage).success ||
+           m.imageJob?.flow?.state !== 'waiting' || m.imageJob.status !== 'failed' || m.role !== 'lead' ||
+           m.pendingImage.conversationId !== chat.conversationId || !!m.plan || !!m.coordinationId)) ||
         (m.references !== undefined && !references.safeParse(m.references).success) ||
         (m.planningUsage !== undefined && !planningUsage.safeParse(m.planningUsage).success) ||
         (m.leadRoute !== undefined && (!leadRoute.safeParse(m.leadRoute).success ||

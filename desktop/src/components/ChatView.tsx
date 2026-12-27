@@ -1,3 +1,4 @@
+import { ImageHandoffCard } from './handoff914';
 import { ActivityClock } from './workSessions/ProgressLine';
 import { DraftAttachments } from './DraftAttachments';
 import { tr } from '../i18n/index.js';
@@ -656,17 +657,12 @@ export function ChatView({
                   </div>}
                   <div className={local?'':'pl-4'}>
                     {(!local||!msg.plan||!leadHost||(!msg.coordinationId && msg.planDecision!=='pending')) && <RichText text={msg.content} />}
-                    {msg.imageJob && <div className="mt-2 space-y-1.5" data-image-job={msg.imageJob.status}>
-                      <div className="flex gap-1.5 items-center text-xs text-ink-secondary">
-                        <AgentDot agent={msg.imageJob.agent} size="sm" />
-                        <span>{agentMeta(msg.imageJob.agent).name}</span>
-                        <span className={msg.imageJob.status==='failed'?'text-warn':''}>
-                          {msg.imageJob.status==='generated' ? tr('已生成图片') :
-                            msg.imageJob.status==='declined' ? tr('已取消生图') : tr('未生成图片')}
-                        </span>
-                      </div>
-                      {msg.imageJob.reason && <div role="status" className="text-xs text-warn break-words">{tr(msg.imageJob.reason)}</div>}
-                    </div>}
+                    {msg.imageJob && <ImageHandoffCard key={msg.id} message={msg} busy={busy}
+                      onRecover={msg.pendingImage && window.agentHub?.recoverImagePlan ? async file => {
+                        const apply=window.agentHub!.recoverImagePlan!;
+                        const bytes=new Uint8Array(await file.arrayBuffer());
+                        await apply(dir,conversation.id,msg.id,{name:file.name,bytes});
+                      } : undefined} />}
                     {msg.artifact && <AssetCard dir={dir} cid={conversation.id} asset={msg.artifact} again={reuse} enlarge={onPreview} />}
                     {!!msg.references?.length && msg.plan && <div className="text-xs text-ink-muted mt-2 break-words">
                       {tr('分工素材')} · {msg.references.map(f=>f.name).join(' · ')}

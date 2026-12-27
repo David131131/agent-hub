@@ -3,6 +3,7 @@ import type { TaskGrant } from '../../../src/shared/coordination.js';
 import type { WorkRound } from '../../../src/shared/workSessions.js';
 import { redactText } from '../../runtime/process.js';
 import { problem } from './failure.js';
+import { verificationFeedback } from '../../../../src/core/verification.js';
 
 export { assessRound } from './failure.js';
 export type { AutonomyBinding } from './turn.js';
@@ -59,6 +60,7 @@ export function nextPrompt(task: TaskGrant, round: WorkRound, kind: 'repair' | '
     round.head && kind === 'repair' && '当前候选 ' + round.head.slice(0, 12),
     files.length && '文件线索（仅供定位）' + JSON.stringify(files),
     errors.length && '未通过的检查 ' + JSON.stringify(errors),
+    errors.length && verificationFeedback(round.checks),
     '不要削弱检查或更改验收标准。仅改当前授权范围，说明修复及未验证项。',
   ]
     .filter(Boolean)

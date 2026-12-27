@@ -162,6 +162,10 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   direct: [path, z.string().trim().min(1), id],
   chat: [path, z.string(), id.optional(), id.optional(), media.optional()],
   references: [path, referenceCommand],
+  recoverImagePlan: [path,token,token,z.object({
+    name:id.refine(s=>!/[/\\\x00-\x1f]/.test(s) && /\.(?:png|webp|jpe?g)$/i.test(s)),
+    bytes:z.instanceof(Uint8Array).refine(v=>v.byteLength>0 && v.byteLength<=20*1024*1024),
+  }).strict()],
   readAsset: [path, id, id],
   saveAsset: [path, id, id],
   controlTask: [path, id, taskCommandSchema],

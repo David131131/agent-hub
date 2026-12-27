@@ -1,4 +1,5 @@
 import { assertProject, projectKey } from './projectIdentity.js';
+import { validationAdvice } from './validationAdvice.js';
 import { runWorker, type WorkerPolicy } from './permissions.js';
 import { requireAdapter } from './adapters/index.js';
 import { checkBudget } from './usageStore.js';
@@ -733,6 +734,7 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             projectContext: context.text,
             compact: config.compactContext,
             economy,
+            validation:validationAdvice(worker,[plan.goal,task.instructions].join('\n'),{checks:config.verification.enabled}),
             peers: wave
               .filter((t) => t !== task)
               .slice(0, 8)

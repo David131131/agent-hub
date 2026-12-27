@@ -8,6 +8,10 @@ const names: Record<LeadSkill,[string,string]> = {
   tokens:['精简上下文','Context efficiency'],continuous:['连续开发','Continuous development'],
   quality:['验收与复核','Checks and review'],recovery:['遇阻处理','Blockers'],
   memory:['历史与约定','Project context'],communication:['回复方式','Communication'],
+  'artifact-handoff':['成果交接','Artifact handoff'],
+  'verification-planner':['验收规划','Verification planning'],
+  'efficient-validation':['批量验收','Batch validation'],
+  'targeted-repair':['定向修复','Targeted repairs'],
 };
 export function LeadSkills(){
   const bridge=window.agentHub?.leadSkills;

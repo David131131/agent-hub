@@ -3,6 +3,7 @@ import { hasNewReply } from '../src/shared/workspace.js';
 import { createGoalInbox } from './goalNotifications/index.js';
 import type { GoalInboxAction } from '../src/shared/goals.js';
 import { LeadCoordinator } from './coordination.js';
+import { checkLocalPage } from './batch914/index.js';
 import { editorCommand } from './editorCommands.js';
 import type { EditorCommand } from '../src/shared/editor.js';
 import { ProjectStatus } from './projectStatus.js';
@@ -400,6 +401,21 @@ const library=new WorkspaceIndex((dir,item)=>{
   if(state && state.activity!=='idle')return 'running';
 });
 sessions.coordinating=dir=>work.isCoordinating(dir);
+coordinator.batchPage=checkLocalPage;
+sessions.proposeHandoff = request => coordinator.proposeImage(request, (message,detail,signal) => {
+  const result = permissionQueue.then(async () => {
+    if (signal.aborted || quitting || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())
+      return 'cancel' as const;
+    const answer=await dialog.showMessageBox(mainWindow,{
+      type:'question', message, detail, buttons:[tr('取消'),tr('仅生成图片'),tr('生成并继续开发')],
+      defaultId:0,cancelId:0,signal,
+    });
+    if (quitting || signal.aborted) return 'cancel' as const;
+    return answer.response===2 ? 'develop' as const : answer.response===1 ? 'image' as const : 'cancel' as const;
+  });
+  permissionQueue=result.then(()=>{},()=>{});
+  return result;
+});
 onUsageChanged(dir => {
   const view = mainWindow?.webContents;
   if (!quitting && view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:usageChanged', dir);
@@ -670,7 +686,7 @@ function registerIpc() {
         'hub:getOpenWorkspaces', 'hub:workspaceSearch', 'hub:projectOverview', 'hub:editorDirty'].includes(channel)) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|references|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|leadSkills|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
+        /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|references|recoverImagePlan|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|leadSkills|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -1091,6 +1107,11 @@ function registerIpc() {
       return sessions.chat(dir, message, reviseId, conversationId, media);
     },
   );
+  handle('hub:recoverImagePlan', (_e, dir:string,cid:string,mid:string,file:import('../../src/core/mediaTypes.js').Upload) => {
+    assertOpenProject(dir);
+    if (quitting) throw Error('正在退出。');
+    return sessions.recoverImagePlan(resolve(expandHome(dir)),cid,mid,file);
+  });
   handle('hub:references', async (_e, dir: string, command: unknown) => {
     if (quitting) throw new Error('正在退出。');
     const root = sessions.previewRoot(dir);

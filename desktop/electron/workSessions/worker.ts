@@ -23,6 +23,8 @@ import { agentMeta, canHostHub, providerId } from '../../../src/core/registry.js
 import { workRoot } from '../../../src/core/review.js';
 import { checkBudget, withTurnLimit } from '../../../src/core/usageStore.js';
 import { checkStatus, discoverChecks, verify } from '../../../src/core/verification.js';
+import { validationAdvice } from '../../../src/core/validationAdvice.js';
+import { checkAssets } from './assetChecks.js';
 import {
   nativeCapabilities,
   runNativeTurn,
@@ -279,6 +281,10 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
         });
         delete round.checkProgress;
         signal.throwIfAborted();
+        if (input.binding && settings.enabled) {
+          await checkAssets(input.binding,targetDir,head,checks,signal,step,settings.browserChecks!==false);
+          signal.throwIfAborted();
+        }
         if ((await G.headSha(targetDir)) !== head || !(await G.isClean(targetDir))) throw stale();
         if (continuation.previousChecks) requireFailedChecks(continuation.previousChecks, checks);
         round.checks = checks.map((c) => ({ ...c, detail: c.detail && redactText(c.detail).slice(-3000) }));
@@ -316,6 +322,12 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
       };
       const { prompt: initialPrompt, tag } = workPrompt(
         round, pin ? [] : session.rounds, resumeId, seed, input.evidence?.head, continuing,
+        validationAdvice(member.id,round.prompt,{
+          checks:hub.config.verification.enabled,
+          page:!!input.binding?.batchPage && hub.config.verification.browserChecks !== false,
+          image:!!input.binding?.primaryImage && !!input.files?.length && !resumeId,
+          repair:pin?.kind==='repair',
+        }),
       );
       const priorUsage = checkout.codexUsage;
       const codex: CodexMeter = { version, thread: resumeId, total: resumeId ? priorUsage : undefined };

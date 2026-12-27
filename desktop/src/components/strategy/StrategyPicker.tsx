@@ -8,6 +8,8 @@ import { assignOwner, description, eligible, minimumCalls, modeLabel, oneOwner, 
 const skills=()=>new Map([
   ['strategy',tr("任务分析")],['team',tr("团队调度")],['tokens',tr("用量优化")],['continuous',tr("持续开发")],
   ['quality',tr("质量验收")],['recovery',tr("故障恢复")],['memory',tr("项目记忆")],['communication',tr("用户沟通")],
+  ['artifact-handoff',tr("成果交接")],['verification-planner',tr("验收规划")],
+  ['efficient-validation',tr("批量验收")],['targeted-repair',tr("定向修复")],
 ]);
 const modes:Mode[]=['solo','continue','review','parallel','manual'];
 const field="border border-line bg-surface rounded-lg min-w-0 flex-1 max-w-full px-2 py-1.5 text-ink";

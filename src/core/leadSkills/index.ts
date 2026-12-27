@@ -7,10 +7,11 @@ import { containsSecret } from '../assistance.js';
 import { leadIntent, separateTester } from '../leadIntent.js';
 import { builtins } from './builtins.js';
 
-export const skillIds = ['strategy','team','tokens','continuous','quality','recovery','memory','communication'] as const;
+export const skillIds = ['strategy','team','tokens','continuous','quality','recovery','memory','communication',
+  'artifact-handoff','verification-planner','efficient-validation','targeted-repair'] as const;
 export type LeadSkill = typeof skillIds[number];
 export const preferencesSchema = z.object({
-  disabled: z.array(z.enum(skillIds)).max(8).refine(v=>new Set(v).size===v.length),
+  disabled: z.array(z.enum(skillIds)).max(skillIds.length).refine(v=>new Set(v).size===v.length),
   preference: z.string().trim().max(500).refine(s=>!containsSecret(s) && !/[\u0000-\u0008\u000b-\u001f]/.test(s)),
 }).strict();
 export type SkillPreferences = z.infer<typeof preferencesSchema>;
@@ -51,6 +52,14 @@ export function selectSkills(text:string,prefs:SkillPreferences) {
   if(recovery) pick.add('recovery');
   if(/记忆|上次|之前|历史|约定|沿用|memory|previous|earlier|last time/i.test(text)) pick.add('memory');
   if(!dev || !pick.size) pick.add('communication');
+  if (dev) {
+    const media = /原图|参考图|主视觉|海报|封面|配图|插画|横幅|生图|图片|素材|附件|截图|音频|视频|交接|移交|\b(?:images?|artwork|illustration|banner|handoff|assets?|attachments?|screenshots?|audio|video)\b/i.test(text);
+    const browser = /网页|网站|页面|播放器|浏览器|多尺寸|移动端|手机|响应式|布局|\b(?:web(?:site|page)?|html|css|player|mobile|layout|responsive|viewport|browser)\b/i.test(text);
+    if (media) pick.add('artifact-handoff');
+    if (review || browser || media) pick.add('verification-planner');
+    if (browser || review && (multi || stages || text.length > 160)) pick.add('efficient-validation');
+    if (/修复|修正|调试|修好|复验|回归失败|\b(?:fix|repair|debug|retest|regression)\b/i.test(problem)) pick.add('targeted-repair');
+  }
   return [...pick].filter(id=>!prefs.disabled.includes(id));
 }
 export function leadGuidance(text:string) {

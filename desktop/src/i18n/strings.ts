@@ -1,4 +1,6 @@
 import { references913 } from './references913.js';
+import { handoff914 } from './handoff914.js';
+import { delivery914 } from './delivery914.js';
 import { multimodal913 } from './multimodal913.js';
 import { editor912 } from './editor912.js';
 import { code912 } from './code912.js';
@@ -18,6 +20,8 @@ import { workspace95 } from './workspace95.js';
 export const english: Readonly<Record<string, string>> = {
   ...editor912,
   ...references913,
+  ...delivery914,
+  ...handoff914,
   ...multimodal913,
   ...code912,
   ...lead97,

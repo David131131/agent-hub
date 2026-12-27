@@ -185,6 +185,7 @@ const api: HubClient = {
   chat: (dir, message, reviseId, conversationId, media) =>
     ipcRenderer.invoke('hub:chat', dir, message, reviseId, conversationId, media),
   references: (dir, command) => ipcRenderer.invoke('hub:references', dir, command),
+  recoverImagePlan: (dir,cid,mid,file) => ipcRenderer.invoke('hub:recoverImagePlan',dir,cid,mid,file),
   readAsset: (dir, cid, id) => ipcRenderer.invoke('hub:readAsset', dir, cid, id),
   saveAsset: (dir, cid, id) => ipcRenderer.invoke('hub:saveAsset', dir, cid, id),
   controlTask: (dir, cid, command) => ipcRenderer.invoke('hub:controlTask', dir, cid, command),

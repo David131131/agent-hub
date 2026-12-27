@@ -1,10 +1,11 @@
 // Keep CLI, bundled Electron and tests on the same audited markdown. Never discover files from a user project.
 import { readFileSync, writeFileSync } from 'node:fs';
-const ids = ['lead','strategy','team','tokens','continuous','quality','recovery','memory','communication'];
+const ids = ['lead','strategy','team','tokens','continuous','quality','recovery','memory','communication',
+  'artifact-handoff','verification-planner','efficient-validation','targeted-repair'];
 const entries=ids.map(id=>{
   const file = new URL('../skills/lead/'+(id==='lead'?'':id+'/')+'SKILL.md',import.meta.url);
   const text=readFileSync(file,'utf8').replaceAll('\r\n','\n');
-  const match=/^---\nname: agent-hub-([a-z]+)\ndescription: [^\n]+\n---\n+([^]+)$/.exec(text);
+  const match=/^---\nname: agent-hub-([a-z]+(?:-[a-z]+)*)\ndescription: [^\n]+\n---\n+([^]+)$/.exec(text);
   if (!match || match[1]!==id || !match[2].trim() || match[2].length>420) throw Error('Invalid Lead skill '+id);
   return [id,match[2].trim()];
 });
