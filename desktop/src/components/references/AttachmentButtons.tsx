@@ -29,10 +29,10 @@ export function AttachmentChips({ files, disabled, remove }: {
   files: readonly File[]; disabled: boolean; remove: (index: number) => void;
 }) {
   if (!files.length) return null;
-  return <div className="flex flex-wrap gap-1.5 mb-1.5 max-h-24 overflow-y-auto">
+  return <div className="flex gap-1.5 mb-1.5 overflow-x-auto">
     {files.map((file, i) => <button type="button" key={i} aria-label={tr("移除 ") + file.name}
       title={tr("移除 ") + file.name} disabled={disabled} onClick={() => remove(i)}
-      className="min-w-0 max-w-full inline-flex items-center gap-1.5 rounded-lg bg-hover hover:bg-active cursor-pointer disabled:cursor-not-allowed px-2 py-1 text-xs">
+      className="min-w-24 max-w-[210px] inline-flex items-center gap-1.5 rounded-lg bg-hover hover:bg-active cursor-pointer disabled:cursor-not-allowed px-2 py-1 text-xs">
       <span className="truncate">{file.name}</span>
       <span className="shrink-0 text-ink-muted text-[11px]">{sizeLabel(file.size)}</span>
       <X size={12} className="shrink-0"/>

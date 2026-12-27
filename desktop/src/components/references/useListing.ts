@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { tr } from '../../i18n/index.js';
 import type { ReferenceItem } from '../../shared/references.js';
 import type { Request } from './ReferencePicker';
-import { pinKey } from './model';
+import { libraryMessage, pinKey } from './model';
 
 type Listing = { items: ReferenceItem[]; next?: number; error?: string; warning?: string; pending?: boolean };
 const empty: Listing = { items: [], pending: true };
@@ -35,8 +35,8 @@ export function useListing(request: Request, scope: ReferenceItem['scope'], quer
             next: result.next !== undefined && result.next > offset ? result.next : undefined,
           };
         });
-      } catch {
-        if (current) set(prev => ({ ...prev, pending: false, error: tr("读取素材库失败，请重试。") }));
+      } catch (e) {
+        if (current) set(prev => ({ ...prev, pending: false, error: libraryMessage(e, tr("读取素材库失败，请重试。")) }));
       } finally {
         if (current) loading.current = false;
       }

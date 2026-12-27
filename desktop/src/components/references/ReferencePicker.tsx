@@ -45,24 +45,29 @@ function Trigger(props: ReferencePickerProps & { allowed: string[]; request: Req
   const [open, toggle] = useState(false);
   const latest = useRef(props);
   const literalNext = useRef(false);
+  const fromKeyboard = useRef(false);
   const visible = () => !!button.current?.getClientRects().length && !button.current.closest('[inert]');
   useLayoutEffect(() => {
     latest.current = props;
-    if (disabled || !visible()) toggle(false);
+    if (open && (disabled || !visible())) toggle(false);
+  });
+  useLayoutEffect(() => {
     const input = inputRef?.current;
     if (!input || disabled || open) return;
-    function onKey(event: KeyboardEvent) {
+    const onKey = (event: KeyboardEvent) => {
       if (literalNext.current) {
+        if (event.key === 'Shift') return;
         literalNext.current = false;
         if (event.key === '@') return;
       }
-      if (!atTrigger(event, input!) || !visible()) return;
+      if (!atTrigger(event, input) || !visible()) return;
       event.preventDefault();
+      fromKeyboard.current = true;
       toggle(true);
-    }
+    };
     input.addEventListener('keydown', onKey);
     return () => input.removeEventListener('keydown', onKey);
-  });
+  }, [disabled, inputRef, open]);
   useLayoutEffect(() => {
     const trigger = button.current;
     if (!open || !trigger) return;
@@ -72,7 +77,8 @@ function Trigger(props: ReferencePickerProps & { allowed: string[]; request: Req
   }, [open]);
 
   const close = (cancelled = true) => {
-    literalNext.current = cancelled;
+    // Escape, then @ inserts a literal at sign (for decorators or pasted code).
+    literalNext.current = cancelled && fromKeyboard.current;
     toggle(false);
     requestAnimationFrame(() => {
       if (visible() && !document.querySelector('dialog[open]')) inputRef?.current?.focus();
@@ -82,7 +88,7 @@ function Trigger(props: ReferencePickerProps & { allowed: string[]; request: Req
     <button ref={button} type="button" disabled={disabled} title={tr("素材库 · 输入 @ 打开")}
       aria-label={tr("素材库")} aria-haspopup="dialog" aria-expanded={open}
       className="app-no-drag size-8 shrink-0 rounded-full text-ink-secondary hover:bg-active hover:text-ink focus-visible:ring-2 focus-visible:ring-line-strong disabled:opacity-45 grid place-items-center cursor-pointer disabled:cursor-not-allowed"
-      onClick={() => toggle(true)}><Library size={16}/></button>
+      onClick={() => { fromKeyboard.current = false; toggle(true); }}><Library size={16}/></button>
     {open && !disabled && <ReferenceDialog {...props} close={close}
       add={(files, original) => {
         if (!visible() || latest.current.disabled || !sameFiles(original, latest.current.files))

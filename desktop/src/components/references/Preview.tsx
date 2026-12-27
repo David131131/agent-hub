@@ -31,7 +31,7 @@ export function Preview({ item, request }: { item: ReferenceItem; request: Reque
     let url: string | undefined;
     request({ type: 'read', pin: item }).then(result => {
       if (!live) return;
-      const file = asFile(item, result.bytes);
+      const file = asFile(item, result);
       if (item.kind === 'text') setContent(new TextDecoder('utf-8', { fatal: true }).decode(result.bytes));
       else setContent(url = URL.createObjectURL(file));
     }).catch(() => { if (live) fail(true); });
