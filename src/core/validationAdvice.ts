@@ -16,11 +16,11 @@ function workerHint(agent: AgentId) {
   if (canHostHub(agent)) return '仅用已授权的 Hub 工具，先查位置再分段读，运行检查须获批准。';
   switch (providerId(agent)) {
     case 'codex':
-      return '按需用原生工具，批跑关联测试，定位失败行，少传整页快照或长日志。';
+      return '用原生工具批跑关联测试，先看失败行。';
     case 'claude':
       return '合并关联读取和测试，只取失败附近的日志，避免多个子任务重复探索。';
     case 'gemini':
-      return '批查相关文件与交互，定位异常后再取对应截图，避免反复读取大附件。';
+      return '批查文件与交互，按需截取异常，避免重读大附件。';
     case 'dsh':
       return '按文件和行定位，批跑关联测试，只取异常片段，避免反复列目录。';
     default:
@@ -97,9 +97,9 @@ export function validationAdvice(agent: AgentId, request: string, context: Valid
           ? '按风险补查边界、异常和关联回归。'
           : context.mode === 'economy'
             ? '优先补验变更直接影响的行为。'
-            : '同版同环境合并检查，改动后复验受影响项。',
+            : '同版同环境合并检查，改后复验受影响项。',
         workerHint(agent),
-        '保留用户指定的测试、项目必测项和必要的故障复现与调试。仅报告实测，受限或待验标未验。',
+        '保留用户指定的测试、项目必测项、故障复现与调试。仅报实测，缺证据标未验。',
       );
     }
     return lines.join('\n');

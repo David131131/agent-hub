@@ -336,11 +336,14 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
       };
       const { prompt: initialPrompt, tag } = workPrompt(
         round, pin ? [] : session.rounds, resumeId, seed, input.evidence?.head, continuing,
-        validationAdvice(member.id,round.prompt,{
-          ...validation.advice,
-          image:!!input.binding?.primaryImage && input.binding.primaryImage.name===input.files?.[0]?.name && !resumeId,
-          repair:pin?.kind==='repair',
-        }),
+        {
+          planned: !!validation.advice.coverage,
+          text: validationAdvice(member.id, round.prompt, {
+            ...validation.advice,
+            image: !!input.binding?.primaryImage && input.binding.primaryImage.name === input.files?.[0]?.name && !resumeId,
+            repair: pin?.kind === 'repair',
+          }),
+        },
       );
       // Keep the task reservation and native identity for a repair. Only its
       // attribution within the request changes.

@@ -37,6 +37,46 @@ describe('local verification planning', () => {
     for (const text of ['测试 6 个页面','第一次测试通过','一个一次性设置','show 10 items','run the first test once', 'the title is 12px'])
       expect(validationPlan(text,{enabled:true},{},[]).observe,text).toBe(true);
   });
+  it('batches uncovered behavior and suggests stopping only after required evidence', () => {
+    const goal = '离线音乐播放器，支持音量、键盘和恢复';
+    const check = (q: string, mode: 'smart' | 'deep' | 'native' | 'economy', allowed = true) =>
+      validationPlan(q, { enabled:true, mode }, { page:allowed, extended:allowed }, []).advice.coverage;
+    for (const mode of ['smart','economy'] as const) {
+      expect(check(goal,mode)).toMatch(/集中验证.*缺口/);
+      expect(check(goal,mode)).toContain('必测项完成且证据充分即交付');
+      expect(check(goal,mode)).toContain('逐步截图');
+      expect(check(goal,mode,false)).not.toMatch(/离线批查|抽查音量|双主题/);
+    }
+    expect(check(goal,'smart')).toContain('抽查音量');
+    expect(check(goal,'economy')).not.toContain('抽查音量');
+    expect(check(goal,'native')).toBe('');
+    for (const instructions of [check(goal,'deep'),check(goal+'，重复运行 3 次','smart'),
+      check('Reproduce the race twice','economy'),check('性能测量','smart')])
+      expect(instructions).not.toMatch(/即交付|逐步截图/);
+    expect(validationPlan(goal,{enabled:true},{page:true},['efficient-validation']).advice.coverage).toBe('');
+    expect(validationPlan(goal,{enabled:false},{page:true},[]).advice.coverage).toBe('');
+  });
+  it('does not ask desktop or IPC developers to check an unrelated static site', () => {
+    for (const request of ['前端每次刷新通过 IPC 查询，检查并发与乱序', '给桌面页面增加跨页排序，补前端测试', 'Add a filter to the Electron page and test the IPC bridge']) {
+      const hints = validationPlan(request,{enabled:true},{},[]).advice.coverage;
+      expect(hints).toContain('Hub');
+      expect(hints).not.toMatch(/package\.json|经典脚本|静态页|截图|7 种尺寸/);
+    }
+    const html = validationPlan('实现静态 index.html 页面和键盘操作',{enabled:true},{},[]).advice.coverage;
+    expect(html).toContain('package.json');
+    expect(html).not.toContain('7 种尺寸');
+  });
+  it('distinguishes optional app probes from the user’s required key bindings', () => {
+    const plan = (text:string, extended=true) => validationPlan(text,{enabled:true},{page:true,extended},[]).advice.coverage;
+    const radio = plan('网页电台支持音量与键盘左右键切台');
+    expect(radio).toContain('可识别时抽查音量。');
+    expect(radio).not.toMatch(/收藏|键盘|方向键|搜索|筛选|标签/);
+    const record = '网页播放器，搜索、收藏筛选、音量、上下方向键和主题切换';
+    expect(plan(record)).toContain('可识别时抽查音量、搜索、收藏和筛选、主题、方向键调音量。');
+    expect(plan(record,false)).not.toMatch(/音量|收藏|方向键|搜索/);
+    expect(plan('Filter the movie list on a web page')).not.toContain('收藏');
+    expect(plan('Volume and keyboard for a radio')).toContain('抽查音量。');
+  });
   it('picks only relevant skills without expanding one short task into unrelated instructions', () => {
     const q='让 Gemini 和 Codex 开发网页播放器，检查动画卡顿和页面截图。';
     const ids=selectSkills(q,defaults);

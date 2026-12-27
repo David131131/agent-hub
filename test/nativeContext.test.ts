@@ -1,4 +1,8 @@
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
+import { rmSync } from 'node:fs';
+import { tempDir } from './helpers.js';
+import { validationPlan } from '../src/core/validation915/plan.js';
+import { validationAdvice } from '../src/core/validationAdvice.js';
 import { redact, redactText } from '../desktop/electron/runtime/process.js';
 import { workPrompt, workReply, followUpTag } from '../desktop/electron/workSessions/workPrompt.js';
 import type { WorkRound } from '../desktop/src/shared/workSessions.js';
@@ -51,6 +55,37 @@ it('uses the whole current request, keeps permission rules and does not duplicat
   expect(tag).toMatchObject({ continuation: 'native', contextChars: { summary: 0, attachments: 0 } });
   expect(JSON.stringify(tag)).not.toContain(task.prompt);
 });
+it('keeps the original task and permission boundaries while taking a single set of verification rules', ({ onTestFinished }) => {
+  const home = tempDir();
+  vi.stubEnv('AGENT_HUB_HOME', home);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive:true, force:true });
+  });
+  for (const [request, member, bound] of [
+    ['网页电台，支持方向键切台、音量与刷新恢复', 'codex',331],
+    ['网页播放器，搜索、收藏筛选、音量与主题，键盘操作', 'codex',331],
+    ['实现跨页排序，增加 IPC、前端与主进程测试', 'codex',193],
+    ['检查前端工单面板并发与乱序，重复执行 3 次', 'gemini',193],
+  ] as const) {
+    const page = request.startsWith('网页');
+    const v = validationPlan(request, {enabled:true}, {page,extended:page}, []);
+    const text = validationAdvice(member,request,{...v.advice,image:page});
+    const {prompt,tag} = workPrompt(round(request), [],undefined,undefined,undefined,false,{
+      planned:!!v.advice.coverage,text,
+    });
+    expect(prompt.endsWith(request)).toBe(true);
+    expect(prompt).toContain('仅改当前隔离目录');
+    expect(prompt).toContain('不自行发布、切换分支或安装依赖');
+    expect(prompt).toContain('需用户操作时请求协助');
+    expect(prompt).toContain('用户指定的测试、项目必测项');
+    expect(prompt).not.toContain('避免重复同一检查');
+    expect(prompt.includes('7 种尺寸')).toBe(page);
+    expect(prompt.includes('多次复现')).toBe(member==='gemini');
+    expect(tag.contextChars?.instructions).toBeLessThanOrEqual(bound);
+  }
+});
+
 it('does not copy an upstream transcript and avoids a second copy of the generated fork draft', () => {
   const head = 'a'.repeat(40);
   const summary = ['来源版本 ' + head.slice(0, 12), '已改动 ["feature.ts"]', '上轮检查 ["typecheck passed"]'].join(
