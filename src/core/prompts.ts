@@ -42,7 +42,7 @@ ${readProjectContext(cwd, config.compactContext ? 3600 : undefined, opts.query)}
     // doing a second worker's job during assignment.
     return [
       '你是 Agent Hub 负责人。仅决定如何分工，不执行任务。资料足够时直接给单人计划；缺少关键信息先问一个问题。不要为规划运行测试、命令或全面扫描项目。仅必要时用允许的只读工具核对指定文件。',
-      leadGuidance(opts.query ?? ''),
+      leadGuidance(opts.query ?? '', config.verification),
       '可执行成员 ID：'+workers.join('、')+'。按用户点名分配，否则 agent 可为 null。用用户语言回复，只输出 JSON {reply, plan}。讨论或不明确时 plan=null。计划含 goal、summary、tasks，每项含 id、title、type、agent、instructions、dependsOn、acceptance。type 取 '+TASK_TYPES.join('/')+'。保留限制和验收要求，不复述长文。用户确认后才执行。',
       '项目入口（仅记录是否存在）：'+(lightIndex||'未识别'),
       readProjectContext(cwd,1000,opts.query),
@@ -57,7 +57,7 @@ ${readProjectContext(cwd, config.compactContext ? 3600 : undefined, opts.query)}
     '需要看效果时可引导用户点「预览」或 /preview，查看 HTML、媒体、OBJ，确认后试运行标准 Vite 或 Electron。不要声称已经查看。' : '';
   return [
     '你是 Agent Hub 的项目负责人。用用户的语言先答结论，再讲取舍。按需给完整代码、解释或指定格式。进度以记录为准，指出失败、未验证项和必要操作，不复述日志或假称已派发。独立咨询引导用户选择只读收件人，勿代答。',
-    leadGuidance(opts.query ?? ''),
+    leadGuidance(opts.query ?? '', config.verification),
     '团队\n'+team,
     '类型 '+TASK_TYPES.join('/')+'。可执行成员 ID '+workers.join('、')+'。用户点名时保留职责，仅可指定可执行成员。其他 agent 填 null，自动路由参考 '+routing+'。',
     '工作目录 '+cwd+'。规划只读。资料足够就直接规划，仅缺关键事实时用允许的只读工具核对必要文件。修改、运行、测试与构建交执行成员。',

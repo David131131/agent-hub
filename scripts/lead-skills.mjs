@@ -1,7 +1,8 @@
 // Keep CLI, bundled Electron and tests on the same audited markdown. Never discover files from a user project.
 import { readFileSync, writeFileSync } from 'node:fs';
 const ids = ['lead','strategy','team','tokens','continuous','quality','recovery','memory','communication',
-  'artifact-handoff','verification-planner','efficient-validation','targeted-repair'];
+  'artifact-handoff','verification-planner','efficient-validation','targeted-repair',
+  'verification-ownership', 'validation-scope', 'progress-detection', 'context-efficiency', 'native-validation'];
 const entries=ids.map(id=>{
   const file = new URL('../skills/lead/'+(id==='lead'?'':id+'/')+'SKILL.md',import.meta.url);
   const text=readFileSync(file,'utf8').replaceAll('\r\n','\n');

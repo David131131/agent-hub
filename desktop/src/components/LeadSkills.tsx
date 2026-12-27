@@ -12,6 +12,11 @@ const names: Record<LeadSkill,[string,string]> = {
   'verification-planner':['验收规划','Verification planning'],
   'efficient-validation':['批量验收','Batch validation'],
   'targeted-repair':['定向修复','Targeted repairs'],
+  'verification-ownership':['验收分工','Verification roles'],
+  'validation-scope':['验收范围','Validation scope'],
+  'progress-detection':['进展判断','Progress signals'],
+  'context-efficiency':['材料精简','Focused context'],
+  'native-validation':['原生自测','Native self-checks'],
 };
 export function LeadSkills(){
   const bridge=window.agentHub?.leadSkills;
@@ -33,7 +38,7 @@ export function LeadSkills(){
   return <details className="surface-card rounded-2xl px-5 py-4 text-[13px]">
     <summary className="cursor-pointer font-semibold">
       <SlidersHorizontal className="inline mx-1" size={15}/> Lead Skills
-      {prefs && <span className="ml-2 font-normal text-ink-secondary">{8-prefs.disabled.length} / 8</span>}
+      {prefs && <span className="ml-2 font-normal text-ink-secondary">{Object.keys(names).length-prefs.disabled.length} / {Object.keys(names).length}</span>}
     </summary>
     <p className="mt-3 text-ink-secondary">{en?'The lead selects relevant instructions locally. Changes apply to future planning across all projects. Native tools and permissions stay unchanged.':'负责人按需选用本机内置指引。保存后对所有项目后续规划生效，各家原生工具和权限保持不变。'}</p>
     {state==='error'&&<div role="alert">{en?'Could not read saved preferences.':'无法读取已保存的偏好。'}</div>}

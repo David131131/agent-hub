@@ -6,9 +6,12 @@ import { atomicJson, hubHome } from '../configFiles.js';
 import { containsSecret } from '../assistance.js';
 import { leadIntent, separateTester } from '../leadIntent.js';
 import { builtins } from './builtins.js';
+import { validationScope } from '../validation915/scope.js';
+import type { ValidationMode } from '../validationPolicy.js';
 
 export const skillIds = ['strategy','team','tokens','continuous','quality','recovery','memory','communication',
-  'artifact-handoff','verification-planner','efficient-validation','targeted-repair'] as const;
+  'artifact-handoff','verification-planner','efficient-validation','targeted-repair',
+  'verification-ownership', 'validation-scope', 'progress-detection', 'context-efficiency', 'native-validation'] as const;
 export type LeadSkill = typeof skillIds[number];
 export const preferencesSchema = z.object({
   disabled: z.array(z.enum(skillIds)).max(skillIds.length).refine(v=>new Set(v).size===v.length),
@@ -33,7 +36,7 @@ export function saveSkills(settings:SkillPreferences){
 // a script/command loader. A single planning turn can include a team meeting.
 export const demand = new AsyncLocalStorage<{id:string; skills:LeadSkill[]; lightIndex?:string}>();
 
-export function selectSkills(text:string,prefs:SkillPreferences) {
+export function selectSkills(text:string,prefs:SkillPreferences,mode:ValidationMode='smart',checks=true) {
   const intent=leadIntent(text);
   const pick=new Set<LeadSkill>();
   // A feature that handles a network failure is not a stalled development run.
@@ -56,17 +59,26 @@ export function selectSkills(text:string,prefs:SkillPreferences) {
     const media = /原图|参考图|主视觉|海报|封面|配图|插画|横幅|生图|图片|素材|附件|截图|音频|视频|交接|移交|\b(?:images?|artwork|illustration|banner|handoff|assets?|attachments?|screenshots?|audio|video)\b/i.test(text);
     const browser = /网页|网站|页面|播放器|浏览器|多尺寸|移动端|手机|响应式|布局|\b(?:web(?:site|page)?|html|css|player|mobile|layout|responsive|viewport|browser)\b/i.test(text);
     if (media) pick.add('artifact-handoff');
-    if (review || browser || media) pick.add('verification-planner');
-    if (browser || review && (multi || stages || text.length > 160)) pick.add('efficient-validation');
+    const scope = validationScope(text, mode);
+    if (checks && mode !== 'native') {
+      if (multi && (browser || review || media)) pick.add('verification-ownership');
+      if (scope.scope !== 'standard') pick.add('validation-scope');
+      if (scope.repeatExpected || /卡住|重复检查|无进展|stuck|no progress/i.test(text)) pick.add('progress-detection');
+      if (text.length > 500 || /长日志|整页|截图|精简|快照|screenshots?|snapshots?|long logs?/i.test(text))
+        pick.add('context-efficiency');
+      if ((review || browser) && /claude|gemini|codex|kimi|\bdsh\b|原生|\bnative\b/i.test(text)) pick.add('native-validation');
+    }
+    if (checks && (review || browser || media)) pick.add('verification-planner');
+    if (checks && mode !== 'native' && (browser || review && (multi || stages || text.length > 160))) pick.add('efficient-validation');
     if (/修复|修正|调试|修好|复验|回归失败|\b(?:fix|repair|debug|retest|regression)\b/i.test(problem)) pick.add('targeted-repair');
   }
   return [...pick].filter(id=>!prefs.disabled.includes(id));
 }
-export function leadGuidance(text:string) {
+export function leadGuidance(text:string,verification?:{enabled:boolean;mode?:ValidationMode}) {
   let prefs:SkillPreferences;
   try { prefs=skillSettings(); } catch { return ''; }
   const turn=demand.getStore();
-  const ids=selectSkills(text,prefs).filter(id=>turn?.lightIndex===undefined ||
+  const ids=selectSkills(text,prefs,verification?.mode,verification?.enabled).filter(id=>turn?.lightIndex===undefined ||
     (id!=='continuous' && id!=='team'));
   if(turn)for(const id of ids) if(!turn.skills.includes(id)) turn.skills.push(id);
   const lines=ids.map(id=>builtins[id] as string);

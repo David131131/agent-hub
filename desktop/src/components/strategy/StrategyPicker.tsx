@@ -10,6 +10,11 @@ const skills=()=>new Map([
   ['quality',tr("质量验收")],['recovery',tr("故障恢复")],['memory',tr("项目记忆")],['communication',tr("用户沟通")],
   ['artifact-handoff',tr("成果交接")],['verification-planner',tr("验收规划")],
   ['efficient-validation',tr("批量验收")],['targeted-repair',tr("定向修复")],
+  ['verification-ownership',tr("验收分工")],
+  ['validation-scope',tr("验收范围")],
+  ['progress-detection',tr("进展判断")],
+  ['context-efficiency',tr("材料精简")],
+  ['native-validation',tr("原生自测")],
 ]);
 const modes:Mode[]=['solo','continue','review','parallel','manual'];
 const field="border border-line bg-surface rounded-lg min-w-0 flex-1 max-w-full px-2 py-1.5 text-ink";
