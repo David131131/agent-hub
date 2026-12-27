@@ -1,5 +1,6 @@
 export const handoff914: Readonly<Record<string,string>> = {
   "图片交接": "Image handoff",
+  "1 项任务": "1 task",
   "你提供的图片": "Your image",
   "已恢复原计划": "Original plan restored",
   "图片尚未通过核验": "Image not verified",

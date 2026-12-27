@@ -51,7 +51,7 @@ export function ImageHandoffCard({message,busy,onRecover}: ImageHandoffProps) {
       </span>
       {(!!team || flow.tasks>0) && <span className="inline-flex min-w-0 items-center gap-1.5">
         <ArrowRight size={13} className="shrink-0"/>
-        <span>{[team, flow.tasks>0 && tr("{0} 项任务",flow.tasks)].filter(Boolean).join(' · ')}</span>
+        <span>{[team, flow.tasks === 1 ? tr("1 项任务") : flow.tasks > 0 && tr("{0} 项任务",flow.tasks)].filter(Boolean).join(' · ')}</span>
       </span>}
     </div>
     <p>{nextAction(message)}</p>

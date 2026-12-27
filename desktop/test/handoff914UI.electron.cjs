@@ -105,7 +105,10 @@ app.whenReady().then(async()=>{
   await check('has("Your image") && has("Original plan restored") && !has("Image ready") && !urls.size && !files()');
   await shot('restored-dark');
   await step('toggle({width:620});view("ready")');
-  await check('has("Image verified and added") && has("before approving") && !files()');
+  await check('has("Image verified and added") && has("before approving") && has("2 tasks") && !files()');
+  await step('view("ready",{plan:{tasks:[{}]},imageJob:{agent:"gemini",status:"generated",flow:{state:"ready",tasks:1,recipients:["codex"],finish:"late-failure",evidence:"workspace"}}})');
+  await check('has("Codex · 1 task") && !has("1 tasks")');
+  await step('view("ready")');
   await enter('[data-image-job] summary');
   await check('has("later reported a failure") && has("working folder")');
   await enter('[data-request-usage]>summary');
