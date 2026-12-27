@@ -1,3 +1,4 @@
+import { completeImage } from './nativeMedia/images.js';
 import { ImageJob, type ImageVerified, type NativeImageReceipt } from './nativeMedia/index.js';
 export { NativeImageError, type ImageVerified, type NativeImageReceipt } from './nativeMedia/index.js';
 export { completeNativeImage } from './nativeMedia/images.js';
@@ -52,26 +53,6 @@ function getKey(r: MediaRequest) {
       : process.env.OPENAI_API_KEY)
   );
 }
-// A CLI may exit successfully after writing only a header. Check container
-// boundaries without decompressing untrusted pixels in the host process.
-function completeImage(b: Buffer, ext: 'png' | 'jpg' | 'webp') {
-  if (ext === 'jpg') return b.length > 16 && b.indexOf(Buffer.from([0xff, 0xda]), 2) > 2 &&
-    b.lastIndexOf(Buffer.from([0xff, 0xd9])) > b.indexOf(Buffer.from([0xff, 0xda]), 2);
-  if (ext === 'webp') return b.length >= 30 && b.readUInt32LE(4) === b.length - 8 &&
-    ['VP8 ', 'VP8L', 'VP8X'].includes(b.toString('ascii', 12, 16)) && b.readUInt32LE(16) <= b.length - 20;
-  if (b.length < 57 || b.readUInt32BE(8) !== 13 || b.toString('ascii', 12, 16) !== 'IHDR' ||
-      !b.readUInt32BE(16) || !b.readUInt32BE(20)) return false;
-  let data = false;
-  for (let pos = 33; pos + 12 <= b.length;) {
-    const size = b.readUInt32BE(pos);
-    const type = b.toString('ascii', pos + 4, pos + 8);
-    if (type === 'IDAT' && size) data = true;
-    if (type === 'IEND') return data && size === 0 && pos + 12 === b.length;
-    pos += size + 12;
-  }
-  return false;
-}
-
 export function checkedImage(bytes: Buffer, source: string): GeneratedFile {
   const ext = imageFormat(bytes);
   if (!ext || !completeImage(bytes, ext)) throw new Error('没有收到有效的 PNG、JPEG 或 WebP 图片。');

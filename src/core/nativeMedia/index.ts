@@ -50,7 +50,7 @@ export class ImageJob {
   private timer?: NodeJS.Timeout;
   private checking?: Promise<void>;
   private closed = false;
-  private ready?: string;
+  private ready?: Pick<Output, 'key' | 'evidence'>;
   private signal?: AbortSignal;
   private seen?: string;
 
@@ -60,7 +60,8 @@ export class ImageJob {
   }
 
   async bind(options: AgentRunOptions): Promise<Bound> {
-    await this.outputs.prepare();
+    try { await this.outputs.prepare(); }
+    catch { throw new NativeImageError('invalid'); }
     return { ...options, [ticket]: this };
   }
 
@@ -77,7 +78,7 @@ export class ImageJob {
 
   private announce(output: Output) {
     if (this.ready) return;
-    this.ready = output.key;
+    this.ready = { key: output.key, evidence: output.evidence };
     try { this.verified?.(output.evidence); } catch { /* UI observation is optional. */ }
   }
 
@@ -140,13 +141,13 @@ export class ImageJob {
     if (!this.started && !result.ok) throw new NativeImageError(reason);
     let output: Output | undefined;
     try {
-      output = await this.outputs.snapshot(this.started, !this.started && result.ok);
+      output = await this.outputs.snapshot(this.started, !this.started && result.ok, this.ready?.evidence);
     } catch (error) {
       throw new NativeImageError(error instanceof Error && /仅复制/.test(error.message) ? 'copied' : 'invalid');
     }
     signal.throwIfAborted();
     if (!output) throw new NativeImageError(reason);
-    if (this.ready && this.ready !== output.key) throw new NativeImageError('invalid');
+    if (this.ready && (this.ready.key !== output.key || this.ready.evidence !== output.evidence)) throw new NativeImageError('invalid');
     this.announce(output);
     signal.throwIfAborted();
     const native: NativeImageReceipt = {

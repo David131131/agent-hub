@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { imageFormat } from '../attachments.js';
 import type { Upload } from '../mediaTypes.js';
-import { completeNativeImage } from './images.js';
+import { completeImage, completeNativeImage } from './images.js';
 import type { Receipts } from './receipts.js';
 
 const invalid = () => Error('输出身份无法核实。');
@@ -130,17 +130,20 @@ export class Outputs {
     return output;
   }
 
-  async snapshot(started: number, legacy = false): Promise<Output | undefined> {
+  async snapshot(started: number, legacy = false, pinned?: Evidence): Promise<Output | undefined> {
     await this.checkFolder();
     const since = started || this.created;
     const direct = await readImage(join(this.current, 'result.png'), since);
     const tool = started ? await this.fromTool(since) : undefined;
     await this.checkFolder();
     if (tool && direct && tool.hash !== direct.hash) throw invalid();
-    const image = tool ?? direct;
+    // An identical copy may arrive after a stable file was observed.
+    // Keep checking the pinned file instead of switching identities.
+    const image = pinned === 'workspace' ? direct : tool ?? direct;
     if (!image) return;
     if (this.inputs.has(image.hash)) throw copied();
-    if ((!legacy || tool) && !completeNativeImage(image.bytes)) throw invalid();
-    return { bytes: image.bytes, key: image.key + ':' + image.hash, evidence: tool ? 'tool' : 'workspace' };
+    const ext = imageFormat(image.bytes);
+    if (!ext || !(legacy ? completeImage(image.bytes, ext) : completeNativeImage(image.bytes))) throw invalid();
+    return { bytes: image.bytes, key: image.key + ':' + image.hash, evidence: image === tool ? 'tool' : 'workspace' };
   }
 }

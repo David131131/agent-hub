@@ -62,6 +62,7 @@ export class Receipts {
     const item = event.item;
     if (!object(item) || (item.type !== 'image_generation' && item.type !== 'image_generation_call')) return;
     if (!this.started || !this.session || this.finished ||
+        (item.thread_id !== undefined && item.thread_id !== this.session) ||
         typeof item.id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(item.id) ||
         (this.item && this.item !== item.id)) {
       this.invalid = true;
