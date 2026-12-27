@@ -30,6 +30,8 @@ const automaticGap = (c: Check) =>
 // It may accompany a separate reproducible layout/asset failure. Still keep
 // the skipped check in the receipt and never infer a complete pass from it.
 const inconclusiveControl = (c: Check) =>
+  (/^页面验收 · (曲目|音量|静音|搜索|筛选|收藏|主题|键盘|频道)$/.test(c.name) &&
+    c.detail === '未能安全核实操作结果与还原。') ||
   (c.name === '页面验收 · 频道' && c.detail === '未能安全核实频道切换与还原。') ||
   (c.name === '页面验收 · 播放' &&
     (c.detail === '未取得完整的播放、暂停与声音活动证据。' ||
@@ -40,7 +42,7 @@ export function problem(c: Check): string | undefined {
   const detail = diagnostic(c);
   if (environment.test(detail)) return;
   if (c.name === '文件完整性' || c.name === '静态入口与本地资源') {
-    return detail.match(/JSON 格式无效|存在冲突标记|内容为空|缺少资源|JavaScript 语法错误/)?.[0];
+    return detail.match(/JSON 格式无效|存在冲突标记|内容为空|缺少资源|JavaScript 语法错误|HTML 重复 ID/)?.[0];
   }
   if ((c.name === '新图原件' || c.name === '随附图片原件') && detail === '未在候选文件中找到本次要求的原图') return '缺少原图';
   if (/^页面验收 · (布局|资源|控制台|播放)$/.test(c.name)) {
@@ -66,11 +68,12 @@ function failureKey(c: Check, category: string) {
   const line = detail
     .split(/\r?\n/)
     .find((s) =>
-      /^\s*(?:FAIL(?:ED)?\s|[×✗✕]\s)|\b(?:TS\d{4,5}|AssertionError|SyntaxError)\b|JSON 格式无效|存在冲突标记|内容为空|缺少资源/i.test(
+      /^\s*(?:FAIL(?:ED)?\s|[×✗✕]\s)|\b(?:TS\d{4,5}|AssertionError|SyntaxError)\b|JSON 格式无效|存在冲突标记|内容为空|缺少资源|HTML 重复 ID/i.test(
         s,
       ),
     );
   const location = (line ?? '')
+    .replace(/HTML 重复 ID · \d+ \/ \d+/, 'HTML 重复 ID')
     .toLowerCase()
     .replace(/[a-f0-9]{8,}/g, '#')
     .replace(/(?:[a-z]:)?[\\/](?:users|home|private|var|tmp)[\\/]\S+/gi, '#')

@@ -2,6 +2,18 @@ import { posix } from 'node:path';
 import { compileClassic, type ClassicScriptChecks } from '../verification915/reuse/index.js';
 import { relativeName } from '../hubTools/safety.js';
 
+// IDs are byte-for-byte case-sensitive after HTML character-reference
+// decoding. Only handle unambiguous numeric and basic named forms here.
+function literalId(raw: string) {
+  if (!raw || /[\0<>{}]|\$\(|<%/.test(raw)) return;
+  return raw.replace(/&(amp|lt|gt|quot|apos|#(?:[xX][a-fA-F0-9]{1,6}|\d{1,7}));/g, (match, entity:string) => {
+    if (!entity.startsWith('#')) return ({amp:'&',lt:'<',gt:'>',quot:'"',apos:"'"} as Record<string,string>)[entity];
+    const code = Number('0'+entity.slice(1));
+    return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) &&
+      !(code >= 128 && code < 160) ? String.fromCodePoint(code) : match;
+  });
+}
+
 export type Kind = 'html' | 'css' | 'script' | 'asset';
 export type Resource = { file: string; kind: Kind };
 
@@ -60,11 +72,16 @@ export function parseStatic(file: string, kind: Exclude<Kind, 'asset'>, text: st
   if (kind === 'html') {
     if (!text.trim()) failures.add('内容为空');
     if (/^<<<<<<< .*\r?\n[\s\S]*^=======\r?\n[\s\S]*^>>>>>>> /m.test(text)) failures.add('存在冲突标记');
-    const tag = /<!--[\s\S]*?(?:-->|$)|<([a-z][a-z0-9-]*)\b/gi;
-    const close = /<\/(script|style|title|textarea)\s*>/gi;
+    const ids = new Map<string,number>();
+    let templateDepth = 0, line = 1, cursor = 0;
+    const tag = /<!--[\s\S]*?(?:-->|$)|<\/template\s*>|<([a-z][a-z0-9-]*)\b/gi;
+    const close = /<\/(script|style|title|textarea|noscript|iframe|xmp|noembed|noframes)\s*>/gi;
     let m: RegExpExecArray | null;
     while ((m = tag.exec(text))) {
-      if (!m[1]) continue;
+      if (!m[1]) {
+        if (m[0].startsWith('</')) templateDepth=Math.max(0,templateDepth-1);
+        continue;
+      }
       const name = m[1].toLowerCase();
       const start = tag.lastIndex;
       let quote = '';
@@ -81,6 +98,19 @@ export function parseStatic(file: string, kind: Exclude<Kind, 'asset'>, text: st
         const key = a[1].toLowerCase();
         if (!attrs.has(key)) attrs.set(key, a[2] ?? a[3] ?? a[4]);
       }
+      const rawId = attrs.get('id');
+      if (!templateDepth && rawId) {
+        const id = literalId(rawId);
+        if (id && ids.size < 16384) {
+          while (cursor < m.index) if (text[cursor++] === '\n') line++;
+          const previous = ids.get(id);
+          // Report line numbers, never raw values from project data.
+          if (previous) failures.add('HTML 重复 ID · '+previous+' / '+line);
+          else ids.set(id,line);
+        } else if (id) limited = true;
+        else dynamic++;
+      }
+      if (name === 'template') templateDepth++;
       if (name === 'base' && attrs.has('href')) {
         // A custom document base can redirect even apparently relative URLs.
         refs.clear();
@@ -88,13 +118,17 @@ export function parseStatic(file: string, kind: Exclude<Kind, 'asset'>, text: st
         break;
       }
       let raw = '';
-      if (/^(?:script|style|title|textarea)$/.test(name)) {
+      if (/^(?:script|style|title|textarea|noscript|iframe|xmp|noembed|noframes)$/.test(name)) {
         close.lastIndex = tag.lastIndex;
         let end;
         do { end = close.exec(text); } while (end && end[1].toLowerCase() !== name);
-        if (!end) { limited = true; break; }
-        raw = text.slice(tag.lastIndex, end.index);
-        tag.lastIndex = close.lastIndex;
+        if (!end) {
+          limited = true;
+          tag.lastIndex = text.length;
+        } else {
+          raw = text.slice(tag.lastIndex, end.index);
+          tag.lastIndex = close.lastIndex;
+        }
       }
       if (attrs.has('style')) css(attrs.get('style')!);
       const src = attrs.get('src'), href = attrs.get('href');
@@ -106,6 +140,8 @@ export function parseStatic(file: string, kind: Exclude<Kind, 'asset'>, text: st
         else if (classic && raw.trim()) script(raw);
       } else if (name === 'style') css(raw);
       else if (name === 'link') reference(href, /\.css(?:[?#]|$)/i.test(href ?? '') ? 'css' : 'asset');
+      else if (name === 'object') reference(attrs.get('data'), 'asset');
+      else if (name === 'image' || name === 'use') reference(href ?? attrs.get('xlink:href'), 'asset');
       else if (name === 'a' || name === 'iframe') {
         const url = name === 'a' ? href : src;
         if (/\.html?(?:[?#]|$)/i.test(url ?? '')) reference(url, 'html');
