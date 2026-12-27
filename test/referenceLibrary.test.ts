@@ -2,12 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { Files } from '../desktop/electron/referenceLibrary/files.js';
 import { pinChatFiles, referenceLibrary, resolveReferences, sealChatFiles } from '../desktop/electron/referenceLibrary/index.js';
 import { conversationArchive, saveWorkspace, storeAsset, workspacePaths } from '../desktop/electron/workspaces.js';
 import type { ReferenceCommand } from '../desktop/src/shared/references.js';
 import type { WorkspaceState } from '../desktop/src/shared/types.js';
 import { projectKey } from '../src/core/projectIdentity.js';
-import { tempDir } from './helpers.js';
+import { ProjectSessions } from '../desktop/electron/sessions.js';
+import { Hub } from '../src/core/index.js';
+import { MockAdapter, tempDir } from './helpers.js';
 
 let root: string, dir: string, key: string;
 beforeEach(() => {
@@ -18,6 +21,7 @@ beforeEach(() => {
   key = projectKey(dir);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
@@ -169,4 +173,134 @@ it('serializes overlapping mutations and keeps display names separate from file 
   const results = await Promise.allSettled([send({ type: 'remove', pin }), send({ type: 'remove', pin })]);
   expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
   expect((await send({ type: 'list', scope: 'project' })).items).toHaveLength(2);
+});
+
+it('browses project copies from metadata and reopens the original payload for every read and dispatch', async () => {
+  const [pin] = (await send({ type: 'add', files: [text('report.md', 'v1')] })).items;
+  const reads = vi.spyOn(Files.prototype, 'read');
+  expect((await send({ type: 'list', scope: 'project' })).items).toEqual([pin]);
+  expect(reads.mock.calls.map(([file]) => file.path)).toEqual([join(workspacePaths(dir).media, 'references/index.json')]);
+  await send({ type: 'read', pin });
+  await resolveReferences(dir, key, [pin]);
+  expect(reads.mock.calls.filter(([file]) => file.path.endsWith(pin.id))).toHaveLength(2);
+});
+
+it('resolves one archived pin without opening unrelated archives or sibling attachments', async () => {
+  const old = conversation();
+  const wanted = attached(old);
+  attached(old, 'sibling.txt');
+  conversationArchive(dir).write(old);
+  for (let i = 0; i < 5; i++) {
+    const another = conversation();
+    attached(another);
+    conversationArchive(dir).write(another);
+  }
+  saveWorkspace(dir, conversation('Current'));
+  const [pin] = await pinChatFiles(dir, key, old.conversationId, [wanted]);
+  const reads = vi.spyOn(Files.prototype, 'read');
+  await resolveReferences(dir, key, [pin]);
+  const paths = workspacePaths(dir);
+  expect(reads.mock.calls.map(([file]) => file.path)).toEqual([
+    paths.current, join(paths.archive, old.conversationId + '.json'), join(paths.media, old.conversationId, wanted.id),
+  ]);
+});
+
+it('uses a stable offset for pages, applies search before paging and rejects unbounded searches', async () => {
+  const chat = conversation();
+  const assets = Array.from({ length: 43 }, (_, index) => attached(chat, 'article-' + index + '.md'));
+  saveWorkspace(dir, chat);
+  const first = await send({ type: 'list', scope: 'chat' });
+  const second = await send({ type: 'list', scope: 'chat', offset: first.next });
+  expect(first.items).toHaveLength(40);
+  expect(first.next).toBe(40);
+  expect(second.items).toHaveLength(3);
+  expect(second.next).toBeUndefined();
+  expect(new Set([...first.items, ...second.items].map(i => i.id))).toEqual(new Set(assets.map(a => a.id)));
+  expect((await send({ type: 'list', scope: 'chat', query: 'ARTICLE-42' })).items.map(a => a.id)).toEqual([assets[42].id]);
+  await expect(send({ type: 'list', scope: 'chat', query: 'a'.repeat(201) })).rejects.toThrow();
+  await expect(send({ type: 'list', scope: 'project', offset: -1 })).rejects.toThrow();
+});
+
+it('skips unsupported generated OBJ, invalid media and oversized text without hiding eligible files', async () => {
+  const chat = conversation();
+  const asset = attached(chat);
+  const model = storeAsset(chat, Buffer.from('v 1 2 3'), 'mesh.obj', 'model');
+  const fake = storeAsset(chat, Buffer.from('this is not a png'), 'photo.png', 'image');
+  const large = storeAsset(chat, Buffer.alloc(48 * 1024 + 1, 'x'), 'large.txt', 'text');
+  chat.messages.push({ id: 'failed', role: 'lead', content: 'bad', timestamp: new Date().toISOString(),
+    files: [fake, large], artifact: model });
+  saveWorkspace(dir, chat);
+  const results = await send({ type: 'list', scope: 'chat' });
+  expect(results.items.map(a => a.id)).toEqual([asset.id]);
+  expect(results.warning).toBeTruthy();
+  for (const bad of [model, fake, large]) {
+    await expect(sealChatFiles(dir, key, chat.conversationId, [bad])).rejects.toThrow();
+    expect(existsSync(join(workspacePaths(dir).media, chat.conversationId, bad.id))).toBe(true);
+  }
+});
+
+it('honors the chat attachment limits before loading a group, even across multiple writes', async () => {
+  const [first] = (await send({ type: 'add', files: [text('first.md', 'a'.repeat(32 * 1024))] })).items;
+  const [second] = (await send({ type: 'add', files: [text('second.md', 'b'.repeat(24 * 1024))] })).items;
+  const reads = vi.spyOn(Files.prototype, 'read');
+  await expect(resolveReferences(dir, key, [first, second])).rejects.toThrow('48 KB');
+  await expect(resolveReferences(dir, key, Array(6).fill(first))).rejects.toThrow();
+  expect(reads).not.toHaveBeenCalled();
+});
+
+it('checks original bytes against the extension, rejects invalid text and never partially imports a batch', async () => {
+  for (const invalid of [
+    text('invalid.png', 'payload'), text('invalid.mp4', 'video'), text('bad.pdf', 'document'),
+    text('invalid.wav', 'audio'), text('../private.md', 'text'), text('.hidden.json', '{}'),
+    text('unsupported.svg', '<svg/>'), text('empty.txt', ''), text('too-big.md', 'x'.repeat(48 * 1024 + 1)),
+    { name: 'bad.txt', bytes: Buffer.from([0xf0, 0x28, 0x8c, 0x28]) },
+  ]) {
+    await expect(send({ type: 'add', files: [text('fine.md', 'keep'), invalid] })).rejects.toThrow();
+  }
+  expect((await send({ type: 'list', scope: 'project' })).items).toEqual([]);
+});
+
+it('round trips binary media as bytes, including uppercase extensions', async () => {
+  const files = [
+    { name: 'pic.PNG', bytes: png }, text('manual.PDF', '%PDF-1.7\n'),
+    text('track.WAV', 'RIFF1234WAVEdata'), text('clip.mp4', '1234ftypisom'), text('table.csv', '产品,价格'),
+  ];
+  const result = await send({ type: 'add', files });
+  expect(result.items.map(item => item.kind)).toEqual(['image', 'document', 'audio', 'video', 'text']);
+  expect(await resolveReferences(dir, key, result.items)).toEqual(files);
+});
+
+it('groups JPEG extension aliases but preserves distinct interpretations of the same bytes', async () => {
+  const jpg = Buffer.from('ffd8ff00010203040506070809', 'hex');
+  const { items } = await send({ type: 'add', files: [{ name: 'one.jpg', bytes: jpg }, { name: 'two.JPEG', bytes: jpg },
+    text('notes.txt', 'hello'), text('notes.html', 'hello')] });
+  expect(items.map(a => a.name)).toEqual(['one.jpg', 'notes.txt', 'notes.html']);
+});
+
+it('retains original bytes across real workspace changes and a cold reopen without additional model calls', async () => {
+  const adapter = new MockAdapter('claude', () => ({ structured: { reply: 'OK', plan: null } }));
+  const start = () => new ProjectSessions(() => {}, path => Hub.open(path, { adapters: { claude: adapter } }));
+  const original = start();
+  const { workspace } = await original.open(dir);
+  const cid = workspace.state.conversationId;
+  await original.chat(dir, 'Check the draft', undefined, cid, {
+    mode: 'chat', files: [{ name: 'intro.png', bytes: png }, text('plan.md', 'step 1')],
+  });
+  expect(adapter.calls).toHaveLength(1);
+  const files = workspace.state.messages[0].files!;
+  const pins = await pinChatFiles(dir, key, cid, files);
+  original.action(dir, { type: 'reset', from: cid });
+  const current = workspace.state.conversationId;
+  expect(current).not.toBe(cid);
+  expect(() => original.asset(dir, current, files[0].id)).toThrow();
+  const { items } = await send({ type: 'list', scope: 'chat' });
+  expect(new Set(items.map(item => item.id))).toEqual(new Set(files.map(asset => asset.id)));
+  const restarted = start();
+  await restarted.open(dir);
+  const [copy] = (await send({ type: 'keep', pin: pins[0] })).items;
+  expect((await resolveReferences(dir, key, [copy, pins[1]])).map(f => f.bytes)).toEqual([png, Buffer.from('step 1')]);
+  await send({ type: 'remove', pin: copy });
+  restarted.action(dir, { type: 'switch-conversation', from: current, id: cid });
+  expect((await resolveReferences(dir, key, pins))[0].bytes).toEqual(png);
+  expect(adapter.calls).toHaveLength(1);
 });

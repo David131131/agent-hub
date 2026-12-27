@@ -4,7 +4,7 @@ import {
   writeFileSync, type BigIntStats,
 } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { expandHome, hubHome } from '../../../src/core/config.js';
 import { assertProject } from '../../../src/core/projectIdentity.js';
 import { canonicalPath } from '../../../src/core/windowsPaths.js';
@@ -23,6 +23,7 @@ export interface FileInfo {
   parent: string;
   stamp: string;
   size: number;
+  created: number;
 }
 
 /** Only names constructed from checked IDs are passed in. A directory changing
@@ -78,8 +79,8 @@ export class Files {
     const s = inspect(path);
     if (!s) return;
     if (!s.isFile() || s.dev !== parent.dev || s.nlink !== 1n ||
-        canonicalPath(path) !== join(parent.full, relative(dirname(path), path))) throw changed();
-    return { path, parent: parent.id, stamp: stamp(s), size: Number(s.size) };
+        canonicalPath(path) !== join(parent.full, basename(path))) throw changed();
+    return { path, parent: parent.id, stamp: stamp(s), size: Number(s.size), created: Number(s.birthtimeMs || s.mtimeMs) };
   }
 
   verify(path: string, previous?: FileInfo) {

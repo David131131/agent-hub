@@ -11,7 +11,7 @@ import { changed, Files, hash, ReferenceError, type FileInfo } from './files.js'
 
 const maxPage = 40;
 const pageBudget = 64 * mib;
-const skipped = '部分素材无法核对、超过附件限制或暂不支持，已跳过。原件仍保留在原处。';
+const skipped = '部分素材无法核对、超过附件限制或暂不支持，已跳过。未修改原文件。';
 
 async function guarded<T>(dir: string, key: string, run: (files: Files) => Promise<T>) {
   try {
@@ -46,27 +46,34 @@ function checkSelection(assets: Asset[]) {
 
 type Source = Entry | Omit<Stored, 'revision' | 'digest'>;
 
-function fileFor(files: Files, item: Source) {
-  return item.scope === 'project' ? join(files.library, item.id) : join(files.paths.media, item.conversationId!, item.id);
+function locate(files: Files, entry: Source) {
+  const folder = entry.scope === 'project' ? files.library : join(files.paths.media, entry.conversationId);
+  const asset = assetOf(entry);
+  const file = files.info(join(folder, asset.id));
+  if (!file || file.size !== asset.size) throw changed();
+  return file;
 }
 
 // Bind both identity and content. A chat title change or archiving the chat
 // leaves this revision stable. A same-sized rewrite or identical replacement does not.
-async function load(files: Files, entry: Source) {
+function describe(files: Files, entry: Source, file: FileInfo, content: string) {
   const asset = assetOf(entry);
-  const file = files.info(fileFor(files, entry));
-  if (!file || file.size !== asset.size) throw changed();
-  const bytes = await files.read(file, 20 * mib);
-  checkFiles([{ name: asset.name, bytes }], 'chat');
-  const content = hash(bytes);
   const revision = hash(JSON.stringify([files.key, entry.scope, entry.conversationId, asset,
     file.parent, file.stamp, content]));
   if ('revision' in entry && (entry.revision !== revision || entry.digest !== content)) throw changed();
   const pin: ReferencePin = { ...asset, scope: entry.scope, revision };
   if (entry.scope === 'chat') pin.conversationId = entry.conversationId;
-  const item: ReferenceItem = { ...pin, created: entry.created };
-  if ('conversation' in entry && entry.conversation) item.conversation = entry.conversation;
-  return { file, item, bytes, content, pin };
+  const item: ReferenceItem = { ...pin, created: entry.created || file.created };
+  if (entry.conversation) item.conversation = entry.conversation;
+  return { item, pin };
+}
+
+async function load(files: Files, entry: Source) {
+  const file = locate(files, entry);
+  const bytes = await files.read(file, 20 * mib);
+  checkFiles([{ name: entry.name, bytes }], 'chat');
+  const content = hash(bytes);
+  return { file, bytes, content, ...describe(files, entry, file, content) };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -85,8 +92,8 @@ async function lookup(files: Files, refs: ReferencePin[]) {
   if (!Array.isArray(refs) || refs.length > 5) throw changed();
   const pins = refs.map(pinOf);
   checkSelection(pins);
-  const selected = new Set(pins.flatMap(p => p.scope === 'chat' ? [p.conversationId!] : []));
-  const chats = selected.size ? await conversations(files, selected) : undefined;
+  const selected = pins.flatMap(p => p.scope === 'chat' ? [{ conversationId: p.conversationId!, id: p.id }] : []);
+  const chats = selected.length ? await conversations(files, selected) : undefined;
   const project = pins.some(p => p.scope === 'project') ? await catalog(files) : undefined;
   const records = new Set<FileInfo>();
   const loaded: Loaded[] = [];
@@ -121,7 +128,7 @@ async function chatPins(files: Files, cid: string, raw: Asset[], persisted: bool
   if (!raw.length) return [];
   const assets = raw.map(assetOf);
   checkSelection(assets);
-  const chats = persisted ? await conversations(files, new Set([cid])) : undefined;
+  const chats = persisted ? await conversations(files, assets.map(({ id }) => ({ conversationId: cid, id }))) : undefined;
   const loaded: Loaded[] = [];
   const records = new Set<FileInfo>();
   for (const asset of assets) {
@@ -163,14 +170,21 @@ async function list(files: Files, command: Extract<ReferenceCommand, { type: 'li
   let partial = 'incomplete' in result && result.incomplete;
   let budget = pageBudget;
   let i = offset;
-  for (; i < rows.length && items.length < maxPage; i++) {
+  for (; i < rows.length && i - offset < maxPage * 4 && items.length < maxPage; i++) {
     const row = rows[i];
-    if (row.size > budget) break;
-    budget -= row.size;
     try {
-      const { item } = await load(files, row);
-      if (row.scope === 'chat' && row.record) files.verify(row.record.path, row.record);
-      items.push(item);
+      // A private copy was already checked and sealed when it was added. For
+      // browsing use its saved digest only if the file and directory still
+      // match. Every read, dispatch, removal and duplicate check uses load().
+      if (row.scope === 'project') {
+        items.push(describe(files, row, locate(files, row), row.digest).item);
+      } else {
+        if (row.size > budget) break;
+        budget -= row.size;
+        const { item } = await load(files, row);
+        if (row.record) files.verify(row.record.path, row.record);
+        items.push(item);
+      }
     } catch {
       partial = true;
     }
@@ -196,6 +210,8 @@ function uploads(raw: Upload[]) {
   }
 }
 
+const format = (extension: string) => extension === '.jpeg' ? '.jpg' : extension;
+
 async function add(files: Files, input: Upload[], validate?: () => void): Promise<ReferenceResult> {
   const { index, items } = await catalog(files);
   const fresh: FileInfo[] = [];
@@ -207,7 +223,7 @@ async function add(files: Files, input: Upload[], validate?: () => void): Promis
       const digest = hash(bytes);
       const ext = extension(name);
       // Preserve the original format even when two formats accept the same bytes.
-      const old = items.find(row => row.digest === digest && extension(row.name) === ext);
+      const old = items.find(row => row.digest === digest && format(extension(row.name)) === format(ext));
       if (old && saved.some(row => row.id === old.id)) continue;
       if (old) {
         const found = await load(files, old);
