@@ -20,12 +20,13 @@ interface Input {
 }
 
 const skipped = (detail: string): Check[] => [{ name: '页面验收 · 布局', state: 'skipped', detail }];
+const denyDownload = (event: { preventDefault(): void }) => event.preventDefault();
 
 // Only a closed function runs in the isolated world. Foreign URL load failures
 // are not proof that the candidate's local images are broken.
 async function sample(): Promise<Sample> {
-  await new Promise<void>(resolve => {
-    const timer = setTimeout(resolve, 220);
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(reject, 600);
     requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(); }));
   });
   const images = document.images;
@@ -52,6 +53,7 @@ async function observe(wc: WebContents, probe: BrowserProbe, signal: AbortSignal
     probe.signal.throwIfAborted();
     const { width, height, dark } = view;
     if (!dark) progress?.('页面验收 · 视口 ' + (i / 2 + 1) + '/7 · 浅色与深色');
+    signal.throwIfAborted();
     // The shared probe exposes three presets. The extra fixed sizes never
     // cross IPC and use its own debugger connection, one command at a time.
     await wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
@@ -81,7 +83,7 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
   let window: BrowserWindow | undefined;
   let probe: BrowserProbe | undefined;
   let ses: Electron.Session | undefined;
-  let restricted = false, uncaught = false;
+  let restricted = false, deniedLocal = false, uncaught = false, registered = false;
 
   async function run(): Promise<Check[]> {
     signal.throwIfAborted();
@@ -97,7 +99,7 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
     ses.setPermissionRequestHandler((_wc, _permission, reply) => reply(false));
     ses.setDevicePermissionHandler(() => false);
     ses.setDisplayMediaRequestHandler((_req, reply) => reply({}));
-    ses.on('will-download', event => event.preventDefault());
+    ses.on('will-download', denyDownload);
     ses.webRequest.onBeforeRequest(({ url, method }, reply) => {
       const allow = method === 'GET' && isPageOrigin(url, host);
       if (!allow) restricted = true;
@@ -106,9 +108,11 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
     ses.protocol.handle(scheme, async request => {
       if (signal.aborted) return new Response(null, { status: 403 });
       const response = await page.respond(request);
-      if (!response.ok) restricted = true;
+      // A 403 can reflect a size, type or parallel read limit, not a bad file.
+      if (!response.ok) deniedLocal = true;
       return response;
     });
+    registered = true;
     window = new BrowserWindow({
       width: 1440, height: 900, show: false, focusable: false, skipTaskbar: true, autoHideMenuBar: true,
       webPreferences: {
@@ -136,7 +140,7 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
       if (method !== 'Runtime.exceptionThrown') return;
       const description = params?.exceptionDetails?.exception?.description;
       if (typeof description === 'string' &&
-          /^(?:NetworkError|SecurityError|NotAllowedError|AbortError|TypeError: Failed to fetch)/.test(description)) {
+          /^(?:NetworkError|SecurityError|NotAllowedError|NotSupportedError|AbortError|TypeError: Failed to fetch)/.test(description)) {
         restricted = true;
       } else uncaught = true;
     });
@@ -160,7 +164,8 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
     probe.signal.throwIfAborted();
     assertProject(root, identity);
     const issues = probe.issues();
-    const checks = findings.check(uncaught, issues.some(x => x.kind === 'console'), restricted || issues.some(x => x.kind === 'network'));
+    const checks = findings.check(uncaught, issues.some(x => x.kind === 'console'),
+      restricted || issues.some(x => x.kind === 'network'), deniedLocal);
     if (media) checks.push(media);
     return checks;
   }
@@ -179,7 +184,8 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
     void probe?.dispose().catch(() => {});
     if (window && !window.isDestroyed()) window.destroy();
     if (ses) {
-      ses.protocol.unhandle(scheme);
+      if (registered) ses.protocol.unhandle(scheme);
+      ses.off('will-download', denyDownload);
       ses.webRequest.onBeforeRequest(null);
       ses.setPermissionCheckHandler(null);
       ses.setPermissionRequestHandler(null);

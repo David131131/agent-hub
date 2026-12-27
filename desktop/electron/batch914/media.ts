@@ -67,7 +67,7 @@ export async function checkPlayer(wc: WebContents, probe: BrowserProbe, signal: 
         playerButton(restored.controls, false))
       return { name, state: 'passed', detail: '页面已静音。播放时检测到音频信号，暂停后信号消失，未验证听感。' };
     if (advanced && !stopped) return skipped('已观察到媒体时间推进并暂停，未核实声音活动。');
-    if (!stopped || !(advanced || (!current.count && active && playerButton(restored.controls, false))))
+    if (!stopped || !advanced || !playerButton(restored.controls, false))
       return skipped(uncertain);
     return { name, state: 'passed', detail: '静音窗口中观察到播放后的音频活动与暂停后的停止，未验证听感。' };
   } catch {
