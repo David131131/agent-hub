@@ -59,6 +59,12 @@ harness(async ({ run, home }) => {
   assert.equal(first.count, 3);
   const playback = await demo(wave);
   for (const item of ['播放','音量','静音']) assert.equal(playback.state(item),'passed',item);
+  // Muting succeeded but restoring the signal did not. A pause button that
+  // only relabels itself cannot prove that it stopped active playback.
+  const stuck = await demo(wave.replace('gain.gain.value=Number(vol.value)/100;', 'gain.gain.value=0;')
+    .replace('await ctx.suspend();', ''));
+  assert.equal(stuck.state('音量'),'skipped');
+  assert.equal(stuck.state('播放'),'skipped');
   const forged = await demo(wave.replace('gain.gain.value=Number(vol.value)/100;', ''));
   for (const item of ['音量','静音']) assert.equal(forged.state(item),'skipped',item);
   const fake = await demo(controls + change.replace('document.querySelector("h2").innerText','document.title') +

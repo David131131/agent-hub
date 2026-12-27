@@ -51,15 +51,21 @@ export async function checkPlayer(wc: WebContents, probe: BrowserProbe, signal: 
     const first = await activity();
     await delay(200, undefined, { signal });
     const second = await activity();
-    const current = await media(wc);
-    const active = wc.isCurrentlyAudible();
     if (extra && first === 2 && second === 2) await extra.audio();
     if (extra && !await extra.ready()) return skipped(uncertain);
     const controls = await probe.observe();
     const pause = playerButton(controls.controls, true);
+    // A volume/mute probe may have already silenced the page. Require fresh
+    // playback evidence after those controls and directly before Pause.
+    const current = await media(wc);
     if (!pause || controls.sensitive || !current.interactive || !wc.isAudioMuted()) return skipped(uncertain);
+    const active = wc.isCurrentlyAudible();
+    const sampled = first === 2 && second === 2;
+    const playingAtPause = sampled && await activity() === 2;
     signal.throwIfAborted();
+    if (probe.signal.aborted || !wc.isAudioMuted()) return skipped(uncertain);
     await probe.perform({ type: 'click', id: pause });
+    if (sampled && !playingAtPause) return skipped(uncertain);
     await delay(150, undefined, { signal });
     let ending = await activity();
     // A player may ramp its output down before suspending the audio clock.
@@ -79,7 +85,7 @@ export async function checkPlayer(wc: WebContents, probe: BrowserProbe, signal: 
     const stopped = (audible || active) && !wc.isCurrentlyAudible();
     const restored = await probe.observe();
     if (restored.sensitive || !wc.isAudioMuted()) return skipped(uncertain);
-    if (idle >= 0 && first === 2 && second === 2 && ending === 1 && ended === 1 &&
+    if (idle >= 0 && playingAtPause && ending === 1 && ended === 1 &&
         playerButton(restored.controls, false))
       return { name, state: 'passed', detail: '页面已静音。播放时检测到音频信号，暂停后信号消失，未验证听感。' };
     if (advanced && !stopped) return skipped('已观察到媒体时间推进并暂停，未核实声音活动。');

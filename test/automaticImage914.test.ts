@@ -123,6 +123,41 @@ it('uses one explicit approval, preserves the approved original and forwards the
   await expect(coordinator.handle(dir,cid,original,{type:'prepare'})).rejects.toThrow();
   expect(codex.calls).toHaveLength(1);
 },60000);
+it.each([
+  ['smart',undefined,true],
+  ['deep',true,true],
+  ['economy',true,false],
+  ['native',true,false],
+  ['smart',false,false],
+] as const)('binds %s page verification to the actual image handoff consent (browser %s)',async(mode,browserChecks,extended)=>{
+  projects.stopAll();
+  writeFileSync(join(home,'config.json'),JSON.stringify({lead:'claude',review:false,enabledAgents:['claude','gemini','codex'],
+    verification:{enabled:true,mode,browserChecks}}));
+  modelPlan={...plan,goal:'用新横幅做单页网站音乐播放器，支持搜索与收藏。'};
+  await reopen();
+  const visits: boolean[]=[];
+  coordinator.batchPage=async input=>{
+    visits.push(input.extended===true);
+    return [{name:'页面验收 · 布局',state:'passed'}];
+  };
+  await send();
+  await idle();
+  if(failure)throw failure;
+  expect(receipts,latest().content).toHaveLength(1);
+  expect(receipts[0].includes('临时离线页面')).toBe(extended);
+  expect(visits).toEqual(browserChecks===false?[]:[extended]);
+  const r=await record();
+  expect(r.phase,r.tasks[0]?.message).toBe('completed');
+  const v=r.tasks[0].round?.validation;
+  expect(v).toMatchObject({mode,checks:0});
+  expect(v?.local).toBeGreaterThanOrEqual(1);
+  expect(!!v?.extended).toBe(extended);
+  expect(r.usage).toMatchObject({calls:3,tokens:121,validation:[v]});
+  expect(codex.calls[0].prompt.includes('7 种尺寸')).toBe(mode!=='native' && browserChecks!==false);
+  expect(codex.calls).toHaveLength(1);
+  expect(secondary).toBe(0);
+},60000);
+
 it('makes image-only approval distinct from permission to start development',async()=>{
   answer='image';await send(false);
   expect(receipts).toHaveLength(1);
