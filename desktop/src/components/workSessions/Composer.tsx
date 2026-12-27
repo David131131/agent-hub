@@ -16,6 +16,7 @@ import type { Drafts } from './useWorkDrafts';
 import { agentMeta } from '../../shared/routing';
 import { DraftAttachments } from '../DraftAttachments';
 import { AttachmentButtons, AttachmentChips } from '../references';
+import { resourceOnly } from '../../../../src/core/references/capabilities';
 import { memberKinds, selectionIssue, sameFiles, uploads } from '../references/model';
 import { useWorkFiles } from '../references/useWorkFiles';
 
@@ -44,14 +45,19 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
   const [fileError, failFiles] = useState('');
   const attachments = useWorkFiles(state.projectKey, session);
   const member = state.members.find(m => m.id === session.member.id && m.fingerprint === session.member.fingerprint);
-  const kinds = memberKinds(!!member?.images && session.member.images !== false);
+  const workResources = member?.engine === 'native' && session.member.engine === 'native';
+  const kinds = memberKinds((!!member?.images && session.member.images !== false) ||
+    (workResources && resourceOnly(session.member.id, 'file.png')));
+  const resources = attachments.files.filter(f => resourceOnly(session.member.id, f.name));
+  const [consent, setConsent] = useState<File[]>();
+  const resourcesApproved = !resources.length || consent === attachments.files;
   const allFiles = evidence ? [evidence.file, ...attachments.files] : attachments.files;
   const hasFiles = attachments.files.length > 0;
-  const fileIssue = hasFiles && selectionIssue(allFiles, { member: session.member.id, kinds });
+  const fileIssue = hasFiles && selectionIssue(allFiles, { member: session.member.id, kinds, workResources });
   const canAttach = !!member && channel.ready && !locked;
   function addFiles(files: File[]) {
     if (!canAttach) return;
-    const problem = selectionIssue([...allFiles, ...files], { member: session.member.id, kinds });
+    const problem = selectionIssue([...allFiles, ...files], { member: session.member.id, kinds, workResources });
     failFiles(problem);
     if (!problem) attachments.set([...attachments.files, ...files]);
   }
@@ -80,7 +86,7 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
     return () => { target.current = false; };
   }, []);
 
-  const allowed = !issue && !fileIssue && !working && !reason && channel.ready && !actions.pending &&
+  const allowed = resourcesApproved && !issue && !fileIssue && !working && !reason && channel.ready && !actions.pending &&
     !!text.trim() && text.length <= maxPrompt;
   function run() {
     if (!allowed) return;
@@ -106,10 +112,14 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
       if (optIn && !supportsLive(snapshot, current)) throw Error(tr("实时补充能力已变化，请重新核对成员。"));
       if (files.length) {
         const match = snapshot.members.find(m => m.id === current.member.id && m.fingerprint === current.member.fingerprint);
-        const invalid = selectionIssue(allFiles, { member: current.member.id, kinds: memberKinds(!!match?.images && current.member.images !== false) });
+        const native = match?.engine === 'native' && current.member.engine === 'native';
+        const invalid = selectionIssue(allFiles, { member: current.member.id,
+          kinds: memberKinds((!!match?.images && current.member.images !== false) ||
+            (native && resourceOnly(current.member.id, 'file.png'))), workResources: native });
         if (invalid) throw Error(invalid);
       }
       const result = await channel.change({...runCommand(snapshot, current, text), ...(optIn ? { liveInput: true } : {}),
+        ...(resources.length && { allowResources: true as const }),
         ...(attachment ? { evidence:attachment } : {}), ...(files.length ? { files } : {})});
       const row = result.sessions.find(s => s.id === id && s.member.id === session.member.id && s.member.fingerprint === session.member.fingerprint);
       const accepted = row?.rounds.at(-1);
@@ -185,6 +195,11 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
           failFiles('');
           attachments.set(attachments.files.filter((_, index) => i !== index));
         }}/>
+        {!!resources.length && <label className="flex items-start gap-2 text-xs leading-5 mb-1 text-ink-secondary cursor-pointer">
+          <input type="checkbox" className="mt-1 shrink-0 accent-accent" checked={resourcesApproved} disabled={locked}
+            aria-label={tr("允许作为资源文件使用")} onChange={event => setConsent(event.target.checked ? attachments.files : undefined)}/>
+          <span className="break-all">{tr("仅作资源文件，可复制到开发副本，不按多模态输入解析。")} {resources.map(f=>f.name).join(' · ')}</span>
+        </label>}
         <textarea ref={input} aria-label={tr("工作草稿")} maxLength={maxPrompt} rows={2}
           className="w-full resize-none block leading-relaxed bg-transparent outline-none text-[13px] text-ink"
           placeholder={closed ? tr("仅在此处保存备注…") : steering ? tr("写下补充，默认保留到下一轮…") : working ? tr("先记下下一轮要求…") : candidateId ? tr("想在这份副本上改什么？") : tr("说明要完成的修改和验收要求…")}
@@ -204,7 +219,7 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
           }}/>
         <div className="sticky bottom-0 bg-surface flex flex-wrap gap-1 items-center mt-1">
           {!closed && <AttachmentButtons scope={attachments.key} projectKey={state.projectKey} files={allFiles}
-            member={session.member.id} kinds={kinds} recipient={agentMeta(session.member.id).shortName}
+            member={session.member.id} kinds={kinds} workResources={workResources} recipient={agentMeta(session.member.id).shortName}
             disabled={!canAttach} inputRef={input} onAdd={addFiles}/>}
           <span className="text-ink-secondary grow basis-24 min-w-0 text-[11px]">
             {steering ? (hasFiles ? tr("附件仅供下一轮使用，不能实时补充。") : evidence ? tr("附图仅供下一轮使用") :

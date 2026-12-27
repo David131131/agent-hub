@@ -1,5 +1,5 @@
 import { FORMATS, inputKind, validateSelection, type InputKind, type MediaMode } from '../../../../src/core/mediaTypes.js';
-import { acceptsReference } from '../../../../src/core/references/capabilities.js';
+import { acceptsReference, resourceOnly } from '../../../../src/core/references/capabilities.js';
 import { tr } from '../../i18n/index.js';
 import { libraryMessages } from '../../i18n/references913.js';
 import type { ReferenceItem, ReferenceResult } from '../../shared/references.js';
@@ -11,15 +11,16 @@ export type Restrictions = {
   kinds?: readonly InputKind[];
   member?: AgentId;
   limit?: 4 | 5;
+  workResources?: boolean;
 };
 
 export const allKinds = Object.keys(FORMATS) as InputKind[];
 export const memberKinds = (images: boolean) => images ? allKinds : allKinds.filter(k => k !== 'image');
 
-export function extensions({ mode = 'chat', member, kinds }: Restrictions) {
+export function extensions({ mode = 'chat', member, kinds, workResources }: Restrictions) {
   return allKinds.filter(k => !kinds || kinds.includes(k)).flatMap(kind => FORMATS[kind].filter(ext => {
     const name = 'file.' + ext;
-    if (member && !acceptsReference(member, name)) return false;
+    if (member && !acceptsReference(member, name) && !(workResources && resourceOnly(member, name))) return false;
     if (mode !== 'chat') {
       try { validateSelection([{ name, size: 1 }], mode); }
       catch { return false; }

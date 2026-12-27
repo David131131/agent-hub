@@ -15,6 +15,7 @@ import { AGENT_IDS, isProvider } from '../../src/core/registry.js';
 import { CONNECTION_ACTIONS } from '../src/shared/types.js';
 import { z } from 'zod';
 import { settingsSchema } from '../../src/core/usageStore.js';
+import { referenceCommand } from './referenceCommands.js';
 import { MODES } from '../../src/core/mediaTypes.js';
 import { changeSchema } from '../../src/core/memory.js';
 const retention = z.union([z.literal(7), z.literal(30), z.literal(90)]);
@@ -100,6 +101,8 @@ const media = z.object({
   agent: agent.optional(),
   apiKey: z.string().optional(),
   confirmApi: z.boolean().optional(),
+  shareReferences: z.boolean().optional(),
+  expectedRecipients: z.array(agent).min(1).max(3).optional(),
 });
 const optionalDir = path.optional(),
   agentDir = [agent, optionalDir];
@@ -158,6 +161,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   respond: [path, id, responseSchema, z.string().regex(/^[a-f0-9]{64}$/).optional()],
   direct: [path, z.string().trim().min(1), id],
   chat: [path, z.string(), id.optional(), id.optional(), media.optional()],
+  references: [path, referenceCommand],
   readAsset: [path, id, id],
   saveAsset: [path, id, id],
   controlTask: [path, id, taskCommandSchema],

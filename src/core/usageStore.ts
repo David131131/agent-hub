@@ -303,7 +303,7 @@ export function meteredAdapters(dir: string, adapters: AdapterMap, config?: HubC
           throw new Error('当前成员仅支持只读对话、规划和评审。');
         const tag = opts.usageTag ?? { kind: opts.isolatedMedia ? 'media' : opts.mode === 'worker' ? 'direct' : 'lead' };
         const contextChars = {
-          ...tag.contextChars, prompt: prompt.length, system: opts.systemPrompt?.length, attachments: opts.images?.length,
+          ...tag.contextChars, prompt: prompt.length, system: opts.systemPrompt?.length, attachments: ((opts.images?.length ?? 0) + (opts.referenceFiles?.length ?? 0)) || undefined,
         };
         return meterTurn(dir, key, {
           ...tag, contextChars, modelKey: modelKeys?.[key], continuation: tag.continuation ?? (opts.resumeId ? 'native' : 'fresh'),

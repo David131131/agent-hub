@@ -63,6 +63,7 @@ import { AccountsView, type ConnectionTab } from './components/AccountsView';
 import { BoardView } from './components/BoardView';
 import type { RoutingSignals } from './shared/routing';
 import { validateSelection } from '../../src/core/mediaTypes';
+import { ReferenceProvider } from './components/references';
 import { blankMedia, type MediaDraft } from './components/MediaControls';
 import type { MediaRequest } from './shared/types';
 import { CoordinationContext } from './components/LeadPlan';
@@ -918,7 +919,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
         if (restoringQuote) transfers.current.add(draftKey);
         setDrafts((prev) => ({ ...prev, [draftKey]: prev[draftKey] || draft }));
       }
-      if (media && prior) setMediaDrafts((prev) => ({ ...prev, [draftKey]: prior }));
+      if (media && prior) setMediaDrafts((prev) => prev[draftKey] === blankMedia ? { ...prev, [draftKey]: prior } : prev);
       reportError(err);
     }
   };
@@ -1221,6 +1222,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
     <MascotModeContext.Provider value={mascotMode}>
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
       <SourceDraftProvider>
+      <ReferenceProvider dir={path} projectKey={currentProject?.projectKey} client={client}>
       <WorkbenchProvider editor={files.controls} globalSearch={globalSearch} onStudioTask={target=>{
         if(!path || target.dir!==path || currentPath.current!==path)return;
         if(target.requestId)return openRequest(target.requestId);
@@ -1442,6 +1444,8 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
               }
             }:undefined}>
             <ChatView draftProjectKey={currentProject?.projectKey}
+              activeCreator={active.activity === 'thinking' && active.activeAgent && active.phase && !active.messages.at(-1)?.direct
+                ? { member: active.activeAgent, phase: active.phase } : undefined}
               onInspect={client.listArtifacts ? inspectLead : undefined}
               progress={active.jobId && (activity==='running'||activity==='reviewing') ?
                 <LiveActivity renderTaskControls={renderTaskControls} onRequest={openRequest} key={active.jobId} state={active} config={configSnap.effective}
@@ -1702,6 +1706,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
       </ActivityContext.Provider>
       </DraftContext.Provider>
       </WorkbenchProvider>
+      </ReferenceProvider>
       </SourceDraftProvider>
       {guide && meta && configSnap && <SetupGuide key={path} client={client} meta={meta} dir={path}
         connections={(tab) => {

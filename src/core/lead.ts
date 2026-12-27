@@ -8,6 +8,7 @@ import type { HubConfig } from './config.js';
 import type { RunResult } from './executor.js';
 import { handoff, toolActivity } from './journal.js';
 import { extractJson } from './json.js';
+import { toolSchema, toolHint, readImageCall, type LeadImage, type TurnTools } from './imageDelegation.js';
 import { leadIntent } from './leadIntent.js';
 import { singleEdit } from './scheduling.js';
 import { leadReplySchema, normalizePlan } from './plan.js';
@@ -80,6 +81,8 @@ export interface LeadHandoffInfo {
 }
 
 export interface LeadTurn extends LeadReply {
+  /** A proposal, never a grant. Only the host holding the current request can invoke it. */
+  image?: LeadImage;
   /** Problems with a plan the lead sent, if it was rejected. */
   planErrors: string[];
   raw: AgentRunResult;
@@ -206,6 +209,7 @@ export class LeadSession {
     restored?: Interaction,
     usageTag?: import('./usage.js').UsageTag,
     single = false,
+    tools?: TurnTools,
   ): Promise<AgentRunResult> {
     if (images?.length && !agentMeta(agentId).supportsImages)
       throw new Error('当前负责人不支持图片，请换一位支持图片的成员。');
@@ -214,6 +218,7 @@ export class LeadSession {
     if (restored && (!assist || !signal || restored.agent !== agentId || adapter.id !== agentId ||
         (restored.recipient && restored.recipient.fingerprint !== recipient?.fingerprint)))
       throw new Error('恢复协助的接收方已改变，请重新确认。');
+    let initial = true;
     const r = await assistedRun(
       adapter,
       prompt,
@@ -221,7 +226,7 @@ export class LeadSession {
         cwd: this.cwd,
         mode: 'readonly',
         usageTag,
-        schema: leadReplySchema(this.config?.enabledAgents.filter((id) => canWork(this.config!, id)), single),
+        schema: toolSchema(leadReplySchema(this.config?.enabledAgents.filter((id) => canWork(this.config!, id)), single), tools?.artists),
         images,
         systemPrompt,
         resumeId,
@@ -234,7 +239,12 @@ export class LeadSession {
         if (restored && (this.readyAgent() !== agentId || adapter.id !== agentId ||
             (recipient && leadRecipient(this.config!, agentId).recipient.fingerprint !== recipient.fingerprint)))
           throw new Error('恢复协助的接收方已改变，未发送回答。');
-        return adapter.run(text, opts);
+        // User inputs are scoped to the first dispatch. Never put file contents or
+        // temporary paths into portable history, a clarification or a meeting.
+        if (!tools?.attachments) return adapter.run(text, opts);
+        if (!initial) return adapter.run(text, { ...opts, images: undefined, referenceFiles: undefined });
+        initial = false;
+        return adapter.run(text + tools.attachments, { ...opts, referenceFiles: tools.referenceFiles });
       },
       restored,
     );
@@ -313,6 +323,7 @@ export class LeadSession {
     assist?: Ask,
     restored?: Interaction,
     phase: 'lead' | 'meeting' = 'lead',
+    tools?: TurnTools,
   ): Promise<LeadTurn> {
     const tried = new Set<AgentId>();
     let currentAgent: AgentId = this.activeAgent;
@@ -324,6 +335,8 @@ export class LeadSession {
       : message;
     let handoff: LeadHandoffInfo | undefined;
     const ready = this.getAvailable?.();
+    if (tools?.recipient && (currentAgent !== tools.recipient || (ready && !ready.has(currentAgent))))
+      throw Error('附件接收成员已变化或不可用，请核对后重新发送。');
     if (this.config && ready && !ready.has(currentAgent)) {
       const alternate = this.readyAgent();
       if (!alternate) throw new Error('团队中没有可用的负责人，请检查登录状态和剩余额度。');
@@ -343,7 +356,7 @@ export class LeadSession {
     const single = phase === 'lead' && !restored && !images?.length && !prior && !this.history.length &&
       !this.sessionId && this.config?.workMode !== 'quality' && singleEdit(message);
     const systemPrompt = (typeof this.systemPrompt === 'string' ? this.systemPrompt : this.systemPrompt(message)) +
-      (single ? '\n本轮为小范围修改。如需执行，请用单个任务完成修改和必要验证。' : '');
+      (single ? '\n本轮为小范围修改。如需执行，请用单个任务完成修改和必要验证。' : '') + toolHint(tools);
     const compact = !!this.config?.compactContext;
     const economy = this.config?.workMode === 'economy';
     const transcript = (previousAgent: AgentId, reason: string) =>
@@ -364,10 +377,10 @@ export class LeadSession {
       tried.add(currentAgent);
       const resumeId = currentAgent === this.activeAgent ? this.sessionId : undefined;
       const tag = { kind: phase, handoff: !!handoff };
-      let raw = await this.callAgent(currentAgent, promptToSend, systemPrompt, resumeId, signal, images, ask, restored, tag, single);
+      let raw = await this.callAgent(currentAgent, promptToSend, systemPrompt, resumeId, signal, images, ask, restored, tag, single, tools);
       restored = undefined;
       if (
-        !answered &&
+        !answered && !tools?.recipient &&
         agentMeta(currentAgent).session === 'native' &&
         resumeId &&
         !raw.ok &&
@@ -381,7 +394,7 @@ export class LeadSession {
         raw = await this.callAgent(currentAgent, promptToSend, systemPrompt, undefined, signal, images, ask, undefined, {
           ...tag,
           retry: true,
-        });
+        }, single, tools);
       }
       signal?.throwIfAborted();
 
@@ -415,6 +428,8 @@ export class LeadSession {
           }
         }
 
+        const image = tools?.artists?.length && phase === 'lead' && !planErrors.length
+          ? readImageCall(raw, tools.artists) : undefined;
         if (prior) {
           this.history.push({ role: 'assistant', text: prior });
           this.lastDelivery = undefined;
@@ -423,11 +438,11 @@ export class LeadSession {
         this.history.push({ role: 'assistant', agent: currentAgent, text: reply });
         this.history = savedHistory(this.history);
 
-        return { reply, plan, planErrors, raw, agent: currentAgent, handoff };
+        return { reply, plan, planErrors, raw, agent: currentAgent, handoff, ...(image && { image }) };
       }
 
       const canHandoff =
-        !answered &&
+        !tools?.recipient && !answered &&
         !signal?.aborted &&
         this.adapters &&
         this.config &&

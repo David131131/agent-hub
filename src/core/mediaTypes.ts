@@ -55,7 +55,7 @@ export interface Asset {
 }
 
 export const MODES = {
-  chat: { label: '对话', help: '图片和文本交给 Lead，PDF 由 Claude 读取，Office、音频和视频由 Gemini 解析。' },
+  chat: { label: '对话', help: '支持图片和文本。PDF 由 Claude 读取，Office、音频和视频由 Gemini 读取。' },
   'codex-image': { label: '图片 · Codex', help: '调用 Codex 的原生生图工具，可加参考图片。需要账号支持。' },
   'gemini-image': {
     label: '图片 · Gemini',
@@ -63,11 +63,11 @@ export const MODES = {
   },
   model: { label: '3D 模型 · OBJ', help: 'Agent 设计几何结构，本机导出低多边形 OBJ 模型。可加参考图片。' },
   animation: { label: '3D 动画 · MP4', help: 'Agent 设计几何场景，本机用 FFmpeg 渲染 6 秒环绕镜头。可加参考图片。' },
-  compose: { label: '器乐作曲 · WAV', help: 'Agent 编写音符和节奏，本机合成器乐片段。' },
+  compose: { label: '器乐作曲 · WAV', help: '本机合成器乐。可附一段音乐，经确认后由 Gemini 提取风格。' },
   'openai-image': { label: '图片 · GPT Image API', help: 'OpenAI Images API，使用独立的 OpenAI API Key。' },
   'google-image': { label: '图片 · Nano Banana API', help: 'Google Gemini API，可添加参考图片。' },
   'google-video': { label: '视频 · Gemini Omni API', help: 'Google Gemini API，生成含声音的视频，可添加参考图片。' },
-  'google-music': { label: '歌曲 · Lyria API', help: 'Google Gemini API，按文字描述生成音乐。' },
+  'google-music': { label: '歌曲 · Lyria API', help: 'Lyria 按描述作曲。可由 Gemini 分析一段音乐，API 仅接收描述与风格。' },
 } as const;
 export type MediaMode = keyof typeof MODES;
 export type Creation = Exclude<MediaMode, 'chat'>;
@@ -77,6 +77,10 @@ export interface MediaRequest {
   files: Upload[];
   apiKey?: string;
   confirmApi?: boolean;
+  /** Opt in to making the selected originals available to approved recipients for this plan only. */
+  shareReferences?: boolean;
+  /** Displayed recipients only. The host derives the actual recipients again. */
+  expectedRecipients?: AgentId[];
 }
 export function provider(mode: MediaMode) {
   return mode.startsWith('google-') ? 'Google' : mode.startsWith('openai-') ? 'OpenAI' : undefined;
@@ -110,7 +114,9 @@ export function validateSelection(files: { name: string; size: number }[], mode:
     const kind = inputKind(f.name);
     if (f.size <= 0 || f.size > 20 * 1024 * 1024) throw new Error('附件不能为空，单个文件最多 20 MB。');
     if (kind === 'text') text += f.size;
-    if (mode !== 'chat' && (kind !== 'image' || ['google-music', 'compose', 'openai-image'].includes(mode)))
+    if (mode === 'compose' || mode === 'google-music') {
+      if (kind !== 'audio' || files.length !== 1) throw new Error('音乐创作仅支持一份参考音频。');
+    } else if (mode !== 'chat' && (kind !== 'image' || mode === 'openai-image'))
       throw new Error('当前创作模式不支持这些附件，请先移除或更换模式。');
   }
   if (text > 48 * 1024) throw new Error('本轮文本附件总计最多 48 KB，请选取相关片段。');

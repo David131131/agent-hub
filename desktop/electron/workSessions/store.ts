@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
+import { referenceUploads } from '../referenceCommands.js';
 import { atomicJson } from '../../../src/core/configFiles.js';
 import { agentIdSchema } from '../../../src/core/agentSchema.js';
 import { objectId, reviewRecord } from '../../../src/core/review.js';
@@ -53,6 +54,8 @@ export const workCommand = z.discriminatedUnion('type', [
       fingerprint: key,
       lastId: runId.optional(),
       groupId: uuid.optional(),
+      allowResources: z.literal(true).optional(),
+      files: referenceUploads.optional(),
       evidence: z
         .object({ runId, head: hash, bytes: z.instanceof(Uint8Array).refine((b) => b.byteLength <= 8 * 1024 * 1024) })
         .strict()
@@ -75,6 +78,7 @@ const check = z.object({
 const round = z.object({
   id: runId,
   taskId: z.literal('work'),
+  referenceNames: z.array(z.string().min(1).max(255)).max(5).optional(),
   goalStage: z.object({ id: z.string().uuid(), index: z.number().int().min(0).max(7) }).optional(),
   prompt: text,
   started: count,

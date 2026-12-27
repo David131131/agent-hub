@@ -50,7 +50,8 @@ describe('reference choices', () => {
 
   it('filters by creation mode and local-only override', () => {
     expect(extensions({ mode: 'gemini-image' })).toEqual(FORMATS.image);
-    expect(extensions({ mode: 'compose' })).toEqual([]);
+    expect(extensions({ mode: 'compose' })).toEqual(FORMATS.audio);
+    expect(extensions({ mode: 'google-music' })).toEqual(FORMATS.audio);
     expect(extensions({ mode: 'openai-image' })).toEqual([]);
     expect(extensions({ mode: 'chat', kinds: ['text'] })).toEqual(FORMATS.text);
     expect(extensions({ mode: 'animation', kinds: ['text'] })).toEqual([]);

@@ -454,7 +454,7 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
       </div>}
       {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>{tr("查看更早轮次")}</Button>}
       {rounds.slice(-limit).map((round,i) => {
-        const references = (round as typeof round & { referenceNames?: string[] }).referenceNames;
+        const references = round.referenceNames;
         return <Fragment key={round.id}>
         {!!references?.length && <p className="text-ink-secondary text-xs break-all select-text" data-round-references={round.id}>
           {tr("本轮所选素材")} · {references.join(' · ')}

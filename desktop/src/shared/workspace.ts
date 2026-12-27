@@ -451,7 +451,7 @@ export class ProjectWorkspace {
     text: string,
     reviseId: string | undefined,
     call: (
-      ctx: JobContext<MeetingEvent> & { meeting: boolean; onActivity: (label: string) => void },
+      ctx: JobContext<MeetingEvent> & { meeting: boolean; onActivity: (label: string, creator?: AgentId) => void },
     ) => Promise<LeadTurnResponse>,
     extra?: Pick<ChatMessage, 'mediaMode' | 'files' | 'direct'>,
     agent?: AgentId,
@@ -471,10 +471,13 @@ export class ProjectWorkspace {
       const turn = await call({
         signal: controller.signal,
         meeting,
-        onActivity: (label) => {
-          if (!extra?.direct || controller !== this.controller || controller.signal.aborted) return;
-          const phase = '直接执行 · ' + label;
-          if (phase !== this.current.phase) this.update({ phase });
+        onActivity: (label, creator) => {
+          if (controller !== this.controller || controller.signal.aborted) return;
+          if (creator) this.update({ phase: label, activity: 'thinking', activeAgent: creator });
+          else if (extra?.direct) {
+            const phase = '直接执行 · ' + label;
+            if (phase !== this.current.phase) this.update({ phase });
+          }
         },
         emit: (e) => {
           if (this.controller === controller && !controller.signal.aborted) this.onMeeting(e);
@@ -494,6 +497,8 @@ export class ProjectWorkspace {
           demandId:demand?.id, leadSkills:demand?.skills,
           leadRoute:demand?.route, planningUsage:demand?.usage,
           artifact: turn.artifact,
+          ...(turn.imageJob && { imageJob: turn.imageJob }),
+          ...(turn.references?.length && { references: turn.references }),
           plan: turn.plan ?? undefined,
           planErrors: turn.planErrors.length ? turn.planErrors : undefined,
           planDecision: turn.plan ? 'pending' : undefined,

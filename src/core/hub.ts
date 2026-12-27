@@ -14,8 +14,11 @@ import { deliverySummary } from './delivery.js';
 import { executePlan, type ExecuteOptions, type RunResult } from './executor.js';
 import { saveNote } from './context.js';
 import { commitAll, initRepo, isGitRepo } from './git.js';
-import { withChatFiles } from './attachments.js';
-import type { Upload } from './mediaTypes.js';
+import type { TurnTools } from './imageDelegation.js';
+import { acceptsReference, withReferences } from './references/index.js';
+import { chatRecipients } from './references/capabilities.js';
+import { checkFiles, withChatFiles } from './attachments.js';
+import { inputKind, type Upload } from './mediaTypes.js';
 import { LeadSession, type LeadTurn, type SerializedLeadState } from './lead.js';
 import { runKickoffMeeting, type MeetingEvent, type MeetingResult } from './meeting.js';
 import { leadSystemPrompt, reviewPrompt } from './prompts.js';
@@ -159,7 +162,33 @@ export class Hub {
     files: Upload[] = [],
     assist?: Ask,
     restored?: Interaction,
+    tools?: TurnTools,
   ): Promise<LeadTurn> {
+    if (tools?.recipient && files.length) {
+      const member = tools.recipient;
+      if (member !== this.lead.activeAgent || this.lead.readyAgent() !== member)
+        throw Error('附件接收成员已变化或不可用，请核对后重新发送。');
+      checkFiles(files, 'chat');
+      const direct = files.filter(f => acceptsReference(member, f.name));
+      const mediated = files.filter(f => !acceptsReference(member, f.name));
+      if (mediated.some(f => ['image', 'text'].includes(inputKind(f.name))))
+        throw Error('当前成员不支持所选附件，请检查格式或更换成员。');
+      // Avoid paying one reader if a later file cannot be delivered. A Gemini
+      // Lead, for example, reads audio itself even when Claude reads a PDF.
+      const ready = availableAgents(this.statuses);
+      for (const id of chatRecipients(member, this.config.enabledAgents, files)) {
+        if (!this.config.enabledAgents.includes(id) || !ready.has(id) || !this.adapters[id])
+          throw Error('附件接收成员已变化或不可用，请核对后重新发送。');
+        tools.verifyRecipient?.(id);
+      }
+      return withChatFiles(mediated, this.adapters, signal, context =>
+        withReferences(member, direct, signal, (extra, images, referenceFiles) => {
+          tools.verifyRecipient?.(member);
+          return this.lead.send(message, signal, images, assist, restored, 'lead',
+            { ...tools, attachments: context + extra, referenceFiles });
+        }), this.config.enabledAgents, tools);
+    }
+    if (!files.length && tools) return this.lead.send(message, signal, undefined, assist, restored, 'lead', tools);
     return withChatFiles(
       files,
       this.adapters,
@@ -178,6 +207,7 @@ export class Hub {
     message: string,
     opts: {
       files?: Upload[];
+      tools?: TurnTools;
       assist?: Ask;
       restored?: Interaction;
       meeting?: boolean;
@@ -185,7 +215,7 @@ export class Hub {
       signal?: AbortSignal;
     } = {},
   ): Promise<{ turn: LeadTurn; meeting: MeetingResult | null }> {
-    const initial = await this.chat(message, opts.signal, opts.files, opts.assist, opts.restored);
+    const initial = await this.chat(message, opts.signal, opts.files, opts.assist, opts.restored, opts.tools);
     const meeting = this.config.workMode !== 'economy' && (opts.meeting ?? this.config.workMode === 'quality');
     if (!meeting || !initial.plan || initial.planErrors.length || leadIntent(message) !== 'normal' ||
         (opts.meeting !== true && singleEdit(message))) {
@@ -206,7 +236,7 @@ export class Hub {
         meeting: null,
       };
     }
-    return runKickoffMeeting({
+    const outcome = await runKickoffMeeting({
       goal: message,
       initialTurn: initial,
       leadAgent: initial.agent,
@@ -219,6 +249,10 @@ export class Hub {
       onEvent: opts.onMeetingEvent,
       signal: opts.signal,
     });
+    // The original Lead owns the sole image proposal. Reviewers cannot add
+    // extra calls, change the selected account or override the user's scope.
+    if (initial.image && !outcome.turn.planErrors.length) outcome.turn.image = initial.image;
+    return outcome;
   }
 
   /** Swap updated config/adapters without losing the ongoing lead conversation sessionId, history or cost. */
@@ -268,6 +302,7 @@ export class Hub {
       isolation: opts.isolation,
       manualReview: opts.manualReview,
       permissions: opts.permissions,
+      taskReferences: opts.taskReferences,
       controls: opts.controls,
       resumeRunId: opts.resumeRunId,
       retryRunId: opts.retryRunId,

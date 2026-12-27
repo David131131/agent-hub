@@ -136,6 +136,7 @@ export type HubEvent =
   | { type: 'run-done'; result: RunResult };
 
 export interface ExecuteOptions {
+  taskReferences?: (taskId: string, member: AgentId, signal?: AbortSignal) => Promise<import('./mediaTypes.js').Upload[]>;
   /** Optional desktop host. No arbitrary browser commands or URLs leave the execution layer. */
   browserChecks?: (context: {
     dir: string; runId: string; files: string[]; round: number; signal?: AbortSignal;
@@ -844,6 +845,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
                 const action = {
                   title, detail: task.instructions, taskId: task.id, restored, controlled: rescue?.enabled,
                   isolatedProject: branch && opts.manualReview ? cwd : undefined,
+                  references: opts.taskReferences &&
+                    ((member: AgentId, signal?: AbortSignal) => opts.taskReferences!(task.id, member, signal)),
                   beforeDispatch: async () => {
                     if (redispatched) await checkedTaskTree(cwd, task.id, runId, taskBase!, repository);
                     if (waiting) checkRecipient(waiting);

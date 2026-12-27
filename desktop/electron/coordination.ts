@@ -1,3 +1,4 @@
+import { approvalReferences, boundReferences, referenceBinding, referenceDispatch } from './taskReferences.js';
 import {joinCheckFor,stagesRequested} from './strategyShape.js';
 import {strategyFor,checkStrategy,mergedAssignment,goalUsage,acceptanceLine} from './strategy.js';
 import { planAdvice, progressAdvice, reassignmentOffers, uncertainDelivery } from './leadAdvice.js';
@@ -228,7 +229,8 @@ export class LeadCoordinator {
     }));
     const base = git?.base ?? '',
       ref = git?.ref ?? '';
-    const authorization = digest([cid, mid, identity, policy, plan, message.overrides, config]);
+    const references = boundReferences(workspace.state, message);
+    const authorization = digest([cid, mid, identity, policy, plan, message.overrides, config, ...(references.length ? [references] : [])]);
     const request = workspace.state.messages.slice(0,workspace.state.messages.indexOf(message)).reverse().find(m=>m.role==='user')?.content ?? '';
     const joinCheck = joinCheckFor(plan,request,!!named[plan.tasks[2]?.id]);
     const revision = digest([
@@ -283,7 +285,7 @@ export class LeadCoordinator {
     // A change of recommendation, eligibility or skill settings between
     // preview and the native approval dialog invalidates the proposal.
     setup.revision=digest([revision,setup.strategy]);
-    return { setup, plan, authorization };
+    return { setup, plan, authorization, references };
   }
   private async authorize(
     dir: string,
@@ -292,7 +294,7 @@ export class LeadCoordinator {
     action: Extract<CoordinationAction, { choice: unknown }>,
   ) {
     const draft = action.type === 'draft';
-    const { setup, plan, authorization } = await this.prepare(dir, cid, mid);
+    const { setup, plan, authorization, references } = await this.prepare(dir, cid, mid);
     if (setup.revision !== action.revision) throw changed();
     if (setup.blocked && !(draft && setup.draftOnly)) throw Error(setup.blocked);
     const verify = () => {
@@ -333,7 +335,7 @@ export class LeadCoordinator {
           if (pin.key !== grant.projectKey || pin.base !== grant.base || pin.ref !== grant.ref) throw changed();
           if (t.candidateHead !== pin.head) throw changed();
         }
-      if (!(await this.confirm(approvalText(dir, setup, grant)))) throw Error('已取消，没有开始协调。');
+      if (!(await this.confirm(approvalReferences(grant, references) + approvalText(dir, setup, grant)))) throw Error('已取消，没有开始协调。');
       const again = await this.prepare(dir, cid, mid);
       if (again.setup.revision !== grant.revision || again.setup.blocked) throw changed();
       verify();
@@ -355,6 +357,7 @@ export class LeadCoordinator {
           ordered(message).plan,
           message.overrides,
           settings(dir),
+          ...referenceBinding(workspace.state, message),
         ])
       )
         throw changed();
@@ -365,6 +368,7 @@ export class LeadCoordinator {
       dir,
       grant,
       {
+        references: draft ? undefined : referenceDispatch(dir, grant, references),
         confirmBudget: async (used, missing, member, signal) => {
           check();
           const yes = await this.confirm([
@@ -396,18 +400,21 @@ export class LeadCoordinator {
     const check=()=>{
       const {workspace,identity,message}=this.context(dir,cid,mid);
       if(identity!==grant.projectKey || message.coordinationId!==grant.id ||
-        digest([cid,mid,identity,workspace.state.permissionMode,ordered(message).plan,message.overrides,settings(dir)])!==grant.authorization ||
+        digest([cid,mid,identity,workspace.state.permissionMode,ordered(message).plan,message.overrides,settings(dir),...referenceBinding(workspace.state,message)])!==grant.authorization ||
         Date.now()>=grant.expiresAt)throw Error(tr('原授权已到期或配置已变化，请重新规划。'));
     };
     check();
     this.confirming.add(grant.projectKey);
     try {
       const state=this.work.command(dir,{type:'list'});
+      const {workspace, message} = this.context(dir,cid,mid);
+      const references = boundReferences(workspace.state, message);
       const remaining=grant.tasks.slice(progress.current);
       if(remaining.some(t=>t.lastId || t.sessionId || t.candidateId ||
         !state.members.some(m=>m.id===t.member && m.fingerprint===t.fingerprint && !m.blocked)))throw changed();
       checkBudget(dir,remaining.length);
       if(!await this.confirm([
+        ...(references.length ? [approvalReferences(grant, references)] : []),
         tr('恢复未派发的阶段，不重做已完成的工作。'),dir,grant.goal,
         tr('沿用原授权，到期时间')+' '+new Date(grant.expiresAt).toLocaleString(),
         tr('剩余调用')+' '+(grant.callLimit-record.calls),
@@ -417,6 +424,7 @@ export class LeadCoordinator {
       ].join('\n\n'))) throw Error(tr('已取消恢复。'));
       check();
       return await this.work.recoverGoal(dir,record,{
+        references: referenceDispatch(dir, grant, references),
         claim:()=>{throw changed();},validate:async()=>check(),
         confirmBudget:async(used,_,member,signal)=>{
           check();

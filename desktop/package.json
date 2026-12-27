@@ -1,6 +1,6 @@
 {
   "name": "agent-hub-desktop",
-  "version": "0.9.12",
+  "version": "0.9.13",
   "description": "Desktop UI for Agent Hub built with Electron, React, Vite and Tailwind CSS.",
   "private": true,
   "type": "module",

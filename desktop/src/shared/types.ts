@@ -100,7 +100,15 @@ export interface LeadHandoffInfo {
 export type { Asset, MediaRequest } from '../../../src/core/mediaTypes.js';
 import type { Asset, MediaMode } from '../../../src/core/mediaTypes.js';
 
+export interface CreativeReceipt {
+  agent: AgentId;
+  status: 'generated' | 'declined' | 'failed';
+  reason?: string;
+}
+
 export interface LeadTurnResponse {
+  imageJob?: CreativeReceipt;
+  references?: import('./references.js').ReferencePin[];
   artifact?: Asset;
   reply: string;
   plan: Plan | null;
@@ -352,6 +360,8 @@ export interface LiveTaskRecord {
 export type PlanDecision = 'pending' | 'running' | 'executed' | 'revised' | 'cancelled';
 
 export interface ChatMessage {
+  imageJob?: CreativeReceipt;
+  references?: import('./references.js').ReferencePin[];
   leadRoute?: Omit<import('./leadRouting.js').LeadRoute,'request'>;
   planningUsage?: import('./coordination.js').GoalUsage;
   demandId?: string;

@@ -1,3 +1,4 @@
+import { runWithReferences } from '../references/native.js';
 import { reportTool, type ToolAction } from '../toolProgress.js';
 import { usageReportFor, type UsageReport } from './usage.js';
 import { workerAccess } from '../permissions.js';
@@ -215,6 +216,13 @@ export class DshAdapter extends CliAdapter {
   }
 
   async run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
+    if (opts.referenceFiles !== undefined)
+      return { ok: false, dispatched: false, text: '', stdout: '', stderr: '', exitCode: null, durationMs: 0,
+        error: 'DSH 暂不接收附件原件，请改用文字。' };
+    return runWithReferences('dsh', opts, options => this.invoke(prompt, options));
+  }
+
+  private async invoke(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
     const started = Date.now();
     const fail = (error: string, exitCode: number | null = null): AgentRunResult => ({
       ok: false,
@@ -226,7 +234,6 @@ export class DshAdapter extends CliAdapter {
       stderr: '',
     });
     if (opts.signal?.aborted) return fail('已取消');
-    if (opts.referenceFiles !== undefined) return { ...fail('DSH 暂不接收附件原件，请改用文字。'), dispatched: false };
     if (opts.images?.length) return fail('DSH headless 暂不接收图片，请选择支持图片的成员。');
     if (opts.resumeId && !sessionPattern.test(opts.resumeId)) return fail('invalid session id');
     if (!keyConfigured()) return fail(keyHint);

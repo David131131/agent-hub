@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { referencePin } from './referenceCommands.js';
 import { memoryFile } from '../../src/core/memoryStore.js';
 import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
 export { pendingProjectData } from './projectMigration.js';
@@ -8,7 +9,7 @@ import { deliveryRecord } from '../../src/core/review.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
-import { join, resolve, extname, basename, dirname } from 'node:path';
+import { join, resolve, relative, extname, basename, dirname } from 'node:path';
 import { expandHome, hubHome, type Asset } from '../../src/core/index.js';
 import type { ConversationArchive } from '../src/shared/conversations.js';
 import { isAgentId, type PersistedWorkspace, type WorkspaceState } from '../src/shared/types.js';
@@ -203,18 +204,21 @@ const leadRoute=z.object({
   reason:z.enum(['specified','document','edit','uncertain','complex','manual']),
   member:z.custom(isAgentId).optional(),
 });
+const creativeReceipt = z.object({ agent: z.custom(isAgentId), status: z.enum(['generated','declined','failed']),
+  reason: z.string().max(512).optional() });
+const references = z.array(referencePin).min(1).max(5);
 const planningUsage=z.object({
   calls:count, reported:count, tokens:count, input:count.optional(), output:count.optional(), cacheRead:count.optional(),
   durationMs:count, planningTokens:count, planningCalls:count, failedCalls:count, incomplete:z.boolean(),
   rows:z.array(z.object({agent:z.custom(isAgentId),kind:z.string(),status:z.string(),tokens:count.optional(),
-    durationMs:count.optional(),cacheRead:count.optional(),stage:z.enum(['planning','execution']).optional(),
+    durationMs:count.optional(),cacheRead:count.optional(),stage:z.enum(['planning','media','execution']).optional(),
     input:count.optional(),output:count.optional(),cacheInInput:z.boolean().optional(),promptChars:count.optional()})),
 });
 export function parseConversation(raw: string, id?: string, allowLegacy = false): PersistedWorkspace {
   const chat: PersistedWorkspace = JSON.parse(raw);
   if (
     !chat ||
-    (!(allowLegacy && chat.conversationId === undefined) && !validId.test(chat.conversationId ?? '')) ||
+    (!(allowLegacy && chat.conversationId === undefined) && (typeof chat.conversationId !== 'string' || !validId.test(chat.conversationId))) ||
     (id !== undefined && chat.conversationId !== id) ||
     (chat.delivery !== undefined && !deliveryFields.safeParse(chat.delivery).success) ||
     !Array.isArray(chat.messages) ||
@@ -230,6 +234,8 @@ export function parseConversation(raw: string, id?: string, allowLegacy = false)
         typeof m?.content !== 'string' ||
         typeof m.id !== 'string' ||
         typeof m.timestamp !== 'string' ||
+        (m.imageJob !== undefined && !creativeReceipt.safeParse(m.imageJob).success) ||
+        (m.references !== undefined && !references.safeParse(m.references).success) ||
         (m.planningUsage !== undefined && !planningUsage.safeParse(m.planningUsage).success) ||
         (m.leadRoute !== undefined && (!leadRoute.safeParse(m.leadRoute).success ||
           (m.leadRoute.level==='local' && (!m.leadRoute.member || m.plan?.tasks?.length!==1 ||
@@ -363,7 +369,16 @@ export function storeAsset(
   const ext = extname(name).slice(1).toLowerCase();
   if (!/^[a-z0-9]{1,8}$/.test(ext)) throw new Error('文件扩展名无效。');
   const id = randomUUID() + '.' + ext;
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  // Reject redirected media or conversation directories before writing any
+  // uploaded bytes, even when the sender never opens the library.
+  const home = resolve(hubHome());
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const base = canonicalPath(home);
+  for (const dir of [workspacesDir(), mediaDir(state.path), folder]) {
+    if (!existsSync(dir)) mkdirSync(dir, { mode: 0o700 });
+    if (!lstatSync(dir).isDirectory() || canonicalPath(dir) !== join(base, relative(home, dir)))
+      throw Error('素材目录已变化，未保存文件。');
+  }
   writeFileSync(join(folder, id), bytes, { flag: 'wx', mode: 0o600 });
   return { name, id, kind, source, size: bytes.length };
 }

@@ -6,11 +6,12 @@ import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import { inputKind, type Upload } from '../mediaTypes.js';
 import { providerId, type AgentId } from '../registry.js';
 import type { AgentRunOptions, AgentRunResult } from '../types.js';
-import { acceptsReference } from './capabilities.js';
+import { acceptsReference, resourceOnly } from './capabilities.js';
 
 const prefix = 'agent-hub-references-';
 const invalid = '本轮附件已失效、改变或与成员不匹配，未发送请求。';
-type Paths = Pick<AgentRunOptions, 'images' | 'referenceFiles'>;
+type Paths = Pick<AgentRunOptions, 'images' | 'referenceFiles'> &
+  Partial<Pick<AgentRunOptions, 'mode' | 'workerAccess' | 'isolatedMedia'>>;
 interface Batch {
   dir: string;
   live: boolean;
@@ -18,6 +19,7 @@ interface Batch {
   signal?: AbortSignal;
   images: string[];
   originals: string[];
+  resources: string[];
   stamp: string;
 }
 
@@ -46,7 +48,8 @@ export async function withNativeFiles<T>(
   member: AgentId,
   files: Upload[],
   signal: AbortSignal | undefined,
-  use: (images?: string[], originals?: string[]) => Promise<T>,
+  use: (images?: string[], originals?: string[], resources?: string[]) => Promise<T>,
+  allowResources = false,
 ): Promise<T> {
   const root = tmpdir();
   if (!isAbsolute(root) || /[\0\r\n]/.test(root)) throw Error('附件暂存目录不可用。');
@@ -60,21 +63,22 @@ export async function withNativeFiles<T>(
     throw Error('无法创建附件暂存目录。');
   }
   try {
-    const images: string[] = [], originals: string[] = [];
+    const images: string[] = [], originals: string[] = [], resources: string[] = [];
     let batch: Batch;
     try {
       for (const [index, file] of files.entries()) {
         signal?.throwIfAborted();
         const kind = inputKind(file.name);
-        if (kind === 'text' || !acceptsReference(member, file.name) || directoryKey(dir) !== identity)
+        const asFile = allowResources && resourceOnly(member, file.name);
+        if (kind === 'text' || (!asFile && !acceptsReference(member, file.name)) || directoryKey(dir) !== identity)
           throw Error(invalid);
         const path = join(dir, `input-${index + 1}${extname(file.name).toLowerCase()}`);
         await writeFile(path, file.bytes, { mode: 0o600, flag: 'wx', signal });
-        (kind === 'image' ? images : originals).push(path);
+        (asFile ? resources : kind === 'image' ? images : originals).push(path);
       }
       if (directoryKey(dir) !== identity) throw Error(invalid);
-      const stamp = fingerprint(dir, [...images, ...originals]);
-      batch = { dir, live: true, member, signal, images, originals, stamp };
+      const stamp = fingerprint(dir, [...images, ...originals, ...resources]);
+      batch = { dir, live: true, member, signal, images, originals, resources, stamp };
     } catch {
       signal?.throwIfAborted();
       throw Error('无法准备附件，请重新选择。');
@@ -86,6 +90,7 @@ export async function withNativeFiles<T>(
         use,
         images.length ? [...images] : undefined,
         originals.length ? [...originals] : undefined,
+        resources.length ? [...resources] : undefined,
       );
     } finally {
       // Detached promises may retain their async context after the callback.
@@ -122,11 +127,13 @@ function batchFor(member: AgentId, opts: Paths, vendor = false) {
     !batch?.live ||
     batch.signal?.aborted ||
     (vendor ? providerId(batch.member) : batch.member) !== member ||
+    (batch.resources.length > 0 && (opts.mode !== 'worker' || opts.isolatedMedia ||
+      (opts.workerAccess !== 'auto' && opts.workerAccess !== 'full'))) ||
     !matches(images, batch.images) ||
     !matches(referenceFiles, batch.originals)
   ) throw Error(invalid);
   try {
-    if (batch.stamp === fingerprint(batch.dir, [...images, ...referenceFiles])) return batch.dir;
+    if (batch.stamp === fingerprint(batch.dir, [...images, ...referenceFiles, ...batch.resources])) return batch.dir;
   } catch { /* The files may have disappeared while the request was queued. */ }
   throw Error(invalid);
 }
@@ -145,6 +152,7 @@ export function nativeInputs(provider: 'claude' | 'gemini', opts: Paths, prompt:
   const { images = [], referenceFiles = [] } = opts;
   const files = [...images, ...referenceFiles];
   const directories = new Set(files.map((file) => dirname(file)));
+  if (batch) directories.add(batch);
   if (!files.length) return { suffix: '', directories };
   const tool = provider === 'claude' ? 'Read' : 'read_file';
   // Keep the original screenshot path handling. An attachment prompt already
@@ -157,7 +165,7 @@ export function nativeInputs(provider: 'claude' | 'gemini', opts: Paths, prompt:
 }
 
 export async function runWithReferences(
-  provider: 'claude' | 'gemini' | 'codex',
+  provider: 'claude' | 'gemini' | 'codex' | 'dsh',
   opts: AgentRunOptions,
   run: (options: AgentRunOptions) => Promise<AgentRunResult>,
 ): Promise<AgentRunResult> {
@@ -172,7 +180,7 @@ export async function runWithReferences(
   const send = opts.onOutput;
   const images = opts.images && [...opts.images];
   const referenceFiles = opts.referenceFiles && [...opts.referenceFiles];
-  const temporary = [...(images ?? []), ...(referenceFiles ?? []), dir];
+  const temporary = [...(images ?? []), ...(referenceFiles ?? []), ...(current.getStore()?.resources ?? []), dir];
   const result = await run({
     ...opts,
     images,

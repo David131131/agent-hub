@@ -7,6 +7,7 @@ import { Button } from '../ui/Button';
 import { AgentSprite } from '../pixel/AgentSprite';
 import { shouldShowMascot, useMascotMode } from '../pixel/registry';
 import type { Request, ReferencePickerProps } from './ReferencePicker';
+import { resourceOnly } from '../../../../src/core/references/capabilities';
 import { fileAccept, formats, pinKey, selectionIssue, sizeLabel, uploads, visibleItem, asFile, libraryMessage, warningText } from './model';
 import { useListing } from './useListing';
 import { Preview, ReferenceIcon } from './Preview';
@@ -171,7 +172,11 @@ export function ReferenceDialog(props: Props) {
                   className="min-w-0 flex-1 py-2 px-1 gap-2.5 flex items-center text-left cursor-pointer rounded-lg">
                   <ReferenceIcon kind={item.kind}/>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{item.name}</span>
+                    <span className="block truncate font-medium">
+                      {props.workResources && member && resourceOnly(member, item.name) &&
+                        <span className="mr-1.5 text-ink-secondary text-[11px]">{tr("仅作文件")}</span>}
+                      {item.name}
+                    </span>
                     <span className="block truncate text-xs text-ink-secondary mt-0.5">
                       {sizeLabel(item.size)} · {project ? item.source || item.name.split('.').at(-1)!.toUpperCase() : origin(item)}
                     </span>

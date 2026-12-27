@@ -30,6 +30,7 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
       <strong>{tr("完整需求用量")} · {total}</strong>
       {summary.incomplete && <span className="text-warn"> · {tr("报告不完整")}</span>}
       <span className="block text-ink-secondary">{planning} · {tokens(summary.planning)}
+        {!!summary.mediaCalls && <> · {tr("媒体 {0} 次",summary.mediaCalls)} · {tokens(summary.media)}</>}
         {!!summary.executionCalls && <> · {tr("执行 {0} 次",summary.executionCalls)}
           {(!summary.pending || summary.execution!=null) && <> · {tokens(summary.execution)}</>}</>}
         {!!u.failedCalls && <span className="text-warn"> · {tr("失败 {0} 次",u.failedCalls)}</span>}
@@ -52,7 +53,7 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
         </>}
       </div>}
       <div className="space-y-1 text-ink-secondary text-[11px] leading-relaxed">
-        {showMetrics && <p>{tr("统计已关联的规划和执行。缓存读取单列，不重复计入总量。")}</p>}
+        {showMetrics && <p>{summary.mediaCalls ? tr("含关联的规划、附件处理、创作和执行。缓存读取单列。") : tr("统计已关联的规划和执行。缓存读取单列，不重复计入总量。")}</p>}
         {!!u.failedCalls && <p>{tr("失败也可能消耗 Token，已报告的部分计入总量。")}</p>}
         {summary.incomplete && <p className="text-warn">{tr("记录不完整。未上报的用量未计入，实际消耗可能更高。")}</p>}
         {u.elapsedMs!=null && <p>{tr("总耗时从首次提交算起。并行调用可能重叠，调用外时间包含等待确认的时间。")}</p>}

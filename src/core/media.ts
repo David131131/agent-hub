@@ -1,4 +1,5 @@
-import { lstat, readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AdapterMap } from './adapters/index.js';
 import { checkFiles, imageFormat, inMediaFolder } from './attachments.js';
@@ -50,9 +51,29 @@ function getKey(r: MediaRequest) {
       : process.env.OPENAI_API_KEY)
   );
 }
+// A CLI may exit successfully after writing only a header. Check container
+// boundaries without decompressing untrusted pixels in the host process.
+function completeImage(b: Buffer, ext: 'png' | 'jpg' | 'webp') {
+  if (ext === 'jpg') return b.length > 16 && b.indexOf(Buffer.from([0xff, 0xda]), 2) > 2 &&
+    b.lastIndexOf(Buffer.from([0xff, 0xd9])) > b.indexOf(Buffer.from([0xff, 0xda]), 2);
+  if (ext === 'webp') return b.length >= 30 && b.readUInt32LE(4) === b.length - 8 &&
+    ['VP8 ', 'VP8L', 'VP8X'].includes(b.toString('ascii', 12, 16)) && b.readUInt32LE(16) <= b.length - 20;
+  if (b.length < 57 || b.readUInt32BE(8) !== 13 || b.toString('ascii', 12, 16) !== 'IHDR' ||
+      !b.readUInt32BE(16) || !b.readUInt32BE(20)) return false;
+  let data = false;
+  for (let pos = 33; pos + 12 <= b.length;) {
+    const size = b.readUInt32BE(pos);
+    const type = b.toString('ascii', pos + 4, pos + 8);
+    if (type === 'IDAT' && size) data = true;
+    if (type === 'IEND') return data && size === 0 && pos + 12 === b.length;
+    pos += size + 12;
+  }
+  return false;
+}
+
 function checkedImage(bytes: Buffer, source: string): GeneratedFile {
   const ext = imageFormat(bytes);
-  if (!ext) throw new Error('没有收到有效的 PNG、JPEG 或 WebP 图片。');
+  if (!ext || !completeImage(bytes, ext)) throw new Error('没有收到有效的 PNG、JPEG 或 WebP 图片。');
   return { kind: 'image', ext, source, bytes };
 }
 
@@ -152,6 +173,8 @@ export async function generateMedia(
 ): Promise<GeneratedFile> {
   validateMedia(prompt, req);
   const { mode, files } = req;
+  if ((mode === 'compose' || mode === 'google-music') && files.length)
+    throw new Error('使用音乐参考前需要先确认提取风格。');
   if (mode === 'chat') throw new Error('请选择创作模式。');
   const timeout = AbortSignal.timeout(600000);
   const signal = abort ? AbortSignal.any([abort, timeout]) : timeout;
@@ -163,6 +186,7 @@ export async function generateMedia(
   return inMediaFolder(files, async (cwd, images) => {
     const base = { cwd, signal, images, isolatedMedia: true, timeoutMs: 540000 };
     if (mode === 'codex-image' || mode === 'gemini-image') {
+      const parent = await lstat(cwd, { bigint: true });
       const tool = providerId(id) === 'codex' ? 'image_generation' : 'generate_image';
       const result = await adapter.run(
         `只使用原生 ${tool} 图片生成工具，根据末尾需求和参考图生成一张原始位图。把生成结果复制为工作目录下的 result.png。不要用代码绘图、调用其他服务或读取无关文件。若无该工具或无法保存请报告失败。需求为以下 JSON 字符串：\n${JSON.stringify(prompt)}`,
@@ -173,7 +197,23 @@ export async function generateMedia(
       const info = await lstat(output).catch(() => undefined);
       if (!result.ok || !info?.isFile() || info.nlink !== 1 || info.size > 32 * 1024 * 1024)
         throw new Error(`${adapter.name} 未交付图片。请检查 CLI 登录、原生图片工具权限或改用图片 API。`);
-      const bytes = await readFile(output);
+      const folder = await lstat(cwd, { bigint: true });
+      if (!folder.isDirectory() || folder.dev !== parent.dev || folder.ino !== parent.ino || folder.birthtimeNs !== parent.birthtimeNs)
+        throw Error('创作目录已变化，未读取结果。');
+      const handle = await open(output, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+      const bytes = Buffer.alloc(info.size);
+      try {
+        const valid = async () => {
+          const current = await handle.stat();
+          if (!current.isFile() || current.dev !== info.dev || current.ino !== info.ino || current.nlink !== 1 ||
+              current.size !== info.size || current.ctimeMs !== info.ctimeMs) throw Error('生成的图片已变化。');
+        };
+        await valid();
+        if ((await handle.read(bytes, 0, bytes.length, 0)).bytesRead !== bytes.length)
+          throw Error('生成的图片不完整。');
+        await valid();
+      } finally { await handle.close(); }
+      signal.throwIfAborted();
       if (files.some((f) => bytes.equals(f.bytes))) throw new Error('Agent 仅复制了参考图，未生成新图片。');
       return checkedImage(bytes, adapter.name + ' · ' + tool);
     }

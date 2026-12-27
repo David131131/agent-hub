@@ -15,7 +15,7 @@ export interface GoalUsage {
   durationMs:number; planningTokens:number; planningCalls:number; failedCalls:number; incomplete:boolean;
   rows:{
     agent:AgentId; kind:string; status:string; tokens?:number; durationMs?:number; cacheRead?:number;
-    stage?:'planning'|'execution';
+    stage?:'planning'|'media'|'execution';
     /** Only set for a live reservation in the current process, never restored from the ledger. */
     inFlight?:true;
     input?:number; output?:number; cacheInInput?:boolean; promptChars?:number;

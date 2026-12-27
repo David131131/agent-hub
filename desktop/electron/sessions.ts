@@ -13,7 +13,7 @@ import type { ChatMessage } from '../src/shared/types.js';
 import { targets } from './workSessions/worker.js';
 import { demand, skillSettings } from '../../src/core/leadSkills/index.js';
 import { leadRecipient } from '../../src/core/leadRecipient.js';
-import { agentMeta, providerId, type AgentId, type ProviderId } from '../../src/core/registry.js';
+import { memberForProvider, agentMeta, providerId, type AgentId, type ProviderId } from '../../src/core/registry.js';
 import { pausedStatus, providerPaused, requireConnection } from '../../src/core/providerAccess.js';
 import { availableAgents } from '../../src/core/router.js';
 import { remainingQuota } from '../../src/core/quotaCache.js';
@@ -41,8 +41,13 @@ import {
   RoutingPool,
   type Plan,
 } from '../../src/core/index.js';
+import { chatRecipients } from '../../src/core/references/capabilities.js';
+import { creativeTools, createLeadImage } from './leadMedia.js';
+import { boundReferences, readForTask, referenceLine } from './taskReferences.js';
+import { sealChatFiles } from './referenceLibrary/index.js';
+import { musicStyle } from '../../src/core/musicReference.js';
 import { generateMedia, validateMedia } from '../../src/core/media.js';
-import { inputKind, mediaAgent, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
+import { inputKind, mediaAgent, provider, validateSelection, type MediaRequest } from '../../src/core/mediaTypes.js';
 import type { WorkspaceAction, WorkspaceUpdate, PersistedWorkspace, HelpCard } from '../src/shared/types.js';
 import { ProjectWorkspace } from '../src/shared/workspace.js';
 import { CorruptWorkspaceError, conversationArchive, loadWorkspace, saveWorkspace, storeAsset, findAsset } from './workspaces.js';
@@ -639,7 +644,30 @@ export class ProjectSessions {
     if (creator) requireConnection(creator);
     if (creation && !provider(media.mode) && !creator) throw new Error('请先在团队中启用相应的创作成员。');
     const hub = creation ? session.hub : this.forJob(dir).hub;
-    if (!creation || creator) checkBudget(dir);
+    const hasRecording = media && media.files.length === 1 && (media.mode === 'compose' || media.mode === 'google-music');
+    if (!creation || creator || hasRecording) checkBudget(dir, hasRecording && creator ? 2 : 1);
+    if (hasRecording && (!hub || text.length > 15744)) throw new Error('请先连接成员，并保留足够的音乐描述空间。');
+    if (media?.files.length && usageSettings(dir).mode === 'local-only' &&
+        media.files.some(file => inputKind(file.name) !== 'text'))
+      throw Error('仅本地模式支持文字对话和文本附件。');
+    const tools = !creation && hub ? creativeTools(hub, text, media, !restored && !reviseId) : undefined;
+    // Bind the displayed Lead and format-specific readers. An earlier quota
+    // handoff can leave a different active Lead than the configured one.
+    const recipients = tools?.recipient && media && hub
+      ? chatRecipients(tools.recipient, hub.config.enabledAgents, media.files) : [];
+    if (media?.expectedRecipients && hub && tools?.recipient) {
+      const expected = chatRecipients(hub.config.lead, hub.config.enabledAgents, media.files);
+      if (expected.join() !== media.expectedRecipients.join())
+        throw Error('附件接收成员已变化或不可用，请核对后重新发送。');
+    }
+    if (tools?.recipient && hub) {
+      const identities = new Map(recipients.map(id => [id, leadRecipient(hub.config, id).recipient]));
+      tools.verifyRecipient = member => {
+        workspace.assertConversation(conversationId);
+        requireConnection(member);
+        this.checkRecipient(dir, member, identities.get(member));
+      };
+    }
     const files = media?.files.map((f) => storeAsset(workspace.state, f.bytes, f.name, inputKind(f.name)));
     const log = workspace.state.messages;
     const prior = log.at(-1);
@@ -661,7 +689,7 @@ export class ProjectSessions {
     return workspace.chat(
       text,
       reviseId,
-      async ({ signal, meeting, emit }) => {
+      async ({ signal, meeting, emit, onActivity }) => {
         if (creation) {
           if (hub) this.refresh(hub);
           const policy = this.policy(workspace);
@@ -679,9 +707,41 @@ export class ProjectSessions {
             signal.throwIfAborted();
             if (!allowed) throw new Error('已取消创作，未启动 Agent。');
           }
+          let prompt = text;
+          if (hasRecording && hub) {
+            const reader = memberForProvider(hub.config.enabledAgents, 'gemini');
+            if (!reader || !hub.adapters[reader]) throw Error('需要启用 Gemini 才能分析音乐参考。');
+            const recipient = leadRecipient(hub.config, reader).recipient;
+            const composer = creator && leadRecipient(hub.config, creator).recipient;
+            const validate = () => {
+              signal.throwIfAborted();
+              assertProject(dir, session.identity);
+              workspace.assertConversation(conversationId);
+              if (usageSettings(dir).mode === 'local-only') throw Error('仅本地模式不调用媒体创作服务。');
+              requireConnection(reader);
+              this.checkRecipient(dir, reader, recipient);
+              if (creator && composer) this.checkRecipient(dir, creator, composer);
+            };
+            validate();
+            const ok = await policy.approve?.({
+              kind: 'worker', material: 'music', agent: reader, cwd: tr('独立临时目录'),
+              title: media.files[0].name,
+              detail: tr('原音频仅发给 {0} 只读分析一次。{1} 将收到你的描述及节奏、情绪、配器等风格信息，不接收录音或歌词。',
+                agentMeta(reader).name, creator ? agentMeta(creator).name : 'Google Lyria API'),
+            }, signal);
+            validate();
+            if (!ok) throw Error('已取消音乐参考分析，未继续创作。');
+            checkBudget(dir, creator ? 2 : 1);
+            onActivity(tr('正在提取音乐风格'), reader);
+            const style = await musicStyle(hub.adapters[reader], media.files[0], signal);
+            validate();
+            if (creator) checkBudget(dir);
+            prompt += '\n\n' + style;
+            onActivity(tr('正在创作音乐'), creator ?? reader);
+          }
           const output = await generateMedia(
-            text,
-            { ...media, agent: creator },
+            prompt,
+            { ...media, agent: creator, files: hasRecording ? [] : media.files },
             hub?.adapters ?? meteredAdapters(dir, createAdapters(loadConfig(dir))),
             signal,
           );
@@ -697,7 +757,7 @@ export class ProjectSessions {
           };
         }
         if (!hub) throw new Error('Lead 尚未就绪。');
-        if(!media && !reviseId && !restored && !meeting && hub.config.workMode!=='quality' &&
+        if(!tools?.artists && !media && !reviseId && !restored && !meeting && hub.config.workMode!=='quality' &&
            hub.config.workMode!=='local-first' && hub.config.workMode!=='local-only' &&
            !previousUser && !hub.lead.history.length && !hub.lead.sessionId) {
           const mode=usageSettings(dir).leadMode??'smart';
@@ -737,7 +797,22 @@ export class ProjectSessions {
             if(usage.calls)scope.usage=usage;
           } catch { /* Do not mask a provider error with a reporting error. */ }
         };
+        const cid = workspace.state.conversationId;
+        if (tools?.recipient && tools.recipient !== hub.config.lead && media) {
+          const allowed = await this.policy(workspace).approve?.({
+            kind: 'worker', material: 'reference', agent: tools.recipient, cwd: dir,
+            title: tr('本轮接收附件的负责人已变化。'),
+            detail: [tr('本轮发给 {0}', recipients.map(id => agentMeta(id).name).join(' / ')),
+              media.files.map(f => f.name).join(' · ')].join('\n'),
+          }, signal);
+          signal.throwIfAborted();
+          if (!allowed) throw Error('已取消转交参考素材，本次任务未发送。');
+        }
+        const selected = tools?.shareReferences && files?.length
+          ? await sealChatFiles(dir, session.identity, cid, files) : [];
+        signal.throwIfAborted();
         const { turn, meeting: result } = await demand.run(scope,()=>hub.chatWithMeeting(text, {
+          tools,
           assist: async (request, controller) => {
             const reply = await session.assistance.ask(request, controller);
             // Acceptance and verification can be asynchronous. Revalidate after
@@ -751,13 +826,49 @@ export class ProjectSessions {
           meeting: !reviseId && !restored && (hub.config.workMode === 'quality' || meeting),
           onMeetingEvent: emit,
         })).catch(async error=>{
-          if(!media && !restored && !signal.aborted)await collect();
+          if(!restored && !signal.aborted)await collect();
           throw error;
         });
-        if((turn.plan || turn.planErrors.length) && !media && !restored)await collect();
+        const generated = turn.image && await demand.run(scope, () => createLeadImage({
+          hub, text, call: turn.image!, media, signal, state: workspace.state, activity: onActivity,
+          policy: this.policy(workspace), projectKey: session.identity,
+        }));
+        signal.throwIfAborted();
+        const { artifact, imageJob } = generated ?? {};
+        let plan = imageJob && !artifact ? null : turn.plan;
+        const references = plan ? [...selected] : [];
+        let reply = turn.reply;
+        if (tools?.artists && !imageJob && !turn.planErrors.length) {
+          reply += '\n\n' + tr(tools.artists.length ? '本轮未调用生图工具。' : '没有可用的原生生图成员，本轮未生成图片。');
+        }
+        if (imageJob && !artifact) {
+          reply = tr('生图未完成，尚未派发后续开发任务。');
+        } else if (plan && artifact) {
+          // The generated output is the primary input. Do not silently discard
+          // individual originals to fit an attachment count/size limit.
+          if (artifact.size > 20 * 1024 * 1024) {
+            plan = null;
+            references.length = 0;
+            reply += '\n\n' + tr('生成文件超过 20 MB，未附入开发任务。请另存并压缩后重新选择。');
+          } else {
+            try {
+              validateSelection([artifact, ...references], 'chat');
+            } catch {
+              references.length = 0;
+              reply += '\n\n' + tr('本次素材超过转交上限，仅附新生成的图片。其他原件可在素材库选择。');
+            }
+            try {
+              references.unshift(...await sealChatFiles(dir, session.identity, cid, [artifact]));
+            } catch {
+              plan = null;
+              references.length = 0;
+              reply += '\n\n' + tr('图片已生成，但无法核对原件。未创建开发任务。');
+            }
+          }
+        }
+        if ((turn.plan || turn.planErrors.length || imageJob || media?.files.length) && !restored) await collect();
         return {
-          reply: turn.reply,
-          plan: turn.plan,
+          reply, artifact, imageJob, references, plan,
           planErrors: turn.planErrors,
           costUsd: turn.raw.costUsd,
           totalCostUsd: hub.lead.totalCostUsd,
@@ -797,6 +908,7 @@ export class ProjectSessions {
     const plan: Plan | undefined = retry?.plan ?? (resumeId ? recovery?.plan : workspace.pendingPlan(messageId));
     if (!plan) throw new Error('检查点不存在或不属于这个项目。');
     const policy = this.policy(workspace);
+    const references = resumeId || retryId ? [] : boundReferences(workspace.state, workspace.state.messages.find(m => m.id === messageId));
     // A shared login may have several tasks and resume in a different order.
     const previous = new Map(
       (workspace.state.requests ?? [])
@@ -845,6 +957,28 @@ export class ProjectSessions {
         const conversationId = workspace.state.conversationId;
         let archive: Promise<void> | undefined;
         const result = await hub.execute(plan, {
+          taskReferences: !references.length ? undefined : async (taskId, member, taskSignal) => {
+            const active = taskSignal ?? signal;
+            const recipient = leadRecipient(hub.config, member).recipient;
+            const revalidate = () => {
+              active.throwIfAborted();
+              workspace.assertConversation(conversationId);
+              assertProject(dir, session.identity);
+              this.checkRecipient(dir, member, recipient);
+              if (usageSettings(dir).mode === 'local-only') throw Error('仅本地模式不转交素材。');
+            };
+            revalidate();
+            const allowed = await this.confirm(dir, {
+              kind: 'worker', material: 'reference', agent: member,
+              cwd: hub.cwd, title: plan.tasks.find(t => t.id === taskId)?.title ?? taskId,
+              detail: referenceLine(member, references),
+            }, active);
+            revalidate();
+            if (!allowed) throw Error('已取消转交参考素材，本次任务未发送。');
+            const files = await readForTask(dir, session.identity, references, member, active);
+            revalidate();
+            return files;
+          },
           localReport: usageSettings(hub.cwd).localReport,
           controls,
           conversationId,

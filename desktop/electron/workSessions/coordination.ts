@@ -22,6 +22,7 @@ import { active, type WorkBook, type StoredWork } from './store.js';
 import { groupOwner, inheritedSource } from './groups.js';
 
 export type CoordinationHooks = {
+  references?: (member: TaskGrant['member'], signal: AbortSignal) => Promise<import('../../../src/core/mediaTypes.js').Upload[]>;
   confirmBudget?: (used: number, missing: number, label: string, signal: AbortSignal) => Promise<boolean>;
   validate: () => Promise<void>;
   claim: () => void;
@@ -632,10 +633,17 @@ class Job {
         )
           throw Error('尚无有效的上游候选。');
       }
+      // Re-open only the originals authorized for this actual recipient.
+      // Repair/continue runs use the same verified native thread, without
+      // appending another copy of all attachment bytes to its context.
+      const files = this.hooks.references && seed?.kind !== 'repair' && seed?.kind !== 'continue'
+        ? await this.hooks.references(task.member, binding.controller.signal) : undefined;
+      if (files) await binding.validate();
       this.host.execute(
         this.dir,
         {
           type: 'run',
+          ...(files?.length && { files }),
           projectKey: grant.projectKey,
           id: t.sessionId!,
           groupId: this.groupId,

@@ -4,6 +4,8 @@ import { sessionTitle } from '../../src/shared/sessionTitle.js';
 import type { CoordinationGrant, CoordinationRecord, Reassignment } from '../../src/shared/coordination.js';
 import { Coordinations, type Binding, type CoordinationHooks } from './coordination.js';
 import { checkAgain, pinCandidate } from './recheck.js';
+import type { Upload } from '../../../src/core/mediaTypes.js';
+import { acceptsReference, resourceOnly } from '../../../src/core/references/capabilities.js';
 import { checkFiles } from '../../../src/core/attachments.js';
 import { combine, prepareCombination } from './combine.js';
 import { checkTransfer, editGroup, groupOwner, groupView, inheritedSource } from './groups.js';
@@ -557,6 +559,18 @@ export class WorkCenter {
           throw Error('截图与当前版本或接收成员不匹配，未派发。');
         checkFiles([{ name: 'review.png', bytes: action.evidence.bytes }], 'chat');
       }
+      const files = action.files?.length
+        ? [...(action.evidence ? [{ name: 'review.png', bytes: action.evidence.bytes }] : []), ...action.files]
+        : undefined;
+      if (files) checkFiles(files, 'chat');
+      const opaque = files?.filter(f => !acceptsReference(target.member.id, f.name)) ?? [];
+      if (opaque.length) {
+        // A manual work session has a separate approval for opaque resources.
+        // A plan, handoff, consultation or Hub tool loop cannot opt in.
+        if (action.allowResources !== true || binding || target.member.engine !== 'native' ||
+            opaque.some(f => !resourceOnly(target.member.id, f.name)))
+          throw Error('当前成员不支持此类原件，不会转交其他成员解析。');
+      } else if (action.allowResources !== undefined) throw stale();
       if (s.rounds.length >= 100 || Buffer.byteLength(JSON.stringify(row, null, 2)) > 6 * 1024 * 1024)
         throw Error('工作会话已满，请另建会话。');
       checkBudget(dir);
@@ -565,6 +579,7 @@ export class WorkCenter {
         id: newRunId(),
         taskId: 'work',
         ...(action.liveInput ? { liveInput: true } : {}),
+        ...(files?.length ? { referenceNames: files.map(f => f.name) } : {}),
         prompt: action.text.trim(),
         phase: 'confirming',
         message: '正在核对来源，等待确认',
@@ -601,7 +616,7 @@ export class WorkCenter {
         role: pair ? (s.id === pair.ids[0] ? 'A' : 'B') : undefined,
       });
       this.notify(dir);
-      const done = this.run(book, row, round, target, controller.signal, claim, pair, inherited, action.evidence, binding);
+      const done = this.run(book, row, round, target, controller.signal, claim, pair, inherited, action.evidence, binding, files);
       if (binding) binding.done = done;
     } else {
       const before = { title: s.title, draft: s.draft, updated: s.updated };
@@ -634,6 +649,7 @@ export class WorkCenter {
     inherited?: NonNullable<ReturnType<typeof inheritedSource>> & { summary?: string },
     evidence?: { runId: string; head: string; bytes: Uint8Array },
     binding?: Binding,
+    files?: Upload[],
   ) {
     const { dir } = book;
     const s = item.session;
@@ -654,6 +670,7 @@ export class WorkCenter {
         inherited,
         grouped: this.jobs.get(round.id)?.role,
         evidence,
+        files,
         binding,
         validateGroup: (source) => {
           binding?.checkSource(source);

@@ -6,6 +6,7 @@ import { checkPlanKey } from './recheck.js';
 import { trackCodex, type CodexMeter } from '../../../src/core/workSessions/native/codexUsage.js';
 import { workPrompt, handoffText, followUpTag, workReply, type Handoff } from './workPrompt.js';
 import { withHubCapacity } from '../../../src/core/workSessions/native/scheduler.js';
+import { resourceOnly } from '../../../src/core/references/capabilities.js';
 import { inMediaFolder } from '../../../src/core/attachments.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -75,6 +76,7 @@ type Input = {
   item: StoredWork;
   grouped?: 'A' | 'B';
   binding?: Omit<Binding, 'autonomy'> & { autonomy?: AutonomyBinding };
+  files?: import('../../../src/core/mediaTypes.js').Upload[];
   evidence?: { runId: string; head: string; bytes: Uint8Array };
   inherited?: Handoff;
   validateGroup: (source: RepairSource) => void;
@@ -111,6 +113,8 @@ export async function perform(input: Input) {
 
 async function performRound(input: Input, progress: ReturnType<typeof workProgress>) {
   const { sessions, dir, cid, item, round, target, signal, save, notify, confirm } = input;
+  const resources = input.files?.filter(f => resourceOnly(target.member.id, f.name)) ?? [];
+  if (resources.length && (input.binding || target.member.engine !== 'native')) throw stale();
   const { session } = item;
   const { hub, mode, approve, ask } = sessions.repairContext(dir, cid);
   const { member, recipient, version } = target;
@@ -186,6 +190,12 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
           : source.runId
             ? tr("基于候选文件和近期摘要开始，不会自动重发旧任务。")
             : tr("仅调用所选成员。"),
+        ...(input.files?.length
+          ? [tr('本轮将向该成员提供下列原件，可能上传至对应服务。') + '\n' + input.files.map(f => f.name).join(' · ')]
+          : []),
+        ...(resources.length
+          ? [tr("仅作资源文件，可复制到开发副本，不按多模态输入解析。") + '\n' + resources.map(f => f.name).join(' · ')]
+          : []),
         ...(input.evidence
           ? [tr("包含一张候选版本 ") + input.evidence.head.slice(0, 10) + tr(" 的截图，仅作为本轮参考，可能传到所选厂商。")]
           : []),
@@ -390,7 +400,7 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
                 await bridge?.close();
               }
             };
-            return input.evidence && calls === 1
+            return !input.files?.length && input.evidence && calls === 1
               ? inMediaFolder([{ name: 'review.png', bytes: input.evidence.bytes }], (_dir, paths) => invoke(paths))
               : invoke();
           };
@@ -490,6 +500,8 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
               taskId: round.taskId,
               isolatedProject: dir,
               boundSession: member.resume,
+              references: input.files && (async () => input.files!),
+              allowResources: resources.length > 0,
               beforeDispatch: async () => {
                 if (
                   calls &&

@@ -21,6 +21,7 @@ app.whenReady().then(async()=>{
     entryPoints:[path.join(__dirname,'referencesUI.fixture.jsx')],bundle:true,jsx:'automatic',format:'esm',
     outfile:path.join(tmp,'app.js'),define:{'process.env.NODE_ENV':'"production"',SAMPLE_PNG:JSON.stringify(sprite)},
   });
+  require('esbuild').stop();
   const html=fs.readFileSync(path.resolve(__dirname,'../index.html'),'utf8').split('<body>')[0];
   fs.writeFileSync(path.join(tmp,'index.html'),html+'<body><link rel="stylesheet" href="./app.css"><div id="root"></div><script type="module" src="./app.js"></script></body></html>');
   const w=new BrowserWindow({width:980,height:640,frame:false,show:false,enableLargerThanScreen:true,
@@ -133,6 +134,11 @@ app.whenReady().then(async()=>{
   await step('delayed.shift()()');
   await check('has("草稿附件已变化") && all("attach").length===1');
   await step('changeMode("compose")');
+  await wait('!el("dialog[open]") && btn("素材库")');
+  await click('素材库');
+  await wait('btn("预览素材 Opening.wav")');
+  await check('!btn("预览素材 Studio.png") && !btn("预览素材 Brief.md")');
+  await step('changeMode("openai-image")');
   await wait('!el("dialog[open]") && !btn("素材库")');
   await step('changeMode("chat")');
   await click('素材库');
@@ -184,7 +190,7 @@ app.whenReady().then(async()=>{
   await step('pick("One.txt","Two.txt","Three.txt")');
   await click('素材库');
   await wait('btn("预览素材 Studio.png")');
-  await check('!btn("预览素材 Opening.wav") && !btn("预览素材 Release.pdf")');
+  await check('btn("预览素材 Opening.wav") && btn("预览素材 Release.pdf") && has("仅作文件")');
   await select('Brief.md');
   await select('Studio.png');
   await check('!field("选择素材 Studio.png").checked && has("最多 5 个文件")');
@@ -192,6 +198,19 @@ app.whenReady().then(async()=>{
   await check('btn("移除 Brief.md") && !all("run").length');
   await go('work','other');
   await check('!btn("移除 Brief.md") && !btn("移除本轮截图")');
+  await click('素材库');
+  await select('Opening.wav');
+  await click('加入草稿 (1)');
+  await step('input("工作草稿","把这段音乐作为网站背景音乐")');
+  await wait('btn("开始工作").disabled && field("允许作为资源文件使用") && !field("允许作为资源文件使用").checked');
+  await step('field("允许作为资源文件使用").click()');
+  await wait('!btn("开始工作").disabled');
+  await shot('resource-confirm');
+  await step('pick("Added.txt")');
+  await wait('btn("开始工作").disabled && !field("允许作为资源文件使用").checked');
+  await step('field("允许作为资源文件使用").click()');
+  await click('开始工作');
+  await wait('all("run").length===1 && all("run")[0].allowResources===true && all("run")[0].id==="other"');
   await go('work','hero');
   await check('btn("移除 Brief.md") && btn("移除本轮截图")');
   await controlsVisible();
@@ -202,10 +221,10 @@ app.whenReady().then(async()=>{
   await controlsVisible();
   await step('delete flags.reject;flags.incomplete=true');
   await click('继续修改');
-  await wait('all("run").length===2 && btn("移除 Brief.md") && !all("clear").length');
+  await wait('all("run").length===3 && btn("移除 Brief.md") && !all("clear").length');
   await step('delete flags.incomplete;const b=btn("继续修改");b.click();b.click()');
-  await wait('all("run").length===3 && all("clear").length===1 && !btn("移除 Brief.md") && btn("补充本轮")');
-  await check('all("run")[2].id==="hero" && all("run")[2].files.length===4 && all("run")[2].evidence.runId==="r1" && has("本轮所选素材")');
+  await wait('all("run").length===4 && all("clear").length===1 && !btn("移除 Brief.md") && btn("补充本轮")');
+  await check('all("run")[3].id==="hero" && all("run")[3].files.length===4 && all("run")[3].evidence.runId==="r1" && has("本轮所选素材")');
   await step('input("工作草稿","More details")');
   await wait('!btn("补充本轮").disabled');
   await step('pick("Followup.txt")');
@@ -249,9 +268,11 @@ app.whenReady().then(async()=>{
   await wait('has("Skipped unverified")');
   await step('input("Search files","corrupt")');
   await wait('has("The project library index is damaged") && !has("Error invoking remote method")');
-  await check('!all("steer").length && all("run").length===3 && all("send").length===1');
+  await check('!all("steer").length && all("run").length===4 && all("send").length===1');
   console.log('PASS discussion and work · exact member, 4/5 limits, draft isolation, screenshot, cancellation, live steering, replacement and bilingual themes');
   assert.deepEqual(errors,[]);
-  w.destroy();
-  app.quit();
+  // Let the final IPC callback unwind. Destroying the renderer and quitting
+  // in that callback can race the V8 teardown of audio/video resources.
+  await w.loadURL('about:blank');
+  setImmediate(() => app.quit());
 }).catch(e=>{console.error(e);app.exit(1);});

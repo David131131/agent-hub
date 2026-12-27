@@ -12,8 +12,10 @@ import type { AgentRunResult, AgentStatus } from '../../src/core/types.js';
 import { withConsultationSlot } from '../../src/core/consultationSlots.js';
 import { runConsultation } from '../../src/core/consultations/index.js';
 import { diagnoseTaskFailure } from '../../src/core/retry.js';
-import { checkFiles, withChatFiles } from '../../src/core/attachments.js';
-import { inputKind, type Upload } from '../../src/core/mediaTypes.js';
+import { withReferences } from '../../src/core/references/index.js';
+import { acceptsReference } from '../../src/core/references/capabilities.js';
+import { checkFiles } from '../../src/core/attachments.js';
+import type { Upload } from '../../src/core/mediaTypes.js';
 import type {
   ConsultationCommand,
   ConsultationMember,
@@ -272,9 +274,8 @@ export class ConsultationCenter {
         selectContext(book.get(action.id), version, action.context);
         const files = action.files ?? [];
         for (const file of files) {
-          const kind = inputKind(file.name);
-          if (kind !== 'text' && !(kind === 'image' && member.images))
-            throw Error('请选择文本或当前成员支持的图片，不会转交其他成员解析。');
+          if (!acceptsReference(member.id, file.name))
+            throw Error('当前成员不支持此类原件，不会转交其他成员解析。');
         }
         checkFiles(files, 'chat');
         checkBudget(dir);
@@ -341,11 +342,11 @@ export class ConsultationCenter {
         signal,
         (why) => update('queued', why),
         async () => {
-          await withChatFiles(
+          await withReferences(
+            agent,
             files,
-            {},
             signal,
-            async (context, images) => {
+            async (context, images, referenceFiles) => {
               signal.throwIfAborted();
               const { config, members } = this.recipients(dir, key);
               this.recipient(members, agent, fingerprint);
@@ -365,6 +366,7 @@ export class ConsultationCenter {
                 codexMeter: meter,
                 signal,
                 images,
+                referenceFiles,
                 text: initial.messages.at(-1)!.text + context,
                 timeoutMs: Math.min(2_147_483_647, Math.ceil(config.taskTimeoutMinutes * 60_000)),
                 adapter: {
@@ -399,7 +401,6 @@ export class ConsultationCenter {
               });
               if (!result.ok) note = consultationFailure(agent, result, dispatched);
             },
-            [agent],
           );
         },
       );

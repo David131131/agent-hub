@@ -16,6 +16,7 @@ export function usageSummary(usage: GoalUsage) {
   const pending = rows.filter(r => r.stage === 'execution' && r.status === 'started' && r.inFlight && r.tokens == null).length;
   const missing = Math.max(0, calls - reported - pending);
   const timed = usage.durationMs > 0 || rows.some(r => r.durationMs != null);
+  const media = rows.filter(r => r.stage === 'media');
   const executions = rows.filter(r => r.stage === 'execution');
   const cacheRows = rows.filter(r => r.cacheRead != null);
   const cacheInInput = cacheRows.length > 0 && cacheRows.every(r => r.cacheInInput === true) &&
@@ -24,6 +25,7 @@ export function usageSummary(usage: GoalUsage) {
     local,
     tokens: reported > 0 ? usage.tokens : undefined,
     planning: local ? 0 : planningReported ? planningTokens : undefined,
+    ...(media.length ? { mediaCalls: media.length, media: reportedSum(media) } : {}),
     executionCalls: executions.length,
     execution: reportedSum(executions),
     cacheInInput,

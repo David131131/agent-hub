@@ -20,8 +20,11 @@ import { AssistanceHistory } from './assistance/AssistanceHistory';
 import { historyEntry } from './assistance/displayState';
 import { ConversationBar, type ConversationControls } from './ConversationBar';
 import {previewCommand} from '../shared/previews';
+import { ReferencePicker } from './references';
+import { chatRecipients } from '../../../src/core/references/capabilities';
+import { imageIntent } from '../../../src/core/imageIntent';
 import { MediaControls, AssetCard, type MediaDraft } from './MediaControls';
-import { MODES, selectableAgent, validateSelection, type MediaRequest } from '../../../src/core/mediaTypes';
+import { MODES, inputKind, selectableAgent, validateSelection, type MediaRequest } from '../../../src/core/mediaTypes';
 import { isElectronRuntime } from '../services';
 import { DeliveryReport } from './DeliveryReport';
 import { MeetingCard } from './MeetingCard';
@@ -39,6 +42,7 @@ import { shouldShowMascot, useMascotMode } from './pixel/registry';
 
 interface ChatViewProps {
   draftProjectKey?: string;
+  activeCreator?: { member: AgentId; phase: string };
   onRemember?: (text: string) => void;
   assistance?: React.ReactNode;
   input: string;
@@ -122,6 +126,7 @@ function planningError(message:string) {
 
 export function ChatView({
   draftProjectKey,
+  activeCreator,
   onRemember,
   assistance,
   input,
@@ -291,8 +296,19 @@ export function ChatView({
     setError('');
     setMedia(next);
   };
+  const inflight = useRef(false);
+  const draftVersion = useRef<symbol | undefined>(undefined);
+  const members = config.enabledAgents.join();
+  // Reading a selected file is asynchronous. Invalidate the selection even
+  // if the user switches away and comes back before that read completes.
+  const version = useMemo(() => Symbol(),
+    [dir, conversation.id, draftProjectKey, input, files, mode, agent, config.lead, members, draft.shareReferences, localOnly, token]);
+  useLayoutEffect(() => {
+    draftVersion.current = version;
+    return () => { draftVersion.current = undefined; };
+  }, [version]);
   const add = (added: File[]) => {
-    if (!enabled || sending) return;
+    if (!enabled || sending || inflight.current || version !== draftVersion.current) return;
     try {
       const next = [...files, ...added];
       validateSelection(next, mode);
@@ -301,44 +317,41 @@ export function ChatView({
       setError((err as Error).message);
     }
   };
-  const reuse = (f: File) => {
-    if (sending) return;
-    try {
-      const next = [...files, f];
-      validateSelection(next, mode);
-      update({ ...draft, files: next });
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  };
+  const reuse = (f: File) => add([f]);
   const submit = async () => {
     const trimmed = input.trim();
-    if ((!trimmed && !files.length) || disabled) return;
+    if ((!trimmed && !files.length) || disabled || inflight.current) return;
     setPage(undefined);
     if(progressTarget && leadHost){setInput('');setError('');requestProgress(prev=>({id:progressTarget,nonce:(prev?.nonce??0)+1}));leadHost.locate(progressTarget);return;}
     if(localPreview){setInput('');setError('');onPreview?.();return;}
     if (mode === 'chat' && !files.length) return onSend(trimmed);
+    inflight.current = true;
+    const submittedVersion = version;
     setSending(true);
     setError('');
     try {
       validateSelection(files, mode);
-      if (files.some(file=>file.type.startsWith('image/')) &&
+      if (files.some(file=>inputKind(file.name)==='image') &&
         (mode==='chat' ? !agentMeta(config.lead).supportsImages : selectableAgent(mode) && !agentMeta(agent).supportsImages))
         throw new Error(tr("当前成员不支持图片，请切换到支持图片的成员，或移除图片。"));
       if (!trimmed && mode !== 'chat') throw new Error(tr("请描述想创作的内容。"));
       const uploads = await Promise.all(
         files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })),
       );
+      if (submittedVersion !== draftVersion.current) return;
       setToken('');
       await onSend(trimmed || tr("请分析这些附件并总结要点。"), {
         mode,
         agent,
         files: uploads,
+        ...(mode === 'chat' && files.length > 0 && { expectedRecipients: chatRecipients(config.lead, config.enabledAgents, files) }),
+        ...(mode === 'chat' && !localOnly && draft.shareReferences !== false && { shareReferences: true }),
         apiKey: token || undefined,
       });
     } catch (err) {
       setError((err as Error).message);
     } finally {
+      inflight.current = false;
       setSending(false);
     }
   };
@@ -553,7 +566,7 @@ export function ChatView({
                 );
               }
 
-              if (msg.artifact)
+              if (msg.artifact && !msg.plan && !msg.imageJob)
                 return <AssetCard key={msg.id} dir={dir} cid={conversation.id} asset={msg.artifact} again={reuse} enlarge={onPreview} />;
               if (msg.delivery) return <DeliveryReport inline key={msg.id} delivery={msg.delivery} runId={msg.runId}
                 summary={pairs.get(msg.id)}
@@ -643,11 +656,26 @@ export function ChatView({
                   </div>}
                   <div className={local?'':'pl-4'}>
                     {(!local||!msg.plan||!leadHost||(!msg.coordinationId && msg.planDecision!=='pending')) && <RichText text={msg.content} />}
+                    {msg.imageJob && <div className="mt-2 space-y-1.5" data-image-job={msg.imageJob.status}>
+                      <div className="flex gap-1.5 items-center text-xs text-ink-secondary">
+                        <AgentDot agent={msg.imageJob.agent} size="sm" />
+                        <span>{agentMeta(msg.imageJob.agent).name}</span>
+                        <span className={msg.imageJob.status==='failed'?'text-warn':''}>
+                          {msg.imageJob.status==='generated' ? tr('已生成图片') :
+                            msg.imageJob.status==='declined' ? tr('已取消生图') : tr('未生成图片')}
+                        </span>
+                      </div>
+                      {msg.imageJob.reason && <div role="status" className="text-xs text-warn break-words">{tr(msg.imageJob.reason)}</div>}
+                    </div>}
+                    {msg.artifact && <AssetCard dir={dir} cid={conversation.id} asset={msg.artifact} again={reuse} enlarge={onPreview} />}
+                    {!!msg.references?.length && msg.plan && <div className="text-xs text-ink-muted mt-2 break-words">
+                      {tr('分工素材')} · {msg.references.map(f=>f.name).join(' · ')}
+                    </div>}
                     {!!msg.planErrors?.length && originals.has(msg.id) && <PlanningRecovery key={msg.id}
                       disabled={busy || !!files.length || mode!=='chat'} usage={msg.planningUsage} onRestore={()=>restore(msg)}/>}
                     {msg.planDecision==='pending' && !!usage?.settings.tokenAlert && msg.planningUsage &&
-                      msg.planningUsage.planningTokens>=usage.settings.tokenAlert &&
-                      <p role="status" className="text-xs text-warn">{tr("本次规划已达到项目的 Token 提醒值。执行用量另计。")}</p>}
+                      msg.planningUsage.tokens>=usage.settings.tokenAlert &&
+                      <p role="status" className="text-xs text-warn">{msg.planningUsage.rows.some(r=>r.stage==="media") ? tr("规划和媒体用量已达到 Token 提醒值。执行用量另计。") : tr("本次规划已达到项目的 Token 提醒值。执行用量另计。")}</p>}
                     {msg.planningUsage && !msg.planErrors?.length && !msg.coordinationId &&
                       <RequestUsage usage={msg.planningUsage}/>}
                     {desk && msg.costUsd !== undefined && <details className="mt-2 text-[11px] text-ink-muted">
@@ -729,12 +757,12 @@ export function ChatView({
           {!remaining && !assistance && isThinking && !messages.some((m) => m.meetingLive) ? (
             <div className="flex items-center gap-2.5 text-[13px] text-ink-muted animate-fade-up">
               {shouldShowMascot(mascotMode, true) ? (
-                <AgentSprite agent={config.lead} state="thinking" size={38} shadow bubble="…" />
+                <AgentSprite agent={activeCreator?.member ?? config.lead} state="thinking" size={38} shadow bubble="…" />
               ) : (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               )}
               <span>
-                {messages.at(-1)?.direct ? tr("负责人正在直接操作本机…") : submitted && submitted !== 'chat'
+                {activeCreator ? agentMeta(activeCreator.member).name + " · " + activeCreator.phase : messages.at(-1)?.direct ? tr("负责人正在直接操作本机…") : submitted && submitted !== 'chat'
                   ? tr("正在创作 · {0}…", tr(MODES[submitted].label))
                   : submitted
                     ? tr("正在分析附件…")
@@ -754,6 +782,8 @@ export function ChatView({
         <div className="max-w-[780px] mx-auto">
           {draftProjectKey && <DraftAttachments key={draftProjectKey+conversation.id}
             scope={draftProjectKey+':lead:'+conversation.id} count={files.length}/>}
+          {enabled && mode === 'chat' && !localOnly && imageIntent(input) &&
+            <p className="text-xs text-ink-muted mb-1 px-1">{tr("Lead 可委派原生成员生图，使用该成员额度。")}</p>}
           {canChoose && choosing && usage && <div className="mb-2 rounded-2xl surface-card p-3">
             <LeadModePicker value={usage.settings.leadMode??'smart'} disabled={busy||usage.saving||usage.report?.settingsInvalid}
               onChange={v=>void usage.save({leadMode:v})}/>
@@ -762,6 +792,7 @@ export function ChatView({
           <div className="relative surface-card rounded-2xl p-2 flex flex-wrap items-end gap-1.5 focus-within:ring-1 focus-within:ring-line-strong transition-shadow">
             {enabled && (
               <MediaControls
+                lead={config.lead}
                 localOnly={localOnly}
                 enabledAgents={config.enabledAgents}
                 draft={{ ...draft, agent }}
@@ -773,6 +804,9 @@ export function ChatView({
                 error={error}
               />
             )}
+            {enabled && <ReferencePicker scope={conversation.id} projectKey={draftProjectKey} inputRef={composer}
+              files={files} onAdd={add} disabled={sending} mode={mode} kinds={localOnly ? ['text'] : undefined}
+              recipient={mode === 'chat' ? agentMeta(config.lead).name : tr(MODES[mode].label)} />}
             <textarea
               ref={composer}
               onPaste={(e) => {

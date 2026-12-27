@@ -61,6 +61,8 @@ import { canSnapshot } from '../../src/core/snapshotRun.js';
 import { existsSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { writeFile } from 'node:fs/promises';
+import { referenceLibrary } from './referenceLibrary/index.js';
+import { referenceCommand } from './referenceCommands.js';
 import { MODES, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
 import { notificationIsCurrent, notificationKey, taskNotice, type NotificationTarget } from '../src/shared/notifications.js';
 import { resolveCommand, system32, windows } from '../../src/core/commands.js';
@@ -237,8 +239,13 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
     if (quitting || signal?.aborted || !mainWindow || mainWindow.isDestroyed()) return false;
     const separate = request.kind === 'check' && request.askSeparately;
     const full = request.kind === 'full';
+    const material = request.kind === 'worker' && request.material;
+    const recipient = request.kind === 'worker' ? agentMeta(request.agent).name : '';
     const message = full
       ? tr("为这个项目开启完全访问权限？")
+      : material === 'image' ? tr("允许 {0} 生成一张图片？", recipient)
+      : material === 'music' ? tr("允许 {0} 分析音乐参考？", recipient)
+      : material === 'reference' ? tr("允许向 {0} 发送所列参考素材？", recipient)
       : request.kind === 'tool'
         ? tr("允许 ") + agentMeta(request.agent).name + tr(" 使用这项 Hub 工具？")
       : request.kind === 'check'
@@ -253,7 +260,8 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
         ]
       : [
           project,
-          request.kind === 'tool'
+          material ? tr("仅限本次请求，所列资料可能发送至该成员的服务。")
+          : request.kind === 'tool'
             ? tr("仅允许这一次。运行检查会以当前用户权限执行项目代码，可能读写本机文件或联网。")
           : request.kind === 'check'
             ? separate ? tr("仅限下列检查本次执行。项目代码可能读写本机文件或联网。可以逐项决定。") : tr("检查会在本机执行项目代码。拒绝将跳过这项检查。")
@@ -262,7 +270,7 @@ const confirmPermission: PermissionDialog = (project, request, signal) => {
               : tr("仅授权本次调用，使用「自动批准」的工具权限。原生 Agent 内部的命令不会逐条询问。"),
           tr("工作目录  ") + request.cwd,
           request.title.slice(0, 150),
-          request.detail.length > 600 ? request.detail.slice(0, 600) + '…' : request.detail,
+          !material && request.detail.length > 600 ? request.detail.slice(0, 600) + '…' : request.detail,
         ];
     if (!mainWindow.isVisible() || mainWindow.isMinimized()) focusWindow();
     const answer = await dialog.showMessageBox(mainWindow, {
@@ -662,7 +670,7 @@ function registerIpc() {
         'hub:getOpenWorkspaces', 'hub:workspaceSearch', 'hub:projectOverview', 'hub:editorDirty'].includes(channel)) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|leadSkills|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
+        /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|references|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|leadSkills|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -1070,7 +1078,9 @@ function registerIpc() {
         const answer = await dialog.showMessageBox(mainWindow!, {
           type: 'question',
           message: tr("使用 {0} 生成？", tr(MODES[media.mode].label)),
-          detail: tr("描述和 {0} 个参考文件将发送给 {1}，由 API 单独计费。停止本机等待可能无法取消计费。\n\n{2}", media.files.length, provider(media.mode), message.slice(0, 200)),
+          detail: media.mode === 'google-music' && media.files.length
+            ? tr("Google API 只接收描述和提取的风格，单独计费。原音频会另行确认交由 Gemini 读取。停止等待可能无法取消计费。") + '\n\n' + message.slice(0, 200)
+            : tr("描述和 {0} 个参考文件将发送给 {1}，由 API 单独计费。停止本机等待可能无法取消计费。\n\n{2}", media.files.length, provider(media.mode), message.slice(0, 200)),
           buttons: [tr("取消"), tr("确认生成")],
           cancelId: 0,
           defaultId: 0,
@@ -1081,6 +1091,11 @@ function registerIpc() {
       return sessions.chat(dir, message, reviseId, conversationId, media);
     },
   );
+  handle('hub:references', async (_e, dir: string, command: unknown) => {
+    if (quitting) throw new Error('正在退出。');
+    const root = sessions.previewRoot(dir);
+    return referenceLibrary(root, referenceCommand.parse(command));
+  });
   const assetData = (dir:string,cid:string,id:string)=>readConversationAsset(sessions,dir,cid,id);
   handle('hub:readAsset', async (_e, dir: string, cid: string, id: string) => (await assetData(dir, cid, id)).bytes);
   handle('hub:saveAsset', async (_e, dir: string, cid: string, id: string) => {

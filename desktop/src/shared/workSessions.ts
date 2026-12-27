@@ -27,6 +27,7 @@ export type WorkPhase =
   | 'stopped'
   | 'interrupted';
 export interface WorkRound {
+  referenceNames?: string[];
   goalStage?: { id: string; index: number }; // Display grouping only, never a grant or review permission.
   awaitingApproval?: boolean; // transient, never a new permission
   id: string; // runId, also the request identifier
@@ -142,6 +143,7 @@ export type WorkCommand =
       | { type: 'rename'; id: string; title: string }
       | {
           type: 'run';
+          allowResources?: true;
           files?: import('../../../src/core/mediaTypes.js').Upload[];
           liveInput?: boolean;
           id: string;

@@ -7,17 +7,20 @@ import {
   INPUT_ACCEPT,
   MODES,
   mediaAgent,
+  inputKind,
   provider,
   selectableAgent,
   type Asset,
   type MediaMode,
 } from '../../../src/core/mediaTypes';
+import { chatRecipients } from '../../../src/core/references/capabilities';
 import { agentMeta } from '../shared/routing';
 import type { AgentId } from '../shared/types';
 
 export interface MediaDraft {
   files: File[];
   mode: MediaMode;
+  shareReferences?: boolean;
   agent: AgentId;
 }
 export const blankMedia: MediaDraft = { files: [], mode: 'chat', agent: 'codex' };
@@ -26,7 +29,19 @@ export function fileSize(n: number) {
 }
 const icons = { image: ImageIcon, text: FileText, audio: FileAudio, video: FileVideo, document: FileText, model: Box };
 
+function Thumbnail({file}:{file:File}) {
+  const [url,setUrl] = useState('');
+  useEffect(()=>{
+    if (inputKind(file.name) !== 'image' || file.size > 8 * 1024 * 1024) return;
+    const url = URL.createObjectURL(file);
+    setUrl(url);
+    return () => URL.revokeObjectURL(url);
+  },[file]);
+  return url ? <img className="size-6 rounded object-cover shrink-0" alt="" src={url}/> : null;
+}
+
 export function MediaControls({
+  lead,
   draft,
   localOnly,
   setDraft,
@@ -37,6 +52,7 @@ export function MediaControls({
   setToken,
   error,
 }: {
+  lead?: AgentId;
   localOnly?: boolean;
   draft: MediaDraft;
   setDraft: (m: MediaDraft) => void;
@@ -50,6 +66,8 @@ export function MediaControls({
   const file = useRef<HTMLInputElement>(null);
   const { mode, files, agent } = draft;
   const vendor = provider(mode);
+  const readers = lead && mode === 'chat'
+    ? chatRecipients(lead, enabledAgents, files).slice(1).map(id => agentMeta(id).name) : [];
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -123,14 +141,19 @@ export function MediaControls({
               )}
             </div>
           )}
-          {(mode !== 'chat' || !!files.length) && (
+          {mode === 'chat' && !!files.length && !localOnly && (
+            <p className="px-1 text-[11px] text-ink-muted" title={tr(MODES.chat.help)}>
+              {readers.length
+                ? tr("由 {0} 解析对应原件，读取结果交给 {1}。", readers.join(' / '), lead ? agentMeta(lead).name : 'Lead')
+                : tr("本轮发给 {0}", lead ? agentMeta(lead).name : 'Lead')}
+            </p>
+          )}
+          {mode !== 'chat' && (
             <p className={`px-1 text-[11px] ${vendor ? 'text-warn' : 'text-ink-muted'}`}>
               {tr(MODES[mode].help)}{' '}
               {vendor
                 ? tr("独立计费，发送前需确认。")
-                : mode === 'chat'
-                  ? tr("附件将发给相应模型处理。")
-                  : tr("消耗所选 CLI 额度。")}
+                : tr("消耗所选 CLI 额度。")}
             </p>
           )}
           {!!files.length && (
@@ -139,17 +162,26 @@ export function MediaControls({
                 <button
                   type="button"
                   title={tr("移除 ") + f.name}
-                  key={i}
+                  key={i + '-' + f.name + '-' + f.size + '-' + f.lastModified}
                   disabled={disabled}
                   className="flex gap-1.5 items-center rounded-lg bg-hover hover:bg-active cursor-pointer px-2 py-1 text-xs"
                   onClick={() => setDraft({ ...draft, files: files.filter((_, j) => j !== i) })}
                 >
+                  <Thumbnail file={f}/>
                   <span className="max-w-[150px] truncate">{f.name}</span>
                   <span className="text-[10px] text-ink-muted">{fileSize(f.size)}</span>
                   <X className="w-3 h-3" />
                 </button>
               ))}
             </div>
+          )}
+          {mode === 'chat' && !!files.length && !localOnly && (
+            <label className="flex items-start gap-1.5 px-1 text-[11px] cursor-pointer">
+              <input type="checkbox" disabled={disabled} className="mt-0.5 accent-current"
+                checked={draft.shareReferences !== false}
+                onChange={e => setDraft({ ...draft, shareReferences: e.target.checked })} />
+              {tr("允许将兼容原件转交生图和开发成员，发送前确认")}
+            </label>
           )}
           {error && (
             <div role="alert" className="text-err px-1">
