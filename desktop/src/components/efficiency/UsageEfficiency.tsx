@@ -1,0 +1,60 @@
+import type { ValidationMode, ValidationProgress, ValidationSummary } from '../../../../src/core/validationPolicy';
+import { language, tr } from '../../i18n';
+import type { GoalUsage } from '../../shared/coordination';
+import { repetition, selfUsage } from './model';
+
+const number = (n:number)=> n.toLocaleString(language());
+
+function modeName(mode:ValidationMode) {
+  return {economy:tr("节省"),smart:tr("智能"),deep:tr("深度"),native:tr("原生优先")}[mode];
+}
+
+export function evidenceText(p:ValidationProgress) {
+  const kind = {test:tr("测试"),typecheck:tr("类型检查"),build:tr("构建"),lint:tr("代码规范检查")}[p.kind];
+  return tr("同一项检查已运行 {0} 次",number(p.count))+' · '+kind+' · '+
+    (p.result==='passed' ? tr("最近一次通过") : tr("最近一次失败"));
+}
+
+export function ValidationRecord({entry}:{entry: ValidationSummary}) {
+  const self = selfUsage(entry);
+  const repeat = entry.mode==='native' ? undefined : repetition(entry);
+  const scope = {
+    focused:tr("重点验证"),standard:tr("常规验证"),investigation:tr("问题排查"),
+  }[entry.scope];
+  return <div data-validation-record="" className="space-y-1 min-w-0 text-xs leading-relaxed tabular-nums text-ink-secondary [overflow-wrap:anywhere]">
+    <p className="flex flex-wrap gap-x-3">
+      <span className="text-ink font-medium">{tr("验收策略")} · {modeName(entry.mode)} · {scope}</span>
+      <span>{tr("观察到原生自测完成 {0} 次",number(entry.checks))}</span>
+      {entry.local!=null && <span>{tr("本机检查 {0} 项，未调用模型",number(entry.local))}</span>}
+    </p>
+    <p className="flex flex-wrap gap-x-2">
+      <span>{tr("自测与调整")}</span>
+      {self ? <>
+        <span className="text-ink">{self.method==='estimated'?tr("阶段估算"):tr("实际报告")} · {number(self.tokens)} Token</span>
+        <span>{tr("整轮 {0} Token",number(self.total))}</span>
+        {self.fraction!=null && <span>{tr("本轮占比 {0}",self.fraction.toLocaleString(language(),{style:'percent', maximumFractionDigits:1}))}</span>}
+      </> : <span>{tr("未单独上报")}</span>}
+    </p>
+    {self?.method==='estimated' && <p className="text-ink-muted">
+      {tr("估算仅统计本轮首次写入并完成项目检查后，后续模型请求上报的用量，含调整和总结。本机检查本身不消耗 Token。")}
+    </p>}
+    {entry.extended && <p className="text-ink-muted">{tr("离线交互抽查需另行确认。执行情况和结果见检查记录。")}</p>}
+    {repeat && <p>{evidenceText(repeat)}</p>}
+  </div>;
+}
+
+export function UsageEfficiency({usage}:{usage:GoalUsage}) {
+  const entries = usage.validation;
+  if (!entries?.length) return null;
+  return <details data-usage-efficiency="" className="text-ink-secondary">
+    <summary className="cursor-pointer hover:text-ink">{tr("自测明细")} · {number(entries.length)}</summary>
+    <div className="mt-1.5 space-y-2">
+      <ol tabIndex={0} aria-label={tr("自测明细")} className="max-h-56 overflow-y-auto divide-y divide-line select-text">
+        {entries.map((entry,index)=><li key={index} className="py-1.5">
+          <ValidationRecord entry={entry}/>
+        </li>)}
+      </ol>
+      <p className="text-[11px] text-ink-muted">{tr("仅列出已观察到的自测。阶段用量属于对应轮次，不重复计入总量。")}</p>
+    </div>
+  </details>;
+}

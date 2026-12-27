@@ -1,4 +1,5 @@
 import { language, tr } from '../../i18n';
+import { UsageEfficiency } from '../validation';
 import { usageSummary } from '../leadRouting/usage';
 import { LocalMetrics, phaseLabel, ReasoningNote, TokenBreakdown } from '../handoff914/UsageMetrics';
 import { agentMeta } from '../../shared/types';
@@ -99,6 +100,7 @@ export function RequestUsage({usage:u,directImage=false}:{usage:GoalUsage;direct
           {tr("原生客户端可能另带历史和工具结果。指令字符数不能换算为 Token。")}
         </p>}
       </details>}
+      <UsageEfficiency usage={u}/>
     </div>
   </details>;
 }
