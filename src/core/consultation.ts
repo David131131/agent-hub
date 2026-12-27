@@ -3,6 +3,7 @@ import type { AgentAdapter } from './adapters/index.js';
 import type { AgentId, AgentRunResult } from './types.js';
 
 export interface ConsultationTurn {
+  referenceFiles?: string[];
   adapter: AgentAdapter;
   agent: AgentId;
   cwd: string;

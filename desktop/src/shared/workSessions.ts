@@ -142,6 +142,7 @@ export type WorkCommand =
       | { type: 'rename'; id: string; title: string }
       | {
           type: 'run';
+          files?: import('../../../src/core/mediaTypes.js').Upload[];
           liveInput?: boolean;
           id: string;
           text: string;
