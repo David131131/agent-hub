@@ -52,7 +52,9 @@ export async function withNativeFiles<T>(
   if (!isAbsolute(root) || /[\0\r\n]/.test(root)) throw Error('附件暂存目录不可用。');
   let dir: string, identity: string;
   try {
-    dir = await mkdtemp(join(realpathSync.native(root), prefix));
+    const parent = realpathSync.native(root);
+    if (/[\0\r\n]/.test(parent)) throw Error(invalid);
+    dir = await mkdtemp(join(parent, prefix));
     identity = directoryKey(dir);
   } catch {
     throw Error('无法创建附件暂存目录。');
@@ -63,10 +65,12 @@ export async function withNativeFiles<T>(
     try {
       for (const [index, file] of files.entries()) {
         signal?.throwIfAborted();
-        if (!acceptsReference(member, file.name) || directoryKey(dir) !== identity) throw Error(invalid);
+        const kind = inputKind(file.name);
+        if (kind === 'text' || !acceptsReference(member, file.name) || directoryKey(dir) !== identity)
+          throw Error(invalid);
         const path = join(dir, `input-${index + 1}${extname(file.name).toLowerCase()}`);
         await writeFile(path, file.bytes, { mode: 0o600, flag: 'wx', signal });
-        (inputKind(file.name) === 'image' ? images : originals).push(path);
+        (kind === 'image' ? images : originals).push(path);
       }
       if (directoryKey(dir) !== identity) throw Error(invalid);
       const stamp = fingerprint(dir, [...images, ...originals]);
@@ -166,15 +170,19 @@ export async function runWithReferences(
   }
   if (!dir) return run(opts);
   const send = opts.onOutput;
+  const images = opts.images && [...opts.images];
+  const referenceFiles = opts.referenceFiles && [...opts.referenceFiles];
+  const temporary = [...(images ?? []), ...(referenceFiles ?? []), dir];
   const result = await run({
     ...opts,
-    images: opts.images && [...opts.images],
-    referenceFiles: opts.referenceFiles && [...opts.referenceFiles],
+    images,
+    referenceFiles,
     // The CLI can echo tool paths in partial chunks. Emit only the already
     // classified tool activity, never raw stdout/stderr from attachment turns.
-    onOutput: send && ((chunk, stream, tool) => { if (tool) send(chunk, stream, tool); }),
+    onOutput: send && ((chunk, stream, tool) => {
+      if (tool) send(chunk, stream, tool);
+    }),
   });
-  const temporary = [...(opts.images ?? []), ...(opts.referenceFiles ?? []), dir];
   const clean = (text: string) => {
     for (const path of temporary) {
       text = text.replaceAll(path, '[本轮附件]').replaceAll(JSON.stringify(path).slice(1, -1), '[本轮附件]');

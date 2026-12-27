@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { ClaudeAdapter, CodexAdapter, GeminiAdapter, loadConfig } from '../src/core/index.js';
+import { ClaudeAdapter, CodexAdapter, GeminiAdapter } from '../src/core/adapters/index.js';
+import { ConfigSchema } from '../src/core/config.js';
 import { acceptsReference, withReferences } from '../src/core/references/index.js';
 import { runConsultation } from '../src/core/consultations/index.js';
 import { AGENT_IDS, agentMeta, type AgentId } from '../src/core/registry.js';
@@ -44,6 +45,22 @@ describe('attachment recipients', () => {
     expect(use).toHaveBeenCalledTimes(1);
   });
 
+  it('enforces the original file validation and explicit text context limits before dispatch', async () => {
+    const use = vi.fn(async () => true);
+    const member = 'gemini';
+    for (const files of [
+      [image, { ...text, name: '../notes.txt' }],
+      [text, { ...image, name: 'invalid.wav' }],
+      [{ ...text, bytes: Buffer.from([0x80]) }],
+      [{ ...text, bytes: Buffer.alloc(48 * 1024 + 1, 'a') }],
+      [image, { ...text, bytes: Buffer.alloc(48 * 1024, 1) }], // expands past the JSON limit
+      Array(6).fill(image),
+    ]) await expect(withReferences(member, files, undefined, use)).rejects.toThrow();
+    expect(use).not.toHaveBeenCalled();
+    await withReferences(member, [{ ...text, bytes: Buffer.alloc(48 * 1024, 'a') }], undefined, use);
+    expect(use).toHaveBeenCalledTimes(1);
+  });
+
   it('maps each binary in order into one private directory with no source names or metadata', async () => {
     const originals = [slides, image, { ...text, source: '/secret/original' }, image, audio];
     const dir = await withReferences('gemini@视觉', originals, undefined, async (context, images, files) => {
@@ -58,7 +75,7 @@ describe('attachment recipients', () => {
       expect(notes[4].referenceFile).toBe(2);
       expect(readdirSync(path).sort()).toEqual(['input-1.pptx', 'input-2.png', 'input-3.png', 'input-4.wav']);
       expect(readFileSync(files![1])).toEqual(audio.bytes);
-      const args = new GeminiAdapter(loadConfig().agents.gemini).buildArgs(context, {
+      const args = new GeminiAdapter(ConfigSchema.parse({}).agents.gemini).buildArgs(context, {
         ...readonly, images, referenceFiles: files, resumeId: 'conv-01',
       });
       expect(args).toContain('--sandbox');
@@ -67,14 +84,14 @@ describe('attachment recipients', () => {
       expect(args.filter((arg) => arg === '--add-dir')).toHaveLength(1);
       expect(args[args.indexOf('--add-dir') + 1]).toBe(path);
       expect(args[1]).toContain('read_file');
-      expect(args[1].split(files![0]).length).toBe(2);
+      expect(args[1].split(JSON.stringify(files![0])).length).toBe(2);
       return path;
     });
     expect(existsSync(dir)).toBe(false);
   });
 
   it('keeps PDF and image access read-only for Claude and images native for Codex', async () => {
-    const config = loadConfig().agents;
+    const config = ConfigSchema.parse({}).agents;
     await withReferences('claude', [image, pdf], undefined, async (context, images, referenceFiles) => {
       const args = new ClaudeAdapter(config.claude).buildArgs(context, {
         ...readonly, images, referenceFiles, resumeId: 'held',
@@ -92,7 +109,7 @@ describe('attachment recipients', () => {
       expect(args).toContain('read-only');
       expect(args[args.indexOf('--image') + 1]).toBe(images![0]);
       expect(args).not.toContain('--add-dir');
-      expect(args.at(-1)).toContain(images![0]);
+      expect(args.at(-1)).toContain(JSON.stringify(images![0]));
       expect(referenceFiles).toBeUndefined();
     });
   });
