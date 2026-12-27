@@ -1,5 +1,6 @@
 import { safePart } from '../hubTools/safety.js';
 import type { Check } from '../verification.js';
+import { overflowEvidence } from './viewport.js';
 
 const local = /^(?:文件完整性|静态入口与本地资源|任务产物)$/;
 const standard = /^(?:(?:npm|pnpm|yarn|bun) run (?:test|typecheck|build|test:smoke)|python3 -m pytest -q|cargo (?:test|check)|swift (?:test|build)|功能验收|自动验收|原失败项复验|交付清单|页面验收 · (?:布局|控制台|播放|资源))$/;
@@ -16,11 +17,21 @@ export function verificationFeedback(checks: readonly Check[]): string {
   for (const check of checks) {
     totals[check.state]++;
     if ((check.state !== 'failed' && check.state !== 'skipped') || notes.size >= 8) continue;
+    if (check.name === '新图原件') {
+      const failed = check.state === 'failed';
+      const note = failed ? '未在候选文件中找到本次要求的原图' : '无法核对候选中的图片原件';
+      notes.add((failed ? '失败 ' : '缺项 ') + check.name + (check.detail === note ? ' ' + note : ''));
+      continue;
+    }
     const name = local.test(check.name) || standard.test(check.name) ? check.name :
       check.name.startsWith('网页验收 · ') ? '网页验收' : /^HTTP 启动检查 /.test(check.name) ? 'HTTP 启动检查' : '项目检查';
     const label = (check.state === 'failed' ? '失败 ' : '缺项 ') + name;
     const detail = (check.detail ?? '').slice(0, 3200);
     const first = reason.exec(detail)?.[0];
+    if (name === '页面验收 · 布局' && check.state === 'failed' && first === '横向溢出') {
+      notes.add([label, first, overflowEvidence(detail)].filter(Boolean).join(' '));
+      continue;
+    }
     if (local.test(name) && first) {
       for (const line of detail.split('\n')) {
         const cause = reason.exec(line)?.[0];
