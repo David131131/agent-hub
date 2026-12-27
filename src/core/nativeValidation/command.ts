@@ -31,6 +31,7 @@ export function checkKind(raw: string): Kind | undefined {
   } else {
     if (runner === 'npx' && words[i] === '--no-install') i++;
     const tool = runner === 'npx' ? words[i++] : runner;
+    if (runner === 'npx' && !['vitest', 'jest', 'tsc', 'eslint'].includes(tool)) return;
     if (tool === 'vitest' && words[i] === 'run') {
       kind = 'test';
       i++;

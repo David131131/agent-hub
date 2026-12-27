@@ -99,7 +99,14 @@ export function codexEvents(
   observe?: (type: string, threadId: unknown) => void,
   checks?: CheckOptions,
 ) {
-  const inspect = codexChecks(checks);
+  let inspect: ReturnType<typeof codexChecks>;
+  if (checks?.onNativeCheck) {
+    try {
+      inspect = codexChecks(checks);
+    } catch {
+      /* An unavailable observer must not prevent dispatch. */
+    }
+  }
   let line = '',
     oversized = false,
     answer = '',
@@ -111,12 +118,20 @@ export function codexEvents(
     try {
       event = JSON.parse(raw);
     } catch {
+      if (inspect && raw.trim()) inspect = undefined;
       return;
     }
-    if (typeof event?.type !== 'string') return;
+    if (typeof event?.type !== 'string') {
+      inspect = undefined;
+      return;
+    }
     events = true;
     observe?.(event.type, event.thread_id);
-    inspect?.(event);
+    try {
+      inspect?.(event);
+    } catch {
+      inspect = undefined;
+    }
     if (event.type === 'turn.completed' || event.type === 'turn.failed') {
       // JSONL may repeat the terminal envelope. Never accumulate replicas.
       const report = usageReportFor(event.usage, 'codex', 'turn');
@@ -143,6 +158,8 @@ export function codexEvents(
       for (const [i, p] of parts.entries()) {
         if (!oversized) line += p;
         if (line.length > 2_000_000) {
+          // A gap could hide an overlapping command. Preserve answer and usage parsing only.
+          inspect = undefined;
           oversized = true;
           line = '';
         }
@@ -155,6 +172,7 @@ export function codexEvents(
     },
     finish() {
       if (!oversized && line) consume(line);
+      inspect = undefined;
       return { events, answer, error, ...usage };
     },
   };

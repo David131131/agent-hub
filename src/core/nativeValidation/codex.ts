@@ -4,7 +4,7 @@ import type { NativeCheckEvent } from '../validationPolicy.js';
 import { uuid } from '../workSessions/native/codex.js';
 import { checkKind } from './command.js';
 
-type Frame = { type: string; thread_id?: unknown; item?: Record<string, unknown> };
+type Frame = { type: string; thread_id?: unknown; turn_id?: unknown; item?: Record<string, unknown> };
 type Pending = Pick<NativeCheckEvent, 'kind' | 'key'> & { id: string };
 export type CheckOptions = Pick<AgentRunOptions, 'mode' | 'onNativeCheck' | 'isolatedMedia' | 'signal' | 'resumeId'>;
 
@@ -19,6 +19,7 @@ export function codexChecks(options?: CheckOptions) {
   let pending: Pending | undefined;
   let thread: string | undefined;
   let active = false;
+  let turn: string | undefined;
   let ended = false;
 
   function stop() {
@@ -45,10 +46,19 @@ export function codexChecks(options?: CheckOptions) {
       return stop();
     if (type === 'turn.started') {
       if (active) return stop();
+      if (frame.turn_id !== undefined) {
+        if (typeof frame.turn_id !== 'string' || !/^[\w-]{1,128}$/.test(frame.turn_id)) return stop();
+        turn = frame.turn_id;
+      }
       active = true;
       return;
     }
     if (type !== 'item.started' && type !== 'item.completed') return;
+    if (
+      (frame.turn_id !== undefined && frame.turn_id !== turn) ||
+      (item?.turn_id !== undefined && item.turn_id !== turn)
+    )
+      return stop();
     if (!active || (item?.thread_id !== undefined && item.thread_id !== thread)) return stop();
     const id = item?.id;
     if (!item || typeof id !== 'string' || !/^[\w-]{1,128}$/.test(id)) return stop();
@@ -63,7 +73,11 @@ export function codexChecks(options?: CheckOptions) {
       running.add(id);
       if (running.size !== 1 || item.status !== 'in_progress' || item.exit_code != null) return;
     } else {
-      if (!running.delete(id) || pending?.id !== id) return;
+      if (!running.delete(id)) {
+        if (first && item.type === 'command_execution') pending = undefined;
+        return;
+      }
+      if (pending?.id !== id) return;
     }
     const check = pending;
     pending = undefined;
@@ -80,8 +94,12 @@ export function codexChecks(options?: CheckOptions) {
     if (typeof exit !== 'number' || !Number.isInteger(exit) || exit < 0 || exit > 255) return;
     if (item.status !== (exit === 0 ? 'completed' : 'failed')) return;
     try {
-      // A UI/telemetry observer must never change native execution or accounting.
-      void Promise.resolve(onNativeCheck({ kind, key, result: exit === 0 ? 'passed' : 'failed' })).catch(() => {});
+      // The same command can fail for a different reason. Don't fingerprint
+      // private output or classify those failures as identical.
+      const correlation = exit === 0 ? key : randomBytes(32).toString('hex');
+      void Promise.resolve(onNativeCheck({ kind, key: correlation, result: exit === 0 ? 'passed' : 'failed' })).catch(
+        () => {},
+      );
     } catch {
       /* observation is optional */
     }

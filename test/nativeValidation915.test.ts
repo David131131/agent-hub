@@ -111,7 +111,7 @@ it('pairs item IDs, ignores duplicate receipts and compares exact commands only 
     b,
     b,
     ...pair('item_0', command),
-    ...pair('item_1', command, 1),
+    ...pair('item_1', command),
     ...pair('item_2', 'npm test -- test/other.test.ts'),
     end,
   ];
@@ -120,7 +120,7 @@ it('pairs item IDs, ignores duplicate receipts and compares exact commands only 
   const key = checks[0].key;
   expect(key).toMatch(/^[0-9a-f]{64}$/);
   expect(checks[0]).toEqual({ kind: 'test', key, result: 'passed' });
-  expect(checks[1]).toEqual({ kind: 'test', key, result: 'failed' });
+  expect(checks[1]).toEqual({ kind: 'test', key, result: 'passed' });
   expect(checks[2].key).not.toBe(key);
   expect(collect(frames).checks[0].key).not.toBe(key);
   expect(result.tokens).toBe(45);
@@ -196,4 +196,58 @@ it('discards overlapping checks and resumes observation only after both have end
   const [c, d] = pair('b', 'npm run typecheck');
   const { checks } = collect([...start, a, c, b, d, ...pair('c', 'npm run build'), end]);
   expect(checks.map((e) => e.kind)).toEqual(['build']);
+});
+
+it('counts failures without assuming identical errors or consulting private output', () => {
+  const command = 'npm test';
+  const { checks } = collect([
+    ...start,
+    ...pair('x', command, 1),
+    ...pair('y', command, 1),
+    ...pair('z', command, 2),
+    ...pair('done', command),
+    end,
+  ]);
+  expect(checks.map((e) => e.result)).toEqual(['failed', 'failed', 'failed', 'passed']);
+  expect(new Set(checks.map((e) => e.key)).size).toBe(4);
+  for (const check of checks) expect(check.key).toMatch(/^[a-f0-9]{64}$/);
+});
+
+it('keeps usage but abandons check pairing if stdout drops a frame', () => {
+  const [a, b] = pair('a', 'npm test');
+  for (const gap of ['{', 'null', 'x'.repeat(2000001)]) {
+    const onNativeCheck = vi.fn();
+    const stream = codexEvents(undefined, undefined, { mode: 'worker', onNativeCheck });
+    for (const frame of [...start, a]) stream.push(JSON.stringify(frame) + '\n', 'stdout');
+    stream.push(gap + '\n', 'stdout');
+    for (const frame of [b, end]) stream.push(JSON.stringify(frame) + '\n', 'stdout');
+    expect(stream.finish().tokens).toBe(45);
+    expect(onNativeCheck).not.toHaveBeenCalled();
+  }
+});
+it('does not claim successful work for crossed turn IDs or a completion interleaved without a start', () => {
+  const [a, b] = pair('x', 'npm test');
+  const other = pair('foreign', 'npm test')[1];
+  const crossed = [
+    start[0],
+    { ...start[1], turn_id: 'first' },
+    { ...a, turn_id: 'first' },
+    { ...b, turn_id: 'second' },
+    end,
+  ];
+  expect(collect(crossed).checks).toEqual([]);
+  expect(collect([...start, a, other, b, end]).checks).toEqual([]);
+});
+
+it('stops observation at the item cap and for independent image generation', () => {
+  const frames = Array.from({ length: 512 }, (_, i) => ({
+    type: 'item.completed',
+    item: { id: 'id' + i, type: 'reasoning' },
+  }));
+  expect(collect([...start, ...frames, ...pair('a', 'npm test'), end]).checks).toEqual([]);
+  const onNativeCheck = vi.fn();
+  const stream = codexEvents(undefined, undefined, { mode: 'worker', isolatedMedia: true, onNativeCheck });
+  for (const frame of [...start, ...pair('a', 'npm test'), end]) stream.push(JSON.stringify(frame) + '\n', 'stdout');
+  expect(stream.finish().tokens).toBe(45);
+  expect(onNativeCheck).not.toHaveBeenCalled();
 });
