@@ -1,6 +1,6 @@
-import { constants } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
-import { join } from 'node:path';
+import { ImageJob, type ImageVerified, type NativeImageReceipt } from './nativeMedia/index.js';
+export { NativeImageError, type ImageVerified, type NativeImageReceipt } from './nativeMedia/index.js';
+export { completeNativeImage } from './nativeMedia/images.js';
 import type { AdapterMap } from './adapters/index.js';
 import { checkFiles, imageFormat, inMediaFolder } from './attachments.js';
 import { MODES, mediaAgent, provider, selectableAgent, type Asset, type MediaRequest } from './mediaTypes.js';
@@ -22,6 +22,7 @@ export interface GeneratedFile {
   ext: string;
   bytes: Buffer;
   source: string;
+  native?: NativeImageReceipt;
 }
 const apiModels = {
   'openai-image': 'gpt-image-2.6-flare',
@@ -71,7 +72,7 @@ function completeImage(b: Buffer, ext: 'png' | 'jpg' | 'webp') {
   return false;
 }
 
-function checkedImage(bytes: Buffer, source: string): GeneratedFile {
+export function checkedImage(bytes: Buffer, source: string): GeneratedFile {
   const ext = imageFormat(bytes);
   if (!ext || !completeImage(bytes, ext)) throw new Error('没有收到有效的 PNG、JPEG 或 WebP 图片。');
   return { kind: 'image', ext, source, bytes };
@@ -170,6 +171,7 @@ export async function generateMedia(
   req: MediaRequest,
   adapters: AdapterMap,
   abort?: AbortSignal,
+  onImageVerified?: ImageVerified,
 ): Promise<GeneratedFile> {
   validateMedia(prompt, req);
   const { mode, files } = req;
@@ -186,36 +188,14 @@ export async function generateMedia(
   return inMediaFolder(files, async (cwd, images) => {
     const base = { cwd, signal, images, isolatedMedia: true, timeoutMs: 540000 };
     if (mode === 'codex-image' || mode === 'gemini-image') {
-      const parent = await lstat(cwd, { bigint: true });
-      const tool = providerId(id) === 'codex' ? 'image_generation' : 'generate_image';
-      const result = await adapter.run(
-        `只使用原生 ${tool} 图片生成工具，根据末尾需求和参考图生成一张原始位图。把生成结果复制为工作目录下的 result.png。不要用代码绘图、调用其他服务或读取无关文件。若无该工具或无法保存请报告失败。需求为以下 JSON 字符串：\n${JSON.stringify(prompt)}`,
-        { ...base, mode: 'worker' },
-      );
+      const artist = providerId(id) === 'codex' ? 'codex' : 'gemini';
+      const tool = artist === 'codex' ? 'image_generation' : 'generate_image';
+      const job = new ImageJob(cwd, artist, files, onImageVerified);
+      const options = await job.bind({ ...base, mode: 'worker' });
       signal.throwIfAborted();
-      const output = join(cwd, 'result.png');
-      const info = await lstat(output).catch(() => undefined);
-      if (!result.ok || !info?.isFile() || info.nlink !== 1 || info.size > 32 * 1024 * 1024)
-        throw new Error(`${adapter.name} 未交付图片。请检查 CLI 登录、原生图片工具权限或改用图片 API。`);
-      const folder = await lstat(cwd, { bigint: true });
-      if (!folder.isDirectory() || folder.dev !== parent.dev || folder.ino !== parent.ino || folder.birthtimeNs !== parent.birthtimeNs)
-        throw Error('创作目录已变化，未读取结果。');
-      const handle = await open(output, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
-      const bytes = Buffer.alloc(info.size);
-      try {
-        const valid = async () => {
-          const current = await handle.stat();
-          if (!current.isFile() || current.dev !== info.dev || current.ino !== info.ino || current.nlink !== 1 ||
-              current.size !== info.size || current.ctimeMs !== info.ctimeMs) throw Error('生成的图片已变化。');
-        };
-        await valid();
-        if ((await handle.read(bytes, 0, bytes.length, 0)).bytesRead !== bytes.length)
-          throw Error('生成的图片不完整。');
-        await valid();
-      } finally { await handle.close(); }
-      signal.throwIfAborted();
-      if (files.some((f) => bytes.equals(f.bytes))) throw new Error('Agent 仅复制了参考图，未生成新图片。');
-      return checkedImage(bytes, adapter.name + ' · ' + tool);
+      const result = await adapter.run(job.prompt(prompt), options);
+      const { bytes, native } = await job.receive(result, signal);
+      return { ...checkedImage(bytes, adapter.name + ' · ' + tool), native };
     }
     const music = mode === 'compose';
     const result = await adapter.run('用户的创作描述\n' + prompt, {
