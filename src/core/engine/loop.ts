@@ -133,6 +133,7 @@ export async function runHubLoop(prompt: string, opts: AgentRunOptions, context:
   if (
     opts.mode !== 'worker' ||
     opts.isolatedMedia ||
+    opts.referenceFiles !== undefined ||
     opts.images?.length ||
     opts.resumeId !== undefined ||
     opts.schema ||

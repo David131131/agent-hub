@@ -72,7 +72,10 @@ export class KimiAdapter extends CliAdapter {
   }
   async run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
     const start = Date.now();
-    if (!canSendText(opts)) return failedText(readOnlyHint, start);
+    if (!canSendText(opts)) {
+      const failure = failedText(readOnlyHint, start);
+      return opts.referenceFiles === undefined ? failure : { ...failure, dispatched: false };
+    }
     if (opts.signal?.aborted) return failedText('已取消', start);
     const env = await this.env();
     const state = await this.probe(env, opts.signal);

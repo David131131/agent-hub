@@ -12,7 +12,11 @@ import { checkSchema, structured } from './structured.js';
 function input(prompt: string, opts: LocalRunOptions) {
   if (opts.mode !== 'readonly' || ('workerAccess' in opts && opts.workerAccess !== undefined))
     fail('READONLY_REQUIRED');
-  if (('images' in opts && opts.images !== undefined) || ('resumeId' in opts && opts.resumeId !== undefined))
+  if (
+    ('images' in opts && opts.images !== undefined) ||
+    ('referenceFiles' in opts && opts.referenceFiles !== undefined) ||
+    ('resumeId' in opts && opts.resumeId !== undefined)
+  )
     fail('UNSUPPORTED_CAPABILITY');
   if (
     typeof prompt !== 'string' ||

@@ -3,7 +3,8 @@ import { extractJson } from '../json.js';
 
 export const readOnlyHint = '此成员可对话、规划和评审，不能直接操作文件、命令或媒体。请选择支持执行的成员。';
 export function canSendText(opts: AgentRunOptions) {
-  return opts.mode === 'readonly' && !opts.isolatedMedia && !opts.images?.length && !opts.workerAccess;
+  return opts.mode === 'readonly' && !opts.isolatedMedia && !opts.images?.length &&
+    opts.referenceFiles === undefined && !opts.workerAccess;
 }
 export function failedText(error: string, start = Date.now()): AgentRunResult {
   return { ok: false, error, text: '', stdout: '', stderr: '', exitCode: null, durationMs: Date.now() - start };

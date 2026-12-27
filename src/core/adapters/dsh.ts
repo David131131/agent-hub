@@ -226,6 +226,7 @@ export class DshAdapter extends CliAdapter {
       stderr: '',
     });
     if (opts.signal?.aborted) return fail('已取消');
+    if (opts.referenceFiles !== undefined) return { ...fail('DSH 暂不接收附件原件，请改用文字。'), dispatched: false };
     if (opts.images?.length) return fail('DSH headless 暂不接收图片，请选择支持图片的成员。');
     if (opts.resumeId && !sessionPattern.test(opts.resumeId)) return fail('invalid session id');
     if (!keyConfigured()) return fail(keyHint);
