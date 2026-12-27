@@ -5,12 +5,14 @@ import { Workspace } from '../hubTools/workspace.js';
 import { relativeName } from '../hubTools/safety.js';
 import type { Check } from '../verification.js';
 import { parseStatic, type Kind, type Resource } from './parse.js';
+import { ClassicScriptChecks } from '../verification915/reuse/index.js';
 
 type Parsed = ReturnType<typeof parseStatic>;
 
 // Shared by one job's file checks, never global. A hit only avoids parsing:
 // each pass still resolves every edge and reads and hashes each text dependency.
 export class SiteCache {
+  readonly classic = new ClassicScriptChecks();
   private readonly entries = new Map<string, { hash: string; result: Parsed }>();
   hits = 0;
   parsed = 0;
@@ -24,7 +26,7 @@ export class SiteCache {
       return previous.result;
     }
     this.parsed++;
-    const result = parseStatic(file, kind, text);
+    const result = parseStatic(file, kind, text, this.classic);
     if (!result.failures.length && !result.limited && result.refs.length <= 256) {
       if (this.entries.size >= 128) this.entries.delete(this.entries.keys().next().value!);
       this.entries.set(key, { hash, result });

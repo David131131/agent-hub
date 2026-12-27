@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { Script } from 'node:vm';
+import { compileClassic, type ClassicScriptChecks } from '../verification915/reuse/index.js';
 import { relativeName } from '../hubTools/safety.js';
 
 export type Kind = 'html' | 'css' | 'script' | 'asset';
@@ -7,7 +7,7 @@ export type Resource = { file: string; kind: Kind };
 
 // Pure, per-file findings. Never cache access decisions, resolved file objects,
 // executable scripts, URLs, input text or a verdict for an entire dependency graph.
-export function parseStatic(file: string, kind: Exclude<Kind, 'asset'>, text: string) {
+export function parseStatic(file: string, kind: Exclude<Kind, 'asset'>, text: string, classic?: ClassicScriptChecks) {
   const refs = new Map<string, Resource>();
   const failures = new Set<string>();
   let external = 0, scripts = 0, modules = 0, dynamic = 0, limited = false, count = 0;
@@ -47,7 +47,8 @@ export function parseStatic(file: string, kind: Exclude<Kind, 'asset'>, text: st
     try {
       // Compile a classic script only. No run*, context, loader, import or
       // project-supplied tooling. Never include compiler output or source.
-      new Script(source, { filename: 'local-script.js' });
+      if (kind === 'html' && classic) classic.check(file, source);
+      else compileClassic(source);
     } catch (error) {
       if ((error as Error).name === 'SyntaxError') failures.add('JavaScript 语法错误');
       else limited = true;
