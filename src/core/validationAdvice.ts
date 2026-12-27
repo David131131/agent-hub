@@ -20,7 +20,7 @@ export function validationAdvice(agent:AgentId, request:string, context:Validati
   const lines:string[]=[];
   if (context.image) lines.push(provider==='dsh'
     ? '本轮新图是仅供复制的资源文件。用文件工具按原字节接入，不要尝试解读或再次生成。'
-    : '图片 1 是本次开发用图，其他附件仅供参考。按任务使用新图，勿再次生图。');
+    : '图片 1 是本轮新图，勿再次生图。其余附件按用户指定用途使用，未指定时只作参考。');
   let disabled;
   try {disabled=skillSettings().disabled;} catch {return lines.join('');}
   if (context.repair && !disabled.includes('targeted-repair'))

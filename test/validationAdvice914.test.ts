@@ -7,7 +7,9 @@ import { saveSkills } from '../src/core/leadSkills/index.js';
 import { validationAdvice } from '../src/core/validationAdvice.js';
 import { canHostHub, type AgentId } from '../src/core/registry.js';
 import { reviewPrompt } from '../src/core/prompts.js';
-import { requestsOriginal, verifyOriginal } from '../desktop/electron/workSessions/assetChecks.js';
+import { requestsImagePair, requestsOriginal, verifyOriginal, verifyOriginals } from '../desktop/electron/workSessions/assetChecks.js';
+import { verificationFeedback } from '../src/core/verification914/feedback.js';
+import { problem } from '../desktop/electron/workSessions/autonomy/failure.js';
 
 let home: string;
 beforeEach(() => {
@@ -33,6 +35,7 @@ it.each([
   expect(copy).toContain('其余关键行为尽量一次批查');
   expect(copy).toContain('项目必测项');
   expect(copy).toContain(id==='dsh'?'仅供复制':'图片 1');
+  if (id!=='dsh') expect(copy).toContain('其余附件按用户指定用途');
   expect(copy.length).toBeLessThan(240);
   expect(validationAdvice(id,'整理文案',{checks:true})).toBe('');
   expect(validationAdvice(id,'web',{checks:false,page:true})).toBe('');
@@ -78,6 +81,45 @@ it('respects disabled hints and still identifies the approved file',()=>{
   const reply=validationAdvice('codex','网站',{checks:true,image:true,repair:true,page:true});
   expect(reply).toContain('图片 1');
   expect(reply).not.toMatch(/7 种尺寸|聚焦失败|工具检查/);
+});
+it.each([
+  ['把生成的新图和附件的方形封面原样复制到开发副本。不要安装依赖。',true],
+  ['把两张图都原样保留',true],
+  ['请原样复制两张图片',true],
+  ['Please copy both images as-is.',true],
+  ['Use the two images unchanged.',true],
+  ['使用新图做页面。仅原样复制新图，不要复制附件。',false],
+  ['两张图做参考，原样复制生成图',false],
+  ['附件仅供参考。两张图原样复制',false],
+  ['只要求新图原样复制，原附件可以转换。',false],
+  ['Do not copy both images as-is.',false],
+  ['Never copy both images as-is.',false],
+  ['Do not save both images unchanged.',false],
+  ['Copy the banner as-is. The other upload is for reference only.',false],
+  ['不能把两张图原样复制',false],
+  ['无需将新图与封面原样复制',false],
+  ['12张图片原样复制',false],
+] as const)('limits the paired check to an explicit joint request, %s', (text,want)=>{
+  expect(requestsImagePair(text)).toBe(want);
+});
+it('checks the two distinct blobs against one commit and names only the missing original for repair',async()=>{
+  const dir=makeRepo();
+  try {
+    const a=Buffer.from('banner'), b=Buffer.from('cover');
+    const signal=new AbortController().signal;
+    writeFileSync(join(dir,'banner.jpg'),a);
+    writeFileSync(join(dir,'cover.jpg'),a);
+    git(dir,'add','banner.jpg','cover.jpg');
+    git(dir,'commit','-m','one original duplicated');
+    const head=git(dir,'rev-parse','HEAD');
+    writeFileSync(join(dir,'cover.jpg'),b);
+    const checks=await verifyOriginals(dir,head,[a,b],signal);
+    expect(checks.map(c=>[c.name,c.state])).toEqual([['新图原件','passed'],['随附图片原件','failed']]);
+    expect(problem(checks[1])).toBe('缺少原图');
+    expect(verificationFeedback(checks)).toContain('失败 随附图片原件');
+    expect(verificationFeedback(checks)).not.toContain('失败 新图原件');
+    expect((await verifyOriginals(dir,'HEAD',[a,b],signal)).map(c=>c.state)).toEqual(['skipped','skipped']);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 it('applies exact image inclusion only on request and to committed regular files',async()=>{
   expect(requestsOriginal('把本轮 Gemini 新图原样复制到网站并作为主视觉')).toBe(true);

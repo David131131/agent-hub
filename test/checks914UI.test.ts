@@ -10,6 +10,7 @@ it('translates the local screen and sound checks without changing the persisted 
   const progress='页面验收 · 视口 3/7 · 浅色与深色';
   setLanguage('en');
   expect(checkTitle(layout.name)).toBe('Page · Layout');
+  expect(checkTitle('随附图片原件')).toBe('Original attached image');
   expect(checkDetail(layout)).toBe('Horizontal overflow · 390×844 dark 16 px, 320×568 light 2 px');
   expect(checkDetail(audio)).toContain('Sound quality was not assessed');
   expect(activityLabel(progress)).toContain('3/7 in light and dark');

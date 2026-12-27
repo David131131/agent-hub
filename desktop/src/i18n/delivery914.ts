@@ -17,6 +17,7 @@ export const delivery914: Readonly<Record<string,string>> = {
   '批量检查静态页面': 'Checking the static site',
   '页面验收 · 视口 {0}/7 · 浅色与深色': 'Checking viewport {0}/7 in light and dark modes',
   '新图原件': 'Original generated image',
+  '随附图片原件': 'Original attached image',
   '文件完整性': 'File integrity',
   '功能验收': 'Functional checks',
   '自动验收': 'Automated checks',

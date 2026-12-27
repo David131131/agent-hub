@@ -3,7 +3,7 @@ import { delivery914 } from './delivery914.js';
 
 // Translate only known host receipts, never arbitrary commands, member output
 // or free-form logs. Keep the source text in storage and in repair evidence.
-const checks = new Set(['文件完整性','功能验收','自动验收','新图原件','静态入口与本地资源',
+const checks = new Set(['文件完整性','功能验收','自动验收','新图原件','随附图片原件','静态入口与本地资源',
   '页面验收 · 布局','页面验收 · 资源','页面验收 · 频道','页面验收 · 播放','页面验收 · 控制台']);
 
 export function checkTitle(name:string) {

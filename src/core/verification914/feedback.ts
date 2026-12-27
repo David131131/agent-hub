@@ -17,7 +17,7 @@ export function verificationFeedback(checks: readonly Check[]): string {
   for (const check of checks) {
     totals[check.state]++;
     if ((check.state !== 'failed' && check.state !== 'skipped') || notes.size >= 8) continue;
-    if (check.name === '新图原件') {
+    if (check.name === '新图原件' || check.name === '随附图片原件') {
       const failed = check.state === 'failed';
       const note = failed ? '未在候选文件中找到本次要求的原图' : '无法核对候选中的图片原件';
       notes.add((failed ? '失败 ' : '缺项 ') + check.name + (check.detail === note ? ' ' + note : ''));

@@ -264,6 +264,35 @@ it('keeps media and development usage together on a classic, explicitly approved
   expect(projects.states[0].messages.find(m=>m.id===id)?.planningUsage).toEqual(completed.planningUsage);
 },60000);
 
+it('checks both approved originals when the user requests the new banner and attached cover unchanged',async()=>{
+  const request='让 Gemini 参考附件中的专辑封面生成一张新横幅。请 Codex 把生成的新图和附件的方形封面原样复制到开发副本，制作播放器。';
+  modelPlan={...plan,tasks:[{...plan.tasks[0],instructions:'原样复制两张图片，分别做横幅和封面。'}]};
+  const prompts:string[]=[];
+  projects.stopAll();
+  codex=new MockAdapter('codex',(prompt,o)=>{
+    prompts.push(prompt);
+    images=(o.images??[]).map(name=>readFileSync(name));
+    writeFileSync(join(o.cwd,'hero.png'),images[0]);
+    writeFileSync(join(o.cwd,'cover.png'),images[1]);
+    writeFileSync(join(o.cwd,'index.html'),'<img src="hero.png"><img src="cover.png">');
+    return {text:'已接入。',tokens:72,sessionId:randomUUID()};
+  },{version:'codex-cli 0.179.0'});
+  await reopen();
+  await projects.chat(dir,request,undefined,cid,{mode:'chat',files:[example],shareReferences:true});
+  await idle();
+  if(failure)throw failure;
+  const r=await record();
+  expect(receipts).toHaveLength(1);
+  expect(images).toEqual([created.bytes,example.bytes]);
+  expect(prompts).toHaveLength(1);
+  expect(r.tasks[0].round?.checks).toEqual(expect.arrayContaining([
+    expect.objectContaining({name:'新图原件',state:'passed'}),
+    expect.objectContaining({name:'随附图片原件',state:'passed'}),
+  ]));
+  expect(prompts[0]).not.toContain('其他附件仅供参考');
+  expect(r.usage).toMatchObject({calls:3,tokens:116});
+},60000);
+
 it.each([['codex','claude'],['gemini','gemini'],['gemini','codex']] as const)(
   'delivers %s art to %s natively, including the same vendor in separate roles',async(artist,member)=>{
     const appointed={...plan,tasks:[{...plan.tasks[0],agent:member}]};
@@ -301,6 +330,7 @@ it.each([['codex','claude'],['gemini','gemini'],['gemini','codex']] as const)(
       expect.objectContaining({name:'新图原件',state:'passed'}),
       expect.objectContaining({name:'页面验收 · 布局',state:'passed'}),
     ]));
+    expect(r.tasks[0].round?.checks?.some(c=>c.name==='随附图片原件')).toBe(false);
     expect(r.usage).toMatchObject({calls:3,tokens:115,planningCalls:1});
     expect(r.usage!.handoffMs).toBeGreaterThanOrEqual(0);
     expect(r.usage!.localChecks).toBeGreaterThanOrEqual(2);

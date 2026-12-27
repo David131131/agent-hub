@@ -14,7 +14,7 @@ import type { ImageApproval, ImageDecision, ImageOffer } from './imageHandoff.js
 import type { ReferencePin } from '../src/shared/references.js';
 import { referenceLine } from './taskReferences.js';
 import { resolveSealedChatFiles } from './referenceLibrary/index.js';
-import { requestsOriginal } from './workSessions/assetChecks.js';
+import { requestsImagePair, requestsOriginal } from './workSessions/assetChecks.js';
 import { loadConfig } from '../../src/core/config.js';
 import { inspectRepairSource } from '../../src/core/desktopRepair.js';
 import { normalizePlan } from '../../src/core/plan.js';
@@ -404,6 +404,10 @@ export class LeadCoordinator {
       (message.imageJob?.status==='generated' || message.imageJob?.flow?.state==='recovered');
     const single=grant.tasks.length===1 && grant.tasks[0].member;
     const copyFor=single && providerId(single)==='dsh' && !grant.backupMembers?.length ? single : undefined;
+    const reference=pins.length===2 ? pins[1] : undefined;
+    const pair=single && !copyFor && !grant.backupMembers?.length && reference?.kind==='image' &&
+      user?.files?.length===1 && user.files[0].id===reference.id &&
+      acceptsReference(single,reference.name) && requestsImagePair(user.content);
     return {
       batchPage:settings(dir).verification.browserChecks===false ? undefined : this.batchPage,
       primaryImage:isImage ? {
@@ -411,6 +415,9 @@ export class LeadCoordinator {
         exact:grant.tasks.length===1 && !!user && requestsOriginal(user.content) &&
           (!!copyFor || acceptsReference(grant.tasks[0].member,primary.name)),
         bytes:async()=> (await resolveSealedChatFiles(dir,grant.projectKey,grant.conversationId,[primary]))[0].bytes,
+        companion:pair && reference
+          ? async()=> (await resolveSealedChatFiles(dir,grant.projectKey,grant.conversationId,[reference]))[0].bytes
+          : undefined,
       } : undefined,
     };
   }
