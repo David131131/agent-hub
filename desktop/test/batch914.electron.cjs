@@ -55,7 +55,7 @@ async function main() {
   const run = async (label, html, cancel = false) => {
     put('index.html', '<!doctype html><meta charset="utf-8"><style>body{margin:0}</style>' + html);
     const controller = new AbortController(), progress = [];
-    const start = performance.now();
+    const start = performance.now(), before = windows;
     const checks = await checkLocalPage({
       root, signal: controller.signal,
       progress(line) {
@@ -64,6 +64,7 @@ async function main() {
       },
     });
     assert.doesNotMatch(JSON.stringify([checks, progress]), /private-value|fixture-secret|credential|127\.0\.0\.1|hub-preview|agent-hub-batch914|unauthorized/i);
+    assert.equal(windows - before, label === 'not static' ? 0 : 1, label);
     assert.equal(BrowserWindow.getAllWindows().length, 0);
     assert.equal(session.protocol.isProtocolHandled('hub-preview'), false);
     console.log(label, Math.round(performance.now() - start), 'ms', checks.map(c => [c.name, c.state, c.detail]));
@@ -152,6 +153,19 @@ async function main() {
     'for(const t of document.querySelectorAll("button")) t.setAttribute("aria-selected",String(t===b));' +
     'activeName.innerText="当前频道："+b.innerText;}</script>';
   await station('tabs', tabs, 'passed');
+  const tuning = tabs.replace('<h2 id="activeName">当前频道：河畔</h2>',
+    '<output><span>FM</span> <span id="dial">90.6</span> <span>MHz</span></output>')
+    .replace('activeName.innerText="当前频道："+b.innerText;', 'dial.innerText=b.innerText==="山谷"?"98.7":"90.6";');
+  await station('visible FM dial', tuning, 'passed');
+  await station('static dial', tuning.replace('98.7','90.6'), 'skipped');
+  await station('drift on restore', tuning.replace(':"90.6"', ':"91.2"'), 'skipped');
+  await station('hidden frequency', tuning.replace('id="dial"', 'id="dial" style="opacity:0"'), 'skipped');
+  await station('wrong unit', tuning.replace('MHz', 'km/h'), 'skipped');
+  await station('ambiguous frequency', tuning.replace('<output>', '<output>FM 96.8 MHz</output><output>'), 'skipped');
+  await station('unrelated numeric text', tuning.replace('<span>FM</span>', '').replace('<span>MHz</span>', ''), 'skipped');
+  await station('unchanged visible name', tuning.replace('<output>', '<h2>当前频道：河畔</h2><output>'), 'skipped');
+  await station('unsafe new station on hover', tuning.replace('b.onclick=()=>{', 'b.onclick=()=>{throw Error("unsafe");') +
+    '<script>document.querySelectorAll("button")[1].onmouseenter=()=>document.body.append("开通会员")</script>', 'skipped');
   await station('channel buttons', tabs.replace('role="tablist" aria-label="频道"','')
     .replaceAll('role="tab"', '').replaceAll('aria-selected','aria-pressed')
     .replaceAll('河畔','曲目 A').replaceAll('山谷','曲目 B'), 'passed');
@@ -193,7 +207,6 @@ async function main() {
   const blocked = await run('not static', welcome);
   assert.equal(blocked.checks[0].state, 'skipped');
   assert.equal(windows - 1, muted); // The stalled window never navigated.
-  assert.equal(windows, 27);
 }
 
 app.whenReady().then(main).then(() => finish(0), (error) => { console.error(error); finish(1); });

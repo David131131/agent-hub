@@ -13,6 +13,7 @@ export interface Station {
   choices: Choice[];
   current: number;
   confirmed: boolean;
+  frequency?: number;
 }
 
 // Closed, read-only function in the isolated world. No user selectors,
@@ -101,7 +102,38 @@ function station(): Station | null | undefined {
       if (parseFloat(css.fontSize) >= 8 && css.color !== 'rgba(0, 0, 0, 0)' && visible(el, range.getBoundingClientRect())) seen.add(i);
     }
   }
-  return { choices, current, confirmed: seen.size === 1 && seen.has(current) };
+  if (seen.size) return { choices, current, confirmed: seen.size === 1 && seen.has(current) };
+
+  // Some radios render only the current FM frequency outside the presets.
+  // Require an independent, explicitly labelled display and all its visible
+  // text, not an arbitrary number, animation or off-screen accessibility label.
+  const unconfirmed = { choices, current, confirmed: false };
+  if (!named.length || !/频道|电台|channel|station/i.test(named[0].getAttribute('aria-label')!)) return unconfirmed;
+  const outputs = document.querySelectorAll<HTMLElement>('output,[role=status]');
+  if (outputs.length > 16) return unconfirmed;
+  let frequency: number | undefined;
+  for (const el of outputs) {
+    const match = /^FM\s*(\d{2,3}\.\d{1,2})\s*MHz$/i.exec(tidy(el.textContent));
+    if (!match) continue;
+    if (frequency !== undefined || named[0].contains(el) ||
+        el.closest('button,label,summary,[role=tab],[role=button],[role=radio]') ||
+        !visible(el) || el.childElementCount > 4) return unconfirmed;
+    const parts = [el, ...Array.from(el.children)];
+    for (const part of parts) {
+      if (!(part instanceof HTMLElement) || (part !== el && part.childElementCount)) return unconfirmed;
+      const css = getComputedStyle(part);
+      if (!visible(part) || css.clipPath !== 'none' || css.color === 'rgba(0, 0, 0, 0)' ||
+          parseFloat(css.fontSize) < 8) return unconfirmed;
+      for (const text of Array.from(part.childNodes)) {
+        if (text.nodeType !== Node.TEXT_NODE || !tidy(text.nodeValue)) continue;
+        range.selectNodeContents(text);
+        if (!visible(part, range.getBoundingClientRect())) return unconfirmed;
+      }
+    }
+    frequency = Number(match[1]);
+    if (frequency < 76 || frequency > 108) return unconfirmed;
+  }
+  return { choices, current, confirmed: frequency !== undefined, frequency };
 }
 
 // Only a freshly observed, unique safe probe ID may be clicked. Button
@@ -148,7 +180,8 @@ export async function checkChannel(wc: WebContents, probe: BrowserProbe, signal:
         if (!safe()) return;
         const page = await probe.observe();
         const current = await read();
-        if (current && sameStations(from, current, from.current) && current.confirmed === from.confirmed && safe())
+        if (current && sameStations(from, current, from.current) && current.confirmed === from.confirmed &&
+            current.frequency === from.frequency && safe())
           return channelTarget(page, current, index);
       };
       const hover = await target();
@@ -169,6 +202,8 @@ export async function checkChannel(wc: WebContents, probe: BrowserProbe, signal:
     if (!await click(other, first.current)) return skipped;
     const back = await read();
     if (!other.confirmed || !back?.confirmed || !sameStations(first, back, first.current) || !safe()) return skipped;
+    if (first.frequency !== back.frequency || (first.frequency === undefined) !== (other.frequency === undefined) ||
+        (first.frequency !== undefined && first.frequency === other.frequency)) return skipped;
     return { name, state: 'passed', detail: '抽查了一个频道的选中状态与可见内容变化，已切回原选项。' };
   } catch {
     signal.throwIfAborted();
