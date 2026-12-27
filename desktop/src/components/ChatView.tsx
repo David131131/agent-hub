@@ -1,4 +1,6 @@
 import { ImageHandoffCard } from './handoff914';
+import { imageDraftSource, restoreImageDraft } from './handoff914/imageDraft';
+import { isImageFailure } from '../../../src/core/nativeMedia/messages';
 import { ActivityClock } from './workSessions/ProgressLine';
 import { DraftAttachments } from './DraftAttachments';
 import { tr } from '../i18n/index.js';
@@ -24,7 +26,7 @@ import {previewCommand} from '../shared/previews';
 import { ReferencePicker } from './references';
 import { chatRecipients } from '../../../src/core/references/capabilities';
 import { imageIntent } from '../../../src/core/imageIntent';
-import { MediaControls, AssetCard, type MediaDraft } from './MediaControls';
+import { MediaControls, AssetCard, readAssetFile, type MediaDraft } from './MediaControls';
 import { MODES, inputKind, selectableAgent, validateSelection, type MediaRequest } from '../../../src/core/mediaTypes';
 import { isElectronRuntime } from '../services';
 import { DeliveryReport } from './DeliveryReport';
@@ -117,8 +119,9 @@ function MemoryBookmark({ msg, save }: { msg: ChatMessage; save?: (text: string)
   );
 }
 
-// Translate only the app-owned Gemini diagnosis. Leave CLI/user text as given.
+// Only translate app-owned diagnoses. Leave CLI/user text as given.
 function planningError(message:string) {
+  if (isImageFailure(message)) return tr(message);
   const match=/^Lead（(gemini(?:@[\p{L}\p{N}_-]+)?)）出错：Gemini 未能生成有效计划。(.+)$/u.exec(message);
   if(!match)return message;
   const reason=tr(match[2]);
@@ -298,12 +301,15 @@ export function ChatView({
     setMedia(next);
   };
   const inflight = useRef(false);
+  const imageSource = enabled && !localOnly && !isRunning && !isThinking && !token
+    ? imageDraftSource(messages, config.enabledAgents) : undefined;
+  const restorable = imageSource && !disabledProviders.has(providerId(imageSource.member)) ? imageSource : undefined;
   const draftVersion = useRef<symbol | undefined>(undefined);
   const members = config.enabledAgents.join();
   // Reading a selected file is asynchronous. Invalidate the selection even
   // if the user switches away and comes back before that read completes.
   const version = useMemo(() => Symbol(),
-    [dir, conversation.id, draftProjectKey, input, files, mode, agent, config.lead, members, draft.shareReferences, localOnly, token]);
+    [dir, conversation.id, draftProjectKey, input, files, mode, agent, config.lead, members, draft.shareReferences, localOnly, token, restorable?.id]);
   useLayoutEffect(() => {
     draftVersion.current = version;
     return () => { draftVersion.current = undefined; };
@@ -319,6 +325,24 @@ export function ChatView({
     }
   };
   const reuse = (f: File) => add([f]);
+  const restoreCreation = async () => {
+    if (!restorable || sending || inflight.current || mode!=='chat' || input || files.length) return;
+    const current = () => draftVersion.current===version;
+    inflight.current = true;
+    setSending(true);
+    try {
+      const next = await restoreImageDraft(restorable, f=>readAssetFile(dir,conversation.id,f), current);
+      if (!next || !current()) return;
+      update(next);
+      setInput(restorable.text);
+      composer.current?.focus();
+    } catch {
+      if (current()) setError(tr("参考素材已变化或无法读取，请重新选择。"));
+    } finally {
+      inflight.current = false;
+      setSending(false);
+    }
+  };
   const submit = async () => {
     const trimmed = input.trim();
     if ((!trimmed && !files.length) || disabled || inflight.current) return;
@@ -568,7 +592,10 @@ export function ChatView({
               }
 
               if (msg.artifact && !msg.plan && !msg.imageJob)
-                return <AssetCard key={msg.id} dir={dir} cid={conversation.id} asset={msg.artifact} again={reuse} enlarge={onPreview} />;
+                return <div key={msg.id}>
+                  <AssetCard dir={dir} cid={conversation.id} asset={msg.artifact} again={reuse} enlarge={onPreview} />
+                  {msg.planningUsage && <RequestUsage usage={msg.planningUsage} directImage/>}
+                </div>;
               if (msg.delivery) return <DeliveryReport inline key={msg.id} delivery={msg.delivery} runId={msg.runId}
                 summary={pairs.get(msg.id)}
                 onInspect={msg.runId && onInspect ? tab=>onInspect(msg.runId!,tab,msg.delivery?.comparison?.head) : undefined} />;
@@ -584,6 +611,13 @@ export function ChatView({
                     >
                       {msg.isError ? planningError(msg.content) : msg.content}
                     </div>
+                    {msg.planningUsage && isImageFailure(msg.content) && <div className="w-full min-w-0 max-w-lg">
+                      <RequestUsage usage={msg.planningUsage} directImage/>
+                    </div>}
+                    {restorable?.id===msg.id && mode==='chat' && !files.length && !input &&
+                      <button type="button" disabled={sending} onClick={restoreCreation}
+                        className="mt-2 text-xs text-activity hover:underline disabled:opacity-50"
+                        title={tr("仅恢复创作描述和参考图，不发送。")}>{tr("恢复生图草稿")}</button>}
                     {msg.isError && originals.has(msg.id) && <PlanningRecovery key={msg.id} usage={msg.planningUsage}
                       disabled={busy || !!files.length || mode!=='chat'} onRestore={()=>restore(msg)}/>}
                   </div>

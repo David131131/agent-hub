@@ -1,4 +1,18 @@
+import { imageFailure } from '../../../src/core/nativeMedia/messages.js';
+
+const noRetry = ' If a new image was saved, import it manually. No automatic retry or service switch was made.';
 export const delivery914: Readonly<Record<string,string>> = {
+  [imageFailure('capacity')]: 'No image received. The service is at capacity or has reached its quota.' + noRetry,
+  [imageFailure('timeout')]: 'The client timed out before returning an image.' + noRetry,
+  [imageFailure('denied')]: 'The native client denied an image generation or delivery step.' + noRetry,
+  [imageFailure('auth')]: 'No image received. Check that you are signed in to the native client.' + noRetry,
+  [imageFailure('missing')]: 'The client did not return a verifiable image.' + noRetry,
+  [imageFailure('invalid')]: 'The image was incomplete or could not be matched to this request.' + noRetry,
+  [imageFailure('copied')]: 'The agent returned the reference instead of a new image.' + noRetry,
+  '恢复生图草稿': 'Restore image draft',
+  '仅恢复创作描述和参考图，不发送。': 'Restore the prompt and reference images without sending.',
+  '参考素材已变化或无法读取，请重新选择。': 'A reference changed or could not be read. Select it again.',
+  '直接生图': 'Direct image generation',
   '静态入口与本地资源': 'Static pages and local assets',
   '批量检查静态页面': 'Checking the static site',
   '页面验收 · 视口 {0}/7 · 浅色与深色': 'Checking viewport {0}/7 in light and dark modes',

@@ -72,6 +72,36 @@ afterEach(async()=>{
   for(const path of [dir,home])rmSync(path,{recursive:true,force:true,maxRetries:3});
 });
 const record=async()=>coordinator.handle(dir,cid,latest().id,{type:'status',id:latest().coordinationId!}) as Promise<CoordinationRecord>;
+it.each(['gemini', 'codex'] as const)('reports a failed direct %s image attempt separately from a subsequent success',async agent=>{
+  let fail=true;
+  const artist=new MockAdapter(agent,(_,o)=>{
+    if(fail)return {ok:false,tokens:43,error:'HTTP 503',exitCode:1};
+    writeFileSync(join(o.cwd,'result.png'),created.bytes);
+    return {tokens:27};
+  });
+  if(agent==='gemini')gemini=artist;
+  else codex=artist;
+  await reopen();
+  const direct=()=>projects.chat(dir,'画一张封面',undefined,cid,{mode:agent==='codex'?'codex-image':'gemini-image',files:[example]});
+  await direct();
+  const first=latest();
+  expect(first.isError).toBe(true);
+  expect(first.planningUsage).toMatchObject({calls:1,planningCalls:0,failedCalls:1,tokens:43,rows:[{agent,stage:'media'}]});
+  expect(projects.states[0].messages.at(-2)).toMatchObject({demandId:first.demandId,agent});
+  expect(first.demandId).toBeTruthy();
+  fail=false;
+  await direct();
+  const second=latest();
+  expect(second.artifact?.kind).toBe('image');
+  expect(second.demandId).not.toBe(first.demandId);
+  expect(second.planningUsage).toMatchObject({calls:1,planningCalls:0,failedCalls:0,tokens:27,rows:[{agent,stage:'media'}]});
+  expect(claude.calls).toHaveLength(0);
+  expect(artist.calls).toHaveLength(2);
+  expect(receipts).toHaveLength(0);
+  await reopen();
+  expect(latest().planningUsage?.tokens).toBe(27);
+  expect(projects.states[0].messages.find(m=>m.id===first.id)?.planningUsage?.tokens).toBe(43);
+});
 it('uses one explicit approval, preserves the approved original and forwards the verified new file first',async()=>{
   await send();
   await idle();

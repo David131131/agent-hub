@@ -279,6 +279,22 @@ export function MediaControls({
   );
 }
 
+export async function readAssetFile(dir:string, cid:string, asset:Asset) {
+  const bytes = await getHubClient().readAsset!(dir, cid, asset.id);
+  const ext = asset.id.split('.').at(-1)!;
+  const type =
+    (
+      {
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        m4a: 'audio/mp4',
+        mp3: 'audio/mpeg',
+        mov: 'video/quicktime',
+      } as Record<string, string>
+    )[ext] ?? asset.kind + '/' + ext;
+  return new File([new Uint8Array(bytes)], asset.name, { type });
+}
+
 export function AssetCard({
   asset,
   dir,
@@ -300,21 +316,7 @@ export function AssetCard({
   const [obj, setObj] = useState('');
   const [error, setError] = useState('');
   const client = getHubClient();
-  const read = async () => {
-    const bytes = await client.readAsset!(dir, cid, asset.id);
-    const ext = asset.id.split('.').at(-1)!;
-    const type =
-      (
-        {
-          jpg: 'image/jpeg',
-          jpeg: 'image/jpeg',
-          m4a: 'audio/mp4',
-          mp3: 'audio/mpeg',
-          mov: 'video/quicktime',
-        } as Record<string, string>
-      )[ext] ?? asset.kind + '/' + ext;
-    return new File([new Uint8Array(bytes)], asset.name, { type });
-  };
+  const read = () => readAssetFile(dir, cid, asset);
   const failed = () => setError(tr("无法读取或预览文件，请检查本地记录。"));
   useEffect(() => {
     if (!open) return;

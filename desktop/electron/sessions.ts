@@ -700,7 +700,8 @@ export class ProjectSessions {
     const log = workspace.state.messages;
     const prior = log.at(-1);
     const previousUser = [...log].reverse().find(m => m.role === 'user');
-    const retry = !media && previousUser?.content === text && previousUser.demandId === prior?.demandId &&
+    const retry = !media && previousUser?.mediaMode !== 'codex-image' && previousUser?.mediaMode !== 'gemini-image' &&
+      previousUser?.content === text && previousUser.demandId === prior?.demandId &&
       (prior?.isError || prior?.planErrors?.length);
     // A local proposal is not a model turn. Sending the same request for a
     // deeper plan supersedes it without creating a duplicate open delegation.
@@ -712,6 +713,7 @@ export class ProjectSessions {
     }
     const id = reviseId ? log.find(m=>m.id===reviseId)?.demandId :
       restored || retry ? previousUser?.demandId : undefined;
+    const directImage = media?.mode === 'codex-image' || media?.mode === 'gemini-image';
     const scope: {id:string;skills:import('../../src/core/leadSkills/index.js').LeadSkill[];
       route?:ChatMessage['leadRoute']; lightIndex?:string; usage?:ChatMessage['planningUsage']} = { id:id && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id) ? id : newDemand(), skills:[] };
     let automatic: ImageApproval | undefined;
@@ -770,12 +772,22 @@ export class ProjectSessions {
             prompt += '\n\n' + style;
             onActivity(tr('正在创作音乐'), creator ?? reader);
           }
-          const output = await generateMedia(
+          const create = () => generateMedia(
             prompt,
             { ...media, agent: creator, files: hasRecording ? [] : media.files },
             hub?.adapters ?? meteredAdapters(dir, createAdapters(loadConfig(dir))),
             signal,
           );
+          // One receipt per explicit native creation. No planning call or
+          // hidden retry. Keep reported usage even if image delivery fails.
+          const started = Date.now();
+          const output = directImage ? await demand.run(scope, create).finally(async () => {
+            try {
+              const report = await usageReport(dir,'month',[],started);
+              const data = goalTotals(report.records,'',scope.id,report.incomplete);
+              if (data.calls) scope.usage = { ...data, elapsedMs: Math.max(0, Date.now()-started) };
+            } catch { /* A reporting error must not discard an image or mask the original error. */ }
+          }) : await create();
           signal.throwIfAborted();
           const name = `agent-hub-${Date.now()}.${output.ext}`;
           const artifact = storeAsset(workspace.state, output.bytes, name, output.kind, output.source);
@@ -960,10 +972,10 @@ export class ProjectSessions {
           meeting: result,
         };
       },
-      media ? { files, mediaMode: media.mode } : undefined,
+      media ? { files, mediaMode: media.mode, ...(directImage && { agent: creator }) } : undefined,
       creation ? creator : hub?.lead.readyAgent(),
       !!restored,
-      creation ? undefined : scope,
+      creation && !directImage ? undefined : scope,
     ).then(async () => {
       const message = workspace.state.messages.at(-1);
       if (!automatic?.start || !staged || !message || message.id!==staged.id || !message.plan ||

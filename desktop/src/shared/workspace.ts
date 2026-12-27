@@ -507,7 +507,7 @@ export class ProjectWorkspace {
     call: (
       ctx: JobContext<MeetingEvent> & { meeting: boolean; onActivity: (label: string, creator?: AgentId) => void },
     ) => Promise<LeadTurnResponse>,
-    extra?: Pick<ChatMessage, 'mediaMode' | 'files' | 'direct'>,
+    extra?: Pick<ChatMessage, 'mediaMode' | 'files' | 'direct' | 'agent'>,
     agent?: AgentId,
     recovering = false,
     demand?: {id:string;skills:string[];route?:ChatMessage['leadRoute'];usage?:ChatMessage['planningUsage']},

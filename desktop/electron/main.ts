@@ -223,6 +223,38 @@ function showAlert(target:NotificationTarget, title:string) {
   });
   notification.show();
 }
+// On macOS a visible window covered by another app can have its timers
+// reduced to one tick per minute. Keep active work and the final IPC flush
+// responsive. Return hidden, minimized and idle windows to normal throttling.
+let refreshWorkClock = () => {};
+function attachWorkClock(win: BrowserWindow) {
+  let check: NodeJS.Timeout | undefined;
+  function sync() {
+    clearTimeout(check);
+    if (win.isDestroyed() || win.webContents.isDestroyed()) return;
+    const active = !quitting && win.isVisible() && !win.isMinimized() && sessions.busy;
+    const view = win.webContents;
+    if (view.getBackgroundThrottling() === active) view.setBackgroundThrottling(!active);
+    // A lock can be released just after its final status notification.
+    if (active) check = setTimeout(sync, 2500).unref();
+  }
+  const schedule = () => {
+    clearTimeout(check);
+    check = setTimeout(sync, 0).unref();
+  };
+  refreshWorkClock = schedule;
+  win.on('show', schedule);
+  win.on('restore', schedule);
+  win.on('focus', schedule);
+  win.on('minimize', schedule);
+  win.on('hide', schedule);
+  win.once('closed', () => {
+    clearTimeout(check);
+    if (refreshWorkClock === schedule) refreshWorkClock = () => {};
+  });
+  sync();
+}
+
 function taskbarProgress() {
   if (!windows || !mainWindow || mainWindow.isDestroyed()) return;
   const active = sessions.states.filter(s => s.activity !== 'idle');
@@ -304,6 +336,7 @@ function projectReplied(dir: string) {
 const sessions: ProjectSessions = new ProjectSessions((update) => {
   if(update.reason!=='change'||update.state.activity==='idle') library.invalidate(update.state.path);
   if (hasNewReply(update)) projectReplied(update.state.path);
+  refreshWorkClock();
   taskbarProgress();
   desktop?.changed();
   if(update.reason==='finished')work.notify(update.state.path);
@@ -421,6 +454,7 @@ onUsageChanged(dir => {
   if (!quitting && view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:usageChanged', dir);
 });
 work.onChange=(dir,completed)=>{
+  refreshWorkClock();
   library.invalidate(dir);
   if (completed?.rounds.at(-1)?.phase === 'pending') projectReplied(dir);
   if(quitting){if(!sessions.busy)setImmediate(()=>app.quit());return;}
@@ -565,6 +599,7 @@ function createWindow() {
   }
 
   const win = mainWindow;
+  attachWorkClock(win);
   desktop?.attach(win, () => quitting || updates.installing);
   if (windows) {
     win.setMenuBarVisibility(false);

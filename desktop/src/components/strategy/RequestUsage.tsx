@@ -12,7 +12,7 @@ function time(ms?:number) {
   return <span className="whitespace-nowrap">{(ms/1000).toLocaleString(language(),{maximumFractionDigits:1})}{tr(" 秒")}</span>;
 }
 
-export function RequestUsage({usage:u}:{usage:GoalUsage}) {
+export function RequestUsage({usage:u,directImage=false}:{usage:GoalUsage;directImage?:boolean}) {
   const kind=new Map([
     ['lead',tr("对话与规划")],['task',tr("执行任务")],['consultation',tr("成员咨询")],['meeting',tr("全员评审")],
     ['adaptive',tr("动态复核")],['repair',tr("自动修复")],['conflict',tr("解决冲突")],['review',tr("总结")],
@@ -31,7 +31,7 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
       <strong>{tr("完整需求用量")} · {total}</strong>
       {summary.incomplete && <span className="text-warn"> · {tr("报告不完整")}</span>}
       <span className="block text-pretty text-ink-secondary">
-        <span>{planning} · {tokens(summary.planning)}</span>
+        {directImage && !u.planningCalls ? <span>{tr("直接生图")}</span> : <span>{planning} · {tokens(summary.planning)}</span>}
         {!!summary.mediaCalls && <span> · {tr("媒体 {0} 次",summary.mediaCalls)} · {tokens(summary.media)}</span>}
         {!!summary.executionCalls && <span> · {tr("执行 {0} 次",summary.executionCalls)}
           {(!summary.pending || summary.execution!=null) && <> · {tokens(summary.execution)}</>}</span>}
