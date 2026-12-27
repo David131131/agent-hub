@@ -96,7 +96,7 @@ export async function checkAssets(binding:Binding,root:string,head:string,checks
   try {
     signal.throwIfAborted();
     assertProject(root,key);
-    const results=await binding.batchPage({root,signal,progress});
+    const results=await binding.batchPage({root,signal,progress,...(binding.extendedPage === true ? {extended:true} : {})});
     if(!results.length) throw Error();
     checks.push(...results);
   } catch {

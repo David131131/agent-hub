@@ -23,6 +23,7 @@ import { agentMeta, canHostHub, providerId } from '../../../src/core/registry.js
 import { workRoot } from '../../../src/core/review.js';
 import { checkBudget, withTurnLimit } from '../../../src/core/usageStore.js';
 import { checkStatus, discoverChecks, verify } from '../../../src/core/verification.js';
+import { validationPlan } from '../../../src/core/validation915/plan.js';
 import { validationAdvice } from '../../../src/core/validationAdvice.js';
 import { approvedCopy, checkAssets } from './assetChecks.js';
 import {
@@ -126,6 +127,11 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
   const { session } = item;
   const { hub, mode, approve, ask } = sessions.repairContext(dir, cid);
   const { member, recipient, version } = target;
+  const validation = validationPlan(round.prompt, hub.config.verification, {
+    page: !!input.binding?.batchPage,
+    extended: input.binding?.extendedPage,
+  });
+  round.validation = validation.summary;
   const seed = input.inherited;
   const pin = input.binding?.autonomy && { ...input.binding.autonomy };
   const continuing = pin?.kind === 'continue';
@@ -225,6 +231,7 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
   const policy: WorkerPolicy = {
     mode: 'ask',
     approve: async (request, abort) => {
+      progress.resetValidation();
       round.awaitingApproval = true;
       if (request.kind === 'worker') stage('preparing', '等待你批准本次执行');
       else notify();
@@ -294,6 +301,7 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
         if ((await G.headSha(targetDir)) !== head || !(await G.isClean(targetDir))) throw stale();
         if (continuation.previousChecks) requireFailedChecks(continuation.previousChecks, checks);
         round.checks = checks.map((c) => ({ ...c, detail: c.detail && redactText(c.detail).slice(-3000) }));
+        validation.summary.local = checks.filter(c=>c.state!=='skipped').length;
         round.verification = checkStatus(checks);
         return { checks: round.checks, status: round.verification };
       },
@@ -329,8 +337,7 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
       const { prompt: initialPrompt, tag } = workPrompt(
         round, pin ? [] : session.rounds, resumeId, seed, input.evidence?.head, continuing,
         validationAdvice(member.id,round.prompt,{
-          checks:hub.config.verification.enabled,
-          page:!!input.binding?.batchPage && hub.config.verification.browserChecks !== false,
+          ...validation.advice,
           image:!!input.binding?.primaryImage && input.binding.primaryImage.name===input.files?.[0]?.name && !resumeId,
           repair:pin?.kind==='repair',
         }),
@@ -382,6 +389,7 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
             const invoke = async (images?: string[]) => {
               const bridge = round.liveInput
                 ? guidanceBridge({
+                    onInstruction:progress.resetValidation,
                     dir,
                     session,
                     round,
@@ -499,6 +507,7 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
               ? undefined
               : async (request, stop) => {
                   guard();
+                  progress.resetValidation();
                   progress.clear();
                   round.phase = 'waiting';
                   step('等待你在主对话中回应协助请求');
@@ -563,7 +572,7 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
                 guard();
               },
               usageTag: tag,
-              ...progress.observe(cwd, checkout.key),
+              ...progress.observe(cwd, checkout.key, validation.observe),
             },
           );
         const execute = () => member.engine === 'hub' && input.grouped ? withHubCapacity(sharedSlot, work) : work();

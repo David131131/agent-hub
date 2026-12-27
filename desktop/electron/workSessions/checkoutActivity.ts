@@ -5,7 +5,8 @@ import { skippedDirs } from '../../../src/core/verification.js';
 
 // A change notice is a hint only. Never open a child path, copy names into
 // a round, enumerate the tree, or let an unavailable watcher stop a worker.
-export function watchCheckout(cwd: string, key: string, changed: (names: string[]) => void) {
+export function watchCheckout(cwd: string, key: string, changed: (names: string[]) => void,
+  observation?: { watch(available: boolean): void; reset(): void }) {
   const batch = new Set<string>();
   let closed = false;
   let watcher: FSWatcher | undefined;
@@ -37,10 +38,14 @@ export function watchCheckout(cwd: string, key: string, changed: (names: string[
     try {
       current = stat();
     } catch {
+      observation?.watch(false);
       return close();
     }
     if (!current.isDirectory() || current.dev !== initial.dev || current.ino !== initial.ino ||
-        current.birthtimeNs !== initial.birthtimeNs) return close();
+        current.birthtimeNs !== initial.birthtimeNs) {
+      observation?.watch(false);
+      return close();
+    }
     if (event || current.mtimeNs !== modified) {
       modified = current.mtimeNs;
       const names = [...batch];
@@ -50,6 +55,7 @@ export function watchCheckout(cwd: string, key: string, changed: (names: string[
   }
   function unavailable() {
     if (closed || fallback) return;
+    observation?.watch(false);
     watcher?.close();
     watcher = undefined;
     // Restricted macOS hosts can reject fs.watch asynchronously. One root
@@ -61,13 +67,17 @@ export function watchCheckout(cwd: string, key: string, changed: (names: string[
     // Linux's recursive fs.watch would enumerate the entire checkout.
     const recursive = process.platform === 'darwin' || process.platform === 'win32';
     watcher = watch(cwd, { persistent: false, recursive }, (_event, name) => {
-      if (closed || fallback || !name || name === root || name.length > 512) return;
+      if (closed || fallback) return;
+      // Invalidate a repeat hint immediately, before the display debounce.
+      observation?.reset();
+      if (!name || name === root || name.length > 512) return;
       const parts = name.split(/[\\/]/);
       if (parts.some(part => !part || part.startsWith('.') || skippedDirs.has(part))) return;
       if (batch.size < 32) batch.add(parts.join('/'));
       if (!pending) pending = setTimeout(() => check(true), 400).unref();
     });
     watcher.on('error', unavailable);
+    observation?.watch(recursive);
   } catch {
     unavailable();
   }

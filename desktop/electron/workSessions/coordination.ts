@@ -23,7 +23,8 @@ import { groupOwner, inheritedSource } from './groups.js';
 
 export type CoordinationHooks = {
   primaryImage?: import('./assetChecks.js').ApprovedImageFile;
-  batchPage?: (input:{root:string;signal:AbortSignal;progress?:(line:string)=>void}) =>
+  extendedPage?: boolean;
+  batchPage?: (input:{root:string;signal:AbortSignal;progress?:(line:string)=>void;extended?:boolean}) =>
     Promise<import('../../../src/core/verification.js').Check[]>;
   references?: (member: TaskGrant['member'], signal: AbortSignal) => Promise<import('../../../src/core/mediaTypes.js').Upload[]>;
   confirmBudget?: (used: number, missing: number, label: string, signal: AbortSignal) => Promise<boolean>;
@@ -33,6 +34,7 @@ export type CoordinationHooks = {
 // Passed only by the coordinator, never parsed from WorkCommand or stored.
 export interface Binding extends TurnLimit {
   primaryImage?:CoordinationHooks['primaryImage'];
+  extendedPage?:boolean;
   batchPage?:CoordinationHooks['batchPage'];
   autonomy?: { kind: 'stage' | 'repair' | 'handoff' | 'continue'; owner: string; runId: string; head: string };
   requireNativeResume?: boolean;
@@ -518,6 +520,7 @@ class Job {
       grantId: grant.id,
       primaryImage:this.hooks.primaryImage,
       batchPage:this.hooks.batchPage,
+      extendedPage:this.hooks.extendedPage,
       fileChecks: this.files,
       beforeTurn: async () => {
         guard();

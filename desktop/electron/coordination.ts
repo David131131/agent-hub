@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { agentMeta, providerId, type AgentId } from '../../src/core/registry.js';
 import { leadRecipient } from '../../src/core/leadRecipient.js';
 import { acceptsReference } from '../../src/core/references/capabilities.js';
+import { offerInteractions } from '../../src/core/validation915/plan.js';
 import { skillSettings } from '../../src/core/leadSkills/index.js';
 import type { ImageApproval, ImageDecision, ImageOffer } from './imageHandoff.js';
 import type { ReferencePin } from '../src/shared/references.js';
@@ -174,7 +175,12 @@ export function approvalText(dir: string, setup: CoordinationSetup, grant: Coord
 }
 
 export type ImageConfirm = (title:string,detail:string,signal:AbortSignal)=>Promise<ImageDecision>;
+function pageApproval(extended: boolean) {
+  const base = tr('如有静态首页，将离线检查布局与控制台，静音抽查播放和暂停，并尝试切换及还原一个标注清楚的频道或曲目。');
+  return extended ? base + '\n' + tr('还将在临时离线页面抽查可识别的音量与静音、搜索与筛选、收藏与刷新、主题和键盘操作，并尝试还原。不更改系统音量，不使用真实账号。') : base;
+}
 type ApprovedImage = {
+  extended: boolean;
   signal:AbortSignal;
   demandId:string; userId:string; artist:AgentId; deadline:number; config:string;
   route:string; pins:ReferencePin[]; decisionAt:number;
@@ -361,6 +367,7 @@ export class LeadCoordinator {
     try { bound=bindTasks(plan,setup,choice); } catch {return;}
     const route=imageRoute(setup,plan,choice);
     const configKey=imageConfig(dir,artist);
+    const extended=!!this.batchPage && offerInteractions(config.verification,plan.goal,bound);
     const details=[
       tr('先由 {0} 使用原生工具生图一次。仅转交通过核验的新图。',agentMeta(artist).name),
       request.input.length ? tr('生图参考')+' · '+request.input.join(' / ') : tr('仅发送下列生图描述'),
@@ -369,7 +376,7 @@ export class LeadCoordinator {
       ...(fileOnly ? [tr('仅作资源文件，可复制到开发副本，不按多模态输入解析。')] : []),
       ...(references.length ? [tr('另行转交已选择的原件'), ...bound.map(t=>referenceLine(t.member,references))] : []),
       tr('以下开发授权只对这次生成的图片生效。生成失败、重启或内容变化后需要重新确认。'),
-      ...(this.batchPage && config.verification.enabled && config.verification.browserChecks!==false ? [tr('如有静态首页，将离线检查布局与控制台，静音抽查播放和暂停，并尝试切换及还原一个标注清楚的频道或曲目。')] : []),
+      ...(this.batchPage && config.verification.enabled && config.verification.browserChecks!==false ? [pageApproval(extended)] : []),
       approvalText(dir,setup,{...choice,id:'',revision:setup.revision,projectKey:setup.projectKey,
         conversationId:cid,messageId:userId,goal:plan.goal,base:setup.base,ref:setup.ref,tasks:bound,expiresAt:0}),
     ].join('\n\n');
@@ -378,7 +385,7 @@ export class LeadCoordinator {
     signal.throwIfAborted();
     if (answer!=='develop') return {decision:answer==='image'?'image':'cancel'};
     const decisionAt=Date.now();
-    const approved:ApprovedImage={artist,demandId,userId,signal,config:configKey,route,pins:references,
+    const approved:ApprovedImage={extended,artist,demandId,userId,signal,config:configKey,route,pins:references,
       decisionAt, deadline:decisionAt+choice.minutes*60000};
     let spent=false;
     return {decision:'develop',authorizedAt:decisionAt,start:async message=>{
@@ -410,6 +417,7 @@ export class LeadCoordinator {
       acceptsReference(single,reference.name) && requestsImagePair(user.content);
     return {
       batchPage:settings(dir).verification.browserChecks===false ? undefined : this.batchPage,
+      extendedPage:!!this.batchPage && offerInteractions(settings(dir).verification,grant.goal,grant.tasks),
       primaryImage:isImage ? {
         name:primary.name,copyFor,
         exact:grant.tasks.length===1 && !!user && requestsOriginal(user.content) &&
@@ -482,6 +490,7 @@ export class LeadCoordinator {
         if (!t.candidateHead) throw changed();
       }
     const extra=draft ? undefined : this.extraChecks(dir,grant,references);
+    if (image && extra?.extendedPage !== image.extended) throw changed();
     if (!draft) {
       for (const t of tasks)
         if (t.sessionId && t.candidateId) {
@@ -491,7 +500,7 @@ export class LeadCoordinator {
         }
       if (!image && !(await this.confirm(approvalReferences(grant, references,extra?.primaryImage?.copyFor) +
         (this.batchPage && settings(dir).verification.enabled && settings(dir).verification.browserChecks!==false ?
-          tr('如有静态首页，将离线检查布局与控制台，静音抽查播放和暂停，并尝试切换及还原一个标注清楚的频道或曲目。')+'\n\n' : '') +
+          pageApproval(!!extra?.extendedPage)+'\n\n' : '') +
         approvalText(dir, setup, grant)))) throw Error('已取消，没有开始协调。');
       const again = await this.prepare(dir, cid, mid);
       if (again.setup.revision !== grant.revision || again.setup.blocked) throw changed();
@@ -577,7 +586,7 @@ export class LeadCoordinator {
       if(!await this.confirm([
         ...(references.length ? [approvalReferences(grant, references,extra.primaryImage?.copyFor)] : []),
         ...(this.batchPage && settings(dir).verification.enabled && settings(dir).verification.browserChecks!==false
-          ? [tr('如有静态首页，将离线检查布局与控制台，静音抽查播放和暂停，并尝试切换及还原一个标注清楚的频道或曲目。')] : []),
+          ? [pageApproval(extra.extendedPage)] : []),
         tr('恢复未派发的阶段，不重做已完成的工作。'),dir,grant.goal,
         tr('沿用原授权，到期时间')+' '+new Date(grant.expiresAt).toLocaleString(),
         tr('剩余调用')+' '+(grant.callLimit-record.calls),

@@ -1,4 +1,6 @@
 import { legalPart } from '../editor/paths.js';
+import { observeChecks } from './validationMonitor.js';
+import type { NativeCheckEvent } from '../../../src/core/validationPolicy.js';
 import { watchCheckout } from './checkoutActivity.js';
 import { activityLabel, type ToolAction } from '../../../src/core/toolProgress.js';
 import type { WorkRound } from '../../src/shared/workSessions.js';
@@ -62,11 +64,16 @@ export function workProgress(round: WorkRound, signal: AbortSignal, notify: () =
       else notify();
     }
   }
-  function observe(cwd: string, key: string) {
+  let observer: ReturnType<typeof observeChecks> | undefined;
+  function resetValidation() { observer?.reset(); }
+  function observe(cwd: string, key: string, observeRepeats = false) {
+    const checks = observeChecks(round, observeRepeats, notify);
+    observer = checks;
     function executing(message: string) {
       if (!active() || round.phase !== 'running' || round.awaitingApproval) return;
       if (round.live?.stage === 'executing') return round.live;
       if (round.live?.stage !== 'dispatching') return;
+      checks.reset();
       stage('executing', message);
       const live = round.live;
       if (!live || !active()) return;
@@ -76,8 +83,9 @@ export function workProgress(round: WorkRound, signal: AbortSignal, notify: () =
         if (!active() || round.phase !== 'running' || round.live !== live || round.awaitingApproval) return;
         const latest = names.filter(codePath).reverse();
         if (latest.length) files.files = [...new Set([...latest, ...files.files])].slice(0, 16);
+        checks.reset();
         observed(live, 'lastFileAt');
-      });
+      }, checks);
       return live;
     }
     return {
@@ -85,13 +93,18 @@ export function workProgress(round: WorkRound, signal: AbortSignal, notify: () =
         const live = executing(event === 'spawn' ? '原生成员进程已启动' : '已收到成员输出');
         if (live && event === 'output') observed(live, 'lastOutputAt');
       },
+      onNativeCheck(event: NativeCheckEvent) {
+        if (active() && observer === checks && round.live?.stage === 'executing') checks.complete(event);
+      },
       onOutput(_chunk: string, _stream: 'stdout' | 'stderr', tool?: ToolAction) {
         // Free text and arbitrary JSON are never a tool event.
+        if (observer !== checks) return;
         const label = tool && activityLabel(tool);
         if (!label) return;
         const live = executing(label);
         if (!live) return;
         const now = Date.now();
+        checks.tool(tool!);
         round.lastToolAt = now;
         const changed = label !== round.activity.at(-1);
         // A single packet can contain hundreds of rapid tool changes. Keep
@@ -117,7 +130,7 @@ export function workProgress(round: WorkRound, signal: AbortSignal, notify: () =
   stage('preparing');
   signal.addEventListener('abort', clear, { once: true });
   return {
-    step, stage, clear, observe,
+    step, stage, clear, observe, resetValidation,
     dispose() {
       signal.removeEventListener('abort', clear);
       clear();

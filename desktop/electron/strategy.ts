@@ -99,6 +99,7 @@ export function mergedAssignment(plan:Plan,rows:TaskGrant[]):TaskGrant[]{
 }
 
 export interface GoalUsageContext {
+  validation?: GoalUsage['validation'];
   runIds?: readonly string[];
   verifiedAt?: number;
   checks?: readonly Check[];
@@ -188,6 +189,7 @@ export function goalTotals(
     incomplete: missing || details.some(r => r.tokens == null && !r.inFlight),
     rows: details,
   };
+  if (context.validation?.length) data.validation=context.validation;
   if (context.checks) data.localChecks = context.checks.filter(c =>
     c.state === 'passed' || c.state === 'failed' || c.state === 'existing').length;
   const verified = count(context.verifiedAt);
@@ -217,15 +219,20 @@ export function usageTiming(rows:UsageRecord[], start:number, end:number) {
 
 function executionContext(record: CoordinationRecord): GoalUsageContext {
   const checks = new Map<string, Check[]>();
+  const validation: NonNullable<GoalUsage['validation']> = [];
   for (const task of record.tasks ?? []) {
     const round = task.round;
-    if (round?.id) checks.set(round.id, round.checks ?? []);
+    if (round?.id && !checks.has(round.id)) {
+      checks.set(round.id, round.checks ?? []);
+      if (round.validation) validation.push(round.validation);
+    }
   }
   if (record.combination?.id) checks.set(record.combination.id, record.combination.checks ?? []);
   const events = record.progress?.events ?? [];
   return {
     runIds: [...checks.keys(), ...events.flatMap(e => e.roundId ? [e.roundId] : [])],
     checks: checks.size ? [...checks.values()].flat() : undefined,
+    validation,
   };
 }
 
@@ -246,7 +253,7 @@ async function readGoalUsage(dir: string, scope: GoalRequest): Promise<GoalUsage
     const validTime = verifiedAt != null && (start == null || verifiedAt >= start) &&
       (ended == null || verifiedAt <= ended);
     const data = goalTotals(report.records, grantId, demandId, report.incomplete, workerCalls,
-      { runIds: scope.runIds, checks: scope.checks, verifiedAt: validTime ? verifiedAt : undefined });
+      { runIds: scope.runIds, validation:scope.validation, checks: scope.checks, verifiedAt: validTime ? verifiedAt : undefined });
     if (localPlan) data.localPlan = true;
     if (demandId && !data.planningCalls && !localPlan) data.incomplete = true;
     if (ended != null && start != null && demandId) {

@@ -7,6 +7,7 @@ type Request = Extract<WorkCommand, { type: 'steer' }>;
 export type Guide = (request: Request) => Promise<void>;
 
 interface Context {
+  onInstruction?: () => void;
   dir: string;
   session: WorkSession;
   round: WorkRound;
@@ -65,6 +66,7 @@ export function guidanceBridge(ctx: Context) {
     current();
     checkBudget(dir);
     const receipt: NonNullable<WorkRound['guidance']>[number] = { id, text, at: Date.now(), status: 'sending' };
+    ctx.onInstruction?.();
     round.guidance = [...(round.guidance ?? []), receipt];
     try {
       ctx.save();

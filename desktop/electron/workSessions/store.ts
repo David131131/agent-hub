@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
+import { validationModes } from '../../../src/core/validationPolicy.js';
 import { referenceUploads } from '../referenceCommands.js';
 import { atomicJson } from '../../../src/core/configFiles.js';
 import { agentIdSchema } from '../../../src/core/agentSchema.js';
@@ -75,7 +76,23 @@ const check = z.object({
   detail: z.string().optional(),
   durationMs: count.optional(),
 });
+// Optional and bounded. Unknown trace data never becomes a permission,
+// an instruction or a reason to discard an otherwise usable old session.
+const validation = z.object({
+  mode: z.enum(validationModes),
+  scope: z.enum(['focused','standard','investigation']),
+  checks: count, local: count.optional(), extended: z.boolean().optional(),
+  repeat: z.object({
+    level: z.enum(['observe','repeat','wrap']),
+    kind: z.enum(['test','typecheck','build','lint']),
+    result: z.enum(['passed','failed']),
+    count: count,
+  }).optional(),
+  self: z.object({tokens:count, total: count, method:z.enum(['reported','estimated'])})
+    .refine(v=>v.tokens<=v.total).optional(),
+}).refine(v=>!v.repeat || v.repeat.count<=v.checks).optional().catch(undefined);
 const round = z.object({
+  validation,
   id: runId,
   taskId: z.literal('work'),
   referenceNames: z.array(z.string().min(1).max(255)).max(5).optional(),
