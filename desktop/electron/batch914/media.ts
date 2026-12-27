@@ -3,6 +3,7 @@ import type { WebContents } from 'electron';
 import type { Check } from '../../../src/core/verification.js';
 import type { BrowserProbe } from '../checks/contract.js';
 import { playerButton } from './results.js';
+import type { Interactions } from '../validation915/index.js';
 
 const name = '页面验收 · 播放';
 const skipped = (detail: string): Check => ({ name, state: 'skipped', detail });
@@ -24,7 +25,7 @@ const media = (wc: WebContents): Promise<ReturnType<typeof readMedia>> =>
   wc.executeJavaScriptInIsolatedWorld(17414, [{ code: '(' + readMedia.toString() + ')()' }]);
 
 export async function checkPlayer(wc: WebContents, probe: BrowserProbe, signal: AbortSignal,
-  activity: () => Promise<number>): Promise<Check | undefined> {
+  activity: () => Promise<number>, extra?: Interactions): Promise<Check | undefined> {
   const before = await media(wc);
   const page = await probe.observe();
   if (page.sensitive) return skipped('敏感页面未操作。');
@@ -47,6 +48,8 @@ export async function checkPlayer(wc: WebContents, probe: BrowserProbe, signal: 
     const second = await activity();
     const current = await media(wc);
     const active = wc.isCurrentlyAudible();
+    if (extra && first === 2 && second === 2) await extra.audio();
+    if (extra && !await extra.ready()) return skipped(uncertain);
     const controls = await probe.observe();
     const pause = playerButton(controls.controls, true);
     if (!pause || controls.sensitive || !current.interactive || !wc.isAudioMuted()) return skipped(uncertain);

@@ -13,11 +13,14 @@ import { checkPlayer } from './media.js';
 import { checkChannel } from './channels.js';
 import { installMonitor } from './signal.js';
 import { Findings, views, type Sample } from './results.js';
+import { Interactions } from '../validation915/index.js';
 
 interface Input {
   root: string;
   signal: AbortSignal;
   progress?: (line: string) => void;
+  /** True only after the main process obtained explicit extended consent. */
+  extended?: boolean;
 }
 
 const skipped = (detail: string): Check[] => [{ name: '页面验收 · 布局', state: 'skipped', detail }];
@@ -85,7 +88,7 @@ async function observe(wc: WebContents, probe: BrowserProbe, signal: AbortSignal
  * renderer-supplied URL, script, selector, command or action is accepted.
  * Unlike a visible PageView, this window must be muted BEFORE navigation.
  */
-export async function checkLocalPage({ root, signal: parent, progress }: Input): Promise<Check[]> {
+export async function checkLocalPage({ root, signal: parent, progress, extended }: Input): Promise<Check[]> {
   const deadline = AbortSignal.timeout(20_000);
   const signal = AbortSignal.any([parent, deadline]);
   const host = randomUUID();
@@ -171,10 +174,23 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
     const findings = await observe(wc, probe, signal, progress);
     if (!findings) return skipped('页面可能涉及敏感信息，已停止抽查。');
     signal.throwIfAborted();
-    const media = await checkPlayer(wc, probe, signal, activity);
     const clean = () => !attempted && !restricted && !deniedLocal && !uncaught &&
       wc.getURL() === page.url && probe!.issues().length === 0;
-    const channel = await checkChannel(wc, probe, signal, clean);
+    const extra = extended === true ? new Interactions({
+      wc, probe, signal, activity, allowed: clean,
+      async reload() {
+        signal.throwIfAborted();
+        assertProject(root, identity);
+        if (!clean() || !wc.isAudioMuted()) throw Error();
+        await wc.loadURL(page.url);
+        assertProject(root, identity);
+      },
+    }) : undefined;
+    const media = (!extra || await extra.ready()) ?
+      await checkPlayer(wc, probe, signal, activity, extra) : undefined;
+    const channel = (!extra || await extra.ready()) ?
+      await checkChannel(wc, probe, signal, clean) : undefined;
+    await extra?.finish(channel?.state === 'passed');
     await delay(100, undefined, { signal });
     probe.signal.throwIfAborted();
     assertProject(root, identity);
@@ -182,7 +198,8 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
     const checks = findings.check(uncaught, issues.some(x => x.kind === 'console'),
       restricted || issues.some(x => x.kind === 'network'), deniedLocal);
     if (media) checks.push(media);
-    if (channel) checks.push(channel);
+    if (channel && !extra?.results.some(c => c.name === channel.name)) checks.push(channel);
+    if (extra) checks.push(...extra.results);
     return checks;
   }
 
