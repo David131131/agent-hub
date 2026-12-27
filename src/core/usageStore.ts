@@ -47,6 +47,7 @@ const recordSchema = z.object({
   modelKey: z.string().regex(/^[a-f0-9]{64}$/).optional().catch(undefined),
   grantId: z.string().uuid().optional(),
   demandId: z.string().uuid().optional(),
+  phase: z.enum(['development', 'repair', 'verification']).optional(),
   continuation: z.enum(['native', 'history', 'fresh', 'steer']).optional(),
   tokenUsage: tokenDetails.optional().catch(undefined),
   contextChars: z.object({
@@ -255,7 +256,7 @@ async function dispatch<T extends AgentRunResult>(
 ): Promise<T> {
   if (usageSettings(dir).mode === 'local-only' && !isLocalAgent(key))
     throw Error('仅本地模式已阻止云端调用，请选择本机模型或更改工作模式。');
-  const entry: UsageRecord = recordSchema.parse({ ...tag, demandId: demand.getStore()?.id, agent: key, start: Date.now(), result: 'started' });
+  const entry: UsageRecord = recordSchema.parse({ ...tag, demandId: tag.demandId ?? demand.getStore()?.id, agent: key, start: Date.now(), result: 'started' });
   const file = reserve(dir, entry);
   activeFiles.add(file);
   changed(dir);
