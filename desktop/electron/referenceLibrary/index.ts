@@ -123,7 +123,7 @@ export function resolveReferences(dir: string, projectKey: string, refs: Referen
     (await lookup(files, refs)).loaded.map(({ pin, bytes }) => ({ name: pin.name, bytes })));
 }
 
-async function chatPins(files: Files, cid: string, raw: Asset[], persisted: boolean) {
+async function readChatFiles(files: Files, cid: string, raw: Asset[], persisted: boolean) {
   if (typeof cid !== 'string' || !uuid.test(cid) || !Array.isArray(raw) || raw.length > 5) throw changed();
   if (!raw.length) return [];
   const assets = raw.map(assetOf);
@@ -143,17 +143,35 @@ async function chatPins(files: Files, cid: string, raw: Asset[], persisted: bool
   checkContents(files, loaded);
   if (chats) files.verify(files.paths.current, chats.active);
   for (const record of records) files.verify(record.path, record);
-  return loaded.map(data => data.pin);
+  return loaded;
 }
 
 export function pinChatFiles(dir: string, projectKey: string, conversationId: string, assets: Asset[]) {
-  return guarded(dir, projectKey, files => chatPins(files, conversationId, assets, true));
+  return guarded(dir, projectKey, async files =>
+    (await readChatFiles(files, conversationId, assets, true)).map(data => data.pin));
 }
 
 /** Main-process only, immediately after storeAsset, before the originating user message
- * is persisted. The returned handles still cannot be used until the message exists. */
+ * is persisted. Normal library reads still require a matching saved message. */
 export function sealChatFiles(dir: string, projectKey: string, conversationId: string, assets: Asset[]) {
-  return guarded(dir, projectKey, files => chatPins(files, conversationId, assets, false));
+  return guarded(dir, projectKey, async files =>
+    (await readChatFiles(files, conversationId, assets, false)).map(data => data.pin));
+}
+
+/** Main-process dispatch only. The host must match the approved message, its
+ * original assets and project/channel before calling this. Never expose via IPC.
+ * Progress updates may replace the transcript while the approved files are read. */
+export function resolveSealedChatFiles(
+  dir: string, projectKey: string, cid: string, pins: ReferencePin[],
+): Promise<Upload[]> {
+  return guarded(dir, projectKey, async files => {
+    if (!Array.isArray(pins) || pins.length > 5) throw changed();
+    const expected = pins.map(pinOf);
+    if (expected.some(pin => pin.scope !== 'chat' || pin.conversationId !== cid)) throw changed();
+    const loaded = await readChatFiles(files, cid, expected, false);
+    if (loaded.some(({ pin }, index) => pin.revision !== expected[index].revision)) throw changed();
+    return loaded.map(({ pin, bytes }) => ({ name: pin.name, bytes }));
+  });
 }
 
 async function list(files: Files, command: Extract<ReferenceCommand, { type: 'list' }>): Promise<ReferenceResult> {
