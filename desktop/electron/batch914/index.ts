@@ -10,6 +10,7 @@ import { createBrowserProbe, watchIssues } from '../checks/browser.js';
 import type { BrowserProbe } from '../checks/contract.js';
 import { isPageOrigin, pageResources, scheme } from '../projectPreview.js';
 import { checkPlayer } from './media.js';
+import { checkChannel } from './channels.js';
 import { installMonitor } from './signal.js';
 import { Findings, views, type Sample } from './results.js';
 
@@ -20,7 +21,6 @@ interface Input {
 }
 
 const skipped = (detail: string): Check[] => [{ name: '页面验收 · 布局', state: 'skipped', detail }];
-const denyDownload = (event: { preventDefault(): void }) => event.preventDefault();
 
 // Only a closed function runs in the isolated world. Foreign URL load failures
 // are not proof that the candidate's local images are broken.
@@ -84,6 +84,8 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
   let probe: BrowserProbe | undefined;
   let ses: Electron.Session | undefined;
   let restricted = false, deniedLocal = false, uncaught = false, registered = false;
+  let attempted = false;
+  const prevent = (event: { preventDefault(): void }) => { attempted = true; event.preventDefault(); };
 
   async function run(): Promise<Check[]> {
     signal.throwIfAborted();
@@ -96,10 +98,10 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
     ses = session.fromPartition('agent-hub-offline-' + host, { cache: false });
     ses.enableNetworkEmulation({ offline: true });
     ses.setPermissionCheckHandler(() => false);
-    ses.setPermissionRequestHandler((_wc, _permission, reply) => reply(false));
+    ses.setPermissionRequestHandler((_wc, _permission, reply) => { attempted = true; reply(false); });
     ses.setDevicePermissionHandler(() => false);
-    ses.setDisplayMediaRequestHandler((_req, reply) => reply({}));
-    ses.on('will-download', denyDownload);
+    ses.setDisplayMediaRequestHandler((_req, reply) => { attempted = true; reply({}); });
+    ses.on('will-download', prevent);
     ses.webRequest.onBeforeRequest(({ url, method }, reply) => {
       const allow = method === 'GET' && isPageOrigin(url, host);
       if (!allow) restricted = true;
@@ -124,11 +126,11 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
     const wc = window.webContents;
     wc.setAudioMuted(true);
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
-    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
-    wc.on('will-navigate', e => e.preventDefault());
-    wc.on('will-frame-navigate', e => e.preventDefault());
-    wc.on('will-redirect', e => e.preventDefault());
-    wc.on('will-attach-webview', e => e.preventDefault());
+    wc.setWindowOpenHandler(() => { attempted = true; return { action: 'deny' }; });
+    wc.on('will-navigate', prevent);
+    wc.on('will-frame-navigate', prevent);
+    wc.on('will-redirect', prevent);
+    wc.on('will-attach-webview', prevent);
     wc.on('will-prevent-unload', e => e.preventDefault());
     // Initialise Chromium before attaching Runtime. A newly hidden window
     // has no renderer to acknowledge this command until its first document.
@@ -137,6 +139,7 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
     watchIssues(wc);
     // A page-controlled console.error is not a trustworthy exception receipt.
     wc.debugger.on('message', (_event, method, params) => {
+      if (method === 'Page.fileChooserOpened') attempted = true;
       if (method !== 'Runtime.exceptionThrown') return;
       const description = params?.exceptionDetails?.exception?.description;
       if (typeof description === 'string' &&
@@ -160,6 +163,9 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
     if (!findings) return skipped('页面可能涉及敏感信息，已停止抽查。');
     signal.throwIfAborted();
     const media = await checkPlayer(wc, probe, signal, activity);
+    const clean = () => !attempted && !restricted && !deniedLocal && !uncaught &&
+      wc.getURL() === page.url && probe!.issues().length === 0;
+    const channel = await checkChannel(wc, probe, signal, clean);
     await delay(100, undefined, { signal });
     probe.signal.throwIfAborted();
     assertProject(root, identity);
@@ -167,6 +173,7 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
     const checks = findings.check(uncaught, issues.some(x => x.kind === 'console'),
       restricted || issues.some(x => x.kind === 'network'), deniedLocal);
     if (media) checks.push(media);
+    if (channel) checks.push(channel);
     return checks;
   }
 
@@ -185,7 +192,7 @@ export async function checkLocalPage({ root, signal: parent, progress }: Input):
     if (window && !window.isDestroyed()) window.destroy();
     if (ses) {
       if (registered) ses.protocol.unhandle(scheme);
-      ses.off('will-download', denyDownload);
+      ses.off('will-download', prevent);
       ses.webRequest.onBeforeRequest(null);
       ses.setPermissionCheckHandler(null);
       ses.setPermissionRequestHandler(null);

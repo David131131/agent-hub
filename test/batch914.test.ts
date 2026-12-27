@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Control, Observation } from '../desktop/electron/checks/contract.js';
 import { Findings, playerButton, views, type Sample } from '../desktop/electron/batch914/results.js';
+import { channelTarget, sameStations, type Station } from '../desktop/electron/batch914/channels.js';
 import { verificationFeedback } from '../src/core/verification.js';
 
 type Adjust = (page: Observation, sample: Sample, index: number) => void;
@@ -122,5 +123,62 @@ describe('restricted playback controls', () => {
       { sensitive: true }, { sensitive: undefined }, { name: '播放并分享' }, { name: 'play next' },
       { disabled: true }, { href: '/music' }, { type: 'submit' }, { type: undefined }, { role: 'link' },
     ]) expect(playerButton([{ ...play, ...changed }], false)).toBeUndefined();
+  });
+});
+
+describe('offline station switching', () => {
+  function choice(current = 0, role = 'tab', type = 'button'): Station {
+    return {
+      current, confirmed: true,
+      choices: ['河畔', '山谷'].map((name, i) => ({ role, name, type, selected: current === i })),
+    };
+  }
+  function observation(state: Station): Observation {
+    return {
+      text: '频道', title: '', width: 800, height: 600, scrollWidth: 800, scrollHeight: 600,
+      brokenImages: 0, clipped: 0, covered: 0, lowContrast: 0, media: 0, sensitive: false,
+      controls: state.choices.map(({ role, type, name, selected }, i) => ({
+        id: i + 1, role, type, name, sensitive: false,
+        checked: role === 'radio' ? selected : undefined, selected: role === 'tab' ? selected : undefined,
+      })),
+    };
+  }
+  it('matches the unique fresh tab, radio, or channel button only', () => {
+    for (const state of [choice(), choice(0, 'radio', 'radio'), choice(0, 'radio'), choice(0, 'button')]) {
+      expect(channelTarget(observation(state), state, 1)).toBe(2);
+      expect(channelTarget(observation(state), state, 0)).toBeUndefined();
+    }
+  });
+  it('checks both the selected and next options again before using a probe ID', () => {
+    const state = choice();
+    for (const index of [0, 1]) {
+      for (const changed of [
+        { sensitive: true }, { sensitive: undefined }, { disabled: true }, { href: '/payment' },
+        { type: 'submit' }, { role: 'link' }, { name: '下载' }, { selected: index !== 0 },
+      ]) {
+        const page = observation(state);
+        Object.assign(page.controls[index], changed);
+        expect(channelTarget(page, state, 1)).toBeUndefined();
+      }
+    }
+    const page = observation(state);
+    expect(channelTarget({ ...page, sensitive: true }, state, 1)).toBeUndefined();
+    page.controls.push({ ...page.controls[1], id: 3 });
+    expect(channelTarget(page, state, 1)).toBeUndefined();
+    const radio = choice(0, 'radio', 'radio'), stale = observation(radio);
+    stale.controls[1].checked = true;
+    expect(channelTarget(stale, radio, 1)).toBeUndefined();
+  });
+  it('rejects a new list, duplicate choice or inconsistent selection during switch or restoration', () => {
+    expect(sameStations(choice(), choice(1), 1)).toBe(true);
+    expect(sameStations(choice(1), choice(), 0)).toBe(true);
+    expect(sameStations(choice(), choice(1, 'button'), 1)).toBe(false);
+    expect(sameStations(choice(), choice(), 1)).toBe(false);
+    const spoof = choice(1);
+    spoof.choices[0].selected = true;
+    expect(sameStations(choice(), spoof, 1)).toBe(false);
+    const duplicate = choice();
+    duplicate.choices[1].name = duplicate.choices[0].name;
+    expect(channelTarget(observation(duplicate), duplicate, 1)).toBeUndefined();
   });
 });
