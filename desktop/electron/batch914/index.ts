@@ -1,0 +1,192 @@
+import { randomUUID } from 'node:crypto';
+import { lstatSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { BrowserWindow, session, type WebContents } from 'electron';
+import { assertProject, projectKey } from '../../../src/core/projectIdentity.js';
+import type { Check } from '../../../src/core/verification.js';
+import { canonicalPath } from '../../../src/core/windowsPaths.js';
+import { createBrowserProbe, watchIssues } from '../checks/browser.js';
+import type { BrowserProbe } from '../checks/contract.js';
+import { isPageOrigin, pageResources, scheme } from '../projectPreview.js';
+import { checkPlayer } from './media.js';
+import { installMonitor } from './signal.js';
+import { Findings, views, type Sample } from './results.js';
+
+interface Input {
+  root: string;
+  signal: AbortSignal;
+  progress?: (line: string) => void;
+}
+
+const skipped = (detail: string): Check[] => [{ name: '页面验收 · 布局', state: 'skipped', detail }];
+
+// Only a closed function runs in the isolated world. Foreign URL load failures
+// are not proof that the candidate's local images are broken.
+async function sample(): Promise<Sample> {
+  await new Promise<void>(resolve => {
+    const timer = setTimeout(resolve, 220);
+    requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(); }));
+  });
+  const images = document.images;
+  let broken = 0, external = 0, pending = images.length > 512 ? 1 : 0;
+  for (let i = 0; i < Math.min(images.length, 512); i++) {
+    const img = images[i];
+    const src = img.currentSrc || img.src;
+    if (!src || !img.getClientRects().length || getComputedStyle(img).visibility !== 'visible') continue;
+    if (!img.complete) { pending++; continue; }
+    if (img.naturalWidth) continue;
+    const url = new URL(src, location.href);
+    if (url.protocol === location.protocol && url.host === location.host) broken++;
+    else external++;
+  }
+  return { width: innerWidth, height: innerHeight, dark: matchMedia('(prefers-color-scheme:dark)').matches, broken, pending, external };
+}
+
+async function observe(wc: WebContents, probe: BrowserProbe, signal: AbortSignal, progress?: Input['progress']) {
+  const findings = new Findings();
+  const read = (): Promise<Sample> =>
+    wc.executeJavaScriptInIsolatedWorld(17414, [{ code: '(' + sample.toString() + ')()' }]);
+  for (const [i, view] of views.entries()) {
+    signal.throwIfAborted();
+    probe.signal.throwIfAborted();
+    const { width, height, dark } = view;
+    if (!dark) progress?.('页面验收 · 视口 ' + (i / 2 + 1) + '/7 · 浅色与深色');
+    // The shared probe exposes three presets. The extra fixed sizes never
+    // cross IPC and use its own debugger connection, one command at a time.
+    await wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+      width, height, screenWidth: width, screenHeight: height, deviceScaleFactor: 1, mobile: false, scale: 1,
+    });
+    await wc.debugger.sendCommand('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }],
+    });
+    let state = await read();
+    if (state.pending) state = await read();
+    const page = await probe.observe();
+    if (page.sensitive) return;
+    findings.add(view, page, state);
+  }
+  return findings;
+}
+
+/**
+ * Main process only, after explicit consent bound to this candidate. No
+ * renderer-supplied URL, script, selector, command or action is accepted.
+ * Unlike a visible PageView, this window must be muted BEFORE navigation.
+ */
+export async function checkLocalPage({ root, signal: parent, progress }: Input): Promise<Check[]> {
+  const deadline = AbortSignal.timeout(20_000);
+  const signal = AbortSignal.any([parent, deadline]);
+  const host = randomUUID();
+  let window: BrowserWindow | undefined;
+  let probe: BrowserProbe | undefined;
+  let ses: Electron.Session | undefined;
+  let restricted = false, uncaught = false;
+
+  async function run(): Promise<Check[]> {
+    signal.throwIfAborted();
+    if (!isAbsolute(root) || !lstatSync(root).isDirectory() || lstatSync(join(root, 'package.json'), { throwIfNoEntry: false }))
+      return skipped('只支持本地静态页面入口。');
+    const identity = projectKey(root);
+    const page = await pageResources(canonicalPath(root), 'index.html', host, true);
+    signal.throwIfAborted();
+    assertProject(root, identity);
+    ses = session.fromPartition('agent-hub-offline-' + host, { cache: false });
+    ses.enableNetworkEmulation({ offline: true });
+    ses.setPermissionCheckHandler(() => false);
+    ses.setPermissionRequestHandler((_wc, _permission, reply) => reply(false));
+    ses.setDevicePermissionHandler(() => false);
+    ses.setDisplayMediaRequestHandler((_req, reply) => reply({}));
+    ses.on('will-download', event => event.preventDefault());
+    ses.webRequest.onBeforeRequest(({ url, method }, reply) => {
+      const allow = method === 'GET' && isPageOrigin(url, host);
+      if (!allow) restricted = true;
+      reply({ cancel: !allow });
+    });
+    ses.protocol.handle(scheme, async request => {
+      if (signal.aborted) return new Response(null, { status: 403 });
+      const response = await page.respond(request);
+      if (!response.ok) restricted = true;
+      return response;
+    });
+    window = new BrowserWindow({
+      width: 1440, height: 900, show: false, focusable: false, skipTaskbar: true, autoHideMenuBar: true,
+      webPreferences: {
+        session: ses, nodeIntegration: false, contextIsolation: true, webSecurity: true, sandbox: true,
+        disableDialogs: true, spellcheck: false, webviewTag: false, backgroundThrottling: false,
+        autoplayPolicy: 'document-user-activation-required', allowRunningInsecureContent: false, devTools: false,
+      },
+    });
+    const wc = window.webContents;
+    wc.setAudioMuted(true);
+    wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', e => e.preventDefault());
+    wc.on('will-frame-navigate', e => e.preventDefault());
+    wc.on('will-redirect', e => e.preventDefault());
+    wc.on('will-attach-webview', e => e.preventDefault());
+    wc.on('will-prevent-unload', e => e.preventDefault());
+    // Initialise Chromium before attaching Runtime. A newly hidden window
+    // has no renderer to acknowledge this command until its first document.
+    await wc.loadURL('about:blank');
+    signal.throwIfAborted();
+    watchIssues(wc);
+    // A page-controlled console.error is not a trustworthy exception receipt.
+    wc.debugger.on('message', (_event, method, params) => {
+      if (method !== 'Runtime.exceptionThrown') return;
+      const description = params?.exceptionDetails?.exception?.description;
+      if (typeof description === 'string' &&
+          /^(?:NetworkError|SecurityError|NotAllowedError|AbortError|TypeError: Failed to fetch)/.test(description)) {
+        restricted = true;
+      } else uncaught = true;
+    });
+    wc.debugger.attach();
+    await wc.debugger.sendCommand('Runtime.enable');
+    const activity = await installMonitor(wc, randomUUID()).catch(() => async () => -1);
+    signal.throwIfAborted();
+    if (!wc.isAudioMuted()) return skipped('未能确认预览静音。');
+    await wc.loadURL(page.url);
+    signal.throwIfAborted();
+    if (wc.getURL() !== page.url) return skipped('页面入口已变化。');
+    wc.debugger.detach();
+    probe = createBrowserProbe(wc);
+    await wc.debugger.sendCommand('Runtime.enable');
+    await wc.debugger.sendCommand('Page.setInterceptFileChooserDialog', { enabled: true });
+    const findings = await observe(wc, probe, signal, progress);
+    if (!findings) return skipped('页面可能涉及敏感信息，已停止抽查。');
+    signal.throwIfAborted();
+    const media = await checkPlayer(wc, probe, signal, activity);
+    await delay(100, undefined, { signal });
+    probe.signal.throwIfAborted();
+    assertProject(root, identity);
+    const issues = probe.issues();
+    const checks = findings.check(uncaught, issues.some(x => x.kind === 'console'), restricted || issues.some(x => x.kind === 'network'));
+    if (media) checks.push(media);
+    return checks;
+  }
+
+  let abort!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(Error());
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([run(), cancelled]);
+  } catch {
+    return skipped(parent.aborted ? '页面验收已取消。' : deadline.aborted ? '页面验收超时。' : '未能完成本地页面验收，请人工核对。');
+  } finally {
+    signal.removeEventListener('abort', abort);
+    void probe?.dispose().catch(() => {});
+    if (window && !window.isDestroyed()) window.destroy();
+    if (ses) {
+      ses.protocol.unhandle(scheme);
+      ses.webRequest.onBeforeRequest(null);
+      ses.setPermissionCheckHandler(null);
+      ses.setPermissionRequestHandler(null);
+      ses.setDevicePermissionHandler(null);
+      ses.setDisplayMediaRequestHandler(null);
+      void ses.closeAllConnections().catch(() => {});
+      void ses.clearStorageData().catch(() => {});
+    }
+  }
+}

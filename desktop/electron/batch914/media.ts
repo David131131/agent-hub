@@ -1,0 +1,79 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import type { WebContents } from 'electron';
+import type { Check } from '../../../src/core/verification.js';
+import type { BrowserProbe } from '../checks/contract.js';
+import { playerButton } from './results.js';
+
+const name = '页面验收 · 播放';
+const skipped = (detail: string): Check => ({ name, state: 'skipped', detail });
+const uncertain = '未取得完整的播放、暂停与声音活动证据。';
+
+// Run in a separate world. Return no URLs, script variables, track titles,
+// element text, file names or microphone data. Never unmute any output.
+function readMedia() {
+  const elements = document.querySelectorAll('audio,video');
+  const one = elements.length === 1 ? elements[0] as HTMLMediaElement : undefined;
+  return {
+    count: elements.length,
+    paused: one?.paused,
+    time: one?.currentTime,
+    interactive: !document.querySelector('form, input[type=file], [contenteditable=true], dialog[open]'),
+  };
+}
+const media = (wc: WebContents): Promise<ReturnType<typeof readMedia>> =>
+  wc.executeJavaScriptInIsolatedWorld(17414, [{ code: '(' + readMedia.toString() + ')()' }]);
+
+export async function checkPlayer(wc: WebContents, probe: BrowserProbe, signal: AbortSignal,
+  activity: () => Promise<number>): Promise<Check | undefined> {
+  const before = await media(wc);
+  const page = await probe.observe();
+  if (page.sensitive) return skipped('敏感页面未操作。');
+  const play = playerButton(page.controls, false);
+  if (!play && !before.count && !page.controls.some(c => /播放|^play$/i.test(c.name))) return;
+  if (!play || !before.interactive || before.count > 1 || before.paused === false || wc.isCurrentlyAudible())
+    return skipped(uncertain);
+
+  let audible = false;
+  const notice = (e: Electron.Event<Electron.WebContentsAudioStateChangedEventParams>) => { audible ||= e.audible; };
+  wc.on('audio-state-changed', notice);
+  try {
+    signal.throwIfAborted();
+    const idle = await activity();
+    if (!wc.isAudioMuted() || idle === 2) return skipped(uncertain);
+    await probe.perform({ type: 'click', id: play });
+    await delay(120, undefined, { signal });
+    const first = await activity();
+    await delay(200, undefined, { signal });
+    const second = await activity();
+    const current = await media(wc);
+    const active = wc.isCurrentlyAudible();
+    const controls = await probe.observe();
+    const pause = playerButton(controls.controls, true);
+    if (!pause || controls.sensitive || !current.interactive || !wc.isAudioMuted()) return skipped(uncertain);
+    signal.throwIfAborted();
+    await probe.perform({ type: 'click', id: pause });
+    await delay(150, undefined, { signal });
+    const ending = await activity();
+    await delay(180, undefined, { signal });
+    const ended = await activity();
+    for (let i = 0; i < 12 && wc.isCurrentlyAudible(); i++) await delay(80, undefined, { signal });
+    const after = await media(wc);
+    const advanced = before.count === 1 && current.paused === false && after.paused === true &&
+      typeof before.time === 'number' && typeof current.time === 'number' && current.time > before.time;
+    const stopped = (audible || active) && !wc.isCurrentlyAudible();
+    const restored = await probe.observe();
+    if (restored.sensitive || !wc.isAudioMuted()) return skipped(uncertain);
+    if (idle >= 0 && first === 2 && second === 2 && ending === 1 && ended === 1 &&
+        playerButton(restored.controls, false))
+      return { name, state: 'passed', detail: '页面已静音。播放时检测到音频信号，暂停后信号消失，未验证听感。' };
+    if (advanced && !stopped) return skipped('已观察到媒体时间推进并暂停，未核实声音活动。');
+    if (!stopped || !(advanced || (!current.count && active && playerButton(restored.controls, false))))
+      return skipped(uncertain);
+    return { name, state: 'passed', detail: '静音窗口中观察到播放后的音频活动与暂停后的停止，未验证听感。' };
+  } catch {
+    signal.throwIfAborted();
+    return skipped(uncertain);
+  } finally {
+    wc.off('audio-state-changed', notice);
+  }
+}
