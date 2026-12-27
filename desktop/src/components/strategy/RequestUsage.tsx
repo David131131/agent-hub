@@ -1,5 +1,6 @@
 import { language, tr } from '../../i18n';
 import { usageSummary } from '../leadRouting/usage';
+import { LocalMetrics, phaseLabel, ReasoningNote, TokenBreakdown } from '../handoff914/UsageMetrics';
 import { agentMeta } from '../../shared/types';
 import type { GoalUsage } from '../../shared/coordination';
 
@@ -25,7 +26,7 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
   const showMetrics=!summary.pending || !!u.reported || summary.incomplete;
   const planning=summary.local ? tr("本地推荐 · 规划 0 次") :
     u.planningCalls ? tr("规划 {0} 次",u.planningCalls) : tr("规划记录缺失");
-  return <details className="rounded-lg bg-canvas px-3 py-2 text-ink-secondary tabular-nums [overflow-wrap:anywhere]" data-request-usage="">
+  return <details className="@container mt-2 rounded-lg bg-canvas px-3 py-2 text-xs leading-relaxed text-ink-secondary tabular-nums [overflow-wrap:anywhere]" data-request-usage="">
     <summary className="cursor-pointer text-ink">
       <strong>{tr("完整需求用量")} · {total}</strong>
       {summary.incomplete && <span className="text-warn"> · {tr("报告不完整")}</span>}
@@ -42,9 +43,10 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
       <p>{tr("用量已报告 {0}/{1} 次",u.reported,u.calls)}
         {!!u.failedCalls && <> · {tr("其中失败调用")} · {tokens(summary.failedTokens)}</>}
       </p>
-      {showMetrics && <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+      {showMetrics && <div className="grid grid-cols-1 @[360px]:grid-cols-2 gap-x-2 gap-y-1">
         <span>{tr("输入")} · {count(u.input)}</span>
         <span>{tr("输出")} · {count(u.output)}</span>
+        <TokenBreakdown entry={u}/>
         <span>{tr("缓存读取")} · {count(u.cacheRead)}{summary.cacheInInput && <>{' '}{tr("（已计入输入）")}</>}</span>
         <span>{tr("累计调用耗时")} · {time(summary.duration)}</span>
         {!summary.pending && <>
@@ -52,7 +54,11 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
           <span>{tr("调用外时间（含等待）")} · {time(u.overheadMs)}</span>
         </>}
       </div>}
+      {(u.localChecks!=null || u.handoffMs!=null) && <div className="flex flex-wrap gap-x-3">
+        <LocalMetrics usage={u} time={time}/>
+      </div>}
       <div className="space-y-1 text-ink-secondary text-[11px] leading-relaxed">
+        <ReasoningNote usage={u}/>
         {showMetrics && <p>{summary.mediaCalls ? tr("含关联的规划、附件处理、创作和执行。缓存读取单列。") : tr("统计已关联的规划和执行。缓存读取单列，不重复计入总量。")}</p>}
         {!!u.failedCalls && <p>{tr("失败也可能消耗 Token，已报告的部分计入总量。")}</p>}
         {summary.incomplete && <p className="text-warn">{tr("记录不完整。未上报的用量未计入，实际消耗可能更高。")}</p>}
@@ -64,12 +70,13 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
           {u.rows.map((row,i)=>{
             const native=!!agentMeta(row.agent).cli;
             const waiting=row.inFlight && row.status==='started' && row.stage==='execution' && row.tokens==null;
-            const stage=row.stage==='planning' ? tr("规划") : row.stage==='execution' ? tr("执行阶段") : undefined;
-            const breakdown=row.input!=null || row.output!=null || row.cacheRead!=null;
+            const phase=phaseLabel(row.phase);
+            const stage=row.stage==='planning' ? tr("规划") : row.stage==='execution' ? phase || tr("执行阶段") : undefined;
+            const breakdown=row.input!=null || row.output!=null || row.cacheRead!=null || row.uncachedInput!=null || row.reasoning!=null;
             return <li className="space-y-0.5 py-2" key={i}>
               <div className="flex flex-wrap gap-x-2">
                 <span className="font-medium text-ink">{row.agent} · {stage ?? kind.get(row.kind) ?? row.kind}</span>
-                {stage && !['lead','task'].includes(row.kind) && <span>{kind.get(row.kind)??row.kind}</span>}
+                {stage && !phase && !['lead','task'].includes(row.kind) && <span>{kind.get(row.kind)??row.kind}</span>}
                 <span className={row.status==='failed'?'text-err':''}>{waiting?tr("调用中"):result.get(row.status)??row.status}</span>
                 <span className="ml-auto">{waiting?tr("等待用量报告"):<>{
                   row.tokens==null?tr("Token 未报告"):tokens(row.tokens)} · {row.durationMs==null?tr("耗时未报告"):time(row.durationMs)}</>}</span>
@@ -78,6 +85,7 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
                 <span>{native ? tr("原生输入") : tr("输入")} {count(row.input)}
                   {row.cacheRead!=null && row.cacheInInput===true && <> {tr("（含缓存读取 {0}）",count(row.cacheRead))}</>}</span>
                 <span>{tr("输出")} {count(row.output)}</span>
+                <TokenBreakdown entry={row}/>
                 {row.cacheRead!=null && row.cacheInInput!==true && <span>{tr("缓存读取")} {count(row.cacheRead)} · {
                   row.cacheInInput===false ? tr("未计入输入") : tr("与输入的关系未报告")
                 }</span>}
