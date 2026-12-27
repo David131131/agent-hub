@@ -3,7 +3,7 @@ import { tr } from '../../i18n/index.js';
 import type { AgentId, HubConfig, WorkspaceState } from '../../shared/types.js';
 import type { ConsultationTopic } from '../../shared/consultations.js';
 import type { WorkSession, WorkProgress, WorkRound } from '../../shared/workSessions.js';
-import { active } from '../workSessions/model.js';
+import { active, phaseName } from '../workSessions/model.js';
 import { approving, extraActivity, needsHelp, progressLabel, progressMessage, queued } from '../workSessions/progress.js';
 import { busy, phaseLabel } from '../consultations/model.js';
 import { byTask, preferred, requestStatus, type Card } from '../assistance/displayState.js';
@@ -75,11 +75,14 @@ export function teamDesks(config: Pick<HubConfig,'enabledAgents'|'lead'|'reviewe
     const typing=round.phase==='running' && (!round.live || round.live.stage==='executing');
     // The last history entry may still say "queued" after a process starts.
     // Use the same run stage as the work page, including approval waits.
-    const detail=round.phase==='checking' ? round.checkProgress?.name :
-      extraActivity(round) || progressMessage(round) || (needsHelp(round) && round.activity.at(-1)) || undefined;
-    seat(s.member.id,{kind:'work',id:s.id},progressLabel(round),s.title,
+    // Older snapshots can contain only a phase. Do not infer why the
+    // member is waiting, or show elapsed time without a real start.
+    const phaseOnly=!round.live && !round.message && !round.activity?.length && !round.checkProgress && !round.awaitingApproval;
+    const detail=phaseOnly ? undefined : round.phase==='checking' ? round.checkProgress?.name :
+      extraActivity(round) || progressMessage(round) || (needsHelp(round) && round.activity?.at(-1)) || undefined;
+    seat(s.member.id,{kind:'work',id:s.id},phaseOnly ? phaseName[round.phase] : progressLabel(round),s.title,
       waiting ? 'waiting' : typing ? 'working' : 'thinking',
-      {detail,round,runId:round.id,request:forRun(round.id)});
+      {detail,round:Number.isFinite(round.started) ? round : undefined,runId:round.id,request:forRun(round.id)});
   }
   if (progress) for (const job of [progress,...(progress.others ?? [])]) {
     seat(job.member,{kind:'work',id:job.id},tr("工作会话"),job.title,'thinking',

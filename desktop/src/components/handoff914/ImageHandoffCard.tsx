@@ -46,7 +46,8 @@ export function ImageHandoffCard({message,busy,onRecover}: ImageHandoffProps) {
       </div>
       <span className={waiting?'text-warn':'inline-flex items-center gap-1 text-ok'}>
         {!waiting && <CheckCircle2 size={13}/>}
-        {waiting ? label : recovered ? tr("已恢复原计划") : tr("图片已核验并加入计划")}
+        {waiting ? (generated ? tr("图片尚未通过核验") : label) :
+          recovered ? tr("已恢复原计划") : tr("图片已核验并加入计划")}
       </span>
       {(!!team || flow.tasks>0) && <span className="inline-flex min-w-0 items-center gap-1.5">
         <ArrowRight size={13} className="shrink-0"/>
@@ -82,15 +83,22 @@ function Recovery({busy,onRecover}: RecoveryProps) {
   const input = useRef<HTMLInputElement>(null);
   const ticket = useRef(0);
   const sending = useRef(false);
+  const localUrl = useRef<string | undefined>(undefined);
   const [preview,show] = useState<Preview>();
   const [phase,setPhase] = useState<'idle'|'reading'|'ready'|'saving'|'saved'>('idle');
   const [error,fail] = useState('');
   const locked = busy || phase==='saving' || phase==='saved';
-  useLayoutEffect(() => () => { ++ticket.current; }, []);
-  useLayoutEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
+  // A file read can finish just before a project change, before React has
+  // committed the preview. Own the URL from creation, even in that gap.
+  function release() {
+    if (localUrl.current) URL.revokeObjectURL(localUrl.current);
+    localUrl.current=undefined;
+  }
+  useLayoutEffect(() => () => { ++ticket.current; release(); }, []);
 
   function reset() {
     ++ticket.current;
+    release();
     fail('');
     show(undefined);
     setPhase('idle');
@@ -107,11 +115,13 @@ function Recovery({busy,onRecover}: RecoveryProps) {
     setPhase('reading');
     try {
       const file=await recoveryImage(files[0]);
-      if (id===ticket.current) show({file,url:URL.createObjectURL(file)});
+      if (id!==ticket.current) return;
+      localUrl.current=URL.createObjectURL(file);
+      show({file,url:localUrl.current});
     } catch { if (id===ticket.current) invalid(); }
   }
   async function confirm() {
-    if (locked || sending.current || !preview || phase!=='ready') return;
+    if (locked || sending.current || !preview || preview.url!==localUrl.current || phase!=='ready') return;
     sending.current=true;
     const id=ticket.current;
     fail('');
@@ -131,7 +141,8 @@ function Recovery({busy,onRecover}: RecoveryProps) {
       onChange={e=>{void choose(Array.from(e.currentTarget.files ?? []));e.currentTarget.value='';}}/>
     {preview && <div className="flex items-center gap-3 rounded-lg bg-canvas p-2">
       <img key={preview.url} src={preview.url} alt={preview.file.name}
-        onLoad={()=>setPhase('ready')} onError={invalid}
+        onLoad={()=>{if (preview.url===localUrl.current && !sending.current) setPhase('ready');}}
+        onError={()=>{if (preview.url===localUrl.current && !sending.current) invalid();}}
         className="w-24 h-20 rounded-md object-contain bg-hover shrink-0"/>
       <div className="flex-1 min-w-0">
         <p title={preview.file.name} className="font-medium text-ink truncate">{preview.file.name}</p>

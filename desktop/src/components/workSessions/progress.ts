@@ -47,25 +47,26 @@ const early = new Set(['等待成员执行', '已请求原生续接', '核对委
   '正在准备原生续接', '正在派发本轮工作', '等待你批准本次执行', '已取得执行名额，正在调用原成员', '准备独立工作目录', '正在核对来源，等待确认',
   '已收到答复，正在重新核对工作版本', '等待你在主对话中回应协助请求']);
 export function recentActivity(round: WorkRound) {
+  const entries = round.activity ?? [];
   return active(round) && !queued(round)
-    ? round.activity.filter(line => !legacyQueue.test(line) && !['等待成员执行', '等待你批准本次执行', '等待你在主对话中回应协助请求'].includes(line))
-    : round.activity;
+    ? entries.filter(line => !legacyQueue.test(line) && !['等待成员执行', '等待你批准本次执行', '等待你在主对话中回应协助请求'].includes(line))
+    : entries;
 }
 
 export function progressMessage(round: WorkRound) {
-  if (!active(round) || round.ended != null || round.phase === 'stopping') return tr(round.message);
+  if (!active(round) || round.ended != null || round.phase === 'stopping') return tr(round.message ?? '');
   if (approving(round)) return tr("请查看 Agent Hub 的确认窗口。");
-  if (queued(round) || needsHelp(round)) return tr(round.message);
+  if (queued(round) || needsHelp(round)) return tr(round.message ?? '');
   if (round.phase === 'checking') return '';
   if (round.live && round.live.stage !== 'executing') return '';
-  const message = [round.message, round.activity.at(-1)].find(line => line && !early.has(line) && !legacyQueue.test(line));
+  const message = [round.message, round.activity?.at(-1)].find(line => line && !early.has(line) && !legacyQueue.test(line));
   return message ? activityLabel(message) : '';
 }
 
 export function extraActivity(round: WorkRound) {
   if (round.phase !== 'running' || round.ended != null || approving(round) ||
       (round.live && round.live.stage !== 'executing')) return;
-  const latest = round.activity.at(-1);
+  const latest = round.activity?.at(-1);
   if (latest && !early.has(latest) && !legacyQueue.test(latest) && activityLabel(latest) !== progressMessage(round)) {
     return activityLabel(latest);
   }

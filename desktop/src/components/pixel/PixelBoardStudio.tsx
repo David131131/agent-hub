@@ -1,4 +1,4 @@
-import { tr } from '../../i18n/index.js';
+import { language, tr } from '../../i18n/index.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Sparkles } from 'lucide-react';
 import type { AgentId, LiveTaskRecord } from '../../shared/types';
@@ -16,6 +16,7 @@ const MAX_BUBBLES = 2;
 
 interface BubbleEntry {
   text: string;
+  locale: ReturnType<typeof language>;
   at: number;
   expiresAt: number;
   priority: number;
@@ -93,13 +94,14 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
 
   const pushBubble = (agent: AgentId, text: string, durationMs: number, ts = Date.now(), priority = 1) => {
     const status = slotsRef.current.find(s => s.agent === agent)?.status;
+    const locale = language();
     lastBubbleTextRef.current.set(agent, text);
     setBubbles((prev) => {
       const next: Record<string, BubbleEntry> = {};
       for (const [k, v] of Object.entries(prev)) {
         if (v.expiresAt > ts && k !== agent) next[k] = v;
       }
-      next[agent] = { text, status, at: ts, expiresAt: ts + durationMs, priority };
+      next[agent] = { text, locale, status, at: ts, expiresAt: ts + durationMs, priority };
       const entries = Object.entries(next)
         .sort((a, b) => b[1].priority - a[1].priority || b[1].at - a[1].at)
         .slice(0, MAX_BUBBLES);
@@ -298,11 +300,12 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
                   ? 'right'
                   : 'center';
             const activePoke = pokes[slot.agent];
+            const bubble = bubbles[slot.agent];
             return (
               <PixelDesk
                 key={slot.agent}
                 slot={slot}
-                bubble={bubbles[slot.agent]?.status === slot.status ? bubbles[slot.agent]?.text : undefined}
+                bubble={bubble && bubble.status === slot.status && bubble.locale === language() ? bubble.text : undefined}
                 bubbleAlign={align}
                 celebrating={!!celebrating[slot.agent]}
                 pokeKind={activePoke?.kind}

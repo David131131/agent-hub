@@ -37,6 +37,7 @@ app.whenReady().then(async()=>{
   };
   await w.loadFile(path.join(tmp,'index.html'));
   await wait('window.ready && ready("A") && reading().length===2');
+  const light=await run('getComputedStyle(el("main")).backgroundColor');
   await run('hide(true); window.dispatchEvent(new Event("blur"))');
   const before=await run('reading()');
   await delay(2160);
@@ -52,11 +53,17 @@ app.whenReady().then(async()=>{
   assert.deepEqual(wakeResult,[true,'idle',0]);
   await run('hold("work");emit()');
   await wait('delayed.length===1');
+  await run('hold("consult");emit("A","consult")');
+  await wait('delayed.length===2');
   await run('change("B")');
   await wait('ready("B")');
-  await run('delayed.shift()(); emit("A")');
+  await run('delayed.splice(0).forEach(send=>send());emit("A");emit("A","consult")');
   await delay(350);
   assert.ok(await run('ready("B")'));
+  const wakeReads=await run('[count("work"),count("consult")]');
+  await run('hide(true);wake();wake()');
+  await delay(350);
+  assert.deepEqual(await run('[count("work"),count("consult")]'),wakeReads.map(n=>n+1));
   const reads=await run('count("work")');
   await run('for(let i=0;i<100;i++)emit("B")');
   await delay(600);
@@ -64,8 +71,10 @@ app.whenReady().then(async()=>{
   assert.ok(bursts>0&&bursts<=2,'Burst read count '+bursts);
   await run('langs(true); latest("B").lastToolAt=Date.now();emit("B")');
   await wait('reading()[0]?.includes("Last tool")');
+  assert.notEqual(await run('getComputedStyle(el("main")).backgroundColor'),light);
   await run('document.querySelector("button[aria-label=\'View team activity\']").click()');
   await wait('document.querySelector("dialog[open] [role=timer]")?.innerText.includes("Last tool")');
+  assert.doesNotMatch(await run('document.body.innerText'),/[\u4e00-\u9fff]/);
   await shot('progress-dark');
   await run('hold("work");emit("B")');
   await wait('delayed.length===1');
