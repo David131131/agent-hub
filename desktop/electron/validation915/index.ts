@@ -130,7 +130,20 @@ export class Interactions {
       await this.pause(90);
       return (await this.frame()).scene;
     };
+    const before = (await this.frame()).scene;
     const changed = await press('ArrowDown', level);
+    const expectedTab = before.list?.kind === '频道' && changed.focus === before.list.names[before.list.selected]
+      ? before.list.names[before.list.selected + 1] : undefined;
+    if (changed.volume === level && before.list && original(before.list, changed.list) &&
+        changed.focus && (changed.focus === button(changed, 'previous')?.name || expectedTab)) {
+      // Tab confirms only visible focus movement, never transport behavior.
+      await this.env.probe.perform({ type: 'press', key: 'Tab' });
+      const after = await this.frame();
+      if (after.scene.focusVisible && after.scene.focus !== changed.focus &&
+          (expectedTab ? expectedTab === after.scene.focus : /^(?:播放|play)$/i.test(after.scene.focus ?? '')) &&
+          after.page.controls.some(c => c.focused && c.type === 'button' && c.name === after.scene.focus) &&
+          after.scene.volume === level && original(before.list, after.scene.list)) return 'focus';
+    }
     if (changed.volume === undefined || changed.volume >= level || changed.volume < 1) return false;
     const restored = await press('ArrowUp', changed.volume);
     return restored.volume === level;
@@ -148,25 +161,30 @@ export class Interactions {
     return changed.theme === to && restored.theme === from && !!button(restored, to);
   }
 
-  private async search(list: List) {
-    const { scene, page } = await this.frame();
-    const field = scene.search;
-    const name = list.names[list.selected];
-    if (!field || field.value || !original(list, scene.list) ||
-        list.names.filter(n => n.toLowerCase().includes(name.toLowerCase())).length !== 1) return false;
-    const ids = page.controls.filter(c => c.name === field.name);
-    const input = ids[0];
-    if (ids.length !== 1 || input.role !== 'searchbox' || input.type !== 'search' ||
-        input.disabled || input.value || input.href) return false;
-    // Only the current local track name is typed, never a credential,
-    // application setting, real query, command or user-supplied string.
-    await this.env.probe.perform({ type: 'fill', id: input.id, value: name });
+  private async search(names: string[], list?: List) {
+    const name = names[list?.selected ?? 0];
+    const full = (s: Scene) => list ? original(list, s.list) :
+      s.search?.items?.length === names.length && s.search.items.every((n, i) => n === names[i]);
+    if (names.length < 2 || names.filter(n => n.toLowerCase().includes(name.toLowerCase())).length !== 1) return false;
+    // Only the current local item name is typed. Never accept a caller's
+    // query, a prefilled field or an uncorrelated result list.
+    for (const type of ['hover', 'fill'] as const) {
+      const { scene, page } = await this.frame();
+      const field = scene.search;
+      if (!field || field.value || !full(scene)) return false;
+      const ids = page.controls.filter(c => c.name === field.name);
+      const input = ids[0];
+      if (ids.length !== 1 || input.role !== 'searchbox' || input.type !== 'search' ||
+          input.disabled || input.value || input.href) return false;
+      await this.env.probe.perform(type === 'hover' ? { type, id: input.id } : { type, id: input.id, value: name });
+    }
     await this.pause(250);
     const narrowed = (await this.frame()).scene;
-    if (narrowed.search?.value !== name || !sameList(list, narrowed.list)) return false;
-    const matched = narrowed.list?.visible;
-    const restored = await this.click('clear', s => s.search?.value === name && sameList(list, s.list));
-    return !!matched && matched.length === 1 && matched[0] === name && restored.search?.value === '' && original(list, restored.list);
+    const matches = (s: Scene) => s.search?.value === name && (!list || sameList(list, s.list));
+    if (!matches(narrowed)) return false;
+    const matched = list ? narrowed.list?.visible : narrowed.search?.items;
+    const restored = await this.click('clear', matches);
+    return !!matched && matched.length === 1 && matched[0] === name && restored.search?.value === '' && full(restored);
   }
 
   private async filter(list: List) {
@@ -210,13 +228,20 @@ export class Interactions {
       if (list && button(initial, 'next') && button(initial, 'previous') && !(list.kind === '频道' && channelChecked))
         await this.check(list.kind, () => this.transport(list));
       const state = (await this.frame()).scene;
-      if (state.volume !== undefined && state.volume >= 10 && button(state, 'previous'))
-        await this.check('键盘', () => this.keyboard(state.volume!));
+      if (state.volume !== undefined && state.volume >= 10 && button(state, 'previous')) {
+        const keys = await this.keyboard(state.volume).catch(() => false);
+        this.results.push(keys === 'focus' ? {
+          name: '页面验收 · 键盘', state: 'passed', detail: 'Tab 将可见焦点移到下一个播放器控件，未核实其他快捷键。',
+        } : receipt('键盘', keys === true));
+      }
       if (state.theme && button(state, state.theme === 'dark' ? 'light' : 'dark'))
         await this.check('主题', () => this.theme(state.theme!));
       if (list?.kind === '曲目' && original(list, state.list)) {
-        if (state.search?.value === '') await this.check('搜索', () => this.search(list));
+        if (state.search?.value === '') await this.check('搜索', () => this.search(list.names, list));
         if (button(state, 'favorite')) await this.check('收藏', () => this.favorite(list));
+      } else if (state.search?.value === '' && state.search.items && state.search.items.length > 1) {
+        const items = state.search.items;
+        await this.check('搜索', () => this.search(items));
       }
     } catch { this.env.signal.throwIfAborted(); }
   }

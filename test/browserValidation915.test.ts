@@ -36,6 +36,10 @@ describe('extended local evidence', () => {
     expect(advanced(from, { ...moved, frequency:undefined })).toBe(false);
     expect(advanced(from, { ...moved, frequency:102 })).toBe(true);
     expect(original(from, { ...from, frequency:102 })).toBe(false);
+    const visual = { ...from, drawing:0 };
+    expect(advanced(visual, { ...moved, frequency:102, drawing:0 })).toBe(false);
+    expect(advanced(visual, { ...moved, frequency:102, drawing:1 })).toBe(true);
+    expect(original(visual, { ...from, drawing:1 })).toBe(false);
   });
 
   it('requires a unique, fresh and safe native control', () => {

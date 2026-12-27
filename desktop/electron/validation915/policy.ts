@@ -7,7 +7,7 @@ const passed = {
   频道: '切到下一频道再返回，选中项与频道显示同步。',
   音量: '页面音量调至零后信号消失，恢复原值后信号重现。',
   静音: '页面静音后信号消失，取消静音后信号重现。',
-  搜索: '搜索只显示匹配曲目，清空后恢复原列表。',
+  搜索: '搜索只显示匹配项，清空后恢复原列表。',
   筛选: '只看收藏时仅显示临时收藏的曲目，关闭后恢复原列表。',
   收藏: '临时添加与取消收藏后分别刷新，选中状态均保留。',
   主题: '切换后正文前景与背景明暗反转，已切回原主题。',
@@ -64,11 +64,12 @@ export function sameList(a: List, b?: List) {
 
 export function original(a: List, b?: List) {
   return !!b && sameList(a, b) && b.synced && b.selected === a.selected && b.frequency === a.frequency &&
-    a.names.length === b.visible.length && a.names.every((name, i) => name === b.visible[i]);
+    b.drawing === a.drawing && a.names.length === b.visible.length && a.names.every((name, i) => name === b.visible[i]);
 }
 
 export function advanced(a: List, b?: List) {
   return !!b && sameList(a, b) && a.synced && b.synced && b.visible.length === a.names.length &&
     b.selected === (a.selected + 1) % a.names.length &&
+    (a.drawing === undefined ? b.drawing === undefined : b.drawing !== undefined && a.drawing !== b.drawing) &&
     (a.frequency === undefined ? b.frequency === undefined : b.frequency !== undefined && a.frequency !== b.frequency);
 }

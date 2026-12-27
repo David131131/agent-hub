@@ -4,6 +4,7 @@ import type { Check } from '../../../src/core/verification.js';
 import type { BrowserProbe } from '../checks/contract.js';
 import { playerButton } from './results.js';
 import type { Interactions } from '../validation915/index.js';
+import { intercepted } from '../validation915/occlusion.js';
 
 const name = '页面验收 · 播放';
 const skipped = (detail: string): Check => ({ name, state: 'skipped', detail });
@@ -41,6 +42,10 @@ export async function checkPlayer(wc: WebContents, probe: BrowserProbe, signal: 
     signal.throwIfAborted();
     const idle = await activity();
     if (!wc.isAudioMuted() || idle === 2) return skipped(uncertain);
+    if (extra) {
+      const blocked = await intercepted(wc, signal);
+      if (blocked) return blocked;
+    }
     await probe.perform({ type: 'click', id: play });
     await delay(120, undefined, { signal });
     const first = await activity();

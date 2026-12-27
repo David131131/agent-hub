@@ -8,11 +8,12 @@ export interface List {
   selected: number;
   synced: boolean;
   frequency?: number;
+  drawing?: number;
 }
 export interface Scene {
   buttons: Button[];
   list?: List;
-  search?: { name: string; value: string };
+  search?: { name: string; value: string; items?: string[] };
   volume?: number;
   theme?: 'light' | 'dark';
   focus?: string;
@@ -77,7 +78,6 @@ export function inspect(adjust?: 'zero' | 'restore'): Scene | undefined {
   }
   const fields = inputs.filter(i => i.type === 'search');
   const field = fields.length === 1 ? fields[0] : undefined;
-  const search = field && { name: trim(field.ariaLabel || field.placeholder), value: field.value.slice(0, 100) };
   const nodes = Array.from(document.querySelectorAll('button'));
   if (nodes.length > 120 || document.querySelector('[role=button]:not(button)')) return;
   const label = (b: HTMLButtonElement) => trim(b.ariaLabel || b.innerText);
@@ -90,8 +90,9 @@ export function inspect(adjust?: 'zero' | 'restore'): Scene | undefined {
   }));
   const focus = document.activeElement;
   const focused = focus instanceof HTMLButtonElement && valid(focus) && visible(focus);
-  const focusVisible = !!(focused && focus.matches(':focus-visible') &&
-    (getComputedStyle(focus).outlineStyle !== 'none' || getComputedStyle(focus).boxShadow !== 'none'));
+  const ring = focused ? getComputedStyle(focus) : undefined;
+  const focusVisible = !!(ring && focus?.matches(':focus-visible') && ring.outlineStyle !== 'none' &&
+    parseFloat(ring.outlineWidth) >= 1 && ring.outlineColor !== 'rgba(0, 0, 0, 0)');
   const rgb = (css: string) => {
     const m = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(css);
     return m ? (+m[1] * 0.2126 + +m[2] * 0.7152 + +m[3] * 0.0722) : NaN;
@@ -105,12 +106,38 @@ export function inspect(adjust?: 'zero' | 'restore'): Scene | undefined {
     return trim(named || b.querySelector('strong,[role=heading]')?.textContent || b.textContent);
   };
   const acceptable = (name: string) => /^[\p{L}\p{N} .#-]{1,40}$/u.test(name) && !risky.test(name);
+  const clear = nodes.filter(b => /^(?:清空搜索|清除搜索|clear search)$/i.test(trim(b.ariaLabel || b.textContent)));
+  const search: Scene['search'] = field && clear.length === 1 && !clear[0].form && !clear[0].disabled ?
+    { name: trim(field.ariaLabel || field.placeholder), value: field.value.slice(0, 100) } : undefined;
+  // A generic list is eligible only if explicitly bound to this search
+  // field, with simple, noninteractive, visible entries and a clear control.
+  const binding = field?.getAttribute('aria-controls');
+  const area = binding && document.getElementById(binding);
+  if (search && area && area.matches('ol,ul,[role=list]') && area.children.length <= 36 &&
+      Array.from(document.querySelectorAll('[id]')).filter(e => e.id === binding).length === 1) {
+    const rows = Array.from(area.children);
+    if (rows.every(e => e instanceof HTMLElement && e.matches('li,[role=listitem]') && !e.children.length)) {
+      const shown = (rows as HTMLElement[]).filter(rendered);
+      const names = shown.map(el => trim(el.innerText));
+      if (shown.every(visible) && names.every(acceptable) && new Set(names).size === names.length) search.items = names;
+    }
+  }
   const headings = Array.from(document.querySelectorAll<HTMLElement>('h1,h2,h3,[role=heading],output,[role=status]'))
     .filter(el => !el.closest('button,li,[role=listitem]') && visible(el) &&
       parseFloat(getComputedStyle(el).fontSize) >= 8 && getComputedStyle(el).color !== 'rgba(0, 0, 0, 0)');
-  const displays = headings.map(el => trim(el.innerText));
+  // A heading with transparent descendants or a clipped caption cannot
+  // confirm a visible title, even if innerText happens to match.
+  const displays = headings.filter(el => {
+    const content = document.createRange();
+    content.selectNodeContents(el);
+    const box = content.getBoundingClientRect();
+    return box.width > 4 && box.height > 6 && box.left >= 0 && box.right <= innerWidth &&
+      box.top >= 0 && box.bottom <= innerHeight &&
+      Array.from(el.querySelectorAll<HTMLElement>('span,strong,b,em')).every(child =>
+        !trim(child.textContent) || visible(child) && getComputedStyle(child).color !== 'rgba(0, 0, 0, 0)');
+  }).map(el => trim(el.innerText));
   const groups = Array.from(document.querySelectorAll<HTMLElement>('[role=group],[role=radiogroup],fieldset'))
-    .filter(el => /^(?:选择)?(?:电台|频道)|^(?:radio )?stations?$|^channels?$/i.test(trim(el.ariaLabel)));
+    .filter(el => /^(?:选择)?(?:电台|频道)$|^(?:radio )?stations?$|^channels?$/i.test(trim(el.ariaLabel)));
   const radio = groups.length === 1;
   const tracks = radio ? nodes.filter(b => groups[0].contains(b) && b.hasAttribute('aria-pressed'))
     : nodes.filter(b => b.hasAttribute('aria-current') && b.closest('li,[role=listitem]'));
@@ -126,23 +153,59 @@ export function inspect(adjust?: 'zero' | 'restore'): Scene | undefined {
       const active = names[selected];
       let synced = shown.includes(active) && displays.includes(active) &&
         names.every(n => n === active || !displays.includes(n));
-      let frequency: number | undefined;
+      let frequency: number | undefined, drawing: number | undefined;
       if (radio) {
         const output = headings.filter(el => /FM\s*[0-9]+(?:\.[0-9]+)?\s*MHz/i.test(el.innerText.replace(/\s+/g, ' ')));
         const panel = output.length === 1 ? output[0] : undefined;
         const fm = panel && /FM\s*(\d+(?:\.\d+)?)\s*MHz/i.exec(panel.innerText)?.[1];
         const linked = fm && inputs.some(i => i.type === 'range' && i.valueAsNumber === selected &&
           i.ariaValueText?.includes(active) && i.ariaValueText.includes(fm));
-        if (panel && fm && Number(fm) >= 65 && Number(fm) <= 110 &&
+        if (panel && fm && fm.length <= 7 && Number(fm) >= 65 && Number(fm) <= 110 &&
             (tracks[selected].dataset.frequency === fm || linked)) {
           const digits = Array.from(panel.querySelectorAll<HTMLElement>('span')).find(e => trim(e.innerText) === fm);
           if (digits && visible(digits)) {
             synced = true;
             frequency = Number(fm);
+          } else if (digits && panel.querySelectorAll('svg').length === 1) {
+            // Some radio dials draw segmented numerals instead of displaying
+            // the accessible text. Require both a frequency binding and a
+            // visible readout whose path geometry changes, then changes back.
+            // Only an opaque local ordinal crosses out of the isolated world.
+            const svg = panel.querySelector('svg')!;
+            const paths = Array.from(svg.querySelectorAll('path'));
+            const rect = svg.getBoundingClientRect();
+            const drawn = paths.length === fm.length && paths.every(p => {
+              const r = p.getBoundingClientRect(), css = getComputedStyle(p);
+              return p.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+                css.fill !== 'none' && css.fill !== 'rgba(0, 0, 0, 0)' && css.fillOpacity !== '0' &&
+                r.width >= 2 && r.height >= 2 && r.right > rect.left && r.left < rect.right &&
+                r.bottom > rect.top && r.top < rect.bottom && (p.getAttribute('d')?.length ?? 0) <= 2048;
+            });
+            if (drawn && rect.width > 20 && rect.height > 10 &&
+              svg.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) {
+              const id = Symbol.for('hub.offline.readout');
+              const world = globalThis as unknown as Record<symbol, string[]>;
+              const frames = world[id] ??= [];
+              // Compare actual curve geometry, not path strings (whitespace
+              // and equivalent spellings should not signal a changed dial).
+              const shape = JSON.stringify(paths.map(p => {
+                const length = p.getTotalLength();
+                return [length, ...[0, .25, .5, .75, 1].map(k => {
+                  const pt = p.getPointAtLength(k * length);
+                  return [Math.round(pt.x), Math.round(pt.y)];
+                })];
+              }));
+              if (frames.length < 8 && !frames.includes(shape)) frames.push(shape);
+              if (frames.includes(shape)) {
+                drawing = frames.indexOf(shape);
+                synced = true;
+                frequency = Number(fm);
+              }
+            }
           }
         }
       }
-      list = { kind: radio ? '频道' : '曲目', names, visible: shown, selected, synced, frequency };
+      list = { kind: radio ? '频道' : '曲目', names, visible: shown, selected, synced, frequency, drawing };
     }
   }
   return { list, buttons, theme, search, volume, focus: focused ? label(focus) : undefined, focusVisible };
