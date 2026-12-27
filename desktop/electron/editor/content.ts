@@ -13,7 +13,13 @@ function checkText(text: string) {
   if (/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/.test(text)) fail('restricted');
 }
 
-function bytesFor(file: Target) {
+function lineEnding(text: string): EditorFile['eol'] {
+  const crlf = text.includes('\r\n');
+  if (/\r(?!\n)/.test(text) || (crlf && /(^|[^\r])\n/.test(text))) return 'mixed';
+  return crlf ? 'crlf' : 'lf';
+}
+
+export function bytesFor(file: Pick<Target, 'full' | 'stats'>) {
   const stats = file.stats ?? fail('missing');
   if (stats.size > BigInt(limit)) fail('large');
   const fd = openSync(file.full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
@@ -33,8 +39,9 @@ function bytesFor(file: Target) {
   }
 }
 
-export function snapshot(root: string, file: Target): EditorFile {
+export function snapshot(root: string, file: Target, expected?: Buffer): EditorFile {
   const bytes = bytesFor(file);
+  if (expected && !bytes.equals(expected)) fail('conflict');
   const current = target(root, file.path);
   if (!current.stats || current.parent.key !== file.parent.key || stamp(current.stats) !== stamp(file.stats!))
     fail('conflict');
@@ -42,16 +49,14 @@ export function snapshot(root: string, file: Target): EditorFile {
   const raw = bytes.toString('utf8');
   checkText(raw);
   const bom = raw.startsWith('\ufeff');
-  const crlf = raw.includes('\r\n');
-  const mixed = /\r(?!\n)/.test(raw) || (crlf && /(^|[^\r])\n/.test(raw));
-  const eol = mixed ? 'mixed' : crlf ? 'crlf' : 'lf';
+  const eol = lineEnding(raw);
   const text = raw.slice(bom ? 1 : 0).replace(/\r\n?/g, '\n');
   const revision = createHash('sha256')
     .update(JSON.stringify([current.parent.key, file.path, stamp(current.stats)]))
     .update(bytes)
     .digest('hex');
   const result: EditorFile = { path: file.path, revision, eol, bom, text };
-  if (mixed) result.readOnly = 'mixed';
+  if (eol === 'mixed') result.readOnly = 'mixed';
   else if (!writable(file.full, current.stats) || !writable(current.parent.full, current.parent.stats))
     result.readOnly = 'permissions';
   return result;
@@ -61,7 +66,7 @@ export function encode(text: string, previous?: EditorFile) {
   if (typeof text !== 'string' || text.length > limit) fail('large');
   if (Buffer.from(text).toString() !== text) fail('binary');
   checkText(text);
-  if (/\r(?!\n)/.test(text)) fail('mixed');
+  if (lineEnding(text) === 'mixed') fail('mixed');
   const lf = text.replace(/\r\n/g, '\n');
   const body = previous?.eol === 'crlf' ? lf.replace(/\n/g, '\r\n') : lf;
   const bytes = Buffer.from((previous?.bom ? '\ufeff' : '') + body);

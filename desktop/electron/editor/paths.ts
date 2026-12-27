@@ -37,17 +37,17 @@ export function editorFailure(error: unknown): EditorFailure {
   }
 }
 
-const excluded =
-  /^(?:build|out|__pypackages__|site-packages|bower_components|jspm_packages|pods|deriveddata|cache|caches|tmp|temp|artifacts|private|local\.settings\.json|gradle-cache|thumbs\.db|desktop\.ini)$|(?:^|[._-])(?:passwords?|passwd|passphrases?|access[-_]?keys?|service[-_]?accounts?|client[-_]?secrets?|oauth[-_]?tokens?|id_(?:rsa|dsa|ecdsa|ed25519))(?:[._-]|$)|\.(?:asar|p8|pkcs12|keychain(?:-db)?|mobileprovision|tsbuildinfo)$/i;
+const outputOrMetadata =
+  /^(?:build|out|dist-electron|__pypackages__|site-packages|bower_components|jspm_packages|pods|deriveddata|cache|caches|tmp|temp|artifacts|gradle-cache|thumbs\.db|desktop\.ini|logs?)$|\.(?:asar(?:\.unpacked)?|app|framework|bundle|tsbuildinfo|log(?:\.\d+)?)$/i;
+const credentials =
+  /^private$|^(?:local\.settings\.json|(?:auth|accounts?|cookies?|sessions?|config\.local)\.(?:json|ya?ml|ini|txt|toml|xml))(?:[._-]|$)|(?:^|[._-])(?:passwords?|passwd|passphrases?|access[-_]?keys?|service[-_]?accounts?|client[-_]?secrets?|oauth[-_]?tokens?|id_(?:rsa|dsa|ecdsa|ed25519))(?:[._-]|$)|\.(?:p8|pkcs12|keychain(?:-db)?|mobileprovision)(?:[._-]|$)/i;
 
 export function legalPart(name: string) {
-  return (
-    safePart(name) &&
-    Buffer.byteLength(name) <= 255 &&
-    Buffer.from(name).toString() === name &&
-    !excluded.test(name.normalize('NFKC'))
-  );
+  if (!safePart(name) || Buffer.byteLength(name) > 255 || Buffer.from(name).toString() !== name) return false;
+  const normalized = name.normalize('NFKC');
+  return !outputOrMetadata.test(normalized) && !credentials.test(normalized);
 }
+
 export const maxPath = 1024;
 export const maxDepth = 40;
 function parts(path: string) {
