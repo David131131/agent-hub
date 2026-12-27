@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import type { EditorFile, EditorWrite } from '../../src/shared/editor.js';
-import { encode, snapshot } from './content.js';
+import { bytesFor, encode, snapshot } from './content.js';
 import { fail, identity, stamp, target, writable, type Target } from './paths.js';
 
 export { editorFailure } from './paths.js';
@@ -56,19 +56,30 @@ function publish(root: string, file: Target, revision: string | null, bytes: Buf
   let owned: string | undefined;
   try {
     const fd = openSync(tmp, 'wx', 0o600);
-    let staged;
     try {
       owned = identity(fstatSync(fd, { bigint: true }));
       writeFileSync(fd, bytes);
       if (file.stats && process.platform !== 'win32') fchmodSync(fd, Number(file.stats.mode & 0o777n));
       fsyncSync(fd);
-      staged = fstatSync(fd, { bigint: true });
     } finally {
       closeSync(fd);
     }
 
+    // A flush may race with other local writers. Check actual contents as
+    // well as the name, descriptor identity and final permissions before publishing.
+    const staged = lstatSync(tmp, { bigint: true, throwIfNoEntry: false });
+    if (
+      !staged ||
+      !staged.isFile() ||
+      identity(staged) !== owned ||
+      staged.nlink !== 1n ||
+      staged.size !== BigInt(bytes.length) ||
+      (file.stats && process.platform !== 'win32' && staged.mode !== file.stats.mode) ||
+      !bytesFor({ full: tmp, stats: staged }).equals(bytes)
+    )
+      fail('conflict');
     prepare(root, recheck(root, file), revision);
-    if (staged.nlink !== 1n || stamp(lstatSync(tmp, { bigint: true })) !== stamp(staged)) fail('conflict');
+    if (stamp(lstatSync(tmp, { bigint: true })) !== stamp(staged)) fail('conflict');
     if (revision === null) {
       linkSync(tmp, file.full);
       unlinkSync(tmp);
@@ -78,11 +89,10 @@ function publish(root: string, file: Target, revision: string | null, bytes: Buf
     const saved = target(root, file.path);
     if (saved.parent.key !== file.parent.key || !saved.stats || identity(saved.stats) !== identity(staged))
       fail('conflict');
-    const result = snapshot(root, saved);
-    if (!encode(result.text, result).equals(bytes)) fail('conflict');
-    return result;
+    return snapshot(root, saved, bytes);
   } finally {
-    if (owned && identity(lstatSync(tmp, { bigint: true })) === owned) unlinkSync(tmp);
+    const remaining = owned && lstatSync(tmp, { bigint: true, throwIfNoEntry: false });
+    if (remaining && identity(remaining) === owned) unlinkSync(tmp);
   }
 }
 
