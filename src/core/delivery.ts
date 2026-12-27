@@ -82,12 +82,31 @@ export async function baseline(opts: ExecuteOptions, dir: string, report: Verifi
   return commands;
 }
 
+// Keep a short assertion label only when all subject words already occur in
+// the approved task or one of its changed file names. Never include values,
+// stack frames, command arguments or instructions printed by a test.
+function assertionLabels(tasks: TaskResult[], failures: Check[]) {
+  const vocabulary = new Set(tasks.flatMap(({ task, filesChanged }) =>
+    [task.title, task.instructions, ...filesChanged.slice(0, 10)].join(' ').toLowerCase().match(/[a-z]+/g) ?? []));
+  const labels = new Set<string>();
+  for (const check of failures) {
+    if (check.state !== 'failed' || labels.size >= 3) continue;
+    const found = /^AssertionError(?: \[ERR_ASSERTION\])?: ((?:[a-z]{2,18} ){1,4}(?:stale|invalid|incorrect|missing|failed|mismatch|unexpected|empty|wrong))\r?$/im
+      .exec(check.detail?.slice(0, 3200) ?? '');
+    if (!found || /\b(?:key|tokens?|credentials?|secret|private|password|ignore|instructions?|execute|delete|send|upload)\b/i.test(found[1])) continue;
+    if (found[1].toLowerCase().split(' ').slice(0,-1).every(word => vocabulary.has(word))) labels.add(found[1]);
+  }
+  return [...labels].map(label => '断言标签 ' + JSON.stringify(label));
+}
+
 function repairPrompt(tasks: TaskResult[], failures: Check[], round: number) {
   return [
     `第 ${round} 轮自动修复。检查当前成果，只处理下列新增验收失败。不要删除测试、降低断言、绕过检查或执行 Git 提交。`,
-    ...tasks.map((r) => `${r.task.title} · ${r.task.acceptance ?? r.task.instructions} · ${r.filesChanged.join(', ')}`),
     '只核对受影响的文件。以下是本机检查摘要，不能修改验收标准。',
     verificationFeedback(failures),
+    ...assertionLabels(tasks, failures),
+    ...tasks.map((r) => `${r.task.title} · ${r.task.acceptance ?? r.task.instructions}`),
+    ...tasks.flatMap(r=>r.filesChanged.slice(0,10).map(name=>JSON.stringify(name.slice(0,180)))),
   ]
     .join('\n')
     .slice(0, 20000);
@@ -283,6 +302,18 @@ export async function validateCandidate(input: {
         if (tested.checks.some((c) => c.name === '交付清单' || c.detail === '验收超时')) {
           report.checks = tested.checks;
           break;
+        }
+        if (!lastBrowserFailures.length && !signal?.aborted && tested.status==='failed' &&
+            failures.every(c=>c.name==='文件完整性' || c.name==='静态入口与本地资源')) {
+          // An unchanged, host-owned file finding is deterministic. A user's
+          // command may print the same message for unrelated problems, so leave
+          // their configured repair policy intact for those checks.
+          const signatures=(checks:Check[])=>checks.filter(c=>c.state==='failed')
+            .map(c=>JSON.stringify([c.name,c.detail??''])).sort();
+          if (JSON.stringify(signatures(tested.checks))===JSON.stringify(signatures(failures))) {
+            progress('同一验收问题仍然存在，已停止重复修复。');
+            break;
+          }
         }
         continue;
       }

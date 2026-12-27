@@ -860,8 +860,15 @@ export class ProjectSessions {
           if(!restored && !signal.aborted)await collect();
           throw error;
         });
-        const proposal = turn.plan ?? (turn.image && !turn.planErrors.length
-          ? followUpPlan(text,hub.config.enabledAgents) : null);
+        // An artist-only response or an unassigned single task can still
+        // honor an unambiguous developer named in the user's original text.
+        // Keep the Lead's task, acceptance and dependencies unchanged.
+        const named = turn.image && !turn.planErrors.length && (!turn.plan ||
+          (turn.plan.tasks.length===1 && !turn.plan.tasks[0].agent))
+          ? followUpPlan(text,hub.config.enabledAgents) : null;
+        const proposal = turn.plan && named
+          ? {...turn.plan,tasks:[{...turn.plan.tasks[0],agent:named.tasks[0].agent}]}
+          : turn.plan ?? named;
         const user = workspace.state.messages.at(-1);
         if (proposal && turn.image && !turn.planErrors.length && user?.role === 'user' && user.demandId === scope.id) {
           staged = makeImageCheckpoint(workspace.state,session.identity,user,turn.image.agent,proposal,selected,turn.agent);
@@ -929,6 +936,10 @@ export class ProjectSessions {
               authorizedAt:automatic?.authorizedAt};
             if (generated?.native?.finish === 'late-failure' || generated?.native?.finish === 'timeout')
               imageJob.reason='原生客户端收尾异常，已保留本轮核验通过的图片。';
+            workspace.checkpointVerifiedImage({
+              ...staged, leadSkills:scope.skills, leadRoute:scope.route, content:reply, plan, references,
+              pendingImage:undefined, planDecision:'pending', artifact, imageJob,
+            });
           } else if (imageJob.status === 'failed') {
             // A policy or quota change can stop the request before the CLI
             // starts. Persist the same identity used by manual recovery.

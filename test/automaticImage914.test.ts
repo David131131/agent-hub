@@ -7,7 +7,8 @@ import { Hub, type Plan, type AgentId } from '../src/core/index.js';
 import { ProjectSessions } from '../desktop/electron/sessions.js';
 import { WorkCenter } from '../desktop/electron/workSessions/center.js';
 import { LeadCoordinator } from '../desktop/electron/coordination.js';
-import { loadWorkspace, findAsset } from '../desktop/electron/workspaces.js';
+import { loadWorkspace, findAsset, saveWorkspace } from '../desktop/electron/workspaces.js';
+import { ProjectWorkspace } from '../desktop/src/shared/workspace.js';
 import { followUpPlan, type ImageDecision } from '../desktop/electron/imageHandoff.js';
 import { boundReferences } from '../desktop/electron/taskReferences.js';
 import type { CoordinationRecord, CoordinationSetup } from '../desktop/src/shared/coordination.js';
@@ -100,6 +101,44 @@ it('makes image-only approval distinct from permission to start development',asy
   expect(gemini.calls[0].opts.images??[]).toHaveLength(0);
   expect(codex.calls).toHaveLength(0);
 });
+it('preserves all task details when only the explicitly requested developer is missing',async()=>{
+  modelPlan={...plan,tasks:[{...plan.tasks[0],agent:undefined}]};
+  answer='image';
+  await send();
+  expect(receipts).toHaveLength(1);
+  expect(latest().plan).toEqual(plan);
+  expect(codex.calls).toHaveLength(0);
+});
+it('reloads a sealed image after interruption before metering finishes without replaying the original consent',async()=>{
+  const original=ProjectWorkspace.prototype.checkpointVerifiedImage;
+  let snapshot:ReturnType<typeof loadWorkspace>=null;
+  const checkpoint=vi.spyOn(ProjectWorkspace.prototype,'checkpointVerifiedImage')
+    .mockImplementation(function (this:ProjectWorkspace,message) {
+      original.call(this,message);
+      snapshot=loadWorkspace(dir);
+      throw Error('interrupt before collecting usage');
+    });
+  try { await send(); } finally {checkpoint.mockRestore();}
+  if (!snapshot) throw Error('Missing durable, sealed image');
+  expect(codex.calls).toHaveLength(0);
+  saveWorkspace(dir,snapshot);
+  await reopen();
+  const saved=latest();
+  expect(saved).toMatchObject({plan,planDecision:'pending',imageJob:{status:'generated',flow:{state:'ready'}}});
+  expect(saved.pendingImage).toBeUndefined();
+  expect(saved.coordinationId).toBeUndefined();
+  expect(boundReferences(projects.states[0],saved)).toHaveLength(2);
+  expect(readFileSync(findAsset(projects.states[0],saved.artifact!.id).path)).toEqual(created.bytes);
+  expect(codex.calls).toHaveLength(0);
+  const setup=await coordinator.handle(dir,cid,saved.id,{type:'prepare'}) as CoordinationSetup;
+  await coordinator.handle(dir,cid,saved.id,{type:'start',choice:setup.suggested,revision:setup.revision});
+  await idle();
+  expect(secondary).toBeGreaterThanOrEqual(1);
+  expect(codex.calls).toHaveLength(1);
+  expect(gemini.calls).toHaveLength(1);
+  expect(claude.calls).toHaveLength(1);
+  expect((await record()).usage).toMatchObject({calls:3,tokens:121});
+},60000);
 it('cancel means no native image or downstream task and no automatic retry',async()=>{
   answer='cancel';await send();
   expect(receipts).toHaveLength(1);
@@ -172,3 +211,112 @@ it('selects the four new packaged skills conditionally and permits disabling all
   expect(selectSkills('你好',prefs)).toEqual(['communication']);
   expect(selectSkills(text,preferencesSchema.parse({...prefs,disabled:[...skillIds]}))).toEqual([]);
 });
+
+it('keeps one developer when a subsequent clause names the artist as the source',()=>{
+  const actual='请让 Gemini 生成一张横幅插画。然后只安排 Codex 一个开发任务，把本轮 Gemini 新图原样复制到网站并作为主视觉。';
+  expect(followUpPlan(actual,['claude','codex','gemini'])?.tasks[0]).toMatchObject({agent:'codex',instructions:actual});
+  expect(followUpPlan('让 Gemini 生图，然后请 Codex 负责实现，再让 Claude 负责复核。',['codex','claude'])).toBeNull();
+  expect(followUpPlan('Generate a banner. Then have Codex build the page.',['codex'])?.tasks[0].agent).toBe('codex');
+});
+it('keeps media and development usage together on a classic, explicitly approved execution', async()=>{
+  answer='image';
+  await send();
+  const id=latest().id;
+  projects.action(dir,{type:'assign',messageId:id,taskId:'site',agent:'codex'});
+  await projects.execute(dir,id,undefined,async()=>'worktree');
+  const completed=projects.states[0].messages.find(m=>m.id===id)!;
+  expect(completed.planDecision).toBe('executed');
+  expect(completed.planningUsage).toMatchObject({calls:3,tokens:121,planningCalls:1,failedCalls:0});
+  expect(completed.planningUsage!.rows.map(row=>row.stage)).toEqual(['planning','media','execution']);
+  expect(completed.planningUsage!.handoffMs).toBeGreaterThanOrEqual(0);
+  expect(completed.planningUsage!.localChecks).toBeGreaterThan(0);
+  await reopen();
+  expect(projects.states[0].messages.find(m=>m.id===id)?.planningUsage).toEqual(completed.planningUsage);
+},60000);
+
+it.each([['codex','claude'],['gemini','gemini'],['gemini','codex']] as const)(
+  'delivers %s art to %s natively, including the same vendor in separate roles',async(artist,member)=>{
+    const appointed={...plan,tasks:[{...plan.tasks[0],agent:member}]};
+    const creator=randomUUID(), worker=randomUUID();
+    const prompts:string[]=[];
+    const make=(id:AgentId)=>new MockAdapter(id,(p,o)=>{
+      if(o.isolatedMedia){
+        expect(id).toBe(artist);
+        writeFileSync(join(o.cwd,'result.png'),created.bytes);
+        return {text:'图已生成',sessionId:creator,tokens:31};
+      }
+      if(o.mode==='worker'){
+        expect(id).toBe(member);
+        expect(o.resumeId).toBeUndefined();
+        prompts.push(p);
+        images=(o.images??[]).map(name=>readFileSync(name));
+        writeFileSync(join(o.cwd,'art.jpg'),images[0]??'');
+        writeFileSync(join(o.cwd,'index.html'),'<img src="art.jpg">');
+        return {text:'已接入。',tokens:72,sessionId:worker};
+      }
+      return {structured:{reply:'先完成生成，再执行开发。',plan:appointed,image:sender(artist)},tokens:12};
+    },id==='codex'?{version:'codex-cli 0.179.0'}:{});
+    projects.stopAll();
+    claude=make('claude');gemini=make('gemini');codex=make('codex');
+    await reopen();
+    coordinator.batchPage=async()=>[{name:'页面验收 · 布局',state:'passed'}];
+    await projects.chat(dir,'让 '+artist+' 参考这张图生成一张全新横幅插画。然后请 '+member+' 开发网站，原样复制新图。',undefined,cid,
+      {mode:'chat',files:[example],shareReferences:true});
+    await idle();
+    if(failure)throw failure;
+    expect(receipts,latest().content).toHaveLength(1);
+    const r=await record();
+    expect(r.phase,r.tasks[0]?.message).toBe('completed');
+    expect(r.tasks[0].round?.checks).toEqual(expect.arrayContaining([
+      expect.objectContaining({name:'新图原件',state:'passed'}),
+      expect.objectContaining({name:'页面验收 · 布局',state:'passed'}),
+    ]));
+    expect(r.usage).toMatchObject({calls:3,tokens:115,planningCalls:1});
+    expect(r.usage!.handoffMs).toBeGreaterThanOrEqual(0);
+    expect(r.usage!.localChecks).toBeGreaterThanOrEqual(2);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('7 种尺寸');
+    expect(prompts[0]).not.toContain(creator);
+    expect(images).toEqual([created.bytes,example.bytes]);
+    expect(secondary).toBe(0);
+  },60000);
+
+it.each([true,false])('sends one targeted layout repair without another image or full log, fixes=%s',async fixes=>{
+  const id=randomUUID();
+  const locations:string[]=[];
+  let rounds=0;
+  projects.stopAll();
+  codex=new MockAdapter('codex',(_,o)=>{
+    locations.push(o.cwd);
+    if(!o.resumeId){
+      writeFileSync(join(o.cwd,'hero.png'),readFileSync(o.images![0]));
+      writeFileSync(join(o.cwd,'index.html'),'<img src="hero.png">');
+    }else{
+      expect(o.resumeId).toBe(id);
+      expect(o.images?.length??0).toBe(0);
+      writeFileSync(join(o.cwd,'style.css'),'body{width:100%}');
+    }
+    return {text:'核对了界面。',tokens:41,sessionId:id};
+  },{version:'codex-cli 0.179.0'});
+  await reopen();
+  coordinator.batchPage=async()=>{
+    rounds++;
+    return [{name:'页面验收 · 布局',state:fixes&&rounds===2?'passed':'failed',detail:'横向溢出 · 390×844 深 16 像素'},
+      ...(rounds===1?[{name:'页面验收 · 频道',state:'skipped' as const,detail:'未能安全核实频道切换与还原。'}]:[]),
+      {name:'页面验收 · 控制台',state:'passed',detail:'never-send-raw-output'.repeat(256)}];
+  };
+  await send();
+  await idle();
+  if(failure)throw failure;
+  const r=await record();
+  expect(codex.calls,r.message+' '+r.tasks[0].message).toHaveLength(2);
+  expect(codex.calls[1].prompt).toContain('390×844 深 16 像素');
+  expect(codex.calls[1].prompt).not.toContain('never-send-raw-output');
+  expect(rounds).toBe(2);
+  expect(locations[1]).toBe(locations[0]);
+  expect(gemini.calls).toHaveLength(1);
+  expect(r.usage).toMatchObject({calls:4,tokens:126});
+  expect(r.usage!.rows.at(-1)?.phase).toBe('repair');
+  if(fixes)expect(r.phase,r.message).toBe('completed');
+  else expect(r.phase).not.toBe('completed');
+},60000);

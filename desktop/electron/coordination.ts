@@ -353,7 +353,9 @@ export class LeadCoordinator {
       (setup.remaining==null || setup.remaining>=3) ? 1 : 0;
     const choice:CoordinationChoice={
       ...setup.suggested, callLimit:tasks.length + repairs,
-      ...(repairs ? {autonomy:{mode:'smart', repairs, handoffs:0, adjustments:0, backups:[]}} : {}),
+      // GoalRunner counts a repair as one adjustment. No reassignment or
+      // additional stage is authorized by this single-worker choice.
+      ...(repairs ? {autonomy:{mode:'smart', repairs, handoffs:0, adjustments:repairs, backups:[]}} : {}),
     };
     let bound;
     try { bound=bindTasks(plan,setup,choice); } catch {return;}
@@ -367,7 +369,7 @@ export class LeadCoordinator {
       ...(fileOnly ? [tr('仅作资源文件，可复制到开发副本，不按多模态输入解析。')] : []),
       ...(references.length ? [tr('另行转交已选择的原件'), ...bound.map(t=>referenceLine(t.member,references))] : []),
       tr('以下开发授权只对这次生成的图片生效。生成失败、重启或内容变化后需要重新确认。'),
-      ...(this.batchPage && config.verification.enabled && config.verification.browserChecks!==false ? [tr('如有静态首页，将在离线隔离页面检查布局、控制台和播放控件。')] : []),
+      ...(this.batchPage && config.verification.enabled && config.verification.browserChecks!==false ? [tr('如有静态首页，将离线检查布局与控制台，静音抽查播放和暂停，并尝试切换及还原一个标注清楚的频道或曲目。')] : []),
       approvalText(dir,setup,{...choice,id:'',revision:setup.revision,projectKey:setup.projectKey,
         conversationId:cid,messageId:userId,goal:plan.goal,base:setup.base,ref:setup.ref,tasks:bound,expiresAt:0}),
     ].join('\n\n');
@@ -482,7 +484,7 @@ export class LeadCoordinator {
         }
       if (!image && !(await this.confirm(approvalReferences(grant, references,extra?.primaryImage?.copyFor) +
         (this.batchPage && settings(dir).verification.enabled && settings(dir).verification.browserChecks!==false ?
-          tr('如有静态首页，将在离线隔离页面检查布局、控制台和播放控件。')+'\n\n' : '') +
+          tr('如有静态首页，将离线检查布局与控制台，静音抽查播放和暂停，并尝试切换及还原一个标注清楚的频道或曲目。')+'\n\n' : '') +
         approvalText(dir, setup, grant)))) throw Error('已取消，没有开始协调。');
       const again = await this.prepare(dir, cid, mid);
       if (again.setup.revision !== grant.revision || again.setup.blocked) throw changed();
@@ -568,7 +570,7 @@ export class LeadCoordinator {
       if(!await this.confirm([
         ...(references.length ? [approvalReferences(grant, references,extra.primaryImage?.copyFor)] : []),
         ...(this.batchPage && settings(dir).verification.enabled && settings(dir).verification.browserChecks!==false
-          ? [tr('如有静态首页，将在离线隔离页面检查布局、控制台和播放控件。')] : []),
+          ? [tr('如有静态首页，将离线检查布局与控制台，静音抽查播放和暂停，并尝试切换及还原一个标注清楚的频道或曲目。')] : []),
         tr('恢复未派发的阶段，不重做已完成的工作。'),dir,grant.goal,
         tr('沿用原授权，到期时间')+' '+new Date(grant.expiresAt).toLocaleString(),
         tr('剩余调用')+' '+(grant.callLimit-record.calls),

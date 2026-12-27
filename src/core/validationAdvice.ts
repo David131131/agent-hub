@@ -28,7 +28,7 @@ export function validationAdvice(agent:AgentId, request:string, context:Validati
   if (context.checks && !disabled.includes('efficient-validation')) {
     const page=browser && context.page;
     lines.push(page
-      ? '提交候选后 Hub 将本地批查静态首页的资源、经典 JS、7 种尺寸、控制台及可识别的播放控件。'
+      ? '交付后 Hub 本地批查独立静态首页的资源、经典 JS、7 种尺寸、控制台及可识别的播放控件。'
       : 'Hub 将按项目设置统一验收候选。');
     // No additional model turn. Match the actual native way of handling
     // tools, without suggesting unsupported commands to restricted clients.
@@ -37,7 +37,8 @@ export function validationAdvice(agent:AgentId, request:string, context:Validati
       provider==='gemini' ? '合并文件与界面核验，只看异常截图，避免重读大附件或重复生成。' :
       provider==='dsh' ? '按相关文件和行定位，批量验证，只取异常摘要，避免反复列目录。' :
       canHostHub(agent) ? '先定向查找再读取所需行，仅在必要时请求运行检查。' : '';
-    lines.push(hint, '按需使用原生工具补查关键行为，保留用户指定的测试。报告实际结果，勿将待验项写成通过。');
+    lines.push(hint, canHostHub(agent) ? '在已授权工具范围内核对关键行为。' : '按需使用原生工具补查关键行为。',
+      '保留用户指定的测试。报告实际结果，勿将待验项写成通过。');
   }
   return lines.join('');
 }

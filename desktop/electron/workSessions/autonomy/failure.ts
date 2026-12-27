@@ -26,6 +26,14 @@ const automaticGap = (c: Check) =>
   c.state === 'skipped' &&
   ((c.name === '功能验收' && c.detail === '没有可运行的项目检查，需人工核对完成标准') ||
     (c.name === '自动验收' && c.detail === '已关闭'));
+// Missing evidence about an optional control is never a defect in itself.
+// It may accompany a separate reproducible layout/asset failure. Still keep
+// the skipped check in the receipt and never infer a complete pass from it.
+const inconclusiveControl = (c: Check) =>
+  (c.name === '页面验收 · 频道' && c.detail === '未能安全核实频道切换与还原。') ||
+  (c.name === '页面验收 · 播放' &&
+    (c.detail === '未取得完整的播放、暂停与声音活动证据。' ||
+     c.detail === '已观察到媒体时间推进并暂停，未核实声音活动。'));
 const diagnostic = (c: Check) => stripVTControlCharacters((c.detail ?? '').slice(0, 3200));
 
 export function problem(c: Check): string | undefined {
@@ -109,7 +117,8 @@ export function assessRound(round: WorkRound): Assessment {
   )
     return blocked('没有可核实的新候选，请检查执行情况。');
   const { checks, verification } = round;
-  if (checks.some((c) => c.state === 'skipped' && !automaticGap(c)))
+  if (checks.some((c) => c.state === 'skipped' && !automaticGap(c) &&
+      !(verification === 'failed' && inconclusiveControl(c))))
     return blocked('检查未执行或被拒绝，请核对环境和授权。');
   if (verification !== checkStatus(checks)) return blocked('验收记录与检查结果不一致。');
   if (verification === 'passed') return result('passed', '本轮候选的检查已通过。');

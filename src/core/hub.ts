@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { createAdapters, requireAdapter, type AdapterMap } from './adapters/index.js';
 import { expandHome, loadConfig, type HubConfig } from './config.js';
 import { deliverySummary } from './delivery.js';
+import { verificationFeedback } from './verification.js';
 import { executePlan, type ExecuteOptions, type RunResult } from './executor.js';
 import { saveNote } from './context.js';
 import { commitAll, initRepo, isGitRepo } from './git.js';
@@ -327,16 +328,17 @@ export class Hub {
     let candidate: AgentId | undefined = available.has(preferred)
       ? preferred
       : pickNextAgent(tried, this.config, available);
-    const basePrompt =
-      memoryContext(this.cwd, plan.goal || plan.summary, this.config.workMode === 'economy' ? 380 : 750) +
+    const notes = memoryContext(this.cwd, plan.goal || plan.summary, this.config.workMode === 'economy' ? 380 : 750);
+    const basePrompt = (reviewer:AgentId) => notes +
       reviewPrompt(
         run.effectivePlan ?? plan,
         run.results,
         this.config.compactContext,
         this.config.workMode === 'economy',
+        reviewer,
       ) +
       (run.delivery
-        ? `\n\n系统交付结果：${deliverySummary(run.delivery)}。${run.delivery.error ?? ''}\n${run.delivery.verification.checks.map((c) => c.name + ' · ' + c.state).join('\n')}`
+        ? `\n\n系统交付结果：${deliverySummary(run.delivery)}。${(run.delivery.error ?? '').slice(0,600)}\n${verificationFeedback(run.delivery.verification.checks)}`
         : '');
     let lastError = '';
 
@@ -347,7 +349,7 @@ export class Hub {
         const handoffNote = lastError ? '上一位总结人额度不足或不可用，请接手。\n' : '';
         // A standalone read-only call avoids re-sending the entire lead conversation
         // and prevents a reviewer from accidentally producing a second plan.
-        const res = await requireAdapter(this.adapters, candidate).run(handoffNote + basePrompt, {
+        const res = await requireAdapter(this.adapters, candidate).run(handoffNote + basePrompt(candidate), {
           usageTag: { kind: 'review', runId: run.runId, handoff: tried.size > 1 },
           cwd: run.delivery?.outcome === 'pending' ? run.delivery.candidateDir! : this.cwd,
           mode: 'readonly',

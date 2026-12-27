@@ -7,6 +7,7 @@ import { excerpt, reportExcerpt } from './promptContext.js';
 import { canWork, TASK_TYPES, type AgentId, type AgentStatus, type Plan, type PlannedTask } from './types.js';
 
 import { readProjectContext } from './context.js';
+import { supportsRole } from './registry.js';
 export { readProjectContext };
 
 export function leadSystemPrompt(opts: {
@@ -132,7 +133,16 @@ export function reviewPrompt(
   }[],
   compact = false,
   economy = false,
+  reviewer?: AgentId,
 ): string {
+  const textOnly = !!reviewer && !supportsRole(reviewer,'worker');
+  // Kimi and text-only reviewers cannot open a candidate or run a project.
+  // Give them the actual recorded outcome and never ask them to simulate tools.
+  const instruction = textOnly
+    ? '只依据提供的报告核对，缺少的证据标为未验证。不声称读过项目文件或执行过命令。'
+    : economy ? '请用 200 字以内列出交付、未验证事项和下一步，避免重复检查。'
+    : compact ? '只在有矛盾时只读核对关键文件，避免重复扫库或再跑测试。总结控制在 600 字以内。'
+    : '优先使用已有验收证据，按需只读核对关键文件，避免重跑相同检查。';
   const body = results
     .map(
       (r) =>
@@ -146,7 +156,7 @@ export function reviewPrompt(
         reportExcerpt(r.text || '（无汇报）', economy ? 360 : compact ? 650 : 2_000, !!r.filesChanged.length),
     )
     .join('\n\n');
-  return `一轮任务计划刚刚执行完毕。下面是每个 agent 的执行汇报；${economy ? '请用 200 字以内列出交付、未验证事项和下一步，避免重复检查。' : compact ? '只在有矛盾时只读核对关键文件，避免重复扫库或再跑测试。总结控制在 600 字以内。' : '请以只读方式核对相关文件。'}以系统实际交付和自动验收记录为准，逐项核对完成标准，标明未验证的内容。
+  return `一轮任务计划刚刚执行完毕。下面是各成员的执行汇报。${instruction}以系统实际交付和自动验收记录为准，逐项核对完成标准，标明未验证的内容。
 
 # 原目标
 ${plan.goal || plan.summary}
