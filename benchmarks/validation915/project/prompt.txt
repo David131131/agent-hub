@@ -1,0 +1,6 @@
+在现有桌面应用的“所有项目”搜索中增加时间排序。仅修改 desktop/src/shared/workspaceSearch.ts、desktop/electron/ipcValidation.ts、desktop/electron/workspaceSearch.ts、desktop/src/components/workbench/{searchModel.ts,GlobalSearch.tsx}、desktop/src/i18n/workbench95.ts，并新增 test/searchOrder.test.ts。保留其他文件、原有筛选、快捷键与本项目搜索行为。
+
+1. WorkspaceQuery 增加可选 order，严格 IPC 只接受 'newest' 或 'oldest'，原先省略时仍为最近优先。保留现有参数校验和通道。
+2. WorkspaceIndex 在匹配筛选后按 updatedAt 全局排序，再每页 50 项分页。'newest' 从新到旧，'oldest' 从旧到新。两种顺序中未知时间 0 始终排最后，同时间继续按 id.localeCompare 升序，不改变总数。
+3. Filters 增加可选 order，前端 searchRequest 仅在最早优先时发送 order:'oldest'，默认和恢复最近优先均省略字段。GlobalResults 筛选区提供原生 select，可访问名称“时间排序”，选项“最近优先”“最早优先”。英文分别为 “Time order”“Newest first”“Oldest first”。改变排序时保留其它筛选，回到首页及首选中项，清除筛选同时还原默认排序。保留现有防乱序机制。
+4. 至少新增 3 项 Vitest 测试覆盖 IPC、跨页排序和前端请求。只使用已有依赖，离线运行 npm test -- test/searchOrder.test.ts test/workspaceSearch95.test.ts test/workbench95.test.ts、npm run typecheck 和 npm run desktop:build。若环境缺失，如实说明。不得联网、安装、读取或修改真实用户数据、调用模型、启动应用或改动版本。
