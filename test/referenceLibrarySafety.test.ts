@@ -3,7 +3,7 @@ import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync,
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { projectKey } from '../src/core/projectIdentity.js';
-import { pinChatFiles, referenceLibrary, resolveReferences, sealChatFiles } from '../desktop/electron/referenceLibrary/index.js';
+import { pinChatFiles, referenceLibrary, resolveReferences, resolveSealedChatFiles, sealChatFiles } from '../desktop/electron/referenceLibrary/index.js';
 import { Files, type FileInfo } from '../desktop/electron/referenceLibrary/files.js';
 import { conversationArchive, saveWorkspace, storeAsset, workspacePaths } from '../desktop/electron/workspaces.js';
 import type { ReferencePin } from '../desktop/src/shared/references.js';
@@ -219,3 +219,58 @@ it('rejects same-sized staged changes and preserves previous documents after a f
   expect(readFileSync(index)).toEqual(before);
   expect(readdirSync(library).sort()).toEqual([first.id, 'index.json'].sort());
 });
+
+it('reads only the approved originals while workspace progress replaces the saved transcript', async () => {
+  const { state, asset, path } = chatFile();
+  const second = storeAsset(state, Buffer.from('more'), 'more.md', 'text');
+  state.messages[0].files!.push(second);
+  const pins = await sealChatFiles(dir, key, state.conversationId, [asset, second]);
+  saveWorkspace(dir, state);
+  const original = Files.prototype.read;
+  let revision = 0;
+  const reads = vi.spyOn(Files.prototype, 'read').mockImplementation(async function (this: Files, info, size) {
+    const bytes = await original.call(this, info, size);
+    if (info.path === path) saveWorkspace(dir, { ...state, runWarnings: ['progress ' + ++revision] });
+    return bytes;
+  });
+  // The general library must keep requiring the exact active transcript.
+  await expect(resolveReferences(dir, key, pins)).rejects.toThrow();
+  reads.mockClear();
+  const uploads = await resolveSealedChatFiles(dir, key, state.conversationId, pins);
+  expect(revision).toBe(2);
+  expect(uploads.map(f => f.bytes.toString())).toEqual(['chat', 'more']);
+  expect(reads.mock.calls.map(([file]) => file.path)).toEqual([path, join(workspacePaths(dir).media, state.conversationId, second.id)]);
+  saveWorkspace(dir, { ...state, messages: [] });
+  await expect(read(pins[0])).rejects.toThrow();
+  await expect(resolveReferences(dir, key, pins)).rejects.toThrow();
+});
+
+it('does not dispatch a project copy, cross-conversation group, wrong project or forged chat handle', async () => {
+  const { state, asset } = chatFile();
+  const foreign = chatFile();
+  const [pin] = await sealChatFiles(dir, key, state.conversationId, [asset]);
+  const [other] = await sealChatFiles(dir, key, foreign.state.conversationId, [foreign.asset]);
+  const project = await create();
+  const take = (refs: ReferencePin[]) => resolveSealedChatFiles(dir, key, state.conversationId, refs);
+  for (const bad of [project, other, { ...other, conversationId: state.conversationId },
+    { ...pin, revision: 'a'.repeat(64) }, { ...pin, id: '../' + pin.id }, { ...pin, name: 'fake.md' },
+    { ...pin, size: 4.5 }, { ...pin, size: 45 }, { ...pin, kind: 'audio' as const }]) {
+    await expect(take([pin, bad])).rejects.toThrow();
+  }
+  await expect(take(Array(6).fill(pin))).rejects.toThrow();
+  await expect(resolveSealedChatFiles(dir, projectKey(base), state.conversationId, [pin])).rejects.toThrow();
+  await expect(resolveSealedChatFiles(dir, key, '../', [])).rejects.toThrow();
+});
+
+it.each(['linked', 'replaced', 'rewritten'] as const)(
+  'refuses %s originals even when dispatch is independent of transcript changes', async action => {
+    const { state, asset, path } = chatFile();
+    const pins = await sealChatFiles(dir, key, state.conversationId, [asset]);
+    if (action === 'linked') linkSync(path, join(base, 'other'));
+    if (action === 'replaced') {
+      renameSync(path, join(base, 'old'));
+      writeFileSync(path, 'chat');
+    }
+    if (action === 'rewritten') writeFileSync(path, 'swap');
+    await expect(resolveSealedChatFiles(dir, key, state.conversationId, pins)).rejects.toThrow();
+  });
