@@ -1,0 +1,39 @@
+import { safePart } from '../hubTools/safety.js';
+import type { Check } from '../verification.js';
+
+const local = /^(?:文件完整性|静态入口与本地资源|任务产物)$/;
+const standard = /^(?:(?:npm|pnpm|yarn|bun) run (?:test|typecheck|build|test:smoke)|python3 -m pytest -q|cargo (?:test|check)|swift (?:test|build)|功能验收|自动验收|原失败项复验|交付清单|页面验收 · (?:布局|控制台|播放|资源))$/;
+const reason = /JSON 格式无效|存在冲突标记|内容为空|缺少资源|JavaScript 语法错误|验收超时|已拒绝|已取消|已关闭|没有可运行的项目检查|部分文件受限|未检测到文件改动|横向溢出|图片加载失败|页面脚本错误/;
+const location = (value: string) =>
+  value.length <= 88 && /^[\p{L}\p{N}._/-]+$/u.test(value) && value.split('/').every(safePart) ? value : '';
+
+// No free-form project output, URLs, command arguments, stack traces or
+// success logs go into model feedback. The local report remains unchanged.
+export function verificationFeedback(checks: readonly Check[]): string {
+  if (!checks.length) return '未收到验收记录，需核对检查范围。';
+  const totals = { passed: 0, failed: 0, skipped: 0, existing: 0 };
+  const notes = new Set<string>();
+  for (const check of checks) {
+    totals[check.state]++;
+    if ((check.state !== 'failed' && check.state !== 'skipped') || notes.size >= 8) continue;
+    const name = local.test(check.name) || standard.test(check.name) ? check.name :
+      check.name.startsWith('网页验收 · ') ? '网页验收' : /^HTTP 启动检查 /.test(check.name) ? 'HTTP 启动检查' : '项目检查';
+    const label = (check.state === 'failed' ? '失败 ' : '缺项 ') + name;
+    const detail = (check.detail ?? '').slice(0, 3200);
+    const first = reason.exec(detail)?.[0];
+    if (local.test(name) && first) {
+      for (const line of detail.split('\n')) {
+        const cause = reason.exec(line)?.[0];
+        if (!cause || notes.size >= 8) continue;
+        const [file, asset] = line.split(cause);
+        notes.add([label, location(file.trim()), cause, cause === '缺少资源' && location(asset.trim())].filter(Boolean).join(' '));
+      }
+      continue;
+    }
+    const category = first || /\b(?:TS\d{4,5}|SyntaxError|AssertionError|TypeError|ReferenceError)\b/.exec(detail)?.[0];
+    notes.add(category ? label + ' ' + category : label);
+  }
+  const { passed, failed, skipped, existing } = totals;
+  const summary = '通过 ' + passed + ' · 失败 ' + failed + ' · 缺项 ' + skipped + ' · 既有问题 ' + existing;
+  return [summary, ...notes].join('\n').slice(0, 500);
+}

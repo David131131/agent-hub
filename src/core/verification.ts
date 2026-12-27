@@ -4,10 +4,13 @@ import type { WorkerPolicy } from './permissions.js';
 import { checkEnvironment } from './checkEnvironment.js';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { cp, mkdtemp, rm, symlink } from 'node:fs/promises';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { smoke } from './smoke.js';
 import { runCommand } from './exec.js';
+import { canonicalPath } from './windowsPaths.js';
+import { SiteCache, staticSite } from './verification914/site.js';
+export { verificationFeedback } from './verification914/feedback.js';
 import type { HubConfig } from './config.js';
 import type { AgentId } from './types.js';
 
@@ -150,6 +153,7 @@ export function changes(dir: string, before: Map<string, string>) {
 // at the same relative path qualify. Never cache project commands or HTML assets.
 export class FileChecks {
   private readonly passed = new Map<string, string>();
+  readonly site = new SiteCache();
   hits = 0;
 
   alreadyPassed(file: string, digest: string) {
@@ -166,11 +170,13 @@ export class FileChecks {
 function inspectFiles(dir: string, files: string[], cache?: FileChecks): Check {
   const hitsBefore = cache?.hits ?? 0;
   const problems: string[] = [];
+  const root = canonicalPath(dir);
   for (const file of files) {
-    const path = join(dir, file);
+    if (file.includes('\\') || file.includes('\0') || file.split('/').some(part => !part || part === '..')) continue;
+    const path = join(root, file);
     if (!existsSync(path) || !lstatSync(path).isFile()) continue; // valid deletions
     if (!/\.(?:md|txt|html?|json|[cm]?[jt]sx?|py|rs|swift|css)$/i.test(file)) continue;
-    if (statSync(path).size > 4_000_000) continue;
+    if (canonicalPath(path) !== path || statSync(path).size > 4_000_000) continue;
     const bytes = readFileSync(path);
     const digest = cache && !/\.html?$/i.test(file) && file.length <= 512
       ? createHash('sha256').update(bytes).digest('hex') : undefined;
@@ -187,14 +193,6 @@ function inspectFiles(dir: string, files: string[], cache?: FileChecks): Check {
       }
     }
     if (digest && problems.length === before) cache?.remember(file, digest);
-    if (/\.html?$/i.test(file) && !existsSync(join(dir, 'package.json'))) {
-      for (const m of text.matchAll(/<(?:script|img|link)\b[^>]*?\b(?:src|href)=["']([^"'?#]+)/gi)) {
-        const url = m[1];
-        if (/^([a-z]+:|\/\/)|[{}%]/i.test(url)) continue;
-        const asset = url.startsWith('/') ? join(dir, url) : resolve(dirname(path), url);
-        if (asset.startsWith(resolve(dir) + sep) && !existsSync(asset)) problems.push(file + ' 缺少资源 ' + url);
-      }
-    }
   }
   return {
     name: '文件完整性',
@@ -206,7 +204,11 @@ function inspectFiles(dir: string, files: string[], cache?: FileChecks): Check {
 
 export function taskCheck(dir: string, files: string[], cache?: FileChecks): Check {
   if (!files.length) return { name: '任务产物', state: 'failed', detail: '未检测到文件改动，无法确认任务已保存' };
-  return inspectFiles(dir, files, cache);
+  const integrity = inspectFiles(dir, files, cache);
+  const site = staticSite(dir, files.filter(file => /\.html?$/i.test(file)), cache?.site);
+  if (!site || site.state === 'passed') return integrity;
+  if (integrity.state === 'failed') return { ...integrity, detail: integrity.detail + '\n' + site.detail };
+  return { ...site, name: integrity.name };
 }
 
 // Run trusted project tools in a disposable copy. Never stage their build output.
@@ -312,8 +314,11 @@ export async function verify(opts: {
   if (files) {
     record(inspectFiles(dir, files, opts.fileChecks));
   }
-  if (existsSync(join(dir, 'index.html')) && !existsSync(join(dir, 'package.json'))) {
-    const entry = { ...inspectFiles(dir, ['index.html']), name: '静态入口与本地资源' };
+  const index = existsSync(join(dir, 'index.html'));
+  const pages = new Set(files?.filter(file => /\.html?$/i.test(file)));
+  if (index) pages.add('index.html');
+  const entry = staticSite(dir, [...pages], opts.fileChecks?.site, signal);
+  if (entry) {
     if (entry.state === 'failed' && baseline?.some((b) => b.name === entry.name && b.detail === entry.detail))
       entry.state = 'existing';
     record(entry);
@@ -405,7 +410,7 @@ export async function verify(opts: {
       await rm(temp, { recursive: true, force: true });
     }
   }
-  if (files && checks.length === 1)
+  if (files && (checks.length === 1 || (entry && !index && !commands.length)))
     record({ name: '功能验收', state: 'skipped', detail: '没有可运行的项目检查，需人工核对完成标准' });
   return checks;
 }
