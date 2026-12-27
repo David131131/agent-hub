@@ -1,3 +1,4 @@
+import { codexChecks, type CheckOptions } from '../nativeValidation/codex.js';
 import { reportTool } from '../toolProgress.js';
 import type { AgentRunOptions, AgentRunResult } from '../types.js';
 import type { TokenUsage } from '../usage.js';
@@ -93,7 +94,12 @@ export function reportedTokens(raw: unknown, anthropic = false) {
 
 // codex exec --json can include tool arguments and reasoning. Only project safe progress
 // labels, the final user-facing answer and usage. The -o file remains authoritative.
-export function codexEvents(send?: AgentRunOptions['onOutput'], observe?: (type: string, threadId: unknown) => void) {
+export function codexEvents(
+  send?: AgentRunOptions['onOutput'],
+  observe?: (type: string, threadId: unknown) => void,
+  checks?: CheckOptions,
+) {
+  const inspect = codexChecks(checks);
   let line = '',
     oversized = false,
     answer = '',
@@ -110,6 +116,7 @@ export function codexEvents(send?: AgentRunOptions['onOutput'], observe?: (type:
     if (typeof event?.type !== 'string') return;
     events = true;
     observe?.(event.type, event.thread_id);
+    inspect?.(event);
     if (event.type === 'turn.completed' || event.type === 'turn.failed') {
       // JSONL may repeat the terminal envelope. Never accumulate replicas.
       const report = usageReportFor(event.usage, 'codex', 'turn');

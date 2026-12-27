@@ -127,6 +127,23 @@ export const runNativeTurn: RunNativeTurn = async ({
   const bound = { ...options };
   let active = true;
   let processEvents = false;
+  const onCheck = options.onNativeCheck;
+  if (onCheck) {
+    if (providerId(member) !== 'codex' || onSteer || options.isolatedMedia) delete bound.onNativeCheck;
+    else
+      bound.onNativeCheck = ({ kind, key, result }) => {
+        if (
+          !active ||
+          signal?.aborted ||
+          !['test', 'typecheck', 'build', 'lint'].includes(kind) ||
+          typeof key !== 'string' ||
+          !/^[a-f0-9]{32,64}$/.test(key) ||
+          (result !== 'passed' && result !== 'failed')
+        )
+          return;
+        return onCheck({ kind, key, result });
+      };
+  }
   if (options.onProcess)
     bound.onProcess = (event) => {
       if (!active || signal?.aborted || (event !== 'spawn' && event !== 'output')) return;

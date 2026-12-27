@@ -170,7 +170,7 @@ export class CodexAdapter extends CliAdapter {
       const input = process.platform === 'win32' ? args.splice(-1, 1, '-')[0] : undefined;
       const receipt = isCodexWork(opts) || consultation ? codexReceipt(opts.resumeId, consultation) : undefined;
       const media = imageJob(opts);
-      const stream = codexEvents(opts.onOutput, receipt?.observe);
+      const stream = codexEvents(opts.onOutput, receipt?.observe, opts);
       const exec = await runCommand(this.bin, args, {
         input,
         env,
