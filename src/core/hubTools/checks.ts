@@ -53,6 +53,7 @@ export async function runCheck(ws: Workspace, task: Task, plan: ReturnType<typeo
   const empty = plan.label === 'node --test' && result.code === 0 && /^(?:#|ℹ)\s+tests\s+0\s*$/im.test(result.stdout);
   return {
     ok: result.code === 0 && !empty,
+    ...(typeof result.code === 'number' ? {checkCompleted: true as const} : {}),
     output: bounded(summary + (empty ? ' · 未发现测试，未完成验证。' : '') + '\n' + text),
   };
 }

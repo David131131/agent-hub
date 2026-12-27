@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import { newRunId } from '../../../src/core/executor.js';
 import { projectKey } from '../../../src/core/projectIdentity.js';
 import { deliveryRecord } from '../../../src/core/review.js';
+import { hubStageUsage } from '../../../src/core/validation915/usage.js';
 import { usageTotals } from '../../../src/core/usage.js';
 import { checkBudget, dailyBudget, usageReport } from '../../../src/core/usageStore.js';
 import type { WorkCommand, WorkRound, WorkState, WorkSession } from '../../src/shared/workSessions.js';
@@ -744,6 +745,8 @@ export class WorkCenter {
         if (!usage.incomplete) {
           round.calls = totals.calls;
           round.tokens = totals.reported === totals.calls ? totals.tokens : undefined;
+          if (s.member.engine === 'hub' && round.validation)
+            round.validation.self=hubStageUsage(reports,round.tokens);
           // Never display a partial breakdown as the total for a round. Some
           // providers count cache reads separately, even above the input count.
           function detail(field: 'input'|'output'|'cacheRead') {

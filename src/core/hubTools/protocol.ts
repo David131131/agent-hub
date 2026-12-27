@@ -7,7 +7,7 @@ export interface ToolSessionOptions {
   mode: 'ask' | 'auto' | 'full';
 }
 export type Call = { name: string; arguments: unknown };
-export type Result = { ok: boolean; output: string; denied?: boolean };
+export type Result = { ok: boolean; output: string; denied?: boolean; checkCompleted?: true };
 
 const path = z.string().min(1).max(768).describe('项目相对路径，使用 / 分隔。');
 const line = z.number().int().min(1).max(1048576);

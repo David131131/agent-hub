@@ -52,6 +52,7 @@ const recordSchema = z.object({
   grantId: z.string().uuid().optional(),
   demandId: z.string().uuid().optional(),
   phase: z.enum(['development', 'repair', 'verification']).optional(),
+  afterHubCheck: z.literal(true).optional(),
   continuation: z.enum(['native', 'history', 'fresh', 'steer']).optional(),
   tokenUsage: tokenDetails,
   contextChars: z.object({

@@ -48,6 +48,9 @@ export async function runHubWorker(
   };
   validate();
   const model = createTurn(target);
+  // Host-only phase information. It is never a tool argument or a model setting.
+  let changed = false;
+  let afterCheck = false;
   const turn: Turn = (request) => {
     validate();
     const contextChars = {
@@ -56,7 +59,7 @@ export async function runHubWorker(
       system: request.messages.find(m => m.role === 'system')?.content.length,
       references: request.messages.reduce((n, m) => n + (m.role === 'tool' ? m.content.length : 0), 0),
     };
-    return meterTurn(dir, agent, { ...tag, contextChars }, request.signal, () => model(request), async () => {
+    return meterTurn(dir, agent, { ...tag, contextChars, ...(afterCheck ? {afterHubCheck:true as const} : {}) }, request.signal, () => model(request), async () => {
       validate();
       await opts.recheckAfterQueue?.();
     });
@@ -93,7 +96,10 @@ export async function runHubWorker(
           const cancel = () => controller.abort();
           stepSignal.addEventListener('abort', cancel, { once: true });
           try {
-            return await session.execute(call);
+            const result = await session.execute(call);
+            if (result.ok && (call.name === 'create_file' || call.name === 'edit_file')) changed = true;
+            if (changed && call.name === 'run_check' && result.checkCompleted) afterCheck = true;
+            return result;
           } finally {
             stepSignal.removeEventListener('abort', cancel);
           }

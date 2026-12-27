@@ -8,14 +8,33 @@ type Args<K extends Request['name']> = Extract<Request, { name: K }>['args'];
 const excerpt = (value: string) => bounded(value, 1000);
 const unavailable = () => new ToolError('目录不存在或不可读取，请检查项目相对路径。');
 
+// Scope cached line splitting and redaction to one approved tool session.
+// Reading and hashing the actual bytes (including identity checks) is mandatory
+// on every access. A cached result never grants access, edits or approval.
+type Lines = { stamp: string; rows: readonly string[]; blocked: boolean };
+const recent = new WeakMap<Workspace,Map<string,Lines>>();
+function checkedLines(ws: Workspace, name:string) {
+  const {text,stamp}=ws.read(name);
+  let cache=recent.get(ws);
+  if (!cache) {cache=new Map(); recent.set(ws,cache)}
+  const hit=cache.get(name);
+  if (hit?.stamp===stamp) return hit;
+  cache.delete(name);
+  const safe=masked(text), blocked=safe===hidden && text!==hidden;
+  const value:Lines={stamp,rows:safe.split('\n'),blocked};
+  if (!blocked && safe.length<=65536 && value.rows.length<=4096) {
+    if (cache.size>=8) cache.delete(cache.keys().next().value!);
+    cache.set(name,value);
+  }
+  return value;
+}
+
 export function readFile(ws: Workspace, { path, startLine = 1, endLine }: Args<'read_file'>) {
   const name = relativeName(path);
   if (endLine !== undefined && endLine < startLine) throw new ToolError('endLine 不能小于 startLine。');
-  const { text, stamp } = ws.read(name);
-  const safe = masked(text);
-  if (safe === hidden && text !== hidden) throw new ToolError('文件含敏感信息，无法安全返回。');
-  const lines = safe.split('\n');
-  if (lines.length > 1 && lines.at(-1) === '') lines.pop();
+  const {rows, stamp, blocked} = checkedLines(ws,name);
+  if (blocked) throw new ToolError('文件含敏感信息，无法安全返回。');
+  const lines = rows.length > 1 && rows.at(-1) === '' ? rows.slice(0,-1) : rows;
   if (startLine > lines.length) throw new ToolError('起始行超出文件范围，全文共 ' + lines.length + ' 行。');
   const last = Math.min(endLine ?? Infinity, startLine + 199, lines.length);
   let output = '',
@@ -76,8 +95,7 @@ export async function searchFiles(ws: Workspace, { path = '.', query, caseSensit
     limited = false;
   const deadline = Date.now() + 5000;
   function scan(file: string) {
-    const { text } = ws.read(file);
-    const lines = masked(text).split('\n');
+    const {rows:lines} = checkedLines(ws,file);
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       if (line === hidden) continue;

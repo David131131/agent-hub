@@ -50,6 +50,8 @@ export interface UsageTag {
   demandId?: string;
   /** A delegated repair still uses kind=task for the worker's dispatch guard. */
   phase?: 'development' | 'repair' | 'verification';
+  /** The Hub loop completed a check after a write before this model request. */
+  afterHubCheck?: true;
   continuation?: 'native' | 'history' | 'fresh' | 'steer';
   contextChars?: { prompt?: number; system?: number; summary?: number; references?: number; instructions?: number; attachments?: number };
   kind: UsageKind;

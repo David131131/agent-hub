@@ -336,6 +336,7 @@ export class Hub {
         this.config.compactContext,
         this.config.workMode === 'economy',
         reviewer,
+        this.config.verification.enabled ? this.config.verification.mode ?? 'smart' : undefined,
       ) +
       (run.delivery
         ? `\n\n系统交付结果：${deliverySummary(run.delivery)}。${(run.delivery.error ?? '').slice(0,600)}\n${verificationFeedback(run.delivery.verification.checks)}`

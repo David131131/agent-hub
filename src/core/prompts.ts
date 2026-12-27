@@ -1,3 +1,5 @@
+import { reviewAdvice } from './validationAdvice.js';
+import type { ValidationMode } from './validationPolicy.js';
 import { leadGuidance, demand } from './leadSkills/index.js';
 import { requireAdapter } from './adapters/index.js';
 import type { AdapterMap } from './adapters/index.js';
@@ -134,15 +136,18 @@ export function reviewPrompt(
   compact = false,
   economy = false,
   reviewer?: AgentId,
+  mode?: ValidationMode,
 ): string {
   const textOnly = !!reviewer && !supportsRole(reviewer,'worker');
   // Kimi and text-only reviewers cannot open a candidate or run a project.
   // Give them the actual recorded outcome and never ask them to simulate tools.
-  const instruction = textOnly
+  const roleAdvice = mode && reviewer ? reviewAdvice(reviewer,mode) : '';
+  const limit = !textOnly && (economy || compact) ? (economy ? '总结限 200 字。' : '总结限 600 字。') : '';
+  const instruction = roleAdvice ? roleAdvice + limit : (textOnly
     ? '只依据提供的报告核对，缺少的证据标为未验证。不声称读过项目文件或执行过命令。'
     : economy ? '请用 200 字以内列出交付、未验证事项和下一步，避免重复检查。'
     : compact ? '只在有矛盾时只读核对关键文件，避免重复扫库或再跑测试。总结控制在 600 字以内。'
-    : '优先使用已有验收证据，按需只读核对关键文件，避免重跑相同检查。';
+    : '优先使用已有验收证据，按需只读核对关键文件，避免重跑相同检查。');
   const body = results
     .map(
       (r) =>
