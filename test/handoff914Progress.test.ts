@@ -50,4 +50,11 @@ describe('Local activity clock and pixel desk', () => {
     expect(desk(round({phase:'pending', ended:30_000})).activities).toEqual([]);
     expect(desk(round({ended:30_000})).activities).toEqual([]);
   });
+  it('keeps legacy phase-only desks readable without inventing elapsed time or a reason', () => {
+    const waiting=desk({phase:'waiting'} as WorkRound);
+    expect(waiting.label).toBe('等待中');
+    expect(waiting.activities?.[0]?.round).toBeUndefined();
+    const minimal=desk(round({activity:undefined,message:'已收到成员输出'}));
+    expect(minimal.activities?.[0]?.detail).toBe('已收到成员输出');
+  });
 });

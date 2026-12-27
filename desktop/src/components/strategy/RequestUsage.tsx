@@ -30,13 +30,14 @@ export function RequestUsage({usage:u}:{usage:GoalUsage}) {
     <summary className="cursor-pointer text-ink">
       <strong>{tr("完整需求用量")} · {total}</strong>
       {summary.incomplete && <span className="text-warn"> · {tr("报告不完整")}</span>}
-      <span className="block text-ink-secondary">{planning} · {tokens(summary.planning)}
-        {!!summary.mediaCalls && <> · {tr("媒体 {0} 次",summary.mediaCalls)} · {tokens(summary.media)}</>}
-        {!!summary.executionCalls && <> · {tr("执行 {0} 次",summary.executionCalls)}
-          {(!summary.pending || summary.execution!=null) && <> · {tokens(summary.execution)}</>}</>}
-        {!!u.failedCalls && <span className="text-warn"> · {tr("失败 {0} 次",u.failedCalls)}</span>}
-        {!!summary.pending && <span> · {tr("调用中 {0} 次",summary.pending)}</span>}
-        {!!summary.missing && <span> · {tr("未上报 {0} 次",summary.missing)}</span>}
+      <span className="block text-pretty text-ink-secondary">
+        <span>{planning} · {tokens(summary.planning)}</span>
+        {!!summary.mediaCalls && <span> · {tr("媒体 {0} 次",summary.mediaCalls)} · {tokens(summary.media)}</span>}
+        {!!summary.executionCalls && <span> · {tr("执行 {0} 次",summary.executionCalls)}
+          {(!summary.pending || summary.execution!=null) && <> · {tokens(summary.execution)}</>}</span>}
+        {!!u.failedCalls && <span className="text-warn whitespace-nowrap"> · {tr("失败 {0} 次",u.failedCalls)}</span>}
+        {!!summary.pending && <span className="whitespace-nowrap"> · {tr("调用中 {0} 次",summary.pending)}</span>}
+        {!!summary.missing && <span className="whitespace-nowrap"> · {tr("未上报 {0} 次",summary.missing)}</span>}
       </span>
     </summary>
     <div className="space-y-1.5 mt-2">

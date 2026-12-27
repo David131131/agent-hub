@@ -63,7 +63,7 @@ function Live(){
   </main>;
 }
 const el=q=>document.querySelector(q);
-const langs=english=>{setLanguage(english?'en':'zh-CN');document.documentElement.classList.toggle('dark',english);emit('B');};
+const langs=english=>{setLanguage(english?'en':'zh-CN');document.documentElement.dataset.theme=english?'dark':'light';emit('B');};
 Object.assign(window,{el,emit,books,topics,latest,calls,delayed,finish,hide,wake,langs,
   hold:kind=>{delayNext=kind;}, count:kind=>calls.filter(c=>c.kind===kind).length,
   reading:()=>Array.from(document.querySelectorAll('[role=timer]'),e=>e.textContent),
