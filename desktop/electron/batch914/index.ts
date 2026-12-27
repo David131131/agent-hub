@@ -24,11 +24,12 @@ const skipped = (detail: string): Check[] => [{ name: '页面验收 · 布局', 
 
 // Only a closed function runs in the isolated world. Foreign URL load failures
 // are not proof that the candidate's local images are broken.
-async function sample(): Promise<Sample> {
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(reject, 600);
-    requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(); }));
+async function sample(): Promise<Sample | null> {
+  const painted = await new Promise<boolean>(resolve => {
+    const timer = setTimeout(() => resolve(false), 1100);
+    requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(true); }));
   });
+  if (!painted) return null;
   const images = document.images;
   let broken = 0, external = 0, pending = images.length > 512 ? 1 : 0;
   for (let i = 0; i < Math.min(images.length, 512); i++) {
@@ -46,7 +47,7 @@ async function sample(): Promise<Sample> {
 
 async function observe(wc: WebContents, probe: BrowserProbe, signal: AbortSignal, progress?: Input['progress']) {
   const findings = new Findings();
-  const read = (): Promise<Sample> =>
+  const read = (): Promise<Sample | null | undefined> =>
     wc.executeJavaScriptInIsolatedWorld(17414, [{ code: '(' + sample.toString() + ')()' }]);
   for (const [i, view] of views.entries()) {
     signal.throwIfAborted();
@@ -63,7 +64,15 @@ async function observe(wc: WebContents, probe: BrowserProbe, signal: AbortSignal
       features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }],
     });
     let state = await read();
-    if (state.pending) state = await read();
+    // A cold renderer can miss its first two animation frames. Only retry
+    // this read, never a navigation, click or model call. An absent sample
+    // leaves this viewport unverified without erasing other measurements.
+    if (!state || state.pending) {
+      signal.throwIfAborted();
+      probe.signal.throwIfAborted();
+      state = await read();
+    }
+    if (!state) continue;
     const page = await probe.observe();
     if (page.sensitive) return;
     findings.add(view, page, state);

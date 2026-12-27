@@ -16,6 +16,12 @@
 
 如果没有出现合并确认，仍可沿用原来的生图、预览和手动协调入口。工作区不干净、队员缺失、分工有歧义、附件超限、接收者能力不符或额度不足时，不会静默换人。项目命令、额外权限或预算提醒仍按原设置确认。开发成功后先预览候选，由用户决定是否采纳。
 
+## 直接生图与恢复草稿
+
+只需要图片时，可以在输入框中选择图片模式。每次点击「生成」都单独记录本次生图用量，跳过 Lead 规划。失败时也会保留已报告的用量，缺报会明确标注。
+
+如果最近一次直接生图失败，原成员仍可用，且当前输入框为空，可以选择「恢复生图草稿」。核对参考图、描述和接收成员后再决定是否生成。恢复本身不发起模型请求，也不会继承上一次的批准。重新生成可能再次消耗额度。若已收到可用图片，请直接复用该图。
+
 ## 生成完毕后遇到错误
 
 [原生生图的单次接收](NATIVE_IMAGES.md)介绍了图片来源、内容核验和失败处理。应用只接收能与本轮任务关联的文件。不会从其他会话挑选一张最近生成的图片。
@@ -51,6 +57,8 @@
 
 本机检查不调用模型。需要判断风格、还原度或听感时，可由用户查看预览，或另行选择成员复核。不会默认把截图、完整页面或整段测试日志发给模型。
 
+首次绘制较慢时，应用只补读当前尺寸和主题的一组数据。再次缺失时保留其他组的测量结果，按实际覆盖数量报告。遇到暂停后淡出的 Web Audio，窗口会保持静音并等待连续两次安静采样。没有明确的选中状态和独立可见曲名时，切换验证会跳过。
+
 ## 看进度与用量
 
 回到窗口后看工作卡和像素工作室。执行时长取自运行记录，最近活动与完成状态独立。没有新的可识别工具活动时不会自动重发。
@@ -67,5 +75,6 @@ npm run desktop:build
 npm test -- test/automaticImage914.test.ts test/qaHandoff914.test.ts test/qaHandoff914Dsh.test.ts test/media914Native.test.ts test/verification914.test.ts test/validationAdvice914.test.ts --testTimeout=60000
 desktop/node_modules/.bin/electron desktop/test/multimodal913.electron.mjs coverage/914/auto --automatic
 desktop/node_modules/.bin/electron desktop/test/multimodal913.electron.mjs coverage/914/recover --recover
+desktop/node_modules/.bin/electron desktop/test/multimodal913.electron.mjs coverage/914/direct --direct
 desktop/node_modules/.bin/electron desktop/test/batch914.electron.cjs
 ```

@@ -53,7 +53,15 @@ export async function checkPlayer(wc: WebContents, probe: BrowserProbe, signal: 
     signal.throwIfAborted();
     await probe.perform({ type: 'click', id: pause });
     await delay(150, undefined, { signal });
-    const ending = await activity();
+    let ending = await activity();
+    // A player may ramp its output down before suspending the audio clock.
+    // Observe the same pause, still muted, for up to 800 ms more. Require
+    // two separate quiet samples; a label change alone is never sufficient.
+    for (let i = 0; i < 5 && ending === 2 && first === 2 && second === 2; i++) {
+      if (probe.signal.aborted || !wc.isAudioMuted()) return skipped(uncertain);
+      await delay(160, undefined, { signal });
+      ending = await activity();
+    }
     await delay(180, undefined, { signal });
     const ended = await activity();
     for (let i = 0; i < 12 && wc.isCurrentlyAudible(); i++) await delay(80, undefined, { signal });

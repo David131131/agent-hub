@@ -18,7 +18,7 @@ protocol.registerSchemesAsPrivileged([
 app.on('window-all-closed', () => {});
 let hits = 0;
 const server = createServer((_, response) => { hits++; response.end('unexpected'); });
-let windows = 0, muted = 0, session, stall = false;
+let windows = 0, muted = 0, session, stall = false, missed = 0, samples = 0;
 app.on('browser-window-created', (_event, window) => {
   windows++;
   const wc = window.webContents;
@@ -26,6 +26,15 @@ app.on('browser-window-created', (_event, window) => {
   assert.equal(wc.session.isPersistent(), false);
   assert.notEqual(wc.session, session);
   session = wc.session;
+  const evaluate = wc.executeJavaScriptInIsolatedWorld.bind(wc);
+  wc.executeJavaScriptInIsolatedWorld = (id, scripts, ...args) => {
+    if (id===17414 && scripts[0].code.includes('document.images')) {
+      samples++;
+      // A late frame on a cold hidden window can return no sample.
+      if (missed > 0) { missed--; return Promise.resolve(undefined); }
+    }
+    return evaluate(id, scripts, ...args);
+  };
   if (stall) wc.loadURL = () => new Promise(() => {});
   wc.on('did-start-navigation', (event) => {
     if (event.url === 'about:blank') return;
@@ -70,6 +79,15 @@ async function main() {
   assert.equal(ready.progress.length, 7);
   assert.deepEqual(ready.checks.map(c => c.state), ['passed','passed','passed']);
   assert.match(ready.checks[0].detail, /7 种视口/);
+  samples=0; missed=1;
+  const slow = await run('delayed first paint', welcome);
+  assert.deepEqual(slow.checks.map(c=>c.state),['passed','passed','passed']);
+  assert.equal(samples,15);
+  samples=0; missed=2;
+  const missing = await run('one missing viewport',welcome);
+  assert.equal(missing.checks[0].state,'skipped');
+  assert.match(missing.checks[0].detail,/13\/14/);
+  assert.equal(samples,15);
   put('bad.png', 'broken image');
   const faults = await run('bad', '<style>@media(prefers-color-scheme:dark) and (max-width:321px){h1{width:500px}}</style>' +
     '<h1>Hi</h1><img width="12" height="12" src="bad.png"><script>throw Error("fixture-secret")</script>');
@@ -96,6 +114,11 @@ async function main() {
   const play = await run('audio', oscillator);
   assert.equal(play.checks.at(-1).name, '页面验收 · 播放');
   assert.equal(play.checks.at(-1).state, 'passed');
+  const fade = await run('audio fade out', oscillator.replace('await ctx.suspend();',
+    'setTimeout(()=>ctx.suspend(),450);'));
+  assert.equal(fade.checks.at(-1).state, 'passed');
+  const still = await run('audio still playing', oscillator.replace('await ctx.suspend();',''));
+  assert.equal(still.checks.at(-1).state, 'skipped');
   // The page can tamper with APIs in its own world. A silent gain node
   // plus a forged analyser and a fake activity callback must not pass.
   const forged = await run('silent input', '<script>' +
@@ -170,7 +193,7 @@ async function main() {
   const blocked = await run('not static', welcome);
   assert.equal(blocked.checks[0].state, 'skipped');
   assert.equal(windows - 1, muted); // The stalled window never navigated.
-  assert.equal(windows, 23);
+  assert.equal(windows, 27);
 }
 
 app.whenReady().then(main).then(() => finish(0), (error) => { console.error(error); finish(1); });

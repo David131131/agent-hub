@@ -2,4 +2,4 @@
 name: agent-hub-efficient-validation
 description: Batch comparable checks and return concise evidence without dropping requirements.
 ---
-同一版本把多尺寸和相关交互合并验证，集中报告异常及位置。除非用户要求，避免逐帧读图、重复回传整页或等待日志。版本或环境变化后重新核验。
+同一版本集中验证一次，只向开发者分配缺口。不要擅加录音、逐项截图、手动遍历尺寸或反复操作的要求。让成员汇总失败位置和未验项。版本或环境变化后重新核验。

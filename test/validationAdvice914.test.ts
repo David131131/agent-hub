@@ -30,11 +30,14 @@ it.each([
   expect(copy).toContain(hint);
   expect(copy).toContain('保留用户指定的测试');
   expect(copy).toContain('7 种尺寸');
+  expect(copy).toContain('其余关键行为尽量一次批查');
+  expect(copy).toContain('项目必测项');
   expect(copy).toContain(id==='dsh'?'仅供复制':'图片 1');
   expect(copy.length).toBeLessThan(240);
   expect(validationAdvice(id,'整理文案',{checks:true})).toBe('');
   expect(validationAdvice(id,'web',{checks:false,page:true})).toBe('');
   expect(validationAdvice(id,'web',{checks:true})).not.toContain('7 种尺寸');
+  expect(validationAdvice(id,'web',{checks:true})).not.toContain('无须重复');
 });
 it.each(['ollama','lmstudio','compatible'] as AgentId[])('limits %s hints to granted Hub tools',id => {
   expect(canHostHub(id)).toBe(true);
