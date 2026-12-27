@@ -1,0 +1,85 @@
+import { vi, it, expect } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { projectKey } from '../../src/core/projectIdentity'
+import { validateIpc } from '../electron/ipcValidation'
+import { WorkspaceIndex } from '../electron/workspaceSearch'
+import { emptyFilters, searchRequest } from '../src/components/workbench/searchModel'
+import { setLanguage } from '../src/i18n'
+import { GlobalResults } from '../src/components/workbench/GlobalSearch'
+
+vi.mock('../src/components/ConversationBar',()=>({dateLabel:()=>'',Highlight:()=>null}))
+const ipc = q=>validateIpc('hub:workspaceSearch',[q])
+it('ipc-orders',()=>{
+  for(const data of [{},{order:'newest'},{order:'oldest'}])
+    expect(()=>ipc({query:'needle',offset:50,kind:'project',...data})).not.toThrow()
+})
+it('ipc-strict',()=>{
+  for(const order of ['Oldest','','oldest ','new',null,1,false,{},[]])
+    expect(()=>ipc({query:'',order})).toThrow()
+  for(const row of [{query:'',limit:7},{query:'',offset:-1},{query:'x'.repeat(513)},{query:'',order:'oldest',url:'bad'}])
+    expect(()=>ipc(row)).toThrow()
+})
+it('request-default',()=>{
+  for(const data of [{},{order:''},{order:'newest'}]){
+    const q=searchRequest('  test ',{...emptyFilters,...data},50)
+    expect(q).toEqual({query:'test',offset:50})
+    expect(Object.hasOwn(q,'order')).toBe(false)
+  }
+})
+it('request-combined',()=>{
+  const now=new Date(2026,2,11,8,13)
+  const q=searchRequest('  test  ',{...emptyFilters,kind:'lead',status:'idle',member:'A',order:'oldest',time:'week'},50,now)
+  expect(q).toEqual({query:'test',kind:'lead',status:'idle',member:'A',order:'oldest',offset:50,since:new Date(2026,2,5).getTime()})
+  expect(()=>ipc(q)).not.toThrow()
+})
+
+for(const order of ['default','oldest','newest']){
+  it('global-'+order,async()=>{
+    const root=mkdtempSync(join(tmpdir(),'fixture-index-'))
+    try{
+      const entries=Array.from({length:113},(_,i)=>{
+        const name=(i%17?'Show':'Hide')+i
+        const path=join(root,name)
+        mkdirSync(path)
+        const time=i%13?1000*(5+(i*7)%23):0
+        return {path,name,projectKey:projectKey(path),lastOpenedAt:time?new Date(time).toISOString():undefined,
+          isGit:false,hasLocalConfig:false,hasProjectMd:false,runCount:0,source:'recent'}
+      })
+      const idx=new WorkspaceIndex(undefined,async()=>entries)
+      const rows=[]
+      const rank=row=>row.updatedAt ? row.updatedAt*(order==='oldest'?1:-1) : Infinity
+      const expected=entries.filter(e=>e.name.startsWith('Show')).map(e=>({
+        id:e.projectKey,updatedAt:Date.parse(e.lastOpenedAt)||0
+      })).sort((a,b)=>rank(a)-rank(b)||a.id.localeCompare(b.id))
+      const req={kind:'project',query:'shoW',...(order==='default'?{}:{order})}
+      for(const offset of [0,50,100,150]){
+        const result=await idx.search({...req,offset})
+        expect(result.total).toBe(expected.length)
+        expect(result.incomplete).toBe(false)
+        expect(result.rows).toHaveLength(expected.slice(offset,offset+50).length)
+        rows.push(...result.rows.map(({id,updatedAt})=>({id,updatedAt})))
+      }
+      expect(rows).toEqual(expected)
+      const active=await idx.search({...req,since:25000})
+      expect(active.rows.map(row=>row.id)).toEqual(expected.filter(row=>row.updatedAt>=25000).map(row=>row.id))
+    } finally {rmSync(root,{recursive:true,force:true})}
+  })
+}
+for(const [lang,label,first,last] of [['zh-CN','时间排序','最近优先','最早优先'],['en','Time order','Newest first','Oldest first']]){
+  it('react-'+lang,()=>{
+    setLanguage(lang)
+    const html=renderToStaticMarkup(createElement(GlobalResults,{api:{},query:'abc',opening:false,
+      search:()=>{},close:()=>{},setOpening:()=>{}}))
+    const select=Array.from(html.matchAll(/<select\b[^>]*>[\s\S]*?<\/select>/g)).map(m=>m[0])
+      .find(item=>item.includes('aria-label="'+label+'"'))
+    expect(select).toBeDefined()
+    expect(select).toContain('>'+first+'</option>')
+    expect(select).toContain('>'+last+'</option>')
+    const options=Array.from(select.matchAll(/<option\b[^>]*>([^<]*)<\/option>/g))
+    expect((options.find(m=>m[0].includes('selected='))??options[0])[1]).toBe(first)
+  })
+}

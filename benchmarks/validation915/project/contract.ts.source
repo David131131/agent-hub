@@ -1,0 +1,10 @@
+import type { WorkspaceQuery } from '../desktop/src/shared/workspaceSearch.js'
+import type { Filters } from '../desktop/src/components/workbench/searchModel.js'
+
+const recent: WorkspaceQuery = {query:'',order:'newest'}
+const early: WorkspaceQuery = {query:'',order:'oldest'}
+const classic: WorkspaceQuery = {query:''}
+const filter: Filters = {kind:'',status:'',member:'',time:'',order:'oldest'}
+// @ts-expect-error arbitrary orders must not be part of the IPC contract
+const wrong: WorkspaceQuery = {query:'',order:'bogus'}
+void [recent,early,classic,filter,wrong]
