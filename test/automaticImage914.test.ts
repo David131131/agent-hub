@@ -412,6 +412,12 @@ it.each([true,false])('sends one targeted layout repair without another image or
   expect(gemini.calls).toHaveLength(1);
   expect(r.usage).toMatchObject({calls:4,tokens:126});
   expect(r.usage!.rows.at(-1)?.phase).toBe('repair');
+  expect(r.usage!.validation).toMatchObject([
+    {member:'codex',priorAttempt:true,mode:'smart'},
+    {member:'codex',priorAttempt:false,mode:'smart'},
+  ]);
+  expect(r.usage!.localChecks).toBe(r.usage!.validation!.reduce((n,v)=>n+(v.local??0),0));
+  expect((await record()).usage?.validation).toEqual(r.usage!.validation);
   if(fixes)expect(r.phase,r.message).toBe('completed');
   else expect(r.phase).not.toBe('completed');
 },60000);

@@ -3,7 +3,7 @@ import type { Check } from '../verification.js';
 import { overflowEvidence } from './viewport.js';
 
 const local = /^(?:文件完整性|静态入口与本地资源|任务产物)$/;
-const standard = /^(?:(?:npm|pnpm|yarn|bun) run (?:test|typecheck|build|test:smoke)|python3 -m pytest -q|cargo (?:test|check)|swift (?:test|build)|功能验收|自动验收|原失败项复验|交付清单|页面验收 · (?:布局|控制台|播放|资源|频道|曲目|音量|静音|搜索|筛选|收藏|主题|键盘|遮挡))$/;
+const standard = /^(?:(?:npm|pnpm|yarn|bun) run (?:test|typecheck|build|test:smoke)|python3 -m pytest -q|cargo (?:test|check)|swift (?:test|build)|功能验收|自动验收|原失败项复验|交付清单|页面验收 · (?:布局|控制台|播放|资源|频道|曲目|音量|静音|搜索|筛选|标签页|收藏|主题|键盘|遮挡))$/;
 const reason = /JSON 格式无效|存在冲突标记|内容为空|缺少资源|JavaScript 语法错误|HTML 重复 ID|验收超时|已拒绝|已取消|已关闭|没有可运行的项目检查|部分文件受限|未检测到文件改动|横向溢出|图片加载失败|页面脚本错误/;
 const location = (value: string) =>
   value.length <= 88 && /^[\p{L}\p{N}._/-]+$/u.test(value) && value.split('/').every(safePart) ? value : '';

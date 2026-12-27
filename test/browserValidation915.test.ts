@@ -74,7 +74,7 @@ describe('extended local evidence', () => {
   });
 
   it('uses only translatable fixed, non-actionable receipts', () => {
-    const items:Item[] = ['曲目','频道','音量','静音','搜索','筛选','收藏','主题','键盘'];
+    const items:Item[] = ['标签页','曲目','频道','音量','静音','搜索','筛选','收藏','主题','键盘'];
     for (const item of items) for (const pass of [true, false]) {
       const result = receipt(item, pass);
       expect(result.state).toBe(pass ? 'passed' : 'skipped');

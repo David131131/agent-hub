@@ -37,6 +37,7 @@ import type { ProjectSessions } from './sessions.js';
 import { coordinationAction } from './coordinationSchema.js';
 
 interface Work {
+  priorChecks?: import('./workSessions/center.js').WorkCenter['priorChecks'];
   controlGoal(dir:string,action:import('../src/shared/goals.js').GoalAction):Promise<CoordinationRecord>;
   recoverGoal(dir:string,record:CoordinationRecord,hooks:import('./workSessions/coordination.js').CoordinationHooks):Promise<CoordinationRecord>;
   searchStatus(dir:string, id:string): string | undefined;
@@ -177,7 +178,7 @@ export function approvalText(dir: string, setup: CoordinationSetup, grant: Coord
 export type ImageConfirm = (title:string,detail:string,signal:AbortSignal)=>Promise<ImageDecision>;
 function pageApproval(extended: boolean) {
   const base = tr('如有静态首页，将离线检查布局与控制台，静音抽查播放和暂停，并尝试切换及还原一个标注清楚的频道或曲目。');
-  return extended ? base + '\n' + tr('还将在临时离线页面抽查可识别的音量与静音、搜索与筛选、收藏与刷新、主题和键盘操作，并尝试还原。不更改系统音量，不使用真实账号。') : base;
+  return extended ? base + '\n' + tr('还将在临时离线页面抽查可识别的音量与静音、搜索与筛选、标签页切换、收藏与刷新、主题和键盘操作，并尝试还原。不更改系统音量，不使用真实账号。') : base;
 }
 type ApprovedImage = {
   extended: boolean;
@@ -643,7 +644,7 @@ export class LeadCoordinator {
     const {message,workspace}=this.context(dir,cid,mid);
     const submitted=message.demandId && workspace.state.messages.find(m=>m.role==='user'&&m.demandId===message.demandId)?.timestamp;
     const usage=await goalUsage(dir,result,message.demandId,message.leadRoute?.level==='local',submitted,
-      message.imageJob?.flow?.verifiedAt);
+      message.imageJob?.flow?.verifiedAt,this.work.priorChecks?.(dir,result));
     return {...advised, usage};
   }
   private async execute(dir: string, cid: string, mid: string, input: CoordinationAction) {

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { agentMeta } from '../../shared/routing';
 import type { ValidationMode, ValidationProgress, ValidationSummary } from '../../../../src/core/validationPolicy';
 import { language, tr } from '../../i18n';
 import type { GoalUsage } from '../../shared/coordination';
@@ -57,13 +58,17 @@ export function UsageEfficiency({usage}:{usage:GoalUsage}) {
 }
 
 // Usage can include many rounds. Keep their receipts out of the DOM when collapsed.
-function SelfTestList({entries}:{entries:readonly ValidationSummary[]}) {
+function SelfTestList({entries}:{entries:NonNullable<GoalUsage['validation']>}) {
   const [open,setOpen] = useState(false);
   return <details data-usage-efficiency="" className="text-ink-secondary" onToggle={e=>setOpen(e.currentTarget.open)}>
     <summary className="cursor-pointer hover:text-ink">{tr("自测明细")} · {number(entries.length)}</summary>
     {open && <div className="mt-1.5 space-y-2">
       <ol tabIndex={0} aria-label={tr("自测明细")} className="max-h-56 overflow-y-auto divide-y divide-line select-text">
         {entries.map((entry,index)=><li key={index} className="py-1.5">
+          {entry.member && <p className="mb-1 text-xs text-ink-secondary">
+            {index+1} · {agentMeta(entry.member).shortName}
+            {entry.priorAttempt && <> · {tr('修复或交接前的记录')}</>}
+          </p>}
           <ValidationRecord entry={entry}/>
         </li>)}
       </ol>

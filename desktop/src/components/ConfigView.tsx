@@ -455,16 +455,25 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                         setDraft(prev => ({...prev,verification:{...prev.verification,mode}}));
                         setStatus(null);
                       }}/>
-                    <label className="flex items-start justify-between gap-4 cursor-pointer">
+                    <label className="flex flex-wrap items-start justify-between gap-2">
                       <span>{tr("交付前检查本地网页")}
-                        <span className="block mt-1 text-[11.5px] text-ink-muted leading-relaxed">
-                          {tr("检查静态网页的桌面和手机布局、交互与报错。Vite 和 Next.js 项目会先询问是否复制和启动。截图仅在本次会话保留。明确失败时，在隔离副本中最多修复两轮，计入项目用量。")}
-                        </span>
                       </span>
-                      <input type="checkbox" className="mt-1 accent-current" disabled={!draft.verification.enabled}
-                        checked={!!draft.verification.browserChecks}
-                        onChange={e => setDraft({ ...draft, verification: { ...draft.verification, browserChecks: e.target.checked } })} />
+                      <select className="max-w-full rounded-lg border border-line px-2 py-1 bg-canvas"
+                        disabled={!draft.verification.enabled || saving}
+                        value={draft.verification.browserChecks==null?'default':String(draft.verification.browserChecks)}
+                        onChange={e => {
+                          const browserChecks = e.target.value==='default' ? undefined : e.target.value==='true';
+                          setDraft(prev => ({...prev,verification:{...prev.verification,browserChecks}}));
+                          setStatus(null);
+                        }}>
+                        <option value="default">{tr("默认 · 已授权的分工")}</option>
+                        <option value="true">{tr("同时检查常规交付")}</option>
+                        <option value="false">{tr("关闭自动网页检查")}</option>
+                      </select>
                     </label>
+                    <p className="text-[11.5px] text-ink-muted leading-relaxed">
+                      {tr("分工授权中会列出静态网页的离线检查。常规交付可另行检查网页，复制或启动服务前会询问。修复会计入项目用量。")}
+                    </p>
                     <label className="flex justify-between items-center">
                       {tr("自动修复上限")}
                       <select className="rounded-lg border border-line px-2 py-1 bg-canvas" disabled={!draft.verification.enabled}

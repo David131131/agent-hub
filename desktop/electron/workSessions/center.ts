@@ -152,6 +152,25 @@ export class WorkCenter {
     return pending?.entry?.kind==='assistance' && pending.entry.sessionId &&
       this.searchStatus(dir,pending.entry.sessionId)!=='waiting' ? this.coordination.goal(dir,true) : pending;
   }
+  // A repair or handoff replaces the task's visible round. Preserve only
+  // earlier attempts belonging to this exact grant for the usage breakdown.
+  priorChecks(dir: string, record: CoordinationRecord) {
+    const rounds: {member: WorkSession['member']['id']; round: WorkRound}[] = [];
+    const book = this.books.get(record.grant.projectKey);
+    if (!book || book.dir !== dir || !record.progress) return rounds;
+    const seen = new Set(record.tasks.map(t => t.round?.id));
+    for (const event of record.progress.events) {
+      if (event.kind !== 'decision' || !event.roundId || !event.sessionId || seen.has(event.roundId)) continue;
+      const session = book.entries.get(event.sessionId)?.session;
+      const round = session?.rounds.find(r => r.id === event.roundId);
+      const stage = round?.goalStage;
+      if (!round?.ended || !session || session.member.id !== event.member || round.head !== event.head ||
+          !stage || stage.id !== record.grant.id || record.grant.tasks[stage.index]?.taskId !== event.taskId) continue;
+      rounds.push({member:session.member.id,round});
+      seen.add(round.id);
+    }
+    return rounds;
+  }
   controlGoal(dir:string,action:import('../../src/shared/goals.js').GoalAction) {
     return this.coordination.control(dir,action);
   }

@@ -39,7 +39,7 @@ export function validationPlan(
       hints.push('无 package.json 的静态页另查本地资源和经典脚本语法。');
       if (page) {
         hints.push('根目录 index.html 离线批查 7 种尺寸、双主题、控制台，抽查播放和切换。');
-        if (extended) hints.push('可识别时抽查音量、搜索、筛选、收藏、主题和键盘。');
+        if (extended) hints.push('可识别时抽查音量、搜索、筛选、标签页、收藏、主题和键盘。');
       }
     }
     hints.push('专测未覆盖的核心行为，缺证据标待验。');

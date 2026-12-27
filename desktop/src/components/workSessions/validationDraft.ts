@@ -16,10 +16,12 @@ export function validationDraft(
     target.member.id !== session.member.id || target.member.fingerprint !== session.member.fingerprint ||
     !latest.members.some(m => m.id === target.member.id && m.fingerprint === target.member.fingerprint && !m.blocked) ||
     !current || current.id !== round.id || current.ended || current.phase !== 'running' ||
-    current.awaitingApproval || current.live?.stage !== 'executing' || current.guidance?.at(-1)?.status === 'sending' ||
+    current.awaitingApproval || current.live?.stage !== 'executing' || current.guidance?.some(item=>item.status==='sending') ||
     current.validation?.mode === 'native' || current.validation?.mode !== round.validation?.mode ||
     !seen || !evidence || evidence.level === 'observe' || evidence.level !== seen.level ||
-    evidence.kind !== seen.kind || evidence.count !== seen.count || evidence.result !== 'passed' ||
+    current.validation?.checks !== round.validation?.checks || target.candidateId !== session.candidateId ||
+    evidence.kind !== seen.kind || evidence.count !== seen.count || evidence.result !== seen.result ||
+    (evidence.level === 'wrap' && evidence.result !== 'passed') ||
     !text.trim()) throw Error(tr('请重新连接并核对工作版本。'));
   const draft = read(target);
   if (draft.trimEnd().endsWith(text.trim())) throw Error(tr('已在草稿中'));

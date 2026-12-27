@@ -161,6 +161,32 @@ export class Interactions {
     return changed.theme === to && restored.theme === from && !!button(restored, to);
   }
 
+  private async tabs(initial: NonNullable<Scene['tabs']>) {
+    const {names, selected} = initial;
+    const next = (selected + 1) % names.length;
+    const matches = (tabs: Scene['tabs'], index: number) =>
+      !!tabs && tabs.selected === index && tabs.names.length === names.length &&
+      names.every((name,i) => tabs.names[i] === name);
+    const change = async (from: NonNullable<Scene['tabs']>, to: number) => {
+      for (const type of ['hover','click'] as const) {
+        const {scene,page} = await this.frame();
+        if (!matches(scene.tabs,from.selected) || scene.tabs?.content !== from.content) return;
+        const choices = page.controls.filter(c => c.name === names[to]);
+        const button = choices[0];
+        if (choices.length !== 1 || button.role !== 'tab' || button.type !== 'button' ||
+          button.selected !== false || button.disabled || button.href || button.sensitive !== false) return;
+        await this.env.probe.perform({type,id:button.id});
+      }
+      await this.pause(180);
+      const {scene} = await this.frame();
+      if (matches(scene.tabs,to)) return scene.tabs;
+    };
+    const changed = await change(initial,next);
+    if (!changed) return false;
+    const restored = await change(changed,selected);
+    return changed.content !== initial.content && restored?.content === initial.content;
+  }
+
   private async search(names: string[], list?: List) {
     const name = names[list?.selected ?? 0];
     const full = (s: Scene) => list ? original(list, s.list) :
@@ -220,6 +246,7 @@ export class Interactions {
   async finish(channelChecked: boolean) {
     try {
       const initial = (await this.frame()).scene;
+      if (initial.tabs) await this.check('标签页', () => this.tabs(initial.tabs!));
       if (initial.volume !== undefined && initial.volume >= 10 &&
           initial.buttons.some(b => /^(?:播放|play)$/i.test(b.name)) &&
           !this.results.some(c => c.name === '页面验收 · 音量'))

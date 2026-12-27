@@ -103,6 +103,19 @@ harness(async ({ run, home }) => {
   assert.equal(passThrough.state('播放'),'passed');
   const hover = await demo(controls + bait + '<script>next.onmouseenter=()=>document.body.append("付费")</script>');
   assert.equal(hover.state('曲目'),'skipped');
+  const tabs = '<div role="tablist"><button id="start" role="tab" aria-selected="true" aria-controls="a">概览</button>' +
+    '<button id="end" role="tab" aria-selected="false" aria-controls="b">详情</button></div>' +
+    '<div role="tabpanel" id="a">青石</div><div role="tabpanel" id="b" hidden>雨燕</div>' +
+    '<script>function select(last){start.ariaSelected=String(!last);end.ariaSelected=String(last);' +
+    'a.hidden=last;b.hidden=!last;}start.onclick=()=>select(false);end.onclick=()=>select(true);</script>';
+  assert.equal((await demo(tabs)).state('标签页'),'passed');
+  assert.equal((await demo(tabs.replace('a.hidden=last;b.hidden=!last;',''))).state('标签页'),'skipped');
+  assert.equal((await demo(tabs.replace('雨燕','青石'))).state('标签页'),'skipped');
+  assert.equal((await demo(tabs.replace('start.onclick=()=>select(false)','start.onclick=()=>{}'))).state('标签页'),'skipped');
+  const unsafe = tabs.replace('select(true);','(() => {throw Error()})();');
+  assert.equal((await demo(unsafe.replace('详情','删除'))).state('标签页'),undefined);
+  assert.equal((await demo(unsafe,{})).state('标签页'),undefined);
+  assert.equal((await demo(unsafe.replace('end.onclick','end.onmouseenter=()=>end.innerText="支付";end.onclick'))).state('标签页'),'skipped');
   const plain = await demo('<h2>播放列表与主题的使用说明</h2><button>下一首</button>');
   assert.equal(plain.state('曲目'),undefined);
 });

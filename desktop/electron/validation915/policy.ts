@@ -3,6 +3,7 @@ import type { Observation } from '../checks/contract.js';
 import type { Scene, List } from './dom.js';
 
 const passed = {
+  标签页: '切换标签后选中项和可见内容同步变化，已恢复原标签和内容。',
   曲目: '切到下一首再返回，播放器曲名与列表选中项同步。',
   频道: '切到下一频道再返回，选中项与频道显示同步。',
   音量: '页面音量调至零后信号消失，恢复原值后信号重现。',

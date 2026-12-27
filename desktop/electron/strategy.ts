@@ -217,14 +217,19 @@ export function usageTiming(rows:UsageRecord[], start:number, end:number) {
   return {elapsedMs,overheadMs:elapsedMs-occupied};
 }
 
-function executionContext(record: CoordinationRecord): GoalUsageContext {
+type Attempt = {member: AgentId; round: import('../src/shared/workSessions.js').WorkRound};
+function executionContext(record: CoordinationRecord, prior: readonly Attempt[]): GoalUsageContext {
   const checks = new Map<string, Check[]>();
   const validation: NonNullable<GoalUsage['validation']> = [];
-  for (const task of record.tasks ?? []) {
-    const round = task.round;
+  const attempts = [
+    ...prior.map(attempt => ({...attempt,priorAttempt:true})),
+    ...(record.tasks ?? []).flatMap((task,i) => task.round ?
+      [{member:record.grant.tasks?.[i]?.member, round:task.round,priorAttempt:false}] : []),
+  ].sort((a,b) => a.round.started-b.round.started);
+  for (const {member,round,priorAttempt} of attempts) {
     if (round?.id && !checks.has(round.id)) {
       checks.set(round.id, round.checks ?? []);
-      if (round.validation) validation.push(round.validation);
+      if (round.validation) validation.push({...round.validation,member,priorAttempt});
     }
   }
   if (record.combination?.id) checks.set(record.combination.id, record.combination.checks ?? []);
@@ -268,9 +273,10 @@ async function readGoalUsage(dir: string, scope: GoalRequest): Promise<GoalUsage
 
 export async function goalUsage(
   dir: string, record: CoordinationRecord, demandId?: string, localPlan = false, submitted?: string, verifiedAt?: number,
+  prior: readonly Attempt[] = [],
 ) {
   return readGoalUsage(dir, {
-    ...executionContext(record), grantId: record.grant.id, workerCalls: record.calls,
+    ...executionContext(record,prior), grantId: record.grant.id, workerCalls: record.calls,
     demandId, localPlan, submitted, verifiedAt, ended: record.ended,
   });
 }

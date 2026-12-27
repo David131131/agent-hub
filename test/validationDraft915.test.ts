@@ -24,9 +24,24 @@ it('preserves unsaved text in the right work draft and never writes twice', () =
   expect(() => append(observed,'a'.repeat(15999))).toThrow();
 });
 
+it('permits a troubleshooting draft on matching repeated failure evidence, never a wrap-up', () => {
+  const state = structuredClone(observed);
+  const current=state.sessions[0]!.rounds[0]!;
+  const signal=current.validation!.repeat!;
+  signal.result='failed';
+  signal.level='repeat';
+  const append = () => validationDraft('repo', work, current, state, s=>s.draft, 'diagnose');
+  expect(append()).toBe('old\n\ndiagnose');
+  signal.level='wrap';
+  expect(append).toThrow();
+});
+
 it('requires the same verified running work round and currently active evidence', () => {
+  const stale=structuredClone(round);
+  stale.validation!.repeat!.result='failed';
+  expect(() => validationDraft('repo', work, stale, observed, s=>s.draft, 'wrap up')).toThrow();
   for (const key of ['project','identity','binding','recipient','session','round','stop','approve','pending','live',
-      'moved','mode','handled','observe','failure']) {
+      'moved','mode','handled','observe','failure','repeated','candidate']) {
     const state = structuredClone(observed);
     const session=state.sessions[0]!;
     const r=session.rounds[0]!;
@@ -45,6 +60,8 @@ it('requires the same verified running work round and currently active evidence'
       case 'mode': r.validation!.mode='native';break;
       case 'handled': r.validation!.repeat!.count++;break;
       case 'observe': r.validation!.repeat!.level='observe';break;
+      case 'candidate': session.candidateId='new';break;
+      case 'repeated': r.validation!.checks+=6;break;
       case 'failure': r.validation!.repeat!.result='failed';break;
     }
     expect(() => append(state),key).toThrow();

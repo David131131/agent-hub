@@ -1,4 +1,6 @@
 export const interactions915: Readonly<Record<string, string>> = {
+  '页面验收 · 标签页': 'Page · Tabs',
+  '切换标签后选中项和可见内容同步变化，已恢复原标签和内容。': 'The selected tab and its visible content changed together. Both were restored.',
   '页面验收 · 曲目': 'Page · Track switching',
   '页面验收 · 音量': 'Page · Volume',
   '页面验收 · 静音': 'Page · Mute',

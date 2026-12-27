@@ -12,6 +12,7 @@ export interface List {
 }
 export interface Scene {
   buttons: Button[];
+  tabs?: { names: string[]; selected: number; content: number };
   list?: List;
   search?: { name: string; value: string; items?: string[] };
   volume?: number;
@@ -208,5 +209,45 @@ export function inspect(adjust?: 'zero' | 'restore'): Scene | undefined {
       list = { kind: radio ? '频道' : '曲目', names, visible: shown, selected, synced, frequency, drawing };
     }
   }
-  return { list, buttons, theme, search, volume, focus: focused ? label(focus) : undefined, focusVisible };
+  // Only a single, explicitly linked tab set with plain navigation names.
+  // Panel text and DOM ids never leave this isolated world.
+  function tabs(): Scene['tabs'] {
+    const groups = document.querySelectorAll('[role=tablist]');
+    if (groups.length !== 1) return;
+    const nodes = Array.from(document.querySelectorAll('[role=tab]'));
+    const panels = document.querySelectorAll<HTMLElement>('[role=tabpanel]');
+    if (nodes.length < 2 || nodes.length > 8 || panels.length !== nodes.length) return;
+    const names: string[] = [], ids: string[] = [];
+    const navigation = /^(?:概览|总览|详情|简介|介绍|列表|预览|关于|说明|信息|概况|功能|示例|作品|专辑|曲目|歌曲|歌词|目录|推荐|文档|概述|overview|details|summary|list|preview|about|info|description|features|examples|gallery|albums?|tracks?|songs?|lyrics|contents|docs|documentation)$/i;
+    let selected = -1, text = '';
+    for (const [i, btn] of nodes.entries()) {
+      if (!(btn instanceof HTMLButtonElement) || btn.closest('[role=tablist]') !== groups[0] || !visible(btn) ||
+        btn.form || btn.disabled || btn.closest('[aria-disabled=true]') || (btn.hasAttribute('type') && btn.type !== 'button') ||
+        btn.matches('[aria-labelledby],[aria-haspopup],[command],[commandfor]') ||
+        !/^(?:true|false)$/.test(btn.ariaSelected ?? '')) return;
+      const name = label(btn), id = btn.getAttribute('aria-controls');
+      if (!navigation.test(name) || trim(btn.innerText) !== name || names.includes(name) ||
+        !id || !/^[a-z0-9_-]{1,64}$/i.test(id) || ids.includes(id)) return;
+      const panel = document.getElementById(id);
+      if (!panel || panel.role !== 'tabpanel' || document.querySelectorAll('[id="' + id + '"]').length !== 1 ||
+        groups[0].contains(panel) || panel.contains(groups[0])) return;
+      if (btn.ariaSelected === 'true') {
+        if (selected !== -1 || !visible(panel)) return;
+        text = trim(panel.innerText);
+        if (!text || text.length > 4096 || risky.test(text)) return;
+        selected = i;
+      } else if (panel.getClientRects().length) return;
+      names.push(name);
+      ids.push(id);
+    }
+    if (selected < 0) return;
+    const key = Symbol.for('hub.offline.tabs');
+    const world = globalThis as unknown as Record<symbol, { ids: string[]; texts: string[] }>;
+    const cache = world[key] ??= {ids, texts:[]};
+    if (ids.length !== cache.ids.length || ids.some((id,i) => cache.ids[i] !== id)) return;
+    if (!cache.texts.includes(text) && cache.texts.length < 12) cache.texts.push(text);
+    const content = cache.texts.indexOf(text);
+    if (content >= 0) return {names,selected,content};
+  }
+  return { list, buttons, theme, search, tabs: tabs(), volume, focus: focused ? label(focus) : undefined, focusVisible };
 }
