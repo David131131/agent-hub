@@ -113,6 +113,42 @@ async function main() {
   assert.equal(changed.checks.at(-1).state, 'skipped');
   const fake = await run('labels only', '<button type="button" onclick="this.innerText=this.innerText===\'播放\'?\'暂停\':\'播放\'">播放</button>');
   assert.equal(fake.checks.at(-1).state, 'skipped');
+  const station = async (label, html, state) => {
+    const { checks } = await run(label, html);
+    assert.equal(checks.at(-1).name, '页面验收 · 频道');
+    assert.equal(checks.at(-1).state, state);
+    assert.notEqual(checks[2].state, 'failed'); // No forbidden clicks.
+    assert.doesNotMatch(JSON.stringify(checks), /河畔|山谷|曲目 A|曲目 B/);
+    assert.equal(hits, 0);
+  };
+  const tabs = '<div role="tablist" aria-label="频道">' +
+    '<button type="button" role="tab" aria-selected="true">河畔</button>' +
+    '<button type="button" role="tab" aria-selected="false">山谷</button></div>' +
+    '<h2 id="activeName">当前频道：河畔</h2><script>' +
+    'for(const b of document.querySelectorAll("button")) b.onclick=()=>{' +
+    'for(const t of document.querySelectorAll("button")) t.setAttribute("aria-selected",String(t===b));' +
+    'activeName.innerText="当前频道："+b.innerText;}</script>';
+  await station('tabs', tabs, 'passed');
+  await station('channel buttons', tabs.replace('role="tablist" aria-label="频道"','')
+    .replaceAll('role="tab"', '').replaceAll('aria-selected','aria-pressed')
+    .replaceAll('河畔','曲目 A').replaceAll('山谷','曲目 B'), 'passed');
+  await station('station radio', '<fieldset aria-label="电台"><label><input type="radio" name="pick" checked>河畔</label>' +
+    '<label><input type="radio" name="pick">山谷</label></fieldset><div id="current">河畔</div>' +
+    '<script>document.onchange=e=>current.innerText=e.target.labels[0].innerText</script>', 'passed');
+  await station('forged flags and unrelated text', tabs.replace('activeName.innerText="当前频道："+b.innerText;',
+    'document.title=b.innerText;document.body.append("tick");'), 'skipped');
+  await station('hidden result', tabs.replace('activeName.innerText=', 'activeName.hidden=true;activeName.innerText='), 'skipped');
+  await station('unrestorable selection', tabs.replace('b.onclick=()=>{','b.onclick=()=>{if(b.innerText==="河畔")return;'), 'skipped');
+  const forbidden = tabs.replace('b.onclick=()=>{', 'b.onclick=()=>{throw Error("unauthorized");');
+  await station('paywall on hover', forbidden +
+    '<script>document.querySelectorAll("button")[1].onmouseenter=()=>document.body.append("开通会员")</script>', 'skipped');
+  for (const [kind, markup] of [
+    ['form', '<form></form>'], ['download', '<a download href="icon.png">图片</a>'],
+    ['paid', '<p>会员付费</p>'], ['upload', '<input type="file" hidden>'],
+  ]) await station(kind, forbidden + markup, 'skipped');
+  const noChannel = await run('ordinary tabs', forbidden.replace('aria-label="频道"', 'aria-label="工具"')
+    .replaceAll('当前频道：', '') + '<p>频道与曲目功能说明</p>');
+  assert.deepEqual(noChannel.checks.map(c => c.state), ['passed','passed','passed']);
   const privatePage = await run('sensitive', '<input type="password"><button type="button" onclick="throw Error()">播放</button>');
   assert.equal(privatePage.checks[0].state, 'skipped');
   assert.match(privatePage.checks[0].detail, /敏感/);
@@ -134,7 +170,7 @@ async function main() {
   const blocked = await run('not static', welcome);
   assert.equal(blocked.checks[0].state, 'skipped');
   assert.equal(windows - 1, muted); // The stalled window never navigated.
-  assert.equal(windows, 11);
+  assert.equal(windows, 23);
 }
 
 app.whenReady().then(main).then(() => finish(0), (error) => { console.error(error); finish(1); });
