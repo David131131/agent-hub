@@ -31,6 +31,11 @@ function station(): Station | null | undefined {
     el.matches('[role=tablist],[role=radiogroup],[role=group],fieldset,nav,section,div,ul,ol') &&
     group.test(tidy(el.getAttribute('aria-label')))) : [];
   if (!named.length && !hint.test(text)) return;
+  // A track playlist with a selected row belongs to the extended transport
+  // checker. Do not treat adjacent favorite buttons as radio presets.
+  if (named.length === 1 && named[0].matches('ul,ol') &&
+      /曲目|\btracks?\b/i.test(tidy(named[0].ariaLabel)) &&
+      named[0].querySelectorAll('li button[aria-current]:not([aria-pressed],[role])').length >= 2) return;
   const query = 'button,input[type=radio],[role=radio],[role=tab]';
   const controls = (named[0] ?? document.body).querySelectorAll<HTMLElement>(query);
   // An ordinary article mentioning "tracks" or "channels" is not a player.

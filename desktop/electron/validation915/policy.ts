@@ -31,8 +31,8 @@ export const controls = {
   unmute: /^(?:取消静音|恢复音量|unmute)$/i,
   clear: /^(?:清空搜索|清除搜索|clear search)$/i,
   filter: /^(?:只看收藏|仅看收藏|仅显示收藏|favorites only)$/i,
-  light: /^(?:切换到浅色主题|切换至浅色模式|switch to light (?:theme|mode))$/i,
-  dark: /^(?:切换到深色主题|切换至深色模式|switch to dark (?:theme|mode))$/i,
+  light: /^(?:切换(?:到|至)浅色(?:主题|模式)|switch to light (?:theme|mode))$/i,
+  dark: /^(?:切换(?:到|至)深色(?:主题|模式)|switch to dark (?:theme|mode))$/i,
 };
 export type Action = keyof typeof controls | 'favorite' | 'unfavorite';
 
@@ -43,6 +43,14 @@ export function button(scene: Scene, action: Action) {
     const liked = action === 'unfavorite';
     const label = (liked ? '取消收藏' : '收藏') + '《' + list.names[list.selected] + '》';
     const matches = scene.buttons.filter(b => b.name === label);
+    const mirrored = scene.buttons.filter(b => b.name === '收藏当前曲目');
+    if (!matches.length && mirrored.length === 1 && mirrored[0].currentFavorite && mirrored[0].pressed === liked)
+      return mirrored[0];
+    if (!matches.length && !mirrored.length) {
+      const name = (liked ? '取消收藏' : '收藏') + list.names[list.selected];
+      const pair = scene.buttons.filter(b => b.name === name);
+      if (pair.length === 2 && pair.every(b => b.pairedFavorite && b.pressed === liked)) return pair[0];
+    }
     if (matches.length === 2 && matches.every(b => b.pressed === liked)) return matches[0];
     return;
   }
@@ -55,7 +63,8 @@ export function target(page: Observation, scene: Scene, action: Action) {
   const b = button(scene, action);
   if (!b) return;
   const matches = page.controls.filter(c => c.name === b.name);
-  if (matches.length !== (action === 'favorite' || action === 'unfavorite' ? 2 : 1)) return;
+  const pair = (action === 'favorite' || action === 'unfavorite') && !b.currentFavorite;
+  if (matches.length !== (pair ? 2 : 1)) return;
   if (matches.every(c => c.role === 'button' && c.type === 'button' && !c.disabled && !c.href)) return matches[0].id;
 }
 

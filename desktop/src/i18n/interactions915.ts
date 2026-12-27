@@ -1,6 +1,12 @@
+import { collapsedImage, obstructedPlayer, uncertainStation } from '../../../src/core/verification914/viewport.js';
+
 export const interactions915: Readonly<Record<string, string>> = {
   '页面验收 · 标签页': 'Page · Tabs',
   '切换标签后选中项和可见内容同步变化，已恢复原标签和内容。': 'The selected tab and its visible content changed together. Both were restored.',
+  '页面验收 · 遮挡': 'Page · Blocked controls',
+  [collapsedImage]: 'A large image loaded with zero width or height. Check the layout',
+  [obstructedPlayer]: 'The Play button is covered. Check the clickable area',
+  [uncertainStation]: 'Could not confirm the station from the display. Switch stations manually and check both the display and audio.',
   '页面验收 · 曲目': 'Page · Track switching',
   '页面验收 · 音量': 'Page · Volume',
   '页面验收 · 静音': 'Page · Mute',

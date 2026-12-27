@@ -5,6 +5,23 @@ export const viewSizes = [
 
 const labels = new Set(viewSizes.flatMap(([w, h]) => [w + '×' + h + ' 浅', w + '×' + h + ' 深']));
 
+export const collapsedImage = '大图已加载但显示宽度或高度为零，请核对布局';
+export const obstructedPlayer = '播放按钮被遮挡，请核对点击区域';
+export const allViews = '7 种视口、浅深两色';
+export const uncertainStation = '无法从页面读数确认当前频道。请手动切换频道，核对显示与声音。';
+
+/** Allow only the host's fixed findings and the exact measured sizes.
+ * Arbitrary console output, DOM text and paths never enter a repair prompt. */
+export function layoutHint(name: string, detail: string) {
+  const reason = name === '页面验收 · 布局' ? collapsedImage : name === '页面验收 · 遮挡' ? obstructedPlayer : undefined;
+  if (!reason || !detail.startsWith(reason + ' · ') || detail.length > 512) return;
+  const rest = detail.slice(reason.length + 3);
+  if (rest === allViews) return { reason, views: [allViews] };
+  const views = rest.split('、');
+  if (views.length <= labels.size && new Set(views).size === views.length && views.every(v => labels.has(v)))
+    return { reason, views };
+}
+
 export function overflowEvidence(detail: string): string {
   const prefix = '横向溢出 · ';
   if (!detail.startsWith(prefix)) return '';

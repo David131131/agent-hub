@@ -1,6 +1,7 @@
 import type { WebContents } from 'electron';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { BrowserProbe } from '../checks/contract.js';
+import { uncertainStation } from '../../../src/core/verification914/viewport.js';
 import type { Check } from '../../../src/core/verification.js';
 import { inspect, type List, type Scene } from './dom.js';
 import { advanced, button, original, sameList, receipt, target, type Action, type Item } from './policy.js';
@@ -192,25 +193,32 @@ export class Interactions {
     const full = (s: Scene) => list ? original(list, s.list) :
       s.search?.items?.length === names.length && s.search.items.every((n, i) => n === names[i]);
     if (names.length < 2 || names.filter(n => n.toLowerCase().includes(name.toLowerCase())).length !== 1) return false;
-    // Only the current local item name is typed. Never accept a caller's
-    // query, a prefilled field or an uncorrelated result list.
-    for (const type of ['hover', 'fill'] as const) {
-      const { scene, page } = await this.frame();
-      const field = scene.search;
-      if (!field || field.value || !full(scene)) return false;
-      const ids = page.controls.filter(c => c.name === field.name);
-      const input = ids[0];
-      if (ids.length !== 1 || input.role !== 'searchbox' || input.type !== 'search' ||
-          input.disabled || input.value || input.href) return false;
-      await this.env.probe.perform(type === 'hover' ? { type, id: input.id } : { type, id: input.id, value: name });
-    }
-    await this.pause(250);
-    const narrowed = (await this.frame()).scene;
-    const matches = (s: Scene) => s.search?.value === name && (!list || sameList(list, s.list));
+    // Only type the currently visible title. If there is no Clear button,
+    // restore the same field only while it still contains our exact input.
+    const field = (await this.frame()).scene.search;
+    if (!field || field.value || !field.identity || field.clearByInput && !list) return false;
+    const same = (s: Scene, expected: string) => s.search?.identity === field.identity &&
+      s.search?.name === field.name && s.search.value === expected && s.search.clearByInput === field.clearByInput;
+    const matches = (s: Scene) => same(s, name) && (!list || sameList(list, s.list));
+    const fill = async (restore: boolean) => {
+      for (const type of ['hover', 'fill'] as const) {
+        const { scene, page } = await this.frame();
+        if (restore ? !matches(scene) : !same(scene, '') || !full(scene)) throw Error();
+        const ids = page.controls.filter(c => c.name === field.name);
+        const input = ids[0];
+        if (ids.length !== 1 || input.role !== 'searchbox' || input.type !== 'search' || input.href ||
+            input.disabled || input.value !== (restore ? name : '')) throw Error();
+        await this.env.probe.perform(type === 'hover' ? { type, id: input.id } :
+          { type, id: input.id, value: restore ? '' : name });
+      }
+      await this.pause(250);
+      return (await this.frame()).scene;
+    };
+    const narrowed = await fill(false);
     if (!matches(narrowed)) return false;
     const matched = list ? narrowed.list?.visible : narrowed.search?.items;
-    const restored = await this.click('clear', matches);
-    return !!matched && matched.length === 1 && matched[0] === name && restored.search?.value === '' && full(restored);
+    const restored = field.clearByInput ? await fill(true) : await this.click('clear', matches);
+    return !!matched && matched.length === 1 && matched[0] === name && same(restored,'') && full(restored);
   }
 
   private async filter(list: List) {
@@ -252,8 +260,14 @@ export class Interactions {
           !this.results.some(c => c.name === '页面验收 · 音量'))
         this.results.push(receipt('音量', false));
       const list = initial.list;
-      if (list && button(initial, 'next') && button(initial, 'previous') && !(list.kind === '频道' && channelChecked))
-        await this.check(list.kind, () => this.transport(list));
+      if (list && button(initial, 'next') && button(initial, 'previous') && !(list.kind === '频道' && channelChecked)) {
+        // An active preset alone does not prove that the station display changed.
+        if (list.kind === '频道' && !list.synced) this.results.push({
+          name: '页面验收 · 频道', state: 'skipped',
+          detail: uncertainStation,
+        });
+        else await this.check(list.kind, () => this.transport(list));
+      }
       const state = (await this.frame()).scene;
       if (state.volume !== undefined && state.volume >= 10 && button(state, 'previous')) {
         const keys = await this.keyboard(state.volume).catch(() => false);

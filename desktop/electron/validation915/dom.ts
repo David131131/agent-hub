@@ -1,6 +1,6 @@
 // Closed function in an isolated Chromium world. Only this fixed set of
 // measurements crosses back. No selectors, JS, paths or keys come from IPC.
-export interface Button { name: string; pressed?: boolean }
+export interface Button { name: string; pressed?: boolean; currentFavorite?: boolean; pairedFavorite?: boolean }
 export interface List {
   kind: '曲目' | '频道';
   names: string[];
@@ -14,7 +14,7 @@ export interface Scene {
   buttons: Button[];
   tabs?: { names: string[]; selected: number; content: number };
   list?: List;
-  search?: { name: string; value: string; items?: string[] };
+  search?: { name: string; value: string; items?: string[]; clearByInput?: boolean; identity?: number };
   volume?: number;
   theme?: 'light' | 'dark';
   focus?: string;
@@ -85,7 +85,8 @@ export function inspect(adjust?: 'zero' | 'restore'): Scene | undefined {
   const valid = (b: HTMLButtonElement) => !b.form && !b.disabled && !b.closest('[aria-disabled=true]') &&
     (!b.hasAttribute('type') || b.type === 'button') && !b.hasAttribute('aria-labelledby') &&
     !b.hasAttribute('aria-haspopup') && (!b.role || b.role === 'button') && rendered(b) && !risky.test(label(b));
-  const buttons = nodes.filter(valid).map(b => ({
+  const candidates = nodes.filter(valid);
+  const buttons: Button[] = candidates.map(b => ({
     name: label(b).slice(0, 90),
     pressed: b.ariaPressed === 'true' ? true : b.ariaPressed === 'false' ? false : undefined,
   }));
@@ -104,17 +105,43 @@ export function inspect(adjust?: 'zero' | 'restore'): Scene | undefined {
 
   const title = (b: HTMLButtonElement) => {
     const named = /^(?:播放|暂停|继续播放)《([^》]+)》$/.exec(trim(b.ariaLabel))?.[1];
-    return trim(named || b.querySelector('strong,[role=heading]')?.textContent || b.textContent);
+    if (named) return named;
+    // Bilingual rows may include track numbers, a translated subtitle and
+    // duration. Only accept an unambiguous primary text beside that subtitle.
+    const translations = b.querySelectorAll('[lang]');
+    const sub = translations[0];
+    const parent = sub?.parentElement;
+    if (b.hasAttribute('aria-current') && translations.length === 1 && parent && parent !== b &&
+        !sub.matches('[hidden],[aria-hidden=true],[inert]')) {
+      const pieces = Array.from(parent.childNodes).filter(n => n !== sub && trim(n.textContent));
+      const part = pieces[0];
+      if (pieces.length === 1 && (part.nodeType === Node.TEXT_NODE ||
+          part instanceof HTMLElement && part.matches('b,strong,[role=heading]'))) {
+        const primary = trim(part.textContent);
+        const expected = /^(?:播放|暂停|继续播放)《([^》]+)》 (.+)$/.exec(trim(b.ariaLabel));
+        if (!b.ariaLabel || expected && expected[1] === primary && expected[2] === trim(sub.textContent)) return primary;
+      }
+    }
+    return trim(b.querySelector('strong,[role=heading]')?.textContent || b.textContent);
   };
   const acceptable = (name: string) => /^[\p{L}\p{N} .#-]{1,40}$/u.test(name) && !risky.test(name);
   const clear = nodes.filter(b => /^(?:清空搜索|清除搜索|clear search)$/i.test(trim(b.ariaLabel || b.textContent)));
-  const search: Scene['search'] = field && clear.length === 1 && !clear[0].form && !clear[0].disabled ?
-    { name: trim(field.ariaLabel || field.placeholder), value: field.value.slice(0, 100) } : undefined;
+  let search: Scene['search'];
+  if (field && field.value.length <= 100 && (clear.length === 0 ||
+      clear.length === 1 && !clear[0].form && !clear[0].disabled)) {
+    // Keep element references in the isolated world. A replacement textbox
+    // must not receive the second half of a search / restore interaction.
+    const slot = Symbol.for('hub.offline.search');
+    const refs = globalThis as unknown as Record<symbol, {field:HTMLInputElement; identity:number}>;
+    if (refs[slot]?.field !== field) refs[slot] = { field, identity: (refs[slot]?.identity ?? 0) + 1 };
+    search = { name: trim(field.ariaLabel || field.placeholder), value: field.value,
+      clearByInput: !clear.length, identity: refs[slot].identity };
+  }
   // A generic list is eligible only if explicitly bound to this search
   // field, with simple, noninteractive, visible entries and a clear control.
   const binding = field?.getAttribute('aria-controls');
   const area = binding && document.getElementById(binding);
-  if (search && area && area.matches('ol,ul,[role=list]') && area.children.length <= 36 &&
+  if (search && !search.clearByInput && area && area.matches('ol,ul,[role=list]') && area.children.length <= 36 &&
       Array.from(document.querySelectorAll('[id]')).filter(e => e.id === binding).length === 1) {
     const rows = Array.from(area.children);
     if (rows.every(e => e instanceof HTMLElement && e.matches('li,[role=listitem]') && !e.children.length)) {
@@ -207,6 +234,40 @@ export function inspect(adjust?: 'zero' | 'restore'): Scene | undefined {
         }
       }
       list = { kind: radio ? '频道' : '曲目', names, visible: shown, selected, synced, frequency, drawing };
+    }
+  }
+  if (search?.clearByInput && (list?.kind !== '曲目' || !list.synced ||
+      !/^(?:搜索(?:曲目|歌曲|音乐|歌单)|search (?:tracks|music|songs))$/i.test(search.name))) search = undefined;
+  // A player may use a fixed "favorite current track" label with a dynamic
+  // title and aria-pressed. Require agreement with exactly one heart on the
+  // currently selected row and the independently visible playing title.
+  if (list?.kind === '曲目' && list.synced && list.names.length === list.visible.length) {
+    const current = list.names[list.selected];
+    const row = tracks[list.selected].closest('li,[role=listitem]');
+    const main = candidates.filter(b => label(b) === '收藏当前曲目' && !b.closest('li,[role=listitem]'));
+    const mirrored = candidates.filter(b => label(b) === '收藏' + current && row?.contains(b));
+    if (main.length === 1 && mirrored.length === 1 && visible(main[0]) && visible(mirrored[0])) {
+      const state = main[0].ariaPressed;
+      const expected = (state === 'true' ? '取消收藏' : '收藏') + '《' + current + '》';
+      if ((state === 'false' || state === 'true') && mirrored[0].ariaPressed === state &&
+          trim(main[0].title) === expected && trim(mirrored[0].title) === expected)
+        buttons[candidates.indexOf(main[0])].currentFavorite = true;
+    } else if (!main.length && row) {
+      // Unquoted names require two independent controls. The player and
+      // the selected row must both name the exact song, state and action.
+      const primary = candidates.filter(b => !b.closest('li,[role=listitem]') &&
+        (label(b) === '收藏' + current || label(b) === '取消收藏' + current));
+      const top = primary[0];
+      const state = top?.ariaPressed;
+      const name = (state === 'true' ? '取消收藏' : '收藏') + current;
+      const pair = candidates.filter(b => label(b) === name);
+      if (primary.length === 1 && (state === 'true' || state === 'false') &&
+          pair.length === 2 && pair.includes(top) && pair.some(b => row.contains(b)) &&
+          pair.every(b => visible(b) && b.ariaPressed === state && trim(b.ariaLabel) === name &&
+            !b.matches('[command],[commandfor]') &&
+            trim(b.title).replace(/ \([A-Z]\)$/, '') === name)) {
+        for (const b of pair) buttons[candidates.indexOf(b)].pairedFavorite = true;
+      }
     }
   }
   // Only a single, explicitly linked tab set with plain navigation names.

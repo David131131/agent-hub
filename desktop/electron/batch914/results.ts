@@ -1,5 +1,5 @@
 import type { Check } from '../../../src/core/verification.js';
-import { viewSizes } from '../../../src/core/verification914/viewport.js';
+import { allViews, collapsedImage, obstructedPlayer, viewSizes } from '../../../src/core/verification914/viewport.js';
 import type { Control, Observation } from '../checks/contract.js';
 
 export const views = viewSizes.flatMap(([width, height]) => [false, true].map(dark => ({ width, height, dark })));
@@ -10,6 +10,8 @@ export type Sample = {
   height: number;
   dark: boolean;
   broken: number;
+  collapsed?: boolean;
+  obstructed?: boolean;
   pending: number;
   external: number;
 };
@@ -30,6 +32,8 @@ export class Findings {
   private readonly seen = new Set<View>();
   private readonly overflow: string[] = [];
   private readonly broken: string[] = [];
+  private readonly collapsed: string[] = [];
+  private readonly obstructed: string[] = [];
   private uncertain = false;
   private incomplete = false;
   private hints = false;
@@ -41,6 +45,8 @@ export class Findings {
       !count(page.scrollWidth) || !page.scrollWidth) return;
     this.seen.add(view);
     const label = view.width + '×' + view.height + (view.dark ? ' 深' : ' 浅');
+    if (sample.obstructed) this.obstructed.push(label);
+    if (sample.collapsed) this.collapsed.push(label);
     const extra = page.scrollWidth - view.width;
     if (extra > 1) this.overflow.push(label + (extra < 100_000 ? ' ' + extra + ' 像素' : ''));
     if (!/[^\s\p{Cf}]/u.test(page.text) && !page.controls.length && !page.media) this.uncertain = true;
@@ -52,12 +58,13 @@ export class Findings {
 
   check(uncaught: boolean, consoleError: boolean, restricted: boolean, deniedLocal = false): Check[] {
     const complete = this.seen.size === views.length;
-    const scope = complete ? '7 种视口、浅深两色' : '仅核对 ' + this.seen.size + '/14 组视口与主题';
+    const scope = complete ? allViews : '仅核对 ' + this.seen.size + '/14 组视口与主题';
     const affected = (labels: string[]) => labels.length === views.length ? scope : labels.join('、');
     const layout: Check = {
       name: '页面验收 · 布局',
-      state: this.overflow.length ? 'failed' : this.uncertain || !complete ? 'skipped' : 'passed',
+      state: this.overflow.length ? 'failed' : this.uncertain || this.collapsed.length || !complete ? 'skipped' : 'passed',
       detail: this.overflow.length ? '横向溢出 · ' + this.overflow.join('、') :
+        this.collapsed.length ? collapsedImage + ' · ' + affected(this.collapsed) :
         scope + (this.uncertain ? ' · 部分页面未检测到可见内容' : ' · 仅抽查横向尺寸') +
           (this.hints ? ' · 请目测裁切、遮挡与对比度' : ' · 视觉效果需人工核对'),
     };
@@ -76,6 +83,11 @@ export class Findings {
         consoleError ? '页面报告了错误，原因需要人工核对。' :
         complete ? '抽查期间未检测到控制台错误。' : '未完成全部页面抽查。',
     };
-    return [layout, resources, logs];
+    const checks = [layout, resources, logs];
+    if (this.obstructed.length) checks.push({
+      name: '页面验收 · 遮挡', state: 'skipped',
+      detail: obstructedPlayer + ' · ' + affected(this.obstructed),
+    });
+    return checks;
   }
 }

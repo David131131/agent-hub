@@ -12,7 +12,8 @@ import { isPageOrigin, pageResources, scheme } from '../projectPreview.js';
 import { checkPlayer } from './media.js';
 import { checkChannel } from './channels.js';
 import { installMonitor } from './signal.js';
-import { Findings, views, type Sample } from './results.js';
+import { playerObstruction } from '../validation915/occlusion.js';
+import { Findings, playerButton, views, type Sample } from './results.js';
 import { Interactions } from '../validation915/index.js';
 
 interface Input {
@@ -34,21 +35,33 @@ async function sample(): Promise<Sample | null> {
   });
   if (!painted) return null;
   const images = document.images;
+  let collapsed = false;
   let broken = 0, external = 0, pending = images.length > 512 ? 1 : 0;
   for (let i = 0; i < Math.min(images.length, 512); i++) {
     const img = images[i];
     const src = img.currentSrc || img.src;
     if (!src || !img.getClientRects().length || getComputedStyle(img).visibility !== 'visible') continue;
     if (!img.complete) { pending++; continue; }
-    if (img.naturalWidth) continue;
     const url = new URL(src, location.href);
-    if (url.protocol === location.protocol && url.host === location.host) broken++;
-    else external++;
+    const local = url.protocol === location.protocol && url.host === location.host;
+    if (!img.naturalWidth) {
+      if (local) broken++;
+      else external++;
+      continue;
+    }
+    // A decoded file can still occupy zero space (e.g. max-width computed
+    // from a zero-sized container). Flag a possible missing content image,
+    // not a broken URL. Never return its source, alt text or a screenshot.
+    if (!collapsed && local && img.naturalWidth >= 128 && img.naturalHeight >= 80 &&
+        img.alt.trim() && !img.closest('[hidden],[inert],[aria-hidden="true"],[role="presentation"],[role="none"]')) {
+      const { width, height } = img.getBoundingClientRect();
+      collapsed = (width === 0 || height === 0) && Math.max(width, height) >= 64;
+    }
   }
-  return { width: innerWidth, height: innerHeight, dark: matchMedia('(prefers-color-scheme:dark)').matches, broken, pending, external };
+  return { width: innerWidth, height: innerHeight, dark: matchMedia('(prefers-color-scheme:dark)').matches, broken, pending, external, collapsed };
 }
 
-async function observe(wc: WebContents, probe: BrowserProbe, signal: AbortSignal, progress?: Input['progress']) {
+async function observe(wc: WebContents, probe: BrowserProbe, signal: AbortSignal, progress?: Input['progress'], extended?: boolean) {
   const findings = new Findings();
   const read = (): Promise<Sample | null | undefined> =>
     wc.executeJavaScriptInIsolatedWorld(17414, [{ code: '(' + sample.toString() + ')()' }]);
@@ -70,7 +83,7 @@ async function observe(wc: WebContents, probe: BrowserProbe, signal: AbortSignal
     // A cold renderer can miss its first two animation frames. Only retry
     // this read, never a navigation, click or model call. An absent sample
     // leaves this viewport unverified without erasing other measurements.
-    if (!state || state.pending) {
+    if (!state || state.pending || state.collapsed) {
       signal.throwIfAborted();
       probe.signal.throwIfAborted();
       state = await read();
@@ -78,6 +91,9 @@ async function observe(wc: WebContents, probe: BrowserProbe, signal: AbortSignal
     if (!state) continue;
     const page = await probe.observe();
     if (page.sensitive) return;
+    if (extended && page.covered && playerButton(page.controls, false) && page.controls.every(c => c.sensitive === false)) {
+      state.obstructed = (await playerObstruction(wc, signal)) === 'stable';
+    }
     findings.add(view, page, state);
   }
   return findings;
@@ -171,7 +187,7 @@ export async function checkLocalPage({ root, signal: parent, progress, extended 
     probe = createBrowserProbe(wc);
     await wc.debugger.sendCommand('Runtime.enable');
     await wc.debugger.sendCommand('Page.setInterceptFileChooserDialog', { enabled: true });
-    const findings = await observe(wc, probe, signal, progress);
+    const findings = await observe(wc, probe, signal, progress, extended === true);
     if (!findings) return skipped('页面可能涉及敏感信息，已停止抽查。');
     signal.throwIfAborted();
     const clean = () => !attempted && !restricted && !deniedLocal && !uncaught &&

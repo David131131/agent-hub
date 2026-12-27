@@ -1,3 +1,4 @@
+import { allViews, layoutHint } from '../../../src/core/verification914/viewport.js';
 import { language, tr } from './index.js';
 import { interactions915 } from './interactions915.js';
 import { delivery914 } from './delivery914.js';
@@ -38,6 +39,9 @@ export function checkDetail(check:{name:string;detail?:string}) {
       return ['Pages · '+m[1],'Classic scripts · '+m[2],...(m[3]?['Reused parses · '+m[3]]:[]),...scope].join(' · ');
     }
   }
+  const hint=layoutHint(name,detail);
+  if (hint) return tr(hint.reason)+' · '+hint.views.map(v=>v===allViews?'7 viewports, light and dark':
+    v.replace(' 深',' dark').replace(' 浅',' light')).join(', ');
   if (name==='页面验收 · 布局' || name==='页面验收 · 资源') {
     if (/^(横向溢出|图片加载失败) · [0-9× 浅深像素、]+$/.test(detail))
       return detail.replace('横向溢出','Horizontal overflow').replace('图片加载失败','Image failed to load')

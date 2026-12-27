@@ -1,6 +1,6 @@
 import { safePart } from '../hubTools/safety.js';
 import type { Check } from '../verification.js';
-import { overflowEvidence } from './viewport.js';
+import { layoutHint, overflowEvidence } from './viewport.js';
 
 const local = /^(?:文件完整性|静态入口与本地资源|任务产物)$/;
 const standard = /^(?:(?:npm|pnpm|yarn|bun) run (?:test|typecheck|build|test:smoke)|python3 -m pytest -q|cargo (?:test|check)|swift (?:test|build)|功能验收|自动验收|原失败项复验|交付清单|页面验收 · (?:布局|控制台|播放|资源|频道|曲目|音量|静音|搜索|筛选|标签页|收藏|主题|键盘|遮挡))$/;
@@ -27,6 +27,13 @@ export function verificationFeedback(checks: readonly Check[]): string {
       check.name.startsWith('网页验收 · ') ? '网页验收' : /^HTTP 启动检查 /.test(check.name) ? 'HTTP 启动检查' : '项目检查';
     const label = (check.state === 'failed' ? '失败 ' : '缺项 ') + name;
     const detail = (check.detail ?? '').slice(0, 3200);
+    const hint = check.state === 'skipped' && layoutHint(name, detail);
+    if (hint) {
+      const affected = hint.views.slice(0, 3);
+      if (hint.views.length > 3) affected.push('另 ' + (hint.views.length - 3) + ' 组');
+      notes.add([label, hint.reason, affected.join('、')].join(' '));
+      continue;
+    }
     const first = reason.exec(detail)?.[0];
     if (name === '页面验收 · 布局' && check.state === 'failed' && first === '横向溢出') {
       notes.add([label, first, overflowEvidence(detail)].filter(Boolean).join(' '));

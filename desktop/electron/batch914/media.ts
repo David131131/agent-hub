@@ -48,9 +48,21 @@ export async function checkPlayer(wc: WebContents, probe: BrowserProbe, signal: 
     }
     await probe.perform({ type: 'click', id: play });
     await delay(120, undefined, { signal });
-    const first = await activity();
+    let first = await activity();
     await delay(200, undefined, { signal });
-    const second = await activity();
+    let second = await activity();
+    // Buffer preparation can outlast the first two samples. Observe the
+    // original click only, for at most another 1.28 s. Require consecutive
+    // live samples and never retry an untrusted signal or a control.
+    if (!before.count && (first !== 2 || second !== 2)) {
+      const listening = AbortSignal.any([signal, probe.signal]);
+      for (let n = 0; n < 8 && first >= 0 && second >= 0 && (first !== 2 || second !== 2); n++) {
+        await delay(160, undefined, { signal: listening });
+        if (wc.isDestroyed() || !wc.isAudioMuted()) return skipped(uncertain);
+        first = second;
+        second = await activity();
+      }
+    }
     if (extra && first === 2 && second === 2) await extra.audio();
     if (extra && !await extra.ready()) return skipped(uncertain);
     const controls = await probe.observe();

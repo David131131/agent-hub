@@ -73,6 +73,23 @@ describe('extended local evidence', () => {
     expect(button(start, 'favorite')).toBeUndefined();
   });
 
+  it('accepts a single current-track favorite only with a matching row receipt', () => {
+    const heart = { name:'收藏当前曲目', pressed:false };
+    const current = scene();
+    current.buttons.push(heart);
+    const page = observation();
+    page.controls[0].name = heart.name;
+    expect(target(page, current, 'favorite')).toBeUndefined();
+    current.buttons[2].currentFavorite = true;
+    expect(target(page, current, 'favorite')).toBe(9);
+    expect(target(page, current, 'unfavorite')).toBeUndefined();
+    page.controls.push({ ...page.controls[0], id:10 });
+    expect(target(page, current, 'favorite')).toBeUndefined();
+    page.controls.pop();
+    current.list!.synced = false;
+    expect(target(page, current, 'favorite')).toBeUndefined();
+  });
+
   it('uses only translatable fixed, non-actionable receipts', () => {
     const items:Item[] = ['标签页','曲目','频道','音量','静音','搜索','筛选','收藏','主题','键盘'];
     for (const item of items) for (const pass of [true, false]) {

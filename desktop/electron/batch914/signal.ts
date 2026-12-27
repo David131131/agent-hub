@@ -14,6 +14,8 @@ function monitor(key: string) {
   const outputOf = descriptor(BaseAudioContext.prototype, 'destination')!.get!;
   const stateOf = descriptor(BaseAudioContext.prototype, 'state')!.get!;
   const realtime = descriptor(AudioContext.prototype, 'baseLatency')!.get!;
+  const offlineLength = typeof OfflineAudioContext === 'function'
+    ? descriptor(OfflineAudioContext.prototype, 'length')?.get : undefined;
   const analyser = BaseAudioContext.prototype.createAnalyser;
   const read = AnalyserNode.prototype.getFloatTimeDomainData;
   const buffer = new Float32Array(2048);
@@ -26,8 +28,16 @@ function monitor(key: string) {
     try {
       const ctx = apply(contextOf, this, []);
       if (args[0] !== apply(outputOf, ctx, [])) return result;
-      // Reject offline renderers and non-default channel routing.
-      apply(realtime, ctx, []);
+      // A song can be synthesized offline before being routed to the
+      // speakers. A genuine offline graph is neither audible nor a reason
+      // to discard evidence from a different, realtime graph. Use captured
+      // native getters for both brand checks. Unknown contexts fail closed.
+      try { apply(realtime, ctx, []); }
+      catch (error) {
+        if (!offlineLength) throw error;
+        apply(offlineLength, ctx, []);
+        return result;
+      }
       if (n >= 16 || (args[1] ?? 0) !== 0 || (args[2] ?? 0) !== 0) uncertain = true;
       else {
         const meter = apply(analyser, ctx, []);

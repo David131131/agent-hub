@@ -4,7 +4,7 @@ import type { Check } from '../../../src/core/verification.js';
 
 // Pointer interception, not a screenshot heuristic. All references stay in
 // the isolated world and are compared by identity across two observations.
-function playerHit() {
+function playerHit(confirm: boolean) {
   const controls = Array.from(document.querySelectorAll('button'));
   if (controls.length > 120) return 'unknown';
   const targets = controls.filter(el =>
@@ -34,18 +34,27 @@ function playerHit() {
   if (!intercepted || !cover) return 'open';
   if (intercepted !== 9) return 'unclear';
   const rect = [r.x, r.y, r.width, r.height].join(',');
-  const last = box[key];
+  const last = confirm ? box[key] : undefined;
   box[key] = { button, cover, rect };
   return last?.button === button && last.cover === cover && last.rect === rect ? 'stable' : 'blocked';
 }
 
-export async function intercepted(wc: WebContents, signal: AbortSignal): Promise<Check | undefined> {
-  const read = (): Promise<ReturnType<typeof playerHit>> =>
-    wc.executeJavaScriptInIsolatedWorld(17415, [{ code: '(' + playerHit.toString() + ')()' }]);
-  const hit = await read();
-  if (hit === 'open' || hit === 'unknown') return;
+/** A second sample must refer to this observation, never a previous
+ * viewport or theme. This check only reads hit targets, it cannot click. */
+export async function playerObstruction(wc: WebContents, signal: AbortSignal) {
+  const read = (confirm: boolean): Promise<ReturnType<typeof playerHit>> =>
+    wc.executeJavaScriptInIsolatedWorld(17415, [{ code: '(' + playerHit.toString() + ')(' + confirm + ')' }]);
+  signal.throwIfAborted();
+  const hit = await read(false);
+  if (hit !== 'blocked') return hit;
   await wait(180, undefined, { signal });
-  const stable = hit === 'blocked' && await read() === 'stable';
+  return await read(true) === 'stable' ? 'stable' : 'unclear';
+}
+
+export async function intercepted(wc: WebContents, signal: AbortSignal): Promise<Check | undefined> {
+  const hit = await playerObstruction(wc, signal);
+  if (hit === 'open' || hit === 'unknown') return;
+  const stable = hit === 'stable';
   return {
     name: '页面验收 · 播放', state: 'skipped',
     detail: stable ? '播放按钮的 9 个采样点连续两次被同一元素遮挡，已跳过点击。' :

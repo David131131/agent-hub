@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
+import { uncertainStation } from '../../../../src/core/verification914/viewport.js';
 import { objectId } from '../../../../src/core/review.js';
 import { checkStatus, type Check } from '../../../../src/core/verification.js';
 import type { WorkRound } from '../../../src/shared/workSessions.js';
@@ -32,7 +33,7 @@ const automaticGap = (c: Check) =>
 const inconclusiveControl = (c: Check) =>
   (/^页面验收 · (曲目|音量|静音|搜索|筛选|收藏|主题|键盘|频道)$/.test(c.name) &&
     c.detail === '未能安全核实操作结果与还原。') ||
-  (c.name === '页面验收 · 频道' && c.detail === '未能安全核实频道切换与还原。') ||
+  (c.name === '页面验收 · 频道' && (c.detail === '未能安全核实频道切换与还原。' || c.detail === uncertainStation)) ||
   (c.name === '页面验收 · 播放' &&
     (c.detail === '未取得完整的播放、暂停与声音活动证据。' ||
      c.detail === '已观察到媒体时间推进并暂停，未核实声音活动。'));

@@ -34,6 +34,19 @@ describe('local batch evidence', () => {
     expect(checks[0].detail).toMatch(/7 种视口.*仅抽查横向尺寸.*人工核对/);
   });
 
+  it('separates loaded images from collapsed layout and prioritizes proven defects', () => {
+    const report = measure((page, sample, index) => { sample.collapsed = index === 0; });
+    const [layout, resources] = report.check(false, false, false);
+    expect(layout).toMatchObject({ state: 'skipped', detail: expect.stringContaining('320×568 浅') });
+    expect(resources.state).toBe('passed');
+    const failed = measure((page, sample) => {
+      sample.collapsed = true;
+      sample.broken = 1;
+      page.scrollWidth += 12;
+    }).check(false, false, false);
+    expect(failed.slice(0, 2).map(x => x.state)).toEqual(['failed', 'failed']);
+  });
+
   const mismatches: Record<string, Adjust> = {
     'wrong appearance': (_, s) => { s.dark = !s.dark; },
     'wrong dimensions': p => { p.width++; },
@@ -69,6 +82,17 @@ describe('local batch evidence', () => {
     expect(summary).toContain('页面验收 · 布局 横向溢出 320×568 深 2 像素');
     expect(summary).toContain('页面验收 · 资源 图片加载失败');
     expect(summary).toContain('页面验收 · 控制台 页面脚本错误');
+  });
+
+  it('reports specific viewports for a covered player without adding a click or copying untrusted text', () => {
+    const checks = measure((_, sample, i) => { sample.obstructed = i < 4; }).check(false, false, false);
+    const gap = checks.at(-1)!;
+    expect(gap).toMatchObject({ name: '页面验收 · 遮挡', state: 'skipped' });
+    expect(verificationFeedback(checks)).toContain('播放按钮被遮挡，请核对点击区域 320×568 浅、320×568 深、375×667 浅、另 1 组');
+    for (const detail of [gap.detail+'、私密内容', gap.detail+'、320×568 浅', gap.detail+'、393×870 深'])
+      expect(verificationFeedback([{ ...gap, detail }])).not.toMatch(/私密内容|320×568|393×870/);
+    const [layout] = measure((_, sample) => { sample.collapsed = true; }).check(false, false, false);
+    expect(verificationFeedback([layout])).toContain('大图已加载但显示宽度或高度为零，请核对布局 7 种视口、浅深两色');
   });
 
   it('keeps only fixed image evidence and ranks up to three known viewports by overflow', () => {

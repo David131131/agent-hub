@@ -36,6 +36,14 @@ const issue = (detail: string): WorkRound => ({
 const broken = issue('FAIL test/filter.test.ts\nAssertionError: expected true to be false');
 
 describe('continuous goal local decisions', () => {
+  it('keeps an unverified station readout separate from a reproducible test failure', () => {
+    const station = { name: '页面验收 · 频道', state: 'skipped' as const,
+      detail: '无法从页面读数确认当前频道。请手动切换频道，核对显示与声音。' };
+    expect(assessRound({ ...broken, checks:[...broken.checks, station] }).kind).toBe('repair');
+    expect(assessRound({ ...broken, checks:[station], verification:'unverified' }).kind).not.toBe('passed');
+    expect(assessRound({ ...broken, checks:[...broken.checks, { ...station, detail: '未登录' }] }).kind).toBe('blocked');
+  });
+
   it('recognizes reproducible code failures, positive evidence and missing checks', () => {
     expect(assessRound(broken).kind).toBe('repair');
     expect(
