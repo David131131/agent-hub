@@ -96,6 +96,39 @@ async function imageChild(parent: string, workspace: string, since: number) {
   return {id, key:[id, metaKey, linksKey, manifest.spawnStepIndex].join(':')};
 }
 
+// Some versions write the new raster to the parent's directory, but
+// only materialize a digest copy when another model reads it. Check
+// the image-generator's *own* tool completion for this exact parent
+// file. Never follow a path from tool output or parse its transcript.
+async function generatorStep(child: string, expected: string, since: number) {
+  const meta = join(child, '.system_generated');
+  const steps = join(meta, 'steps');
+  const metaKey = await folder(meta, since);
+  if (!metaKey) return;
+  const stepsKey = await folder(steps, since);
+  if (!stepsKey) return;
+  let found: string | undefined, count = 0;
+  for await (const entry of await opendir(steps)) {
+    if (++count > 32) throw invalid();
+    if (!/^(?:0|[1-9]\d{0,5})$/.test(entry.name)) continue;
+    const dir = join(steps, entry.name);
+    const key = await folder(dir, since);
+    if (!key) continue;
+    const file = join(dir, 'output.txt');
+    if ((await info(file))?.size ?? 0n) {
+      const report = await readSnapshot(file, since, 4096);
+      if (!report) continue;
+      const lines = report.bytes.toString('utf8').trimEnd().split(/\r?\n/);
+      if (lines.length !== 2 || !/^Duration: (?:\d{1,3}m)?\d{1,3}(?:\.\d{1,9})?s$/.test(lines[0]) ||
+          lines[1] !== 'Generated image is saved at ' + expected + '.') continue;
+      if (found || await folder(dir, since) !== key) throw invalid();
+      found = [key, report.key, report.hash].join(':');
+    }
+  }
+  if (await folder(meta, since) !== metaKey || await folder(steps, since) !== stepsKey) throw invalid();
+  return found && [metaKey, stepsKey, found].join(':');
+}
+
 export type Evidence = 'workspace' | 'tool';
 export type Output = { bytes: Buffer; key: string; evidence: Evidence };
 
@@ -110,6 +143,10 @@ export class Outputs {
 
   constructor(private readonly cwd: string, inputs: Upload[], readonly receipt: Receipts) {
     this.inputs = new Set(inputs.map(f => digest(f.bytes)));
+  }
+
+  get delegated() {
+    return this.child !== undefined;
   }
 
   async prepare() {
@@ -138,25 +175,26 @@ export class Outputs {
     if (!key) return;
     if (this.sessionKey && this.sessionKey !== key) throw invalid();
     this.sessionKey = key;
-    const parent = await this.sessionImage(dir, since, key);
-    if (artist !== 'gemini') return parent;
+    if (artist !== 'gemini') return this.sessionImage(dir, since, key);
     const link = await imageChild(dir, this.current, since);
     if (this.child && this.child !== link?.key) throw invalid();
-    if (!link) return parent;
+    if (!link) return this.sessionImage(dir, since, key);
     this.child = link.key;
     const child = join(root, link.id);
     if (child === dir) throw invalid();
     const childKey = await folder(child, since);
     if (this.childKey && this.childKey !== childKey) throw invalid();
-    if (!childKey) return parent;
+    if (!childKey) return;
     this.childKey = childKey;
+    const parent = await this.sessionImage(dir, since, key, child);
     const generated = await this.sessionImage(child, since, childKey);
-    if (link.key !== (await imageChild(dir, this.current, since))?.key || await folder(dir, since) !== key ||
+    if (link.key !== (await imageChild(dir, this.current, since))?.key ||
+        await folder(dir, since) !== key || await folder(child, since) !== childKey ||
         (parent && generated && parent.hash !== generated.hash)) throw invalid();
     return generated ?? parent;
   }
 
-  private async sessionImage(dir: string, since: number, key: string) {
+  private async sessionImage(dir: string, since: number, key: string, child?: string) {
     const { artist, nonce, codexFile } = this.receipt;
     const name = await uniqueName(dir);
     if (!name) return;
@@ -174,11 +212,12 @@ export class Outputs {
     if (artist === 'gemini') {
       const mirror = join(dir, '.tempmediaStorage');
       const storage = await folder(mirror, since);
-      if (!storage) return;
-      const copy = await readSnapshot(join(mirror, 'media_' + output.hash.slice(0, 32) + '.' + ext), since);
-      if (!copy) return;
-      if (!copy.bytes.equals(output.bytes) || (await folder(mirror, since)) !== storage) throw invalid();
-      output.key += ':' + storage + ':' + copy.key;
+      const copy = storage && await readSnapshot(join(mirror, 'media_' + output.hash.slice(0, 32) + '.' + ext), since);
+      if (copy && (!copy.bytes.equals(output.bytes) || (await folder(mirror, since)) !== storage)) throw invalid();
+      const step = child && await generatorStep(child, join(dir, name), since);
+      if (step) output.key += ':step:' + step;
+      else if (copy) output.key += ':' + storage + ':' + copy.key;
+      else return;
     }
     if ((await folder(dir, since)) !== key || (await uniqueName(dir)) !== name) throw invalid();
     return output;

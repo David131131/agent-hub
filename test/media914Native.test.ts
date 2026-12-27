@@ -371,3 +371,48 @@ it('finishes an agy image delegated to the sole valid child while the parent is 
   expect(verified).toHaveBeenCalledTimes(1);
   expect((await once()).records[0].tokens).toBeUndefined();
 },15000);
+
+const parentImage=agyStream+String.raw`
+const reportDir=join(child,'.system_generated','steps','3');
+const report=join(reportDir,'output.txt');
+const parentOutput=()=>{
+  link();
+  fs.mkdirSync(reportDir,{recursive:true});
+  fs.writeFileSync(origin,image);
+  fs.writeFileSync(report,'Duration: 14s\nGenerated image is saved at '+origin+'.');
+};
+`;
+it('collects the parent image confirmed by the bound image-generator step, without a copy command',async()=>{
+  const image=await run('gemini',parentImage+`
+    start();parentOutput();done();
+    assert(!get('-p').includes('result.png'));
+    assert(get('-p').includes('不要执行命令'));
+  `);
+  expect(image).toMatchObject({bytes:jpg,native:{evidence:'tool',finish:'completed'}});
+  expect((await once()).records).toMatchObject([{tokens:20,result:'ok'}]);
+});
+it('verifies a parent image by the explicit tool step before a hung CLI can time out', async()=>{
+  const image=await run('gemini',parentImage+'start();parentOutput();setTimeout(done,15000);');
+  expect(image).toMatchObject({bytes:jpg,native:{evidence:'tool',finish:'early'}});
+},20000);
+it('allows the image-generator to send its final counters before parent cleanup',async()=>{
+  const image=await run('gemini',parentImage+'start();parentOutput();setTimeout(done,3100);');
+  expect(image).toMatchObject({bytes:jpg,native:{evidence:'tool',finish:'completed'}});
+  expect((await once()).records).toMatchObject([{tokens:20,result:'ok'}]);
+},12000);
+it.each([
+  ['copied prose only',"fs.writeFileSync(report,'Assistant says: Generated image is saved at '+origin+'.')"],
+  ['other path',"fs.writeFileSync(report,'Duration: 14s\\nGenerated image is saved at '+join(root,'other.jpg')+'.')"],
+  ['other manifest','link({conversationId:randomUUID()})'],
+  ['hard link','fs.linkSync(report,join(dir,"other"))'],
+  ['stale metadata','link({workspaceUris:[url+"-another-media-task"]})'],
+  ['oversized recorded step','fs.appendFileSync(report," ".repeat(5000))'],
+  ['non-numeric step','fs.renameSync(reportDir,reportDir+"a")'],
+  ['duplicate step','fs.mkdirSync(reportDir+"4");fs.copyFileSync(report,join(reportDir+"4","output.txt"))'],
+  ['disagreeing mirror','fs.mkdirSync(store);fs.writeFileSync(mirror, Buffer.from("altered"))'],
+  ['wrong nonces','fs.renameSync(origin,join(session,"bad_"+Date.now()+".jpg"))'],
+  ['prior denial','done({denied_actions:["generate_image"]})'],
+])('rejects the child step when it has %s',async(_label,body)=>{
+  await expect(run('gemini',parentImage+'start();parentOutput();'+body+';done();')).rejects.toBeInstanceOf(NativeImageError);
+  await once();
+});

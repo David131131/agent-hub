@@ -107,7 +107,7 @@ export async function createLeadImage(work: ImageWork): Promise<{
     const reason = error instanceof NativeImageError ? ({
       capacity:'生图服务暂时没有可用容量，未重复调用。',
       timeout:'等待生图超时，未收到可核验的图片。',
-      denied:'原生客户端拒绝了生图权限，未扩大权限。',
+      denied:'原生客户端拒绝了生成或交付过程中的一项操作。权限未变。请先核对是否已有原图。',
       auth:'请在模型与连接中确认生图成员的登录状态。',
       missing:work.checkpoint ? '未收到可核验的图片。可以选择本次原图恢复已保存的开发计划。' : '未收到可核验的图片。',
       invalid:'未通过图片完整性校验，未交给开发成员。',

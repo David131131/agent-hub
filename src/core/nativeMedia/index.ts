@@ -70,7 +70,10 @@ export class ImageJob {
     const tool = this.receipts.artist === 'codex'
       ? 'image_generation'
       : `generate_image（本次工具参数 ImageName 必须是 ${this.receipts.nonce}，不加后缀）`;
-    return `只使用原生 ${tool}，根据末尾需求和参考图生成一张原始位图。只调用一次，禁止重试。尽量把原图按原字节复制为工作目录下的 result.png，不转码。若工具已出图但不能复制，直接结束本轮，不要再生成。不要用代码绘图、调用其他服务或读取无关文件。若无该工具请报告失败。需求为以下 JSON 字符串：\n${JSON.stringify(prompt)}`;
+    const handoff = this.receipts.artist === 'gemini'
+      ? '保留原生生图工具的保存位置。工具返回后立即结束，不要执行命令、读取生成图、复制或转码。若需原生 image-generator，请传递完全相同的 ImageName。'
+      : '尽量把原图按原字节复制为工作目录下的 result.png，不转码。若工具已出图但不能复制，直接结束本轮，不要再生成。';
+    return `只使用原生 ${tool}，根据末尾需求和参考图生成一张原始位图。只调用一次，禁止重试。${handoff}不要用代码绘图、调用其他服务或读取无关文件。若无该工具请报告失败。需求为以下 JSON 字符串：\n${JSON.stringify(prompt)}`;
   }
 
   observe(chunk: string, stream: 'stdout' | 'stderr') {
@@ -93,7 +96,9 @@ export class ImageJob {
         if (this.closed || this.signal?.aborted || this.receipts.invalid || this.receipts.denied) return;
         if (output && output.key === this.seen) {
           this.announce(output);
-          this.timer = setTimeout(() => this.stop.abort(), 1800);
+          // A delegated image has to report to the parent before agy
+          // returns the final usage. Give that extra hop a bounded window.
+          this.timer = setTimeout(() => this.stop.abort(), this.outputs.delegated ? 8000 : 1800);
         } else this.seen = output?.key;
       }).catch(() => {
         // The producer may still be writing or renaming a file.
