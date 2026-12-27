@@ -8,7 +8,8 @@ import { RoundActions } from '../inspection/RoundActions';
 import { TitleSlot, useWorkbench, workTarget, type WorkbenchTarget } from '../workbench';
 import { Square } from 'lucide-react';
 import { ArrowRight, FolderPlus, PanelRight, Pencil, RefreshCw, Search } from 'lucide-react';
-import type { WorkMember, WorkSession, WorkSessionProps, WorkState } from '../../shared/workSessions';
+import type { WorkMember, WorkRound, WorkSession, WorkSessionProps, WorkState } from '../../shared/workSessions';
+import { validationDraft } from './validationDraft';
 import { AgentDot } from '../ui/Icons';
 import { Button } from '../ui/Button';
 import { Panel } from '../deliverables/Panel';
@@ -251,6 +252,12 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
         </div>}
         <History session={session} review={review} rechecking={state.rechecking}
           draft={drafts.text(session)} update={text=>drafts.update(session.id,text)}
+          onValidationDraft={channel.ready && !pending && !stopping ? async (round,text) => {
+            const next = validationDraft(projectKey,session,round,channel.current.current,drafts.text,text);
+            drafts.update(session.id,next);
+            await drafts.flush(session.id);
+            if (drafts.error(session.id)) throw Error(tr("原草稿尚未保存，请先重新保存。"));
+          } : undefined}
           single={!groupOf(state,session.id)}
           consult={<CandidateReview key={session.id + ':' + session.candidateId} disabled={!!pending || !!state.busy || !channel.ready}
             {...{session,reviewers,channel,state,onConsultDraft}}/>}
@@ -353,7 +360,8 @@ function SessionHeader({session,disabled,rename,opened,toggle,files,currentMembe
   </div>;
 }
 
-function History({session,review,disabled,recheck,rechecking,single,consult,draft,update}:{
+function History({session,review,disabled,recheck,rechecking,single,consult,draft,update,onValidationDraft}:{
+  onValidationDraft?: (round: WorkRound,text: string) => Promise<void>;
   rechecking?: WorkState['rechecking'];
   session:WorkSession; review:(id:string)=>void; disabled:boolean; recheck:(id:string,head:string,exact?:boolean)=>void;
   single:boolean; consult:React.ReactNode; draft:string; update:(text:string)=>void;
@@ -460,6 +468,7 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
           {tr("本轮所选素材")} · {references.join(' · ')}
         </p>}
         <RoundView round={round} member={agentMeta(session.member.id).shortName} engine={session.member.engine}
+        history={rounds} onDraft={onValidationDraft && round.id===last?.id ? text=>onValidationDraft(round,text) : undefined}
         consult={checks && round.id===last?.id && !runningCheck ? consult : null}
         {...(shell?.onInspect && shell.dir ? {onInspect:(tab:NonNullable<WorkbenchTarget['tab']>)=>
           shell.onInspect?.({...workTarget(shell.dir!,session,round),tab})} : {})}

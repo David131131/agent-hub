@@ -1,5 +1,6 @@
 import { tr } from '../i18n/index.js';
 import { LeadSkills } from './LeadSkills';
+import { ValidationModePicker } from './validation';
 import { DesktopPreferences, LanguagePicker } from './DesktopPreferences';
 import { type ReactNode, useEffect, useState } from 'react';
 import {
@@ -449,6 +450,11 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
 
                   <fieldset className="border-t border-line pt-4 space-y-3 text-[12.5px]">
                     <legend className="font-medium text-ink">{tr("验收与修复")}</legend>
+                    <ValidationModePicker value={draft.verification.mode ?? 'smart'} disabled={!draft.verification.enabled || saving}
+                      onChange={mode => {
+                        setDraft(prev => ({...prev,verification:{...prev.verification,mode}}));
+                        setStatus(null);
+                      }}/>
                     <label className="flex items-start justify-between gap-4 cursor-pointer">
                       <span>{tr("交付前检查本地网页")}
                         <span className="block mt-1 text-[11.5px] text-ink-muted leading-relaxed">

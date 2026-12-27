@@ -14,6 +14,8 @@ import { active, checkName, continuityName, usage } from './model';
 import { activityLabel, extraActivity, observedFiles, progressMessage } from './progress';
 import { ActivityClock, CheckActivity, Phase, RoundUsage } from './ProgressLine';
 
+import { RoundEfficiency } from '../validation';
+
 export { ActivityClock, CheckActivity, Phase };
 
 export function RoundView({
@@ -26,7 +28,11 @@ export function RoundView({
   engine,
   consult,
   onInspect,
+  history,
+  onDraft,
 }: {
+  history?: readonly WorkRound[];
+  onDraft?: (text: string) => void | Promise<void>;
   onInspect?: Inspect;
   member?: string;
   engine?: WorkMember['engine'];
@@ -88,6 +94,7 @@ export function RoundView({
       {message && !(pending && [tr("已保留候选，请审阅或继续修改。"),tr("候选版本已保存，等待你审阅。")].includes(message)) &&
         <p className={phase === 'failed' ? 'text-err' : 'text-ink-secondary'}>{message}</p>}
       {latest && <p className="border-l-2 border-line pl-3 text-ink-secondary">{latest}</p>}
+      {current && inProgress && <RoundEfficiency key={round.id} round={round} history={history} onDraft={onDraft}/>}
       {phase === 'interrupted' && <p className="text-warn">{tr("已找回工作记录，本轮不会自动重试。")}</p>}
       {!!round.guidance?.length && (
         <details className="rounded-xl bg-hover px-3 py-2">
@@ -191,6 +198,7 @@ export function RoundView({
               {round.ended ? tr(" · 结束　") + new Date(round.ended).toLocaleString() : ''}
             </div>
             {!inProgress && <RoundUsage round={round} engine={engine}/>}
+            {!inProgress && <RoundEfficiency key={round.id} round={round} history={history}/>}
             {round.approvedAt && <div>{tr("确认执行　")}{new Date(round.approvedAt).toLocaleString()}</div>}
             <div>{tr("起点　")}{round.from || tr("未记录")}</div>
             <div>{tr("本轮版本　")}{round.head || (inProgress ? tr("尚未生成") : tr("未记录"))}</div>
