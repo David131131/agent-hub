@@ -1,7 +1,8 @@
 import { tr } from '../../i18n/index.js';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkClient, WorkState } from '../../shared/workSessions';
-import type { Mutation } from './model';
+import { active, type Mutation } from './model';
+import { useActiveRefresh, watchSessions } from './sessionRefresh';
 
 export const failure = (e: unknown) => e instanceof Error ? e.message : tr("操作未完成，请重新读取会话。");
 
@@ -11,15 +12,11 @@ export function useWorkState(dir: string, client: WorkClient | undefined) {
   const [error, fail] = useState('');
   const [ready, setReady] = useState(false);
   const connected = useRef(false);
-  const current = useRef<WorkState | undefined>(undefined);
+  const current = useMemo(() => ({ current: undefined as WorkState | undefined }), [dir, client]);
   const request = useRef(0);
   const lastRead = useRef(0);
   const accepted = useRef(0);
-  const alive = useRef(false);
-  useEffect(() => {
-    alive.current = true;
-    return () => { alive.current = false; };
-  }, []);
+  const alive = useMemo(() => ({ current: false }), [dir, client]);
 
   const apply = useCallback((value: WorkState, ticket: number) => {
     const prev = current.current;
@@ -29,10 +26,10 @@ export function useWorkState(dir: string, client: WorkClient | undefined) {
     accepted.current = Math.max(accepted.current, ticket);
     current.current = value;
     display(value);
-  }, []);
+  }, [alive, current]);
 
   const refresh = useCallback(async () => {
-    if (!client) return;
+    if (!client || !alive.current) return;
     const ticket = lastRead.current = ++request.current;
     try {
       const result = await client.workSessions(dir, {type:'list'});
@@ -52,38 +49,26 @@ export function useWorkState(dir: string, client: WorkClient | undefined) {
 
   useEffect(() => {
     if (!client) return;
-    // One subscription feeds the work page and the project switcher.
-    // Read on the leading edge and at most once per interval thereafter.
-    // A slow earlier request must never block a newer team/permission update.
-    let timer: number | undefined;
-    let changed = false;
-    const sync = () => {
-      if (timer !== undefined) {
-        changed = true;
-        return;
-      }
-      changed = false;
-      timer = window.setTimeout(() => {
-        timer = undefined;
-        if (changed) sync();
-      }, 64);
-      void refresh();
-    };
-    const unsubscribe = client.onWorkSessions(path => { if (path === dir) sync(); });
-    void refresh();
-    window.addEventListener('focus', refresh);
+    alive.current = true;
+    const unsubscribe = watchSessions(dir, notify => client.onWorkSessions(notify), refresh);
     return () => {
-      window.clearTimeout(timer);
+      alive.current = false;
       connected.current = false;
       lastRead.current = 0;
       unsubscribe();
-      window.removeEventListener('focus', refresh);
       setReady(false);
+      fail('');
     };
-  }, [client, dir, refresh]);
+  }, [alive, client, dir, refresh]);
+  const visible = current.current === state ? state : undefined;
+  const running = visible?.rechecking || visible?.groups?.some(g => g.combination?.phase === 'checking') ||
+    visible?.sessions.some(s => active(s.rounds.at(-1)) && s.rounds.at(-1)?.ended == null);
+  useActiveRefresh(running && visible, refresh);
 
   const change = useCallback(async (command: Mutation) => {
-    if (!client || current.current?.projectKey !== command.projectKey) throw Error(tr("项目已切换。"));
+    // Draft cleanup may still save against its original, pinned project.
+    if (!client || (!alive.current && command.type !== 'draft') || current.current?.projectKey !== command.projectKey)
+      throw Error(tr("项目已切换。"));
     // A pending draft save can outlive the connection that enabled the button.
     if (!['draft','stop'].includes(command.type) && !connected.current) {
       throw Error(tr("连接已断开，请重新连接后核对目标。"));
@@ -97,7 +82,7 @@ export function useWorkState(dir: string, client: WorkClient | undefined) {
     apply(result, ticket);
     return result;
   }, [client, dir, apply, refresh]);
-  return { state, ready, error, refresh, current, change, patch: client?.filePatch?.bind(client) };
+  return { state: visible, ready: ready && !!visible, error, refresh, current, change, patch: client?.filePatch?.bind(client) };
 }
 
 export type Channel = ReturnType<typeof useWorkState>;

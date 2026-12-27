@@ -1,5 +1,6 @@
 import { tr } from '../../i18n/index.js';
 import type { AgentId, LiveTaskRecord, LiveTaskStatus } from '../../shared/types.js';
+import type { WorkRound } from '../../shared/workSessions.js';
 import { preferred, requestStatus, type Card } from '../assistance/displayState.js';
 import { controlWait, isWaiting, pendingRetry, silentFor, taskControl } from '../taskProgress.js';
 import type { MascotVisualState } from './registry.js';
@@ -38,6 +39,7 @@ export interface DeskActivity {
   title: string;
   label: string;
   detail?: string;
+  round?: WorkRound;
   waiting: boolean;
   open: () => void;
 }

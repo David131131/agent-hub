@@ -3,6 +3,7 @@ import { Activity, ChevronRight } from 'lucide-react';
 import { tr } from '../../i18n/index.js';
 import { agentMeta } from '../../shared/routing';
 import { Panel } from '../deliverables/Panel';
+import { ActivityClock } from '../workSessions/ProgressLine';
 import type { MemberDesk } from './studioState';
 
 export function StudioActivities({team}:{team: MemberDesk[]}) {
@@ -31,6 +32,7 @@ export function StudioActivities({team}:{team: MemberDesk[]}) {
             <span className="block truncate text-ink" title={item.title}>{item.title}</span>
             {item.detail && item.detail!==item.title &&
               <span className="block truncate text-xs text-ink-muted" title={item.detail}>{item.detail}</span>}
+            {item.round && <span className="block text-xs"><ActivityClock round={item.round}/></span>}
           </span>
           <ChevronRight className="text-ink-muted shrink-0" size={14}/>
         </button>)}
