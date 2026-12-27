@@ -2,6 +2,7 @@ import { tr } from '../../i18n/index.js';
 import { byTask, requestStatus } from '../assistance/displayState.js';
 import { controlWait, pendingRetry } from '../taskProgress.js';
 import { inputKind, validateSelection } from '../../../../src/core/mediaTypes.js';
+import { memberKinds, selectionIssue } from '../references/model.js';
 import type { ConsultationMember, ConsultationState, ConsultationTopic } from '../../shared/consultations.js';
 import type { WorkspaceState } from '../../shared/types.js';
 
@@ -46,7 +47,12 @@ export function memberDetail(member: ConsultationMember) {
     member.continuation === 'native' ? tr("原生续接") : tr("按历史续接")].filter(Boolean).join(' · ');
 }
 
-export function checkFiles(files: Pick<File, 'name' | 'size'>[], images: boolean) {
+export function checkFiles(files: Pick<File, 'name' | 'size'>[], images: boolean, member?: ConsultationMember['id']) {
+  if (member) {
+    const problem = selectionIssue(files, { limit: 4, member, kinds: memberKinds(images) });
+    if (problem) throw Error(problem);
+    return;
+  }
   if (files.length > 4) throw Error(tr("每次最多添加 4 个附件。"));
   validateSelection(files, 'chat');
   for (const f of files) {

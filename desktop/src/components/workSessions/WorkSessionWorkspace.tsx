@@ -2,7 +2,7 @@ import { queued } from './progress';
 import { SourceReceiver } from '../inspection/SourceDraft';
 import { maxPrompt as sourceLimit } from './model';
 import { tr } from '../../i18n/index.js';
-import { useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { Fragment, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { WorkDraftAction } from '../inspection/ContinueHere';
 import { RoundActions } from '../inspection/RoundActions';
 import { TitleSlot, useWorkbench, workTarget, type WorkbenchTarget } from '../workbench';
@@ -453,11 +453,19 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
         {session.member.note && <p>{session.member.note}</p>}
       </div>}
       {rounds.length > limit && <Button size="sm" onClick={() => show(limit + 8)}>{tr("查看更早轮次")}</Button>}
-      {rounds.slice(-limit).map((round,i) => <RoundView key={round.id} round={round} member={agentMeta(session.member.id).shortName} engine={session.member.engine}
+      {rounds.slice(-limit).map((round,i) => {
+        const references = (round as typeof round & { referenceNames?: string[] }).referenceNames;
+        return <Fragment key={round.id}>
+        {!!references?.length && <p className="text-ink-secondary text-xs break-all select-text" data-round-references={round.id}>
+          {tr("本轮所选素材")} · {references.join(' · ')}
+        </p>}
+        <RoundView round={round} member={agentMeta(session.member.id).shortName} engine={session.member.engine}
         consult={checks && round.id===last?.id && !runningCheck ? consult : null}
         {...(shell?.onInspect && shell.dir ? {onInspect:(tab:NonNullable<WorkbenchTarget['tab']>)=>
           shell.onInspect?.({...workTarget(shell.dir!,session,round),tab})} : {})}
-        index={Math.max(0, rounds.length-limit)+i+1} current={last?.id === round.id} candidate={session.candidateId === round.id} review={review}/>)}
+        index={Math.max(0, rounds.length-limit)+i+1} current={last?.id === round.id} candidate={session.candidateId === round.id} review={review}/>
+        </Fragment>;
+      })}
       {last && (source || checks) && <RoundActions sessionId={session.id} runId={last.id} head={last.head}>
         {shell && !runningCheck ? <details key={last.id} className="rounded-xl border border-line px-3 py-2 text-xs">
           <summary className="cursor-pointer font-medium">{tr("检查选项")}{fix?tr(" · 可生成修复草稿"):retry?tr(" · 可恢复指令"):''}</summary>

@@ -13,6 +13,11 @@ import { Button } from '../ui/Button';
 import { active, blockReason, currentCandidate, maxPrompt, runCommand, sameTarget } from './model';
 import type { Channel } from './useWorkState';
 import type { Drafts } from './useWorkDrafts';
+import { agentMeta } from '../../shared/routing';
+import { DraftAttachments } from '../DraftAttachments';
+import { AttachmentButtons, AttachmentChips } from '../references';
+import { memberKinds, selectionIssue, sameFiles, uploads } from '../references/model';
+import { useWorkFiles } from '../references/useWorkFiles';
 
 export type Actions = {
   act: (id:string, operation:()=>Promise<void>, stop?:boolean) => void;
@@ -35,6 +40,21 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
   const text = drafts.text(session);
   const error = drafts.error(id);
   const locked = actions.pending === id;
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [fileError, failFiles] = useState('');
+  const attachments = useWorkFiles(state.projectKey, session);
+  const member = state.members.find(m => m.id === session.member.id && m.fingerprint === session.member.fingerprint);
+  const kinds = memberKinds(!!member?.images && session.member.images !== false);
+  const allFiles = evidence ? [evidence.file, ...attachments.files] : attachments.files;
+  const hasFiles = attachments.files.length > 0;
+  const fileIssue = hasFiles && selectionIssue(allFiles, { member: session.member.id, kinds });
+  const canAttach = !!member && channel.ready && !locked;
+  function addFiles(files: File[]) {
+    if (!canAttach) return;
+    const problem = selectionIssue([...allFiles, ...files], { member: session.member.id, kinds });
+    failFiles(problem);
+    if (!problem) attachments.set([...attachments.files, ...files]);
+  }
   const target = useRef(false);
   const [optIn, requestLive] = useState(false);
   const [notice, notify] = useState('');
@@ -43,7 +63,7 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
   const steering = available && liveRound(last);
   const remaining = maxEntries - (last?.guidance?.length ?? 0);
   const problem = last && steering ? guidanceProblem(last, text) : undefined;
-  const canSend = steering && !problem && !actions.stopping && !locked && channel.ready && !evidence;
+  const canSend = steering && !problem && !actions.stopping && !locked && channel.ready && !evidence && !hasFiles;
   useLayoutEffect(() => {
     requestLive(false);
     notify('');
@@ -60,7 +80,7 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
     return () => { target.current = false; };
   }, []);
 
-  const allowed = !issue && !working && !reason && channel.ready && !actions.pending &&
+  const allowed = !issue && !fileIssue && !working && !reason && channel.ready && !actions.pending &&
     !!text.trim() && text.length <= maxPrompt;
   function run() {
     if (!allowed) return;
@@ -68,8 +88,9 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
       await drafts.flush(id);
       if (!target.current) return;
       if (drafts.error(id)) throw Error(tr("草稿尚未保存，请先重新保存。"));
-      const attachment = evidence ? await readEvidence(evidence) : undefined;
+      const [attachment, files] = await Promise.all([evidence ? readEvidence(evidence) : undefined, uploads(attachments.files)]);
       if (!target.current) return;
+      if (!sameFiles(attachments.current(), attachments.files)) throw Error(tr("草稿附件已变化，请核对后重试。"));
       if (latest.current?.file!==evidence?.file || latest.current?.runId!==evidence?.runId || latest.current?.head!==evidence?.head) {
         throw Error(tr("本轮截图已变化，请重新确认。"));
       }
@@ -83,9 +104,19 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
         if (problem) throw Error(problem);
       }
       if (optIn && !supportsLive(snapshot, current)) throw Error(tr("实时补充能力已变化，请重新核对成员。"));
-      const result = await channel.change({...runCommand(snapshot, current, text), ...(optIn ? { liveInput: true } : {}),...(attachment ? { evidence:attachment } : {})});
-      const accepted = result.sessions.find(s=>s.id===id)?.rounds.at(-1);
-      if (evidence && accepted && accepted.id!==last?.id) onClearEvidence?.(evidence.file);
+      if (files.length) {
+        const match = snapshot.members.find(m => m.id === current.member.id && m.fingerprint === current.member.fingerprint);
+        const invalid = selectionIssue(allFiles, { member: current.member.id, kinds: memberKinds(!!match?.images && current.member.images !== false) });
+        if (invalid) throw Error(invalid);
+      }
+      const result = await channel.change({...runCommand(snapshot, current, text), ...(optIn ? { liveInput: true } : {}),
+        ...(attachment ? { evidence:attachment } : {}), ...(files.length ? { files } : {})});
+      const row = result.sessions.find(s => s.id === id && s.member.id === session.member.id && s.member.fingerprint === session.member.fingerprint);
+      const accepted = row?.rounds.at(-1);
+      if (result.projectKey === state.projectKey && accepted && accepted.id !== last?.id) {
+        if (evidence) onClearEvidence?.(evidence.file);
+        if (files.length) attachments.set([]);
+      }
     });
   }
 
@@ -96,7 +127,7 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
     notify('');
     actions.act(id, async () => {
       await drafts.flush(id);
-      if (!target.current || interruption.current !== ticket || latest.current) return;
+      if (!target.current || interruption.current !== ticket || latest.current || attachments.current().length) return;
       if (drafts.error(id)) throw Error(tr("草稿尚未保存，未发送补充。"));
       const snapshot = channel.current.current;
       if (!snapshot) throw Error(tr("请重新连接后核对本轮。"));
@@ -130,7 +161,7 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
           <Button size="sm" variant="ghost" className="ml-auto shrink-0" onClick={() => review(candidate.id)}>{tr("审阅保留的候选")}</Button>}
       </div>}
       {!working && !closed && !reason && !locked && !error && channel.ready &&
-        <RepeatNotice key={state.projectKey + ':' + id + ':' + last?.id} session={session} text={text} hasEvidence={!!evidence}/>}
+        <RepeatNotice key={state.projectKey + ':' + id + ':' + last?.id} session={session} text={text} hasEvidence={!!evidence || hasFiles}/>}
       {reason && <p role="status" className="px-1 text-warn break-all">{reason}</p>}
       {error && <div role="alert" className="text-err break-all">{tr("草稿未保存 · ")}{error}
         <Button size="sm" onClick={() => void drafts.flush(id)}>{tr("重新保存")}</Button></div>}
@@ -145,12 +176,24 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
       </p> : null}
       {steering && locked && <p role="status" className="px-1 text-ink-secondary">{tr("正在核对本轮补充，请等待确认…")}</p>}
       {notice && <p role="status" className="px-1 text-warn">{notice}</p>}
+      <DraftAttachments key={attachments.key} scope={attachments.key} count={attachments.files.length}/>
+      {(fileIssue || fileError) && <p role="alert" className="text-err break-all">{fileIssue || fileError}</p>}
       <div className="px-3 py-2 rounded-2xl border border-line bg-surface focus-within:border-line-strong">
         {evidence && <EvidenceChip evidence={evidence} issue={issue} disabled={locked} remove={onClearEvidence}/>}
-        <textarea aria-label={tr("工作草稿")} maxLength={maxPrompt} rows={2}
+        <AttachmentChips files={attachments.files} disabled={locked} remove={i => {
+          failFiles('');
+          attachments.set(attachments.files.filter((_, index) => i !== index));
+        }}/>
+        <textarea ref={input} aria-label={tr("工作草稿")} maxLength={maxPrompt} rows={2}
           className="w-full resize-none block leading-relaxed bg-transparent outline-none text-[13px] text-ink"
           placeholder={closed ? tr("仅在此处保存备注…") : steering ? tr("写下补充，默认保留到下一轮…") : working ? tr("先记下下一轮要求…") : candidateId ? tr("想在这份副本上改什么？") : tr("说明要完成的修改和验收要求…")}
           readOnly={locked} value={text} onBlur={() => void drafts.flush(id)}
+          onPaste={e => {
+            if (!closed && canAttach && e.clipboardData.files.length) {
+              e.preventDefault();
+              addFiles(Array.from(e.clipboardData.files));
+            }
+          }}
           onChange={e => drafts.update(id,e.target.value)}
           onKeyDown={e => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && e.keyCode !== 229) {
@@ -158,12 +201,16 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
               if (!e.repeat) run();
             }
           }}/>
-        <div className="flex gap-2 items-center mt-1">
-          <span className="text-ink-secondary flex-1 min-w-0 text-[11px]">
-            {steering ? (evidence ? tr("附图仅供下一轮使用") :
+        <div className="flex flex-wrap gap-1 items-center mt-1">
+          {!closed && <AttachmentButtons scope={attachments.key} projectKey={state.projectKey} files={allFiles}
+            member={session.member.id} kinds={kinds} recipient={agentMeta(session.member.id).shortName}
+            disabled={!canAttach} inputRef={input} onAdd={addFiles}/>}
+          <span className="text-ink-secondary grow basis-24 min-w-0 text-[11px]">
+            {steering ? (hasFiles ? tr("附件仅供下一轮使用，不能实时补充。") : evidence ? tr("附图仅供下一轮使用") :
               ((text.trim() || remaining <= 0) && problem) || tr("默认存入下一轮 · 补充需确认，可能额外计量"))
               : working ? tr("仅存下一轮草稿，本轮不会收到") : locked ? tr("等待处理…") :
-              closed ? tr("备注仅保存在本机，不会发送给成员") : (candidateId ? tr("修改后会重新检查") : tr("在隔离环境执行，开始前需确认"))}
+              closed ? tr("备注仅保存在本机，不会发送给成员") : hasFiles ? tr("仅发给 {0}，开始前需确认。",agentMeta(session.member.id).shortName) :
+              (candidateId ? tr("修改后会重新检查") : tr("在隔离环境执行，开始前需确认"))}
             {steering ? ' · ' + text.length + '/' + maxGuidance + tr(" 字 · 剩余 ") + Math.max(0, remaining) + tr(" 条") : text.length > maxPrompt - 500 && ' · ' + text.length + '/' + maxPrompt}
           </span>
           {last && needsHelp(last) && <Button size="sm" className="shrink-0" onClick={() => assist(last.id)}>

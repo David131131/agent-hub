@@ -4,9 +4,10 @@ import { SourceReceiver } from '../inspection/SourceDraft';
 import { tr } from '../../i18n/index.js';
 import { TitleSlot, useWorkbench } from '../workbench';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUp, Paperclip, Pencil, Quote, Square, Trash2, X } from 'lucide-react';
+import { ArrowUp, Pencil, Quote, Square, Trash2 } from 'lucide-react';
 import type { ConsultationMember, ConsultationProps, ConsultationState, ConsultationTopic } from '../../shared/consultations';
-import { FORMATS } from '../../../../src/core/mediaTypes';
+import { AttachmentButtons, AttachmentChips } from '../references';
+import { memberKinds, sameFiles, selectionIssue, uploads } from '../references/model';
 import { Button } from '../ui/Button';
 import { Panel } from '../deliverables/Panel';
 import { RichText } from '../ui/RichText';
@@ -62,7 +63,7 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
   const [title, rename] = useState(topic.title);
   const [source, choose] = useState<Source>();
   const [selection, select] = useState('');
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const [fileError, setFileError] = useState('');
   const [count, show] = useState(30);
   const feed = useRef<HTMLDivElement>(null);
@@ -70,9 +71,11 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
   const previousHeight = useRef(0);
   const text = drafts.text(topic);
   const attachments = drafts.files.get(id) ?? [];
+  const kinds = memberKinds(recipient.images && !!member?.images);
+  const fileIssue = selectionIssue(attachments, { member: recipient.id, kinds, limit: 4 });
   const edit = drafts.edits.get(id);
   const blocked = !!pending || !!session.error || !!reason || !!other || active;
-  const allowed = !blocked && !!text.trim() && text.length <= textLimit;
+  const allowed = !blocked && !fileIssue && !!text.trim() && text.length <= textLimit;
   const close = () => { draftAttempt.current++; modal(undefined); };
 
   useLayoutEffect(() => {
@@ -90,9 +93,9 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
   function send() {
     if (!allowed) return;
     void act(id, async () => {
-      checkFiles(attachments, recipient.images);
+      checkFiles(attachments, recipient.images && !!member?.images, recipient.id);
       const [files] = await Promise.all([
-        Promise.all(attachments.map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))),
+        uploads(attachments),
         drafts.flush(id),
       ]);
       // Do not dispatch if the user left during file IO or the binding changed under us.
@@ -100,8 +103,10 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
       const latest = session.current.current;
       const row = latest?.topics.find(t => t.id === id);
       if (!latest || latest.projectKey !== projectKey || !row || (row.messages.at(-1)?.id ?? null)!==after ||
-        row.nativeReady!==topic.nativeReady || row.member.fingerprint !== recipient.fingerprint ||
+        row.nativeReady!==topic.nativeReady || row.member.id !== recipient.id || row.member.fingerprint !== recipient.fingerprint ||
+        !sameFiles(attachments, drafts.files.get(id) ?? []) ||
         binding(row, latest).reason || latest.topics.some(busy)) throw Error(tr("话题状态已变化，请核对后再发送。"));
+      checkFiles(attachments, row.member.images && !!binding(row, latest).member?.images, recipient.id);
       await change({ type: 'send', projectKey, id, fingerprint: recipient.fingerprint, text, after,
         ...(recipient.continuation==='transcript' ? {context} : {}),
         ...(files.length ? { files } : {}) });
@@ -111,7 +116,7 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
 
   function updateFiles(next: File[]) {
     try {
-      checkFiles(next, recipient.images);
+      checkFiles(next, recipient.images && !!member?.images, recipient.id);
       drafts.attach(id, next);
       setFileError('');
     } catch (e) {
@@ -243,18 +248,23 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
           <ContextNote topic={topic} choice={context}/>
         </>}
         <DraftAttachments key={projectKey+id} scope={projectKey+':consult:'+id} count={attachments.length}/>
-        {fileError && <p role="alert" className="text-err break-all">{fileError}</p>}
+        {(fileIssue || fileError) && <p role="alert" className="text-err break-all">{fileIssue || fileError}</p>}
         {edit?.error && <p role="alert" className="text-err break-all">{tr("草稿未保存 · ")}{edit.error}
           <Button size="sm" variant="ghost" onClick={() => void drafts.flush(id)}>{tr("重新保存")}</Button></p>}
         {(!obsolete || text || active || attachments.length > 0) && <div className="bg-surface border border-line rounded-2xl px-3 py-2 focus-within:border-line-strong">
-          {!!attachments.length && <div className="flex flex-wrap gap-1 mb-1">
-            {attachments.map((f, i) => <Button key={i} className="max-w-full" size="sm" disabled={pending === id}
-              aria-label={tr("移除 ") + f.name} onClick={() => updateFiles(attachments.filter((_, j) => i !== j))}>
-              <span className="truncate">{f.name}</span><X size={12}/></Button>)}
-          </div>}
-          <textarea aria-label={tr("独立咨询草稿")} className="block w-full bg-transparent outline-none resize-none text-[13px] leading-relaxed"
+          <AttachmentChips files={attachments} disabled={pending === id} remove={i => {
+            drafts.attach(id,attachments.filter((_, j) => i !== j));
+            setFileError('');
+          }}/>
+          <textarea ref={input} aria-label={tr("独立咨询草稿")} className="block w-full bg-transparent outline-none resize-none text-[13px] leading-relaxed"
             rows={2} value={text} maxLength={textLimit} readOnly={obsolete || pending === id}
             placeholder={tr("问 ") + recipient.name + tr("，Shift + Enter 换行")}
+            onPaste={e => {
+              if (!obsolete && pending !== id && e.clipboardData.files.length) {
+                e.preventDefault();
+                updateFiles([...attachments,...Array.from(e.clipboardData.files)]);
+              }
+            }}
             onChange={e => drafts.update(id, e.target.value)} onBlur={() => void drafts.flush(id)}
             onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
@@ -262,12 +272,11 @@ export function TopicView({ visible=true, workChannel, onOpenWork, state, topic,
                 if (!e.repeat) send();
               }
             }}/>
-          <div className="flex items-center gap-1 mt-1">
-            <input hidden type="file" ref={input} multiple
-              accept={[...FORMATS.text, ...(recipient.images ? FORMATS.image : [])].map(s => '.' + s).join(',')}
-              onChange={e => { updateFiles([...attachments, ...Array.from(e.target.files ?? [])]); e.target.value = ''; }}/>
-            <Button variant="ghost" size="sm" aria-label={tr("添加附件")} title={recipient.images ? tr("文本、图片，最多 4 项") : tr("文本文件，最多 4 项")}
-              disabled={obsolete || pending === id || attachments.length >= 4} onClick={() => input.current?.click()}><Paperclip size={15}/></Button>
+          <div className="flex flex-wrap items-center gap-1 mt-1">
+            <AttachmentButtons projectKey={projectKey} scope={JSON.stringify(['consult',id,recipient.fingerprint])}
+              member={recipient.id} kinds={kinds} recipient={recipient.name} limit={4}
+              disabled={obsolete || pending === id || !!session.error || !visible} inputRef={input}
+              files={attachments} onAdd={next => updateFiles([...attachments,...next])}/>
             <Button size="sm" variant="ghost" className="shrink-0" disabled={obsolete || pending === id}
               onClick={() => modal('quote')}><Quote size={13}/>{tr("引用主对话")}</Button>
             {!active && <ContextPicker topic={topic} value={context} disabled={blocked} canStart={!!member?.canStartNative}
