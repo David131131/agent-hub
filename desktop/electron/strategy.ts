@@ -209,7 +209,7 @@ export function usageTiming(rows:UsageRecord[], start:number, end:number) {
   return {elapsedMs,overheadMs:elapsedMs-occupied};
 }
 
-function executionContext(record: CoordinationRecord, verifiedAt?: number): GoalUsageContext {
+function executionContext(record: CoordinationRecord): GoalUsageContext {
   const checks = new Map<string, Check[]>();
   for (const task of record.tasks ?? []) {
     const round = task.round;
@@ -219,28 +219,54 @@ function executionContext(record: CoordinationRecord, verifiedAt?: number): Goal
   const events = record.progress?.events ?? [];
   return {
     runIds: [...checks.keys(), ...events.flatMap(e => e.roundId ? [e.roundId] : [])],
-    verifiedAt, checks: checks.size ? [...checks.values()].flat() : undefined,
+    checks: checks.size ? [...checks.values()].flat() : undefined,
   };
 }
 
-export async function goalUsage(
-  dir: string, record: CoordinationRecord, demandId?: string, localPlan = false, submitted?: string, verifiedAt?: number,
-) {
+interface GoalRequest extends GoalUsageContext {
+  grantId: string;
+  demandId?: string;
+  localPlan: boolean;
+  submitted?: string;
+  ended?: number;
+  workerCalls?: number;
+}
+
+async function readGoalUsage(dir: string, scope: GoalRequest): Promise<GoalUsage | undefined> {
   try {
-    const report = await usageReport(dir, 'month');
+    const { grantId, demandId, localPlan, submitted, ended, workerCalls, verifiedAt } = scope;
     const start = submitted ? Date.parse(submitted) : undefined;
+    const report = await usageReport(dir, 'month', [], start);
     const validTime = verifiedAt != null && (start == null || verifiedAt >= start) &&
-      (record.ended == null || verifiedAt <= record.ended);
-    const context = executionContext(record, validTime ? verifiedAt : undefined);
-    const data = goalTotals(report.records, record.grant.id, demandId, report.incomplete, record.calls, context);
+      (ended == null || verifiedAt <= ended);
+    const data = goalTotals(report.records, grantId, demandId, report.incomplete, workerCalls,
+      { runIds: scope.runIds, checks: scope.checks, verifiedAt: validTime ? verifiedAt : undefined });
     if (localPlan) data.localPlan = true;
     if (demandId && !data.planningCalls && !localPlan) data.incomplete = true;
-    if (record.ended && start != null && demandId) {
-      const rows = linkedCalls(report.records, record.grant.id, demandId, context.runIds);
-      const times = usageTiming(rows, start, record.ended);
+    if (ended != null && start != null && demandId) {
+      const rows = linkedCalls(report.records, grantId, demandId, scope.runIds);
+      const times = usageTiming(rows, start, ended);
       if (data.incomplete) delete times.overheadMs;
       Object.assign(data, times);
     }
     return data.calls || localPlan ? data : undefined;
   } catch { return undefined; }
+}
+
+export async function goalUsage(
+  dir: string, record: CoordinationRecord, demandId?: string, localPlan = false, submitted?: string, verifiedAt?: number,
+) {
+  return readGoalUsage(dir, {
+    ...executionContext(record), grantId: record.grant.id, workerCalls: record.calls,
+    demandId, localPlan, submitted, verifiedAt, ended: record.ended,
+  });
+}
+
+export async function goalUsageForRun(
+  dir: string, demandId: string, runId: string, submitted: string | undefined, ended: number,
+  localPlan: boolean, verifiedAt?: number, checks?: readonly Check[],
+): Promise<GoalUsage | undefined> {
+  return readGoalUsage(dir, {
+    grantId: '', demandId, runIds: [runId], submitted, ended, localPlan, verifiedAt, checks,
+  });
 }
