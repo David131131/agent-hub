@@ -89,8 +89,12 @@ export function activitySince(round: WorkRound, now: number) {
     { kind: 'output', at: live?.lastOutputAt },
   ] as const;
   let latest: { kind: typeof observations[number]['kind']; at: number } | undefined;
+  let ahead = false;
   for (const {kind, at} of observations) {
-    if (at != null && at >= start && at <= now && (!latest || at > latest.at)) latest = {kind, at};
+    if (at == null || !Number.isFinite(at) || at < start) continue;
+    if (at > now) ahead = true;
+    else if (!latest || at > latest.at) latest = {kind, at};
   }
-  return { latest, quiet: !!live && now - (latest?.at ?? start) >= 300_000 };
+  // A client timestamp beyond this clock cannot be aged reliably.
+  return { latest, quiet: !!live && !ahead && now - (latest?.at ?? start) >= 300_000 };
 }

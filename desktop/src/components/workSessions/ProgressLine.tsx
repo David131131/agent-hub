@@ -12,32 +12,46 @@ function tick() {
   now = Date.now();
   for (const update of listeners) update();
 }
-function visibility() {
-  window.clearInterval(timer);
-  if (listeners.size && !document.hidden) {
-    timer = window.setInterval(tick, 1000);
-    tick();
+// A macOS window may be marked hidden merely because another window
+// covers it. Keep the shared timer alive. Resync from wall time even when
+// Chromium has suspended the renderer and not delivered any interval.
+function observeClock(add: boolean) {
+  for (const event of ['visibilitychange', 'resume']) {
+    if (add) document.addEventListener(event, tick);
+    else document.removeEventListener(event, tick);
+  }
+  for (const event of ['focus', 'pageshow']) {
+    if (add) window.addEventListener(event, tick);
+    else window.removeEventListener(event, tick);
   }
 }
 function subscribe(update: () => void) {
   listeners.add(update);
   if (listeners.size === 1) {
-    document.addEventListener('visibilitychange', visibility);
-    visibility();
+    observeClock(true);
+    timer = window.setInterval(tick, 1000);
+    tick();
   }
   return () => {
     listeners.delete(update);
     if (!listeners.size) {
-      document.removeEventListener('visibilitychange', visibility);
+      observeClock(false);
       window.clearInterval(timer);
     }
   };
 }
 const readClock = () => now;
 
+function useClock() {
+  useSyncExternalStore(subscribe, readClock, readClock);
+  // A new IPC snapshot can arrive between ticks. Its observations must
+  // not look like future timestamps against the previous local tick.
+  return Date.now();
+}
+
 export function ActivityClock(props: { round: WorkRound } | { started: number; label: string }) {
   const round = 'round' in props ? props.round : undefined;
-  const at = useSyncExternalStore(subscribe, readClock, readClock);
+  const at = useClock();
   const observed = round && activitySince(round, at);
   const seen = observed?.latest;
   const latest = seen?.kind === 'tool' ? tr("上次工具活动 {0}前", elapsedLabel(seen.at, at)) :
@@ -55,7 +69,7 @@ export function ActivityClock(props: { round: WorkRound } | { started: number; l
 }
 
 export function CheckActivity({ progress }: { progress: NonNullable<WorkRound['checkProgress']> }) {
-  const at = useSyncExternalStore(subscribe, readClock, readClock);
+  const at = useClock();
   const { index, total, name, started, lastOutput } = progress;
   return (
     <span className="flex flex-wrap items-center gap-x-2 tabular-nums" data-live-check="">

@@ -2,8 +2,9 @@ import { phaseLabelFor } from '../../i18n/phase.js';
 import { tr } from '../../i18n/index.js';
 import type { AgentId, HubConfig, WorkspaceState } from '../../shared/types.js';
 import type { ConsultationTopic } from '../../shared/consultations.js';
-import type { WorkSession, WorkProgress } from '../../shared/workSessions.js';
-import { active, phaseName } from '../workSessions/model.js';
+import type { WorkSession, WorkProgress, WorkRound } from '../../shared/workSessions.js';
+import { active } from '../workSessions/model.js';
+import { approving, extraActivity, needsHelp, progressLabel, progressMessage, queued } from '../workSessions/progress.js';
 import { busy, phaseLabel } from '../consultations/model.js';
 import { byTask, preferred, requestStatus, type Card } from '../assistance/displayState.js';
 import { studioSlotsForTasks, type MemberDesk } from './studioState.js';
@@ -33,7 +34,7 @@ export function teamDesks(config: Pick<HubConfig,'enabledAgents'|'lead'|'reviewe
   const priority = new Map<AgentId, number>();
   function seat(agent:AgentId, target:DeskTarget, label:string, title:string,
     state:'working'|'thinking'|'merging'|'waiting'|'idle',
-    extra:{id?:string; detail?:string; request?:Card; taskId?:string; runId?:string}={}) {
+    extra:{id?:string; detail?:string; request?:Card; taskId?:string; runId?:string; round?:WorkRound}={}) {
     if (!ids.has(agent)) return;
     const {request,taskId,runId,detail}=extra;
     const status = state === 'idle' ? 'idle' : state === 'waiting' || request ? 'queued' : 'running';
@@ -47,7 +48,8 @@ export function teamDesks(config: Pick<HubConfig,'enabledAgents'|'lead'|'reviewe
     if (target.kind!=='member') {
       const id=target.kind+':'+(extra.id ?? ('id' in target ? target.id : agent));
       if (activities.some(row=>row.id===id)) return;
-      activities.push({id,source:target.kind,title,label,detail:request?.query.question || detail,waiting:status==='queued',open});
+      activities.push({id,source:target.kind,title,label,detail:request?.query.question || detail,
+        round:request ? undefined : extra.round,waiting:status==='queued',open});
     }
     // Keep all destinations even when one member has multiple live sessions.
     const rank = request ? 4 : status==='running' ? 3 : status==='queued' ? 2 : 1;
@@ -68,12 +70,16 @@ export function teamDesks(config: Pick<HubConfig,'enabledAgents'|'lead'|'reviewe
   const forRun = (id:string) => id ? preferred(requests.filter(r=>(r.repairId??r.runId)===id)) : undefined;
   for (const s of sessions ?? []) {
     const round = s.rounds.at(-1);
-    if (!round || !active(round)) continue;
-    const confirmingCheck=round.phase==='checking' && round.checkProgress && !round.checkProgress.started;
-    const label=confirmingCheck ? tr("等待确认") : phaseName[round.phase];
-    seat(s.member.id,{kind:'work',id:s.id},label,s.title,
-      round.phase==='running' ? 'working' : round.phase==='checking' && !confirmingCheck ? 'thinking' : 'waiting',
-      {detail:phaseLabelFor(round.activity?.at(-1) || round.message), runId:round.id, request:forRun(round.id)});
+    if (!round || round.ended != null || !active(round)) continue;
+    const waiting=approving(round) || queued(round) || needsHelp(round) || round.phase==='stopping';
+    const typing=round.phase==='running' && (!round.live || round.live.stage==='executing');
+    // The last history entry may still say "queued" after a process starts.
+    // Use the same run stage as the work page, including approval waits.
+    const detail=round.phase==='checking' ? round.checkProgress?.name :
+      extraActivity(round) || progressMessage(round) || (needsHelp(round) && round.activity.at(-1)) || undefined;
+    seat(s.member.id,{kind:'work',id:s.id},progressLabel(round),s.title,
+      waiting ? 'waiting' : typing ? 'working' : 'thinking',
+      {detail,round,runId:round.id,request:forRun(round.id)});
   }
   if (progress) for (const job of [progress,...(progress.others ?? [])]) {
     seat(job.member,{kind:'work',id:job.id},tr("工作会话"),job.title,'thinking',
