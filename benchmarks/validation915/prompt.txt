@@ -1,0 +1,5 @@
+请完成展馆工单台的筛选与并发修复。按 README 的模块边界修改四个 src 文件，保留原有测试，新增至少 3 个独立的 node:test 用例，覆盖 IPC 非法参数、筛选排序和乱序返回。无需安装依赖或联网。
+
+1. 共享 Bridge 接口和预加载实现支持 list(filter?: Filter)，仅调用 desk:list，原样传递条件。无参数旧接口仍传 undefined，按原序返回全部工单。
+2. 主进程 handle 保持同步。未知通道抛 BAD_CHANNEL。除 undefined 外，条件必须是仅含 zone 和 openOnly 两个自有字段的普通对象。zone 仅可为 all、east、west，openOnly 只接受布尔值。其他输入一律抛 BAD_FILTER。指定条件时按展区筛选，openOnly 为 true 只保留未结工单。按 priority 降序、相同优先级按 id 字符串升序。不可改动输入，返回行必须是副本。
+3. 前端每次 refresh(zone, openOnly) 立即显示 loading，并恰好调用一次 api.list({zone, openOnly})。只有本面板最后一次刷新可更新界面，旧请求的成功与失败都忽略，多个面板互不影响。成功有数据时显示 ready 和原返回顺序，空结果显示 empty、提示“暂无工单”，失败显示 error、提示“加载失败，请重试”，不泄露原始错误。所有非 ready 状态的 rows 为空，loading 和 ready 的 message 为空。refresh 总应正常结束，失败后再次刷新可恢复。
