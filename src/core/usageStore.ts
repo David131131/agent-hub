@@ -387,12 +387,16 @@ export async function usageReport(
   dir: string,
   period: UsagePeriod = 'today',
   others: string[] = [],
+  includeSince?: number,
 ): Promise<UsageReport> {
   const now = new Date();
   const start = periodStart(period, now);
   const from = new Date(now);
   from.setDate(from.getDate() - 29);
   if (start < from.getTime()) from.setTime(start);
+  // A restored demand can predate the dashboard window. Expand only the
+  // underlying call history, never the selected period's project totals.
+  if (includeSince != null && includeSince >= 0 && includeSince < from.getTime()) from.setTime(includeSince);
   const { records, incomplete } = await recent(dir, from, now);
   const projects = [{ path: dir, ...usageTotals(records.filter((r) => r.start >= start)) }];
   const visited = new Set([usageFolder(dir)]);
