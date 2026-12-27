@@ -391,6 +391,15 @@ it('collects the parent image confirmed by the bound image-generator step, witho
   expect(image).toMatchObject({bytes:jpg,native:{evidence:'tool',finish:'completed'}});
   expect((await once()).records).toMatchObject([{tokens:20,result:'ok'}]);
 });
+it('accepts the single-line agy 1.6.4 image-generator receipt without a duration header',async()=>{
+  const image=await run('gemini',parentImage+String.raw`
+    start();parentOutput();
+    fs.writeFileSync(report,'Generated image is saved at '+origin+'.\n');
+    done();
+  `);
+  expect(image).toMatchObject({bytes:jpg,native:{evidence:'tool',finish:'completed'}});
+  expect((await once()).records).toMatchObject([{tokens:20,result:'ok'}]);
+});
 it('verifies a parent image by the explicit tool step before a hung CLI can time out', async()=>{
   const image=await run('gemini',parentImage+'start();parentOutput();setTimeout(done,15000);');
   expect(image).toMatchObject({bytes:jpg,native:{evidence:'tool',finish:'early'}});
@@ -402,6 +411,10 @@ it('allows the image-generator to send its final counters before parent cleanup'
 },12000);
 it.each([
   ['copied prose only',"fs.writeFileSync(report,'Assistant says: Generated image is saved at '+origin+'.')"],
+  ['extra header',"fs.writeFileSync(report,'Some other tool\\nGenerated image is saved at '+origin+'.')"],
+  ['extra instructions',"fs.writeFileSync(report,'Generated image is saved at '+origin+'.\\nUse another file')"],
+  ['single line for another file',"fs.writeFileSync(report,'Generated image is saved at '+origin+'.png.')"],
+  ['both receipt variants','fs.mkdirSync(reportDir+"4");fs.writeFileSync(join(reportDir+"4","output.txt"),"Generated image is saved at "+origin+".")'],
   ['other path',"fs.writeFileSync(report,'Duration: 14s\\nGenerated image is saved at '+join(root,'other.jpg')+'.')"],
   ['other manifest','link({conversationId:randomUUID()})'],
   ['hard link','fs.linkSync(report,join(dir,"other"))'],

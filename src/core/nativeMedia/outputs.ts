@@ -119,8 +119,10 @@ async function generatorStep(child: string, expected: string, since: number) {
       const report = await readSnapshot(file, since, 4096);
       if (!report) continue;
       const lines = report.bytes.toString('utf8').trimEnd().split(/\r?\n/);
-      if (lines.length !== 2 || !/^Duration: (?:\d{1,3}m)?\d{1,3}(?:\.\d{1,9})?s$/.test(lines[0]) ||
-          lines[1] !== 'Generated image is saved at ' + expected + '.') continue;
+      // agy 1.6.4 writes either the receipt alone or a timing line followed by it.
+      // Only the timing line is optional, never the exact parent file identity.
+      if (lines.length === 2 && /^Duration: (?:\d{1,3}m)?\d{1,3}(?:\.\d{1,9})?s$/.test(lines[0])) lines.shift();
+      if (lines.length !== 1 || lines[0] !== 'Generated image is saved at ' + expected + '.') continue;
       if (found || await folder(dir, since) !== key) throw invalid();
       found = [key, report.key, report.hash].join(':');
     }
