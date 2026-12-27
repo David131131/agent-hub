@@ -49,6 +49,7 @@ export class ImageJob {
   private started = 0;
   private timer?: NodeJS.Timeout;
   private checking?: Promise<void>;
+  private failure?: NativeImageError;
   private closed = false;
   private ready?: Pick<Output, 'key' | 'evidence'>;
   private signal?: AbortSignal;
@@ -107,8 +108,9 @@ export class ImageJob {
       throw new NativeImageError('invalid');
     this.started = Date.now();
     this.signal = opts.signal;
+    let result: AgentRunResult;
     try {
-      const result = await run({
+      result = await run({
         ...opts,
         signal: opts.signal ? AbortSignal.any([opts.signal, this.stop.signal]) : this.stop.signal,
         onProcess: event => {
@@ -121,17 +123,29 @@ export class ImageJob {
       // interrupt is distinct from user cancellation or a provider error.
       if (this.stop.signal.aborted && this.ready && !opts.signal?.aborted &&
           !this.receipts.invalid && !this.receipts.denied && result.error === '已取消')
-        return { ...result, ok: true, error: undefined };
-      return result;
+        result = { ...result, ok: true, error: undefined };
     } finally {
       this.closed = true;
       clearTimeout(this.timer);
       await this.checking;
     }
+    // A successful CLI conversation can still be a failed image job.
+    // Validate before the usage adapter records the outcome, keep the
+    // terminal counts, and re-check the pinned file at delivery.
+    if (result.ok && opts.signal && !opts.signal.aborted) {
+      try {
+        await this.receive(result, opts.signal);
+      } catch (error) {
+        if (error instanceof NativeImageError) this.failure = error;
+        return { ...result, ok:false, error: this.failure?.message ?? '已取消' };
+      }
+    }
+    return result;
   }
 
   async receive(result: AgentRunResult, signal: AbortSignal) {
     signal.throwIfAborted();
+    if (this.failure) throw this.failure;
     const reason = problem(result);
     if (this.receipts.denied || reason === 'denied') throw new NativeImageError('denied');
     if (reason === 'auth' || result.dispatched === false) throw new NativeImageError(reason);
@@ -146,7 +160,12 @@ export class ImageJob {
       throw new NativeImageError(error instanceof Error && /仅复制/.test(error.message) ? 'copied' : 'invalid');
     }
     signal.throwIfAborted();
-    if (!output) throw new NativeImageError(reason);
+    if (!output) {
+      // Some clients exit successfully with a service failure in the final
+      // response. Its only effect is the diagnostic when no bytes exist.
+      const capacity = reason === 'missing' && /\bHTTP\s*503\b|no capacity available for model/i.test(result.text);
+      throw new NativeImageError(capacity ? 'capacity' : reason);
+    }
     if (this.ready && (this.ready.key !== output.key || this.ready.evidence !== output.evidence)) throw new NativeImageError('invalid');
     this.announce(output);
     signal.throwIfAborted();

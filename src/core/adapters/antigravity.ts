@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { agyImagePacket } from '../nativeMedia/agy.js';
 import { checkSchema, structured } from '../localModels/structured.js';
 import { normalizePlan } from '../plan.js';
 import type { AgentRunOptions } from '../types.js';
@@ -150,7 +151,9 @@ export function parseAntigravity(stdout: string, opts: AgentRunOptions) {
     denied = false;
   let error: string | undefined;
   let id: string | undefined;
-  for (const f of items) {
+  for (const frame of items) {
+    const f = opts.isolatedMedia ? agyImagePacket(frame) : frame;
+    if (!f) continue;
     if (f.type !== undefined && f.type !== 'result' && f.type !== 'error' && f.type !== 'usage') continue;
     // A terminal report can repeat. Never sum reports or take an ID from
     // a usage packet on behalf of an answer that did not provide its own.

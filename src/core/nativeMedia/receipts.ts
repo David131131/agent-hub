@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { uuid } from '../workSessions/native/codex.js';
+import { agyImagePacket } from './agy.js';
 
 export type Artist = 'gemini' | 'codex';
 
@@ -23,6 +24,11 @@ export class Receipts {
   private started = false;
   private finished = false;
   private item?: string;
+  private folders: readonly string[] = [];
+
+  expectFolder(cwd: string, resolved: string) {
+    this.folders = [cwd, resolved];
+  }
 
   constructor(readonly artist: Artist) {
     this.root = artist === 'gemini'
@@ -35,7 +41,20 @@ export class Receipts {
     else this.session = value;
   }
 
-  private gemini(event: Event) {
+  private gemini(frame: Event) {
+    const event = agyImagePacket(frame);
+    if (!event) return;
+    if (frame.event === 'init') {
+      if (this.session || this.finished || !uuid(event.conversation_id) ||
+          (event.cwd !== undefined && (typeof event.cwd !== 'string' || !this.folders.includes(event.cwd))))
+        this.invalid = true;
+      this.started = true;
+    } else if (frame.event === 'result') {
+      if (!this.started || !this.session || !uuid(event.conversation_id) ||
+          (frame.conversation_id !== undefined && frame.conversation_id !== event.conversation_id))
+        this.invalid = true;
+      this.finished = true;
+    }
     const init = event.type === 'init' || (event.type === 'system' && event.subtype === 'init');
     const terminal = event.type === 'result' || event.type === 'error' || event.type === 'usage' ||
       (event.type === undefined && ('response' in event || 'status' in event || 'error' in event));

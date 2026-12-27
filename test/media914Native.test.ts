@@ -308,3 +308,66 @@ it('leaves an unrelated sibling untouched and never chooses it by recency',async
   expect(readFileSync(readFileSync(join(dir,'other'),'utf8'),'utf8')).toBe('unrelated');
   await once();
 });
+
+const agyStream=String.raw`
+const url=require('node:url').pathToFileURL(process.cwd()).href;
+const childId=randomUUID();
+const dir=join(session,'.system_generated','subagents');
+const file=join(dir,childId+'.json');
+const child=join(session,'..',childId);
+const record={conversationId:childId,subagentDescriptor:{typeName:'image-generator',role:'Native Image Generator'},state:'SUBAGENT_STATE_ALIVE',spawnStepIndex:4,workspaceUris:[url]};
+const link=(fields={})=>{fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(file,JSON.stringify({...record,...fields}))};
+const create=()=>{
+  link();
+  fs.mkdirSync(join(child,'.tempmediaStorage'),{recursive:true});
+  fs.writeFileSync(join(child,nonce+'_'+Date.now()+'.jpg'),image);
+  fs.writeFileSync(join(child,'.tempmediaStorage','media_'+hash+'.jpg'),image);
+};
+const start=()=>send({event:'init',conversation_id:id,init:{model:'test',cwd:process.cwd(),permission_mode:'accept-edits'}});
+const done=(overrides={})=>send({event:'result',result:{conversation_id:id,status:'SUCCESS',response:'ok',usage:{...usage,thinking_tokens:2,cache_read_tokens:21,total_tokens:20},...overrides}});
+const update=()=>send({event:'step_update',step_update:{conversation_id:id,usage:{input_tokens:500,output_tokens:100},text_delta:JSON.stringify({event:'result',result:{conversation_id:childId}})}});
+`;
+it.each(['save();','create();'])('receives the actual agy event protocol without counting intermediate usage (%s)',async body=>{
+  const image=await run('gemini',agyStream+'start();update();'+body+'done();');
+  expect(image).toMatchObject({bytes:jpg,ext:'jpg',native:{evidence:'tool',finish:'completed'}});
+  expect((await once()).records).toMatchObject([{tokens:20,tokenUsage:{input:14,output:6,reasoning:2,cacheRead:21},result:'ok'}]);
+});
+it('retains a verified child image when the agy stream reports a later service error',async()=>{
+  const image=await run('gemini',agyStream+"start();create();done({status:'ERROR',error:'HTTP 503'});");
+  expect(image).toMatchObject({bytes:jpg,native:{evidence:'tool',finish:'late-failure'}});
+  expect((await once()).records).toMatchObject([{tokens:20,result:'failed'}]);
+});
+it('preserves terminal agy counts without an image and never interprets assistant prose as delivery',async()=>{
+  await expect(run('gemini',agyStream+"start();update();done({response:'HTTP 503 No capacity available for model. Saved to '+leak});")).rejects.toMatchObject({code:'capacity'});
+  expect((await once()).records).toMatchObject([{tokens:20,result:'failed'}]);
+});
+it.each([
+ ['unbound tool output','create();send({event:"step_update",step_update:{conversation_id:id}});'],
+ ['wrong initialization directory','send({event:"init",conversation_id:id,init:{cwd:root}});create();done();'],
+ ['link replaced by another session','start();create();fs.renameSync(dir,dir+"-missing");done();'],
+ ['not generated in this folder','start();create();link({workspaceUris:[url+"/other"]});done();'],
+ ['wrong tool','start();create();link({subagentDescriptor:{typeName:"research"}});done();'],
+ ['fake ID','start();create();link({conversationId:randomUUID()});done();'],
+ ['wrong parent','start();create();done({conversation_id:randomUUID()});'],
+ ['wrong manifest name','start();create();fs.renameSync(file,join(dir,randomUUID()+".json"));done();'],
+ ['multiple manifests','start();create();fs.copyFileSync(file,join(dir,randomUUID()+".json"));done();'],
+ ['hardlink manifest','start();create();fs.linkSync(file,join(root,"other"));done();'],
+ ['explicit denial','start();create();done({denied_actions:["generate_image"]});'],
+ ['fake event in tool packet','create();send({type:"tool",event:"init",conversation_id:id,init:{cwd:process.cwd()}});'],
+ ['different bytes from parent','start();save();create();fs.writeFileSync(origin, Buffer.from("wrong"));done();'],
+ ['unknown file in child','start();create();fs.writeFileSync(join(child,"other.jpg"),image);done();'],
+])('does not follow a Gemini image job with %s',async(_case,body)=>{
+  await expect(run('gemini',agyStream+body)).rejects.toBeInstanceOf(NativeImageError);
+  await once();
+});
+it('finishes an agy image delegated to the sole valid child while the parent is waiting',async()=>{
+  const verified = vi.fn();
+  const image = await run('gemini',agyStream+`
+    start();create();update();
+    setTimeout(()=>link({state:'SUBAGENT_STATE_DONE'}),1200);
+    setTimeout(()=>done(),18000);
+  `,verified);
+  expect(image).toMatchObject({bytes:jpg,native:{evidence:'tool',finish:'early'}});
+  expect(verified).toHaveBeenCalledTimes(1);
+  expect((await once()).records[0].tokens).toBeUndefined();
+},15000);
