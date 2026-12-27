@@ -2,7 +2,7 @@ import { parseAntigravity, planning, planningHint, sessionId } from './antigravi
 import { isQuotaOrRateLimitError } from '../quota.js';
 import { workerAccess } from '../permissions.js';
 import { PROVIDERS } from '../registry.js';
-import { dirname } from 'node:path';
+import { nativeInputs, runWithReferences } from '../references/native.js';
 import { runCommand } from '../exec.js';
 import { extractJson } from '../json.js';
 import type { HubConfig } from '../config.js';
@@ -95,8 +95,8 @@ export class GeminiAdapter extends CliAdapter {
   }
 
   buildArgs(prompt: string, opts: AgentRunOptions): string[] {
-    if (opts.images?.length)
-      prompt += `\n本轮图片请逐一用 read_file 读取，若不可用请明确说明，不得虚构内容。\n${opts.images.join('\n')}`;
+    const { suffix, directories } = nativeInputs(this.id, opts, prompt);
+    prompt += suffix;
     const system = planning(opts) ? [opts.systemPrompt, planningHint].filter(Boolean).join('\n\n') : opts.systemPrompt;
     const full = system ? `${system}\n\n---\n\n${prompt}` : prompt;
     const args = ['-p', full, '--output-format', 'json'];
@@ -122,13 +122,17 @@ export class GeminiAdapter extends CliAdapter {
     }
     if (opts.schema) args.push('--json-schema', JSON.stringify(opts.schema));
     if (opts.resumeId) args.push('--conversation', opts.resumeId);
-    for (const dir of new Set(opts.images?.map((image) => dirname(image))))
+    for (const dir of directories)
       if (dir !== opts.cwd) args.push('--add-dir', dir);
     if (opts.mode === 'worker' && !opts.isolatedMedia && !workerAccess(opts)) args.push(...this.cfg.extraArgs);
     return args;
   }
 
-  async run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
+  run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
+    return runWithReferences(this.id, opts, (options) => this.invoke(prompt, options));
+  }
+
+  private async invoke(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
     if (opts.signal?.aborted || (opts.resumeId !== undefined && !sessionId(opts.resumeId)))
       return {
         ok: false,

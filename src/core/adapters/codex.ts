@@ -1,3 +1,4 @@
+import { runWithReferences } from '../references/native.js';
 import { runAppServer } from '../workSessions/native/appServer.js';
 import { codexReceipt, isCodexWork, steeringListener } from '../workSessions/native/codex.js';
 import { execUsage, isCodexConsultation } from '../workSessions/native/codexUsage.js';
@@ -98,6 +99,7 @@ export class CodexAdapter extends CliAdapter {
   }
 
   buildArgs(prompt: string, opts: AgentRunOptions, files: { lastMessage: string; schema?: string }): string[] {
+    if (opts.referenceFiles?.length) throw Error('Codex 不支持此类附件原件。');
     const args = ['exec', '--skip-git-repo-check', '--json', '--sandbox', this.sandbox(opts), '-o', files.lastMessage];
     if (this.cfg.model) args.push('--model', this.cfg.model);
     if (this.cfg.effort) args.push('-c', `model_reasoning_effort=${JSON.stringify(this.cfg.effort)}`);
@@ -111,7 +113,11 @@ export class CodexAdapter extends CliAdapter {
     return args;
   }
 
-  async run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
+  run(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
+    return runWithReferences(this.id, opts, (options) => this.invoke(prompt, options));
+  }
+
+  private async invoke(prompt: string, opts: AgentRunOptions): Promise<AgentRunResult> {
     const consultation = isCodexConsultation(opts);
     if (
       opts.mode === 'readonly' &&

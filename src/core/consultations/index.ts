@@ -1,5 +1,6 @@
 import { extname, isAbsolute } from 'node:path';
 import type { ConsultationTurn, RunConsultation } from '../consultation.js';
+import { validSelection } from '../references/native.js';
 import { FORMATS } from '../mediaTypes.js';
 import { agentMeta, isAgentId, providerId, type AgentId } from '../registry.js';
 import type { AgentRunOptions, AgentRunResult } from '../types.js';
@@ -105,6 +106,7 @@ export const runConsultation: RunConsultation = async ({
   resumeId,
   codexMeter,
   images,
+  referenceFiles,
   signal,
   timeoutMs,
 }) => {
@@ -119,7 +121,8 @@ export const runConsultation: RunConsultation = async ({
     timeoutMs > 2147483647
   )
     return failure('咨询目录、话题或超时设置无效，请重新打开项目。');
-  if (!text.trim() && !images?.length) return failure('请输入咨询问题。');
+  if (!validSelection(agent, { images, referenceFiles })) return failure('请重新选择本轮附件并核对咨询成员。');
+  if (!text.trim() && !images?.length && !referenceFiles?.length) return failure('请输入咨询问题。');
   const member = agentMeta(agent);
   if (
     codexMeter !== undefined &&
@@ -137,7 +140,7 @@ export const runConsultation: RunConsultation = async ({
     return failure('该成员或所选图片不支持本次咨询。请检查图片或改用文字。');
 
   const previous = resumeId ? '' : context(history);
-  const prompt = previous + '当前问题\n' + (text.trim() ? text : '请分析本轮选中的图片。');
+  const prompt = previous + '当前问题\n' + (text.trim() ? text : referenceFiles?.length ? '请分析本轮选中的附件。' : '请分析本轮选中的图片。');
   const options: AgentRunOptions = {
     cwd,
     mode: 'readonly',
@@ -156,6 +159,7 @@ export const runConsultation: RunConsultation = async ({
     },
     ...(resumeId ? { resumeId } : {}),
     ...(images?.length ? { images: [...images] } : {}),
+    ...(referenceFiles?.length ? { referenceFiles: [...referenceFiles] } : {}),
   };
   // Only publish the staged counters after a valid, non-cancelled reply.
   const staged = codexMeter && { ...codexMeter };

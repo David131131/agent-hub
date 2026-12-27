@@ -51,6 +51,8 @@ export interface AgentRunOptions {
   usageTag?: import('./usage.js').UsageTag;
   /** Only images selected for this turn, copied into a private temporary folder. */
   images?: string[];
+  /** Non-image originals issued only for this recipient by withReferences. */
+  referenceFiles?: string[];
   /** A standalone media turn in a new temporary folder, with separate tool permissions. */
   isolatedMedia?: boolean;
   cwd: string;
