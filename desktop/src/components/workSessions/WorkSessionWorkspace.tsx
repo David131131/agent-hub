@@ -229,7 +229,7 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
           id={session.id} draft={drafts.text(session)} limit={sourceLimit} update={value=>drafts.update(session.id,value)}/>}
         <TitleSlot><SessionHeader session={session}
           currentMember={state.members.some(m=>m.id===session.member.id && m.fingerprint===session.member.fingerprint)}
-          files={<ProjectFiles member={session.member.label} disabled={!channel.ready || !!pending}
+          files={shell?.editor ? undefined : <ProjectFiles member={session.member.label} disabled={!channel.ready || !!pending}
           draft={drafts.text(session)} update={value=>drafts.update(session.id,value)}/>} opened={opened} toggle={() => showScene(!opened)} disabled={!!pending || !channel.ready} rename={title => act(session.id,async () => {
           await channel.change({type:'rename',projectKey,id:session.id,title});
         })}/>

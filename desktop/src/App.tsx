@@ -11,6 +11,7 @@ import { SourceDraftProvider } from './components/inspection/SourceDraft';
 import { Inspector } from './components/inspection/Inspector';
 import { DraftContext } from './components/inspection/ContinueHere';
 import { ActionContext } from './components/inspection/RoundActions';
+import { useFilePanel } from './components/code/useFilePanel';
 import { useInspector } from './components/inspection/useInspector';
 import type { Section } from './components/inspection/model';
 import { canApplyImportChoice, type ImportChoice } from './shared/importLead';
@@ -795,6 +796,14 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
     void client.leadDraft?.(path,cid,text).catch(reportError);
     showChat(path);
   };
+  const files = useFilePanel({
+    client, project:currentProject, chat:activeTab === 'chat' && !opening, inspecting:!!inspection,
+    closeInspector:inspector.close, leadId:cid, delivery, runId, saved:status.refresh, leadDraft:text=>{
+      if ((latest.current.drafts[draftKey]?.length ?? 0) + text.length + 2 > 16000)
+        throw Error(tr("草稿过长，请缩短选段后再试。"));
+      bringBack(text);
+    },
+  });
   useEffect(() => {
     if (!initialized || !client.takeNotification) return;
     let alive = true;
@@ -1033,6 +1042,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
 
   const handleDeleteProjectConfirm = useCallback(
     async (project: ProjectEntry, moveToTrash: boolean) => {
+      if (files.hasChanges(project.path)) throw Error(tr("请先保存或关闭编辑器中未保存的文件。"));
       await client.deleteProject(project.path, moveToTrash);
       pins.remove(project);
       setSessions((prev) => {
@@ -1211,7 +1221,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
     <MascotModeContext.Provider value={mascotMode}>
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
       <SourceDraftProvider>
-      <WorkbenchProvider globalSearch={globalSearch} onStudioTask={target=>{
+      <WorkbenchProvider editor={files.controls} globalSearch={globalSearch} onStudioTask={target=>{
         if(!path || target.dir!==path || currentPath.current!==path)return;
         if(target.requestId)return openRequest(target.requestId);
         if(!target.taskId || target.runId!==runId || !liveTasks.some(t=>t.task.id===target.taskId))
@@ -1233,6 +1243,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
       >
       <SearchShortcuts actions={shortcuts}/>
       <Sidebar
+        hasFileChanges={files.hasChanges}
         goalInbox={goalClient && <GoalInbox client={goalClient} onOpen={openGoal}/>}
         projectAnchor={projectAnchor}
         pins={pins}
@@ -1265,7 +1276,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
         onPermissionChange={async (mode) => {
           if (path) await client.setPermissionMode(path, mode).catch(reportError);
         }}
-        updateBlocker={updateBlocker(!!Object.keys(workProgress).length || Object.values(sessions).some(s => s.activity !== 'idle'),drafts,mediaDrafts,configDirty)
+        updateBlocker={files.dirty ? tr("请先保存或关闭编辑器中未保存的文件。") : updateBlocker(!!Object.keys(workProgress).length || Object.values(sessions).some(s => s.activity !== 'idle'),drafts,mediaDrafts,configDirty)
           || (assistance.dirty ? tr("还有未提交的协助回答，请先处理。") : '')}
         activeTab={activeTab}
         onSelectTab={(tab)=>{if(tab==='config')setConfigScope('global');setActiveTab(tab);}}
@@ -1375,7 +1386,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
         <OpenDeliverables.Provider value={client.listArtifacts ? openResults : undefined}>
         <OpenResultPage.Provider value={path && openPreview && (activeTab==='chat'||activeTab==='board')
           ?(name,pendingId)=>setPreview({key:draftKey,first:'project/'+name,pendingId}):undefined}>
-        <div className="flex-1 min-h-0 flex overflow-hidden">
+        <div className="flex-1 min-h-0 flex overflow-hidden relative" data-content-lane="">
         <main className="flex-1 min-w-0 min-h-0 overflow-hidden bg-canvas">
           {activeTab==='chat' && !path && opening && <OpeningProject key={opening} dir={opening}
             project={projects.find(p=>p.path===opening)} client={client} runtimeReady={!!meta}
@@ -1652,6 +1663,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
               }:undefined} snapshot={configSnap} currentProject={currentProject} onSave={handleSaveConfig} />
           ) : null}
         </main>
+        {files.pane}
         {path && inspection && preview?.key!==draftKey && report?.key!==draftKey &&
           <Inspector progressDock={inspector.progressDock}
             leadProgress={inspection.target.kind==='lead' && (

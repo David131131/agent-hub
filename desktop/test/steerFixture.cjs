@@ -36,6 +36,9 @@ require('node:readline')
         fs.appendFileSync(join(process.env.AGENT_HUB_HOME, 'calls'), cwd + '\n');
         event('turn/started', { turn });
         reply({ turn });
+        if (fs.existsSync(join(process.env.AGENT_HUB_HOME, 'observe-editor'))) {
+          setTimeout(() => fs.writeFileSync('summary.md', '# 工作中的汇总\n'), 500);
+        }
         break;
       case 'turn/steer':
         assert.equal(request.params.threadId, id);

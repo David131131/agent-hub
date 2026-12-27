@@ -1,3 +1,4 @@
+import { editorActions } from './editorActions.mjs';
 // Exercise the production renderer, bridge, permissions, CLI adapter and review path offline.
 import { fileURLToPath } from 'node:url';
 import { app, dialog } from 'electron';
@@ -11,6 +12,8 @@ import { isolatedDesktop } from './isolatedDesktop.mjs';
 const live = process.platform === 'darwin' && process.argv.includes('--live');
 const recovery = process.argv.includes('--recovery');
 const { data, projectsDir, agents } = isolatedDesktop({ review: false });
+const editorMode = live && process.argv.includes('--editor');
+if (editorMode) writeFileSync(join(data, 'observe-editor'), 'true');
 const config = join(data, 'config.json');
 writeFileSync(
   config,
@@ -152,16 +155,7 @@ app.once('browser-window-created', (_, win) => {
       await input('给记账项目加一份每月收支汇总说明');
       if (live) {
         await js("document.querySelector('button[aria-label=项目文件]').click()");
-        await until("!!document.querySelector('[data-project-file]')");
-        await js("document.querySelector('[data-project-file]').click()");
-        await until("document.querySelector('dialog pre')?.textContent.includes('Ledger')");
-        await js(`(()=>{
-          const pre=document.querySelector('dialog pre');
-          const range=document.createRange();range.selectNodeContents(pre);
-          const s=window.getSelection(); s.removeAllRanges();s.addRange(range);
-          pre.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));
-        })()`);
-        await click('引用到草稿');
+        await editorActions(win.webContents).selectIntoDraft('README.md');
         await until("document.querySelector('textarea[aria-label=工作草稿]').value.includes('# Ledger')");
         assert.ok(!existsSync(calls));
         console.log('PASS project source selection appends to draft, no dispatch');
@@ -173,6 +167,18 @@ app.once('browser-window-created', (_, win) => {
       await click('开始工作');
       if (live) {
         await until(visible('补充本轮'));
+        if (editorMode) {
+          const ui = editorActions(win.webContents);
+          await ui.button('项目文件');
+          await ui.button('工作副本文件活动');
+          await ui.click('[data-editor-activity] button[title="summary.md"]');
+          await ui.until("document.querySelector('.cm-content')?.textContent.includes('工作中的汇总')");
+          assert.equal(await js("document.querySelector('.cm-content').contentEditable"),'false');
+          assert.equal(existsSync(join(dir,'summary.md')),false);
+          await capture('editor-live','light');
+          await ui.button('收起编辑器');
+          console.log('PASS native session recent file names and read-only in-progress content');
+        }
         await input('加上预算对照表');
         await click('补充本轮');
         await until(visible('本轮已收到'));
@@ -287,6 +293,8 @@ app.once('browser-window-created', (_, win) => {
         assert.equal(first.tokens, 26);
         assert.equal(await js(list + '.then(s=>s.sessions[0].title)'), '给记账项目加一份每月收支汇总说明');
         assert.equal(await js(list + '.then(s=>s.sessions[0].draft)'), '');
+        await until("!!document.querySelector('[data-inline-candidate]')");
+        await js("document.querySelector('[data-inline-candidate]').scrollIntoView({block:'center'})");
         await until("!!document.querySelector('[data-inline-result] article')");
         assert.ok(await js("document.querySelector('[data-inline-result]').innerText.includes('预算对照表')"));
         console.log('PASS live guidance, receipt, accounting and actual candidate in chat');
@@ -299,6 +307,43 @@ app.once('browser-window-created', (_, win) => {
         await js("document.querySelector('[data-inline-result]').scrollIntoView({block:'center'})");
         await capture('workspace-light', 'light');
         await capture('workspace-dark', 'dark');
+        if (editorMode) {
+          const ui=editorActions(win.webContents);
+          await ui.button('项目文件');
+          await ui.button('候选改动');
+          await ui.click('[data-editor-activity] button[title="summary.md"]');
+          await ui.until("document.querySelectorAll('.cm-mergeView .cm-content').length===2");
+          const sides=await js('[...document.querySelectorAll(".cm-mergeView .cm-content")].map(n=>n.textContent)');
+          assert.ok(!sides[0] && sides[1].includes('预算对照表'));
+          assert.ok(await js("!!document.querySelector('[data-compare]')?.innerText.includes('无此文件')"));
+          assert.ok(await js("[...document.querySelectorAll('.cm-mergeView .cm-content')].every(n=>n.contentEditable==='false')"));
+          const source = {dir,projectKey:await js(list+".then(s=>s.projectKey)"),candidate:{runId:first.id,head:first.head}};
+          const command = value=>js('agentHub.editor('+JSON.stringify(value)+')');
+          const change = await command({type:'read',source,path:'summary.md'});
+          assert.ok(change.ok && change.file.text.includes('预算对照表'));
+          await assert.rejects(command({type:'save',source,input:{path:'summary.md',revision:change.file.revision,text:'never'}}));
+          assert.equal((await command({type:'read',source:{...source,candidate:{...source.candidate,head:'a'.repeat(40)}},path:'summary.md'})).error,'stale');
+          assert.equal(existsSync(join(dir,'summary.md')),false);
+          await capture('editor-compare','dark');
+          await ui.button('退出对比');
+          await ui.button('收起编辑器');
+          console.log('PASS pending candidate, read-only diff with an added file, stale version and write rejected');
+          await ui.button('看结果');
+          const inspectFile = "[...document.querySelectorAll('[aria-label=项目检查栏] button[aria-pressed]')].find(b=>b.innerText.includes('summary.md'))";
+          await ui.until('!!'+inspectFile);
+          await js(inspectFile+'.click()');
+          await ui.button('并排对比');
+          await ui.until("document.querySelectorAll('.cm-mergeView .cm-content').length===2");
+          await ui.until("document.querySelector('[aria-label=文件树来源]')?.value==='candidate'");
+          assert.ok(await js("document.querySelector('[data-compare]')?.innerText.includes("+JSON.stringify(first.head.slice(0,8))+")"));
+          assert.equal(await js('!!document.querySelector("[aria-label=项目检查栏]")'),false);
+          await ui.until("!!document.querySelector('[data-editor-path=\"summary.md\"]')");
+          await ui.button('退出对比');
+          await ui.until("document.querySelector('.cm-content')?.textContent.includes('预算对照表')");
+          assert.equal(await js("document.querySelector('.cm-content').contentEditable"),'false');
+          await ui.button('收起编辑器');
+          console.log('PASS inspector reopens exact candidate in editor and remains read-only after comparison');
+        }
         const timing = await js(`(async()=>{
           const times=[];
           for(let i=0;i<12;i++) {
@@ -323,7 +368,7 @@ app.once('browser-window-created', (_, win) => {
         await click('在成果中打开');
         await until("!!document.querySelector('[data-file=\\'summary.md\\'][aria-pressed=true]')");
         await until("document.querySelector('section[aria-label=成果中心] article')?.innerText.includes('预算对照表')");
-        await js("document.querySelector('nav[aria-label=主导航] button').click()");
+        await js("[...document.querySelectorAll('nav[aria-label=主导航] button')].find(el=>el.innerText.includes('工作台')).click()");
         await until(visible('全部会话'));
         await switchTo('工作');
         await until("!!document.querySelector('[data-inline-result] article')");

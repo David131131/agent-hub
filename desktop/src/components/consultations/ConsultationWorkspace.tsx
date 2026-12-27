@@ -104,8 +104,10 @@ function Project(props: WorkspaceProps) {
   const combinationKey = channel.state && group && combination && !outdated(channel.state,group)
     ? JSON.stringify([combination.id,combination.head,combination.phase]) : undefined;
   useWorkbenchTarget(!shell || (!state && !working) ? undefined :
-    working && resolved ? {...workTarget(dir,resolved,latest),live:active(latest),combinationKey} :
-      {dir,kind:page,id:working?'':open ? visibleTopic?.id ?? '' : workspace.conversationId});
+    working && resolved ? {...workTarget(dir,resolved,latest),live:active(latest),combinationKey,
+      ...(shell.editor && {recipient:resolved.member.label,activityAt:latest?.live?.lastFileAt})} :
+      {dir,kind:page,id:working?'':open ? visibleTopic?.id ?? '' : workspace.conversationId,
+        ...(shell.editor && open && {recipient:visibleTopic?.member.name})});
   const tab = (active: boolean) => 'shrink-0 rounded-lg px-3 h-7 inline-flex items-center gap-1.5 font-medium cursor-pointer ' +
     (active ? 'bg-active text-ink' : 'text-ink-secondary hover:bg-hover');
   async function createFor(route:Route) {

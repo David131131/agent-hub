@@ -63,6 +63,7 @@ interface SidebarProps {
   sessions: Record<string, WorkspaceState>;
   opening: string;
   onSelectProject: (dir: string) => void;
+  hasFileChanges?: (dir: string) => boolean;
   onNewProject: () => void;
   onEditProject: (project: ProjectEntry) => void;
   onOpenProjectConfig: (project: ProjectEntry) => void;
@@ -375,6 +376,7 @@ export function Sidebar({
   sessions,
   opening,
   onSelectProject,
+  hasFileChanges,
   onNewProject,
   onEditProject,
   onOpenProjectConfig,
@@ -667,6 +669,8 @@ export function Sidebar({
                       )}
                       {pins?.has(proj) && <Pin aria-label={tr("已置顶")} size={12} className="shrink-0 text-ink-secondary" fill="currentColor"/>}
                       <span className="truncate flex-1">{proj.name}</span>
+                      {hasFileChanges?.(proj.path) && <span role="img" aria-label={tr("文件有未保存的更改")}
+                        title={tr("文件有未保存的更改")} className="size-1.5 shrink-0 bg-warn rounded-full"/>}
                       {request && ws.requests ? (
                         <span title={requestSummary(ws.requests)} className={'shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium '+toneClass[requestStatus(request).tone]}>
                           {shortSummary(ws.requests)}

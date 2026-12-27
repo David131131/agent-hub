@@ -1,8 +1,21 @@
+import { legalPart } from '../editor/paths.js';
 import { watchCheckout } from './checkoutActivity.js';
 import { activityLabel, type ToolAction } from '../../../src/core/toolProgress.js';
 import type { WorkRound } from '../../src/shared/workSessions.js';
 
 type Live = NonNullable<WorkRound['live']>;
+
+// Transient file names are strictly local to the live editor. They never
+// enter a WorkRound, an event payload, model context, logs or disk history.
+type Observed = { root: string; key: string; files: string[] };
+const activeFiles = new WeakMap<WorkRound, Observed>();
+export function observedCheckout(round: WorkRound) {
+  return activeFiles.get(round);
+}
+function codePath(name: string) {
+  return name.length <= 512 && /\.(?:[mc]?[tj]sx?|py|go|rs|c|cpp|hpp|h|cs|java|swift|rb|php|kt|sh|html?|css|scss|vue|svelte|md|json|yaml|yml|toml|sql|txt)$/i.test(name)
+    && name.split('/').every(legalPart);
+}
 
 // One observer per round, scoped to the validated writable checkout. No timers
 // infer progress. The final Git diff alone supplies the file list.
@@ -21,6 +34,7 @@ export function workProgress(round: WorkRound, signal: AbortSignal, notify: () =
   function clear() {
     // Retire this observation before closing its resources. A previous
     // call must not update an assistance or approval wait.
+    activeFiles.delete(round);
     delete round.live;
     clearTimeout(pendingTool);
     pendingTool = undefined;
@@ -56,8 +70,12 @@ export function workProgress(round: WorkRound, signal: AbortSignal, notify: () =
       stage('executing', message);
       const live = round.live;
       if (!live || !active()) return;
-      stopWatch = watchCheckout(cwd, key, () => {
+      const files: Observed = {root: cwd, key, files: []};
+      activeFiles.set(round, files);
+      stopWatch = watchCheckout(cwd, key, (names = []) => {
         if (!active() || round.phase !== 'running' || round.live !== live || round.awaitingApproval) return;
+        const latest = names.filter(codePath).reverse();
+        if (latest.length) files.files = [...new Set([...latest, ...files.files])].slice(0, 16);
         observed(live, 'lastFileAt');
       });
       return live;

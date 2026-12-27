@@ -6,6 +6,7 @@ export interface EditorSource {
   projectKey: string;
   candidate?: { runId: string; head: string };
 }
+export type LiveFileTarget = { sessionId: string; runId: string };
 export interface EditorQuery {
   folder?: string;
   search?: string;
@@ -39,11 +40,12 @@ export type EditorFailure =
   | 'conflict' | 'exists' | 'missing' | 'restricted' | 'binary' | 'large'
   | 'permissions' | 'mixed' | 'stale' | 'busy' | 'io';
 export type EditorCommand =
+  | { type: 'activity'; source: EditorSource; live: LiveFileTarget; path?: string }
   | { type: 'list'; source: EditorSource; query: EditorQuery }
   | { type: 'read'; source: EditorSource; path: string }
   | { type: 'save'; source: EditorSource; input: EditorWrite };
 export type EditorResult = { ok: false; error: EditorFailure }
-  | { ok: true; listing: EditorListing } | { ok: true; file: EditorFile };
+  | { ok: true; activity: string[] } | { ok: true; listing: EditorListing } | { ok: true; file: EditorFile };
 export interface EditorClient {
   editor?(command: EditorCommand): Promise<EditorResult>;
   editorDirty?(dirty: boolean): Promise<void>;
@@ -93,5 +95,7 @@ export interface EditorWorkspaceProps {
   onHide(): void;
   /** Increment to focus file search on Cmd/Ctrl+P. */
   searchSignal: number;
+  tools?: ReactNode;
+  activity?: ReactNode;
   children: ReactNode;
 }

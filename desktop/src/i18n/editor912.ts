@@ -3,7 +3,7 @@ export const editor912: Readonly<Record<string, string>> = {
   "引用到 {0} 的草稿": "Quote in the draft for {0}",
   "当前没有可接收选段的会话": "No chat is available for this selection",
   "切换文件树": "Toggle files",
-  "搜索文件名": "Find files by name",
+  "搜索文件名": "Find files",
   "新建文件": "New file",
   "还原编辑区": "Restore editor size",
   "放大编辑区": "Expand editor",

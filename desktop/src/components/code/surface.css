@@ -1,0 +1,79 @@
+.hub-code {
+  --code-keyword: #8d3a84;
+  --code-string: #187047;
+  --code-type: #055f78;
+  --code-call: #37549a;
+  --code-value: #9a460c;
+  overflow-wrap: normal;
+  user-select: text;
+}
+:root[data-theme='dark'] .hub-code {
+  --code-keyword: #e7a6df;
+  --code-string: #98d5ac;
+  --code-type: #7ed5da;
+  --code-call: #a1bdff;
+  --code-value: #ffbe85;
+}
+.hub-code .cm-editor {
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  font-size: 12.5px;
+  text-align: left;
+}
+.hub-code-host > .cm-editor { height:100% }
+.hub-code .cm-editor.cm-focused { outline: none }
+.hub-code .cm-scroller { font-family:var(--font-mono); line-height:1.7; overscroll-behavior:contain }
+.hub-code .cm-content { caret-color:var(--text-primary); padding:6px 0 19vh }
+.hub-code .cm-cursor { border-left-color:var(--text-primary) }
+.hub-code .cm-line { padding-inline:10px 18px }
+.hub-code .cm-gutters {
+  background-color:var(--bg-surface);
+  border-right:1px solid var(--border-subtle);
+  color:var(--text-muted);
+  font-size:11.5px;
+}
+.hub-code .cm-lineNumbers .cm-gutterElement { min-width: 32px; padding-inline: 6px }
+.hub-code .cm-activeLineGutter, .hub-code .cm-activeLine { background-color:var(--bg-hover) }
+.hub-code .cm-activeLineGutter { color:var(--text-primary) }
+.hub-code .cm-selectionBackground,
+.hub-code .cm-focused .cm-selectionLayer .cm-selectionBackground,
+.hub-code .cm-content ::selection {
+  background-color: color-mix(in srgb,var(--status-active) 25%,transparent);
+}
+.hub-code .cm-panels {
+  background:var(--bg-canvas);
+  color:var(--text-secondary);
+  font-size:11px;
+  border-color:var(--border-subtle);
+}
+.hub-code .cm-panel.cm-search { position:relative; padding:6px 26px 6px 8px }
+.hub-code .cm-panel.cm-search label { display:inline-flex; gap:4px; align-items:center; margin:2px 6px 2px 0 }
+.hub-code .cm-panel button, .hub-code .cm-panel input { color:inherit; cursor:pointer }
+.hub-code .cm-panel .cm-textfield {
+  min-width: 6em;
+  max-width: 98%;
+  background:var(--bg-surface);
+  border:1px solid var(--border-strong);
+  padding:3px 6px;
+  font:12px var(--font-mono);
+  border-radius:5px;
+  cursor:text;
+}
+.hub-code .cm-panel .cm-button {
+  color:var(--text-primary);
+  font-size:11px;
+  text-transform:none;
+  background:var(--bg-active);
+  border:none;
+  padding:4px 7px;
+  border-radius:5px;
+}
+.hub-code .cm-searchMatch { background:#dda81845; outline:1px solid #dda81866 }
+.hub-code .cm-searchMatch-selected { background:#ec9c1688 }
+.hub-code .cm-mergeView {height:100%;overflow:auto;overscroll-behavior:contain}
+.hub-code .cm-mergeViewEditor {min-width:0}
+.hub-code .cm-mergeViewEditor + .cm-mergeViewEditor {border-left:1px solid var(--border-subtle)}
+.hub-code .cm-mergeView .cm-line {padding-inline:6px}
+.hub-code .cm-mergeView .cm-content {padding-bottom:6vh}
+.hub-code .cm-mergeView .cm-merge-a .cm-changedLine {background-color:var(--status-err-soft)}
+.hub-code .cm-mergeView .cm-merge-b .cm-changedLine {background-color:var(--status-ok-soft)}

@@ -15,6 +15,7 @@ writeFileSync(config, JSON.stringify({
   ...JSON.parse(readFileSync(config)), lead:'codex', reviewer:'codex', enabledAgents:['codex'],
 }));
 mkdirSync(join(projectsDir,'项目团队'), {recursive:true});
+writeFileSync(join(projectsDir,'项目团队','notes.md'),'# 原始标题\n');
 writeFileSync(agents.codex.bin, `#!/bin/sh
 case "$1" in
   --version) echo 'codex-cli 0.179.0' ;;
@@ -67,7 +68,29 @@ app.once('browser-window-created', (_, win) => {
       await run(`window.draftBox=[...document.querySelectorAll('textarea')].find(el=>el.offsetWidth);
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(window.draftBox, '请检查项目首页的布局，保留现有导航。');
         window.draftBox.dispatchEvent(new Event('input',{bubbles:true}));`);
+      await run('document.querySelector(\'button[aria-label="Project files"]\').click()');
+      await until('document.querySelector(\'[data-editor-path="notes.md"]\')');
+      await run('document.querySelector(\'[data-editor-path="notes.md"]\').click()');
+      await until('document.querySelector(".cm-content")?.textContent.includes("原始标题")');
+      await run('document.querySelector(".cm-content").focus()');
+      await win.webContents.insertText('Uno ');
+      await until('document.querySelector(\'[data-editor-tab][title*="Unsaved"]\')');
+      await until('document.querySelector(\'[aria-label="Find in file"]\')');
+      await shot('english-editor');
       await choose('en','zh-CN');
+      await until('document.querySelector(\'[data-editor-tab][title*="未保存"]\')');
+      await until('document.querySelector(".cm-content")?.textContent.startsWith("Uno # 原始标题")');
+      await until('document.querySelector(\'[aria-label="在文件中查找"]\')');
+      await shot('chinese-editor');
+      await run('document.querySelector(\'button[aria-label="收起编辑器"]\').click()');
+      await until('!document.querySelector("[data-editor-workspace]")');
+      await run('document.querySelector(\'button[aria-label="项目文件"]\').click()');
+      await until('document.querySelector(".cm-content")?.textContent.startsWith("Uno # 原始标题")');
+      await run('document.querySelector(".cm-content").dispatchEvent(new KeyboardEvent("keydown", {key:"z",metaKey:true,ctrlKey:false,bubbles:true,cancelable:true}))'.replace('metaKey:true,ctrlKey:false',process.platform==='darwin'?'metaKey:true':'ctrlKey:true'));
+      await until('!document.querySelector(\'[data-editor-tab][title*="未保存"]\')');
+      await run('document.querySelector(\'button[aria-label="收起编辑器"]\').click()');
+      assert.equal(readFileSync(join(projectsDir,'项目团队','notes.md'),'utf8'),'# 原始标题\n');
+      console.log('PASS editor language switch preserves unsaved text, undo and original file');
       await until(`document.querySelector('header button[title^=项目团队]')`);
       assert.equal(await run('window.draftBox.isConnected && window.draftBox.value'),'请检查项目首页的布局，保留现有导航。');
       await shot('chinese');

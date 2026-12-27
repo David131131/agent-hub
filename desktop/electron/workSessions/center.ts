@@ -1,3 +1,4 @@
+import { observedCheckout } from './progress.js';
 import { appendSelection, draftChanged, reviewDestination, sourceChanged, type ReviewAppend } from '../../src/shared/reviewTransfer.js';
 import { sessionTitle } from '../../src/shared/sessionTitle.js';
 import type { CoordinationGrant, CoordinationRecord, Reassignment } from '../../src/shared/coordination.js';
@@ -183,6 +184,14 @@ export class WorkCenter {
       }
       return 'running' as const;
     }
+  }
+  editorActivity(dir: string, target: { sessionId: string; runId: string }) {
+    const job = this.jobs.get(target.runId);
+    const round = job?.session.rounds.at(-1);
+    if (!job || job.dir !== dir || job.id !== target.sessionId || job.controller.signal.aborted ||
+        job.combination || round?.id !== target.runId || round.ended || round.phase !== 'running' ||
+        round.awaitingApproval || round.live?.stage !== 'executing') return;
+    return observedCheckout(round);
   }
   progress() {
     const live: Record<string, WorkProgress> = {};

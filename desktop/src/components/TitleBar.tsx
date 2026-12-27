@@ -2,7 +2,7 @@ import { tr } from '../i18n/index.js';
 import { PanelsTopLeft, FolderOpen, GitBranch, Square, GitPullRequest, ListOrdered } from 'lucide-react';
 import type { NavTab, ProjectActivity, ProjectEntry } from '../shared/types';
 import { useWorkbench } from './workbench';
-import { PanelRight } from 'lucide-react';
+import { Files, PanelRight } from 'lucide-react';
 import { Button } from './ui/Button';
 
 const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
@@ -121,6 +121,13 @@ export function TitleBar({
       </div>}
 
       <div className="app-no-drag ml-auto shrink-0 flex items-center gap-0.5">
+        {unified && shell.editor && <Button size="sm" variant="ghost"
+          className={'relative '+(shell.editor.visible?'bg-active':'')}
+          title={tr("项目文件 · 快速打开 ⌘/Ctrl P")} aria-label={tr("项目文件")} aria-expanded={shell.editor.visible}
+          onClick={()=>shell.editor!.visible ? shell.editor!.hide() : shell.editor!.open()}>
+          <Files size={14}/><span className="hidden min-[1100px]:inline">{tr("文件")}</span>
+          {shell.editor.dirty && <span aria-label={tr("有文件尚未保存")} className="absolute size-1.5 rounded-full bg-activity top-1 right-0"/>}
+        </Button>}
         {shell && unified && shell.onInspect && shell.target && <Button size="sm" variant="ghost"
           aria-label={tr("检查")} aria-expanded={!!shell.inspectOpen} onClick={()=>shell.onInspect?.(shell.target!)}>
           <PanelRight size={14}/>{shell.target.live || (shell.target.kind==='lead' && projectActivity!=='idle') ? tr("看进度") : tr("看结果")}</Button>}

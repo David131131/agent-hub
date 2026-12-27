@@ -28,6 +28,29 @@ const agent = agentIdSchema;
 const context = z.string().optional();
 const messageId = id;
 const runId = z.string().regex(/^\d{8}-\d{6}-[a-f0-9]{4}$/);
+const editorPath = path.refine(name => !/[\\\x00-\x1f\x7f]/.test(name) &&
+  !/^[a-z]:/i.test(name) && name.split('/').every(p => p && p !== '.' && p !== '..'));
+const projectSource = z.object({ dir: path, projectKey: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+const editorSource = projectSource.extend({
+  candidate: z.object({ runId, head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/) }).strict().optional(),
+});
+const editorCommand = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('list'), source: editorSource,
+    query: z.object({
+      folder: z.union([editorPath, z.literal('')]).optional(),
+      search: z.string().max(1024).optional(), offset: z.number().int().min(0).max(1_000_000).optional(),
+    }).strict(),
+  }).strict(),
+  z.object({ type: z.literal('read'), source: editorSource, path: editorPath }).strict(),
+  z.object({ type: z.literal('activity'), source: projectSource,
+    live: z.object({ sessionId: z.string().uuid(), runId }).strict(), path: editorPath.optional(),
+  }).strict(),
+  z.object({ type: z.literal('save'), source: projectSource,
+    input: z.object({ path: editorPath, revision: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+      text: z.string().max(1024 * 1024),
+    }).strict(),
+  }).strict(),
+]);
 const source = z.object({ dir: path, runId: runId.optional() }).strict();
 const query = source.extend({ conversationId: id.optional() });
 const artifact = query
@@ -102,6 +125,8 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   ],
   updateProject: [z.object({ dir: path, name: id.optional(), context }).strict()],
   deleteProject: [path, z.boolean().optional()],
+  editor: [editorCommand],
+  editorDirty: [z.boolean()],
   workspaceSearch: [z.object({
     query:z.string().max(512), member:z.string().max(256).optional(), projectKey:z.string().regex(/^[a-f0-9]{64}$/).optional(),
     kind:z.enum(['project','lead','work','consult']).optional(),

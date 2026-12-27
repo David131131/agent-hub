@@ -1,0 +1,115 @@
+import { useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
+import { EditorState } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { closeSearchPanel, openSearchPanel, searchPanelOpen } from '@codemirror/search';
+import { MergeView } from '@codemirror/merge';
+import type { Comparison } from './compare';
+import { language, tr } from '../../i18n';
+import { type BufferTab, type FileBook, locked } from './book';
+import { bindings, codeExtensions, decorations, loadSyntax } from './surface';
+
+export type Cursor = { line:number; column:number; length:number };
+export type Selected = Cursor & { text:string; fromLine:number; toLine:number; label?:string };
+export interface SurfaceHandle {
+  find(): void;
+  selected(): Selected | undefined;
+  focus(): void;
+}
+function coordinates(state: EditorState): Cursor {
+  const {head,from,to} = state.selection.main;
+  const line = state.doc.lineAt(head);
+  return {line:line.number, column:head-line.from+1, length:to-from};
+}
+function selected(view: EditorView, label?: string): Selected {
+  const state = view.state;
+  const { from,to } = state.selection.main;
+  return {
+    ...coordinates(state), text:to-from <= 4000 ? state.sliceDoc(from,to) : '',
+    fromLine:state.doc.lineAt(from).number, toLine:state.doc.lineAt(Math.max(from,to-1)).number, label,
+  };
+}
+
+// A tab owns its immutable EditorState (history, selection, folds). Only the
+// selected view has a DOM, listeners and parser work. Session changes never
+// recreate the view or transfer an edit to a different text buffer.
+export function CodeSurface({tab,book,split,onCursor,handle}:{
+  tab:BufferTab;
+  book:FileBook;
+  split?:Comparison;
+  onCursor:(cursor:Cursor)=>void;
+  handle:Ref<SurfaceHandle>;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const focus = useRef<{view:EditorView; label?:string} | undefined>(undefined);
+  const locale = language();
+  useImperativeHandle(handle, () => ({
+    find() { if (focus.current) openSearchPanel(focus.current.view); },
+    selected() { return focus.current && selected(focus.current.view, focus.current.label); },
+    focus() { focus.current?.view.focus(); },
+  }),[]);
+  useLayoutEffect(() => {
+    const node = host.current!;
+    const label = (view: EditorView) => split && (view === merge?.b ? split.right.label : split.left.label);
+    let merge: MergeView | undefined;
+    const move = (view: EditorView) => {
+      focus.current = {view,label:label(view)};
+      onCursor(coordinates(view.state));
+    };
+    const dynamic = decorations(locale === 'zh-CN',EditorView.updateListener.of(u => {
+      if (u.docChanged && !split) book.edit(tab,u.state.doc.toString());
+      if (u.docChanged || u.selectionSet || (u.focusChanged && u.view.hasFocus)) move(u.view);
+    }));
+    const ext = (readOnly:boolean) => codeExtensions(tab.path,readOnly,!!split,dynamic);
+    let views: EditorView[];
+    if (split) {
+      merge = new MergeView({
+        parent:node, a:{doc:split.left.text,extensions:ext(true)}, b:{doc:split.right.text,extensions:ext(true)},
+        highlightChanges:true,gutter:true,diffConfig:{scanLimit:500,timeout:100},
+      });
+      views = [merge.a,merge.b];
+    } else {
+      const stored = tab.memory;
+      const state = stored?.state.update({effects:bindings.reconfigure(dynamic)}).state ??
+        EditorState.create({ doc:tab.text, extensions:ext(locked(tab)) });
+      const editor = new EditorView({state,parent:node});
+      if (stored) {
+        editor.scrollDOM.scrollTop = stored.top;
+        editor.scrollDOM.scrollLeft = stored.left;
+      }
+      views = [editor];
+    }
+    move(views[0]);
+    const release = loadSyntax(tab.path, views);
+    // Escape from the built-in search panel must not hide the whole workspace.
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const view = views.find(v => v.dom.contains(e.target as Node) && searchPanelOpen(v.state));
+      if (!view) return;
+      e.stopPropagation();
+      e.preventDefault();
+      closeSearchPanel(view);
+      view.focus();
+    };
+    node.addEventListener('keydown',escape,true);
+    return () => {
+      node.removeEventListener('keydown',escape,true);
+      release();
+      focus.current = undefined;
+      if (merge) merge.destroy();
+      else {
+        const editor = views[0];
+        // Do not retain React callbacks, a detached view or an old recipient.
+        tab.memory = { state:editor.state.update({effects:bindings.reconfigure([])}).state,
+          top:editor.scrollDOM.scrollTop,left:editor.scrollDOM.scrollLeft };
+        editor.destroy();
+      }
+    };
+  },[book,tab,split,locale,onCursor]);
+  return <div className="hub-code flex flex-col h-full min-w-0 min-h-0" data-code-path={tab.path}>
+    {split && <div className="grid grid-cols-2 gap-px border-y border-line bg-line" data-compare="">
+      {[split.left,split.right].map((side,i) => <span key={i} title={side.label}
+        className="text-[11px] text-ink-secondary font-medium px-3 py-1.5 bg-canvas truncate">{side.label}</span>)}
+    </div>}
+    <div ref={host} className="hub-code-host min-h-0 min-w-0 flex-1" aria-label={tr("代码编辑区")} />
+  </div>;
+}

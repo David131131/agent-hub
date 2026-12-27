@@ -3,6 +3,8 @@ import { hasNewReply } from '../src/shared/workspace.js';
 import { createGoalInbox } from './goalNotifications/index.js';
 import type { GoalInboxAction } from '../src/shared/goals.js';
 import { LeadCoordinator } from './coordination.js';
+import { editorCommand } from './editorCommands.js';
+import type { EditorCommand } from '../src/shared/editor.js';
 import { ProjectStatus } from './projectStatus.js';
 import { projectKey } from '../../src/core/projectIdentity.js';
 import { WorkspaceIndex } from './workspaceSearch.js';
@@ -446,6 +448,16 @@ const results = new ArtifactActions(sessions, () => {
 });
 
 let pendingWrites = 0;
+let editorDirty = false;
+let savingFiles = 0;
+function discardEditorChanges() {
+  return dialog.showMessageBoxSync({
+    type: 'warning',
+    message: tr("放弃所有未保存的文件更改？"),
+    detail: tr("文件工作区仍有未保存的编辑。关闭或重新加载后，这些编辑将丢失。"),
+    buttons: [tr("返回编辑器"), tr("放弃更改")], defaultId: 0, cancelId: 0,
+  }) === 1;
+}
 const updates = new AppUpdates({
   version: app.isPackaged ? app.getVersion() : desktopPackage.version,
   packaged: app.isPackaged,
@@ -456,6 +468,7 @@ const updates = new AppUpdates({
   },
   assertIdle: () => {
     if (quitting || !mainWindow || mainWindow.isDestroyed()) throw new Error('请先打开 Agent Hub。');
+    if (editorDirty || savingFiles) throw Error(tr("请先保存或关闭编辑器中未保存的文件。"));
     if (pendingWrites || sessions.busy || sessions.applyingReview || pendingReviews.size)
       throw new Error('有项目正在运行或保存改动，请完成后再安装。');
   },
@@ -560,6 +573,15 @@ function createWindow() {
   };
   win.on('hide', () => closeTrials('主窗口已隐藏'));
   win.webContents.once('destroyed', () => closeTrials('主窗口已关闭'));
+  win.webContents.on('will-prevent-unload', event => {
+    // The renderer vetoes reload and window close while buffers are dirty.
+    // During app quit the same confirmation already ran before task cleanup.
+    if (savingFiles) return;
+    if (quitting || discardEditorChanges()) {
+      editorDirty = false;
+      event.preventDefault();
+    }
+  });
   win.webContents.on('did-start-loading', () => {
     cancelSetup?.();
     closeTrials('主窗口正在重新加载');
@@ -570,6 +592,7 @@ function createWindow() {
     closeTrials('主窗口进程已退出');
   });
   mainWindow.on('closed', () => {
+    editorDirty = false;
     closeTrials('主窗口已关闭');
     mainWindow = null;
   });
@@ -636,7 +659,7 @@ function registerIpc() {
       validateIpc(channel, args);
       // Probes, login and workers all need the same PATH, including during first launch.
       if (!runtime.current && !['hub:appUpdate', 'hub:desktop', 'hub:projectIndex', 'hub:getConfig',
-        'hub:getOpenWorkspaces', 'hub:workspaceSearch', 'hub:projectOverview'].includes(channel)) await runtime.ensure();
+        'hub:getOpenWorkspaces', 'hub:workspaceSearch', 'hub:projectOverview', 'hub:editorDirty'].includes(channel)) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
         /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|leadSkills|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
@@ -725,6 +748,15 @@ function registerIpc() {
       recent: state.messages.slice(-8).map(({role,id,content}) =>
         ({role,id,content:content.length > 2000 ? content.slice(0,2000)+'…' : content})),
     };
+  });
+  handle('hub:editorDirty', (_e, dirty: boolean) => { editorDirty = dirty; });
+  handle('hub:editor', async (_e, command: EditorCommand) => {
+    if (command.type === 'save') savingFiles++;
+    try {
+      return await editorCommand(sessions, work, command, () => quitting || updates.installing);
+    } finally {
+      if (command.type === 'save') savingFiles--;
+    }
   });
   handle('hub:workspaceSearch', (_e, query:import('../src/shared/workspaceSearch.js').WorkspaceQuery)=>library.search(query));
   handle('hub:projectIndex', () => listProjects([], 'index'));
@@ -1527,6 +1559,15 @@ else {
 
   let cleaningTrials = false;
   app.on('before-quit', (event) => {
+    if (savingFiles) {
+      event.preventDefault();
+      dialog.showMessageBoxSync({ type:'info', message:tr("请等待文件保存完成后再退出。") });
+      return;
+    }
+    if (editorDirty && !quitting && !cleaningTrials && !discardEditorChanges()) {
+      event.preventDefault();
+      return;
+    }
     if (cleaningTrials) {
       event.preventDefault();
       return;

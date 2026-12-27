@@ -1,3 +1,4 @@
+import { editorActions } from './editorActions.mjs';
 // Run after desktop:build. Real renderer, preload, history and IPC. No external providers.
 import { app } from 'electron';
 import { isolatedDesktop } from './isolatedDesktop.mjs';
@@ -88,20 +89,12 @@ app.once('browser-window-created',(_,win)=>{
       const files="[data-inspector] [aria-label=检查栏内容] button";
       await until("document.querySelector('[data-inspector]')");
       await run("Array.from(document.querySelectorAll('"+files+"')).find(b=>b.textContent==='文件').click()");
-      await until("document.querySelector('[data-project-file]')");
-      await run("document.querySelector('[data-project-file]').click()");
-      await until("document.querySelector('[data-inspector] pre')?.textContent.includes('notSelected')");
+      const editor = editorActions(wc);
+      await editor.open('sample.ts');
+      await editor.selectLine();
       await shot('files');
-      await run(`(()=>{
-        const pre=document.querySelector('[data-inspector] pre');
-        const selection=window.getSelection();
-        selection.selectAllChildren(pre);
-        const end=Array.from(pre.childNodes).find(node=>node.textContent.includes(';'));
-        selection.extend(end,end.textContent.indexOf(';')+1);
-        pre.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));
-      })()`);
-      await until("Array.from(document.querySelectorAll('[data-inspector] button')).some(b=>b.textContent==='引用到草稿'&&!b.disabled)");
-      await run("Array.from(document.querySelectorAll('[data-inspector] button')).find(b=>b.textContent==='引用到草稿').click()");
+      await editor.click('[data-editor-workspace] button[aria-label^="引用到 "]');
+      if (await run('!!document.querySelector("[data-editor-workspace]")')) await editor.button('收起编辑器');
       await until(input+".value.includes('export const city')");
       const draft=await run(input+'.value');
       assert.ok(draft.startsWith('private-draft')&&!draft.includes('notSelected'));

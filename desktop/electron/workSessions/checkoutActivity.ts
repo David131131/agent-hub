@@ -3,9 +3,10 @@ import { basename } from 'node:path';
 import { assertProject } from '../../../src/core/projectIdentity.js';
 import { skippedDirs } from '../../../src/core/verification.js';
 
-// A change notice is a hint only. Don't open any child path, copy names into
-// the round, enumerate the tree, or let an unavailable watcher stop a worker.
-export function watchCheckout(cwd: string, key: string, changed: () => void) {
+// A change notice is a hint only. Never open a child path, copy names into
+// a round, enumerate the tree, or let an unavailable watcher stop a worker.
+export function watchCheckout(cwd: string, key: string, changed: (names: string[]) => void) {
+  const batch = new Set<string>();
   let closed = false;
   let watcher: FSWatcher | undefined;
   let fallback: NodeJS.Timeout | undefined;
@@ -42,7 +43,9 @@ export function watchCheckout(cwd: string, key: string, changed: () => void) {
         current.birthtimeNs !== initial.birthtimeNs) return close();
     if (event || current.mtimeNs !== modified) {
       modified = current.mtimeNs;
-      changed();
+      const names = [...batch];
+      batch.clear();
+      changed(names);
     }
   }
   function unavailable() {
@@ -58,10 +61,11 @@ export function watchCheckout(cwd: string, key: string, changed: () => void) {
     // Linux's recursive fs.watch would enumerate the entire checkout.
     const recursive = process.platform === 'darwin' || process.platform === 'win32';
     watcher = watch(cwd, { persistent: false, recursive }, (_event, name) => {
-      if (closed || fallback || pending || !name || name === root) return;
+      if (closed || fallback || !name || name === root || name.length > 512) return;
       const parts = name.split(/[\\/]/);
       if (parts.some(part => !part || part.startsWith('.') || skippedDirs.has(part))) return;
-      pending = setTimeout(() => check(true), 400).unref();
+      if (batch.size < 32) batch.add(parts.join('/'));
+      if (!pending) pending = setTimeout(() => check(true), 400).unref();
     });
     watcher.on('error', unavailable);
   } catch {

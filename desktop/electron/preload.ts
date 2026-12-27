@@ -162,6 +162,8 @@ const api: HubClient = {
   } : {}),
   projectStatus: (dir,key) => ipcRenderer.invoke('hub:projectStatus', dir, key),
   projectOverview: () => ipcRenderer.invoke('hub:projectOverview'),
+  editor: command => ipcRenderer.invoke('hub:editor', command),
+  editorDirty: dirty => ipcRenderer.invoke('hub:editorDirty', dirty),
   workspaceSearch: query => ipcRenderer.invoke('hub:workspaceSearch', query),
   openProject: (dir, reuseOverview, key) => ipcRenderer.invoke('hub:openProject', dir, reuseOverview, key),
   pickFolder: () => ipcRenderer.invoke('hub:pickFolder'),

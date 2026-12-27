@@ -13,6 +13,9 @@ export type WorkbenchTarget = {
   candidateId?:string;
   head?:string;
   live?:boolean;
+  /** Display only. Draft delivery still requires the live receiver and exact ID. */
+  recipient?:string;
+  activityAt?:number;
   group?:boolean;
   combinationKey?:string;
   tab?:'changes'|'checks'|'preview';
@@ -21,6 +24,7 @@ export type WorkbenchTarget = {
 type Props = {
   children:ReactNode;
   globalSearch?:GlobalSearch;
+  editor?:import('../code/useFilePanel').FileControls;
   onStudioTask?:(target:{dir:string;runId?:string;taskId?:string;requestId?:string})=>void;
   config?:HubConfig;
   leadReady?:boolean;
@@ -52,7 +56,7 @@ const Workbench=createContext<Context|null>(null);
 export const useWorkbench=()=>useContext(Workbench);
 export const PageContext=createContext<WorkbenchTarget['kind']|null>(null);
 
-export function WorkbenchProvider({children,dir,globalSearch,onStudioTask,config,leadReady,onInspect,inspectOpen,onTargetChange}:Props) {
+export function WorkbenchProvider({children,dir,editor,globalSearch,onStudioTask,config,leadReady,onInspect,inspectOpen,onTargetChange}:Props) {
   const [target,select]=useState<WorkbenchTarget|null>(null);
   const [head,setHead]=useState<HTMLDivElement|null>(null);
   const [picker,setPicker]=useState<HTMLDivElement|null>(null);
@@ -68,7 +72,7 @@ export function WorkbenchProvider({children,dir,globalSearch,onStudioTask,config
   useLayoutEffect(()=>{latest.current=onTargetChange;});
   useLayoutEffect(()=>{latest.current?.(current);},[current]);
   useLayoutEffect(()=>{send(null);save(undefined);},[dir]);
-  return <Workbench.Provider value={{dir,globalSearch,onStudioTask,config,leadReady,target:current,select,head,setHead,picker,setPicker,lead,onInspect,
+  return <Workbench.Provider value={{dir,editor,globalSearch,onStudioTask,config,leadReady,target:current,select,head,setHead,picker,setPicker,lead,onInspect,
     inspectOpen,command,request,consume,quick:sessions?.items ?? [],summary:sessions?.summary,cache}}>{children}</Workbench.Provider>;
 }
 

@@ -1,6 +1,7 @@
 import { tr } from '../../i18n/index.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Browser as ProjectBrowser } from "../workSessions/ProjectFiles";
+import { useWorkbench } from '../workbench';
 import { useSourceQuote } from "./SourceDraft";
 import { FolderTree, Activity, BookOpen, CheckCircle2, FileDiff, History, RefreshCw, X } from 'lucide-react';
 import type { Delivery } from '../../shared/types';
@@ -17,6 +18,7 @@ const sections = [
 
 export function Inspector(props: InspectionProps) {
   const { target, client, close, history } = props;
+  const files = useWorkbench()?.editor;
   const isWork=target.kind==='work' && !target.group && !target.tab && !!target.runId;
   const hasProgress=isWork || (target.live && target.kind==='lead');
   const [tab, choose] = useState<Section|'progress'|'files'>(target.tab ?? (hasProgress && (target.live || !target.head) ? 'progress' : target.runId ? 'changes' : 'preview'));
@@ -168,7 +170,15 @@ export function Inspector(props: InspectionProps) {
               key={key}
               type="button"
               aria-pressed={tab === key}
-              onClick={() => { if(key==='files')visitFiles(true); choose(key); }}
+              onClick={() => {
+                if (key==='files' && files) {
+                  const candidate = !current && id && d?.outcome==='pending' && d.comparison?.head
+                    ? {runId:id,head:d.comparison.head} : undefined;
+                  return files.open({candidate});
+                }
+                if(key==='files')visitFiles(true);
+                choose(key);
+              }}
               className={
                 'flex-1 flex justify-center items-center gap-1.5 py-1.5 rounded-lg cursor-pointer ' +
                 (tab === key ? 'bg-active font-medium' : 'hover:bg-hover text-ink-secondary')

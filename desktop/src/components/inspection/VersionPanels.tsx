@@ -1,7 +1,8 @@
 import { tr } from '../../i18n/index.js';
 import { checkEvidence } from '../briefs/result';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Maximize2 } from 'lucide-react';
+import { useWorkbench } from '../workbench';
+import { Maximize2, Columns2 } from 'lucide-react';
 import type { Delivery } from '../../shared/types';
 import type { HubClient } from '../../shared/client';
 import type { Artifact } from '../../shared/artifacts';
@@ -39,6 +40,7 @@ export function Changes({
   review,
   ...rest
 }: InspectionProps & { id: string; d: Delivery }) {
+  const editor = useWorkbench()?.editor;
   const [list, set] = useState<ChangeList>();
   const [issue, fail] = useState('');
   const [selected, pick] = useState('');
@@ -75,6 +77,10 @@ export function Changes({
           <>
             <div className="flex items-center gap-2">
               <span className="flex-1">{list.files.length}{tr(" 个改动文件")}</span>
+              {file && range && d.outcome==='pending' && editor && !file.binary && !file.restricted &&
+                <Button size="sm" variant="ghost" onClick={()=>editor.open({
+                  path:file.name, candidate:{runId:id,head:range.head},compare:true,deleted:file.status==='D',
+                })}><Columns2 size={13}/>{tr("并排对比")}</Button>}
               {client.decideReview && (
                 <Button
                   size="sm"
