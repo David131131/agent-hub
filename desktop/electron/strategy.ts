@@ -108,13 +108,14 @@ export interface GoalUsageContext {
 // never by task title, agent or timestamp (parallel calls may be identical).
 function linkedCalls(rows: UsageRecord[], grantId: string, demandId?: string, runIds?: readonly string[]) {
   const runs = new Set(runIds?.filter(Boolean));
-  return [...new Set(rows)].filter(row => {
+  const selected = rows.filter(row => {
     if (row.grantId && row.grantId !== grantId) return false;
     if (row.demandId && demandId && row.demandId !== demandId) return false;
     if (grantId && row.grantId === grantId) return true;
     if (row.demandId) return row.demandId === demandId;
     return !!row.runId && runs.has(row.runId);
-  }).sort((a, b) => a.start - b.start);
+  });
+  return [...new Set(selected)].sort((a, b) => a.start - b.start);
 }
 
 type GoalRow = GoalUsage['rows'][number];
@@ -162,11 +163,16 @@ export function goalTotals(
   context: GoalUsageContext = {},
 ): GoalUsage {
   const match = linkedCalls(rows, grantId, demandId, context.runIds);
-  const details = match.map(row => describeCall(row, (!!grantId && row.grantId === grantId) ||
-    (!!row.runId && !!context.runIds?.includes(row.runId))));
+  const inGrant = (row: UsageRecord) => !!grantId && row.grantId === grantId;
+  const inRun = (row: UsageRecord) => !!row.runId && !!context.runIds?.includes(row.runId);
+  const details = match.map(row => describeCall(row, inGrant(row) || inRun(row)));
   const planning = details.filter(row => row.stage === 'planning');
-  const execution = details.filter(row => row.stage === 'execution');
-  const missing = partial || !demandId || execution.length < workerCalls;
+  // An earlier attempt on this demand or a separate review is still part
+  // of the total, but neither accounts for a missing grant reservation.
+  const workers = grantId
+    ? match.filter(r => inGrant(r) || (inRun(r) && (r.kind === 'task' || r.kind === 'repair')))
+    : details.filter(row => row.stage === 'execution');
+  const missing = partial || !demandId || workers.length < workerCalls;
   const detail = (key: 'input' | 'output' | 'cacheRead' | 'uncachedInput' | 'reasoning') => {
     const known = details.flatMap(row => row[key] == null ? [] : [row[key]]);
     return known.length ? known.reduce((sum, n) => sum + n, 0) : undefined;

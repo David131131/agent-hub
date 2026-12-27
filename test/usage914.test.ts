@@ -139,3 +139,15 @@ it('subtracts only the union of overlapping calls and drops overhead when timing
     call({ duration: -1 }), call({ duration: NaN }), call({ start: 0 }),
   ]) expect(usageTiming([...rows, invalid], 1, 101)).toEqual({ elapsedMs: 100 });
 });
+
+it('does not use an earlier execution or a review to fill a missing worker reservation', () => {
+  const context = { runIds: ['current'], verifiedAt: 30 };
+  const rows = [
+    call({ grantId: 'g', runId: 'current' }),
+    call({ demandId: 'd', runId: 'prior' }),
+    call({ kind: 'review', runId: 'current' }),
+  ];
+  expect(goalTotals(rows, 'g', 'd', false, 2, context)).toMatchObject({ calls: 3, incomplete: true });
+  rows.push(call({ runId: 'current' }));
+  expect(goalTotals(rows, 'g', 'd', false, 2, context)).toMatchObject({ calls: 4, incomplete: false });
+});
