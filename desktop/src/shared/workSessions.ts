@@ -27,6 +27,7 @@ export type WorkPhase =
   | 'stopped'
   | 'interrupted';
 export interface WorkRound {
+  validation?: import('../../../src/core/validationPolicy.js').ValidationSummary;
   referenceNames?: string[];
   goalStage?: { id: string; index: number }; // Display grouping only, never a grant or review permission.
   awaitingApproval?: boolean; // transient, never a new permission

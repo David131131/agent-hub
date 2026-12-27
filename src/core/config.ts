@@ -6,6 +6,7 @@ export { hubHome, projectConfig, decideProjectConfig } from './configFiles.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { validationModes } from './validationPolicy.js';
 import { AGENT_IDS, DEFAULT_AGENT_IDS, TASK_TYPES } from './types.js';
 
 import {
@@ -133,6 +134,7 @@ export const ConfigSchema = z.object({
     .object({
       enabled: z.boolean().default(true),
       browserChecks: z.boolean().optional(),
+      mode: z.enum(validationModes).optional(),
       maxRepairRounds: z.number().int().min(0).max(5).default(2),
       repairAgent: agentId.optional(),
       timeoutSeconds: z.number().int().min(1).max(3600).default(180),

@@ -45,6 +45,8 @@ export interface LeadReply {
 export type RunMode = 'worker' | 'readonly';
 
 export interface AgentRunOptions {
+  /** Optional structured, local observations, without command text or paths. */
+  onNativeCheck?: (event: import('./validationPolicy.js').NativeCheckEvent) => void;
   /** Revalidate the authorized worktree after waiting for another provider call. */
   recheckAfterQueue?: () => Promise<void>;
   /** Local metering metadata. Never passed to the model. */
