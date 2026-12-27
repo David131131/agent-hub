@@ -48,6 +48,8 @@ export interface UsageTag {
   modelKey?: string;
   grantId?: string;
   demandId?: string;
+  /** A delegated repair still uses kind=task for the worker's dispatch guard. */
+  phase?: 'development' | 'repair' | 'verification';
   continuation?: 'native' | 'history' | 'fresh' | 'steer';
   contextChars?: { prompt?: number; system?: number; summary?: number; references?: number; instructions?: number; attachments?: number };
   kind: UsageKind;

@@ -6,6 +6,7 @@ import { hasSupportingTasks, stagesRequested } from './strategyShape.js';
 import {skillIds,skillSettings} from '../../src/core/leadSkills/index.js';
 import {usageReport} from '../../src/core/usageStore.js';
 import type {UsageRecord} from '../../src/core/usage.js';
+import type {Check} from '../../src/core/verification.js';
 
 // Advice only. Renderer choices are validated again against a fresh setup.
 export function strategyFor(plan:Plan,setup:CoordinationSetup,pinned:AgentId[]=[],loaded:string[]=[],request='',manualOverride=false):StrategyAdvice|undefined {
@@ -97,27 +98,101 @@ export function mergedAssignment(plan:Plan,rows:TaskGrant[]):TaskGrant[]{
     title:plan.goal.trim().replace(/\s+/g,' ').slice(0,120)||rows[0].title}];
 }
 
-// Filter exact IDs, never approximate by project-wide totals or nearby timestamps.
-export function goalTotals(rows:UsageRecord[],grantId:string,demandId?:string,partial=false,workerCalls=0):GoalUsage{
-  const match=rows.filter(r=>r.grantId===grantId || (!!demandId && r.demandId===demandId&&!r.grantId))
-    .sort((a,b)=>a.start-b.start)
-    // A provider can report a cumulative thread count with no verifiable baseline.
-    // Leave the original record intact but never sum it as a fresh turn.
-    .map(r=>r.tokenUsage?.scope==='unknown' ? {...r,tokens:undefined,tokenUsage:undefined} : r);
-  // A start record can survive a crash. Only the live meter can attest an outstanding call.
-  // Planning receipts persist with chat history, so never copy transient state into them.
-  const pending=(r:UsageRecord)=>!!grantId && r.grantId===grantId && r.result==='started' && r.inFlight===true && r.tokens==null;
-  const planning=match.filter(r=>!r.grantId && r.kind!=='media');
-  const sum=(fn:(r:UsageRecord)=>number|undefined)=>match.reduce((s,r)=>s+(fn(r)??0),0);
-  const detail=(k:'input'|'output'|'cacheRead')=>match.some(r=>r.tokenUsage?.[k]!=null)?sum(r=>r.tokenUsage?.[k]):undefined;
-  return {calls:match.length,reported:match.filter(r=>r.tokens!=null).length,tokens:sum(r=>r.tokens),
-    durationMs:sum(r=>r.duration),planningCalls:planning.length,planningTokens:sum(r=>!r.grantId && r.kind!=='media'?r.tokens:0),
-    failedCalls:match.filter(r=>r.result==='failed').length,input:detail('input'),output:detail('output'),cacheRead:detail('cacheRead'),
-    incomplete:partial||!demandId||match.filter(r=>!!r.grantId).length<workerCalls||match.some(r=>r.tokens==null&&!pending(r)),
-    rows:match.map(r=>({agent:r.agent,kind:r.kind,status:r.result,tokens:r.tokens,durationMs:r.duration,
-      ...(pending(r)?{inFlight:true as const}:{}),stage:r.grantId?'execution':r.kind==='media'?'media':'planning',input:r.tokenUsage?.input,output:r.tokenUsage?.output,
-      promptChars:r.contextChars?.prompt,cacheRead:r.tokenUsage?.cacheRead,cacheInInput:r.tokenUsage?.cacheInInput}))};
+export interface GoalUsageContext {
+  runIds?: readonly string[];
+  verifiedAt?: number;
+  checks?: readonly Check[];
 }
+
+// Each reservation is one call. Match all applicable IDs in a single pass,
+// never by task title, agent or timestamp (parallel calls may be identical).
+function linkedCalls(rows: UsageRecord[], grantId: string, demandId?: string, runIds?: readonly string[]) {
+  const runs = new Set(runIds?.filter(Boolean));
+  return [...new Set(rows)].filter(row => {
+    if (row.grantId && row.grantId !== grantId) return false;
+    if (row.demandId && demandId && row.demandId !== demandId) return false;
+    if (grantId && row.grantId === grantId) return true;
+    if (row.demandId) return row.demandId === demandId;
+    return !!row.runId && runs.has(row.runId);
+  }).sort((a, b) => a.start - b.start);
+}
+
+type GoalRow = GoalUsage['rows'][number];
+function phaseFor(row: UsageRecord): GoalRow['phase'] {
+  if (row.kind === 'media') return;
+  if (row.phase) return row.phase;
+  switch (row.kind) {
+    case 'repair': return 'repair';
+    case 'review': case 'adaptive': case 'tool-test': return 'verification';
+    case 'task': case 'direct': case 'conflict': return 'development';
+    default: return row.grantId || row.runId ? 'development' : undefined;
+  }
+}
+
+function count(value?: number) {
+  return value != null && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function describeCall(row: UsageRecord, live: boolean): GoalRow {
+  // A cumulative thread total without a baseline cannot be consumed as a
+  // fresh turn. Keep the original provider receipt in the underlying ledger.
+  const unknown = row.tokenUsage?.scope === 'unknown';
+  const usage = unknown ? undefined : row.tokenUsage;
+  const tokens = unknown ? undefined : count(row.tokens);
+  const phase = phaseFor(row);
+  const stage = row.kind === 'media' ? 'media' : phase ? 'execution' : 'planning';
+  const input = count(usage?.input);
+  const cacheRead = count(usage?.cacheRead);
+  let uncachedInput: number | undefined;
+  if (usage?.cacheInInput === false) uncachedInput = input;
+  if (usage?.cacheInInput === true && input != null && cacheRead != null && input >= cacheRead)
+    uncachedInput = input - cacheRead;
+  // A persisted "started" entry alone might have survived a crash.
+  const pending = live && stage === 'execution' && row.result === 'started' && row.inFlight === true && tokens == null;
+  return {
+    agent: row.agent, kind: row.kind, status: row.result, durationMs: row.duration, tokens, stage, phase,
+    ...(pending ? { inFlight: true as const } : {}), promptChars: row.contextChars?.prompt,
+    input, output: count(usage?.output), cacheRead, cacheInInput: usage?.cacheInInput,
+    uncachedInput, reasoning: count(usage?.reasoning),
+  };
+}
+
+export function goalTotals(
+  rows: UsageRecord[], grantId: string, demandId?: string, partial = false, workerCalls = 0,
+  context: GoalUsageContext = {},
+): GoalUsage {
+  const match = linkedCalls(rows, grantId, demandId, context.runIds);
+  const details = match.map(row => describeCall(row, (!!grantId && row.grantId === grantId) ||
+    (!!row.runId && !!context.runIds?.includes(row.runId))));
+  const planning = details.filter(row => row.stage === 'planning');
+  const execution = details.filter(row => row.stage === 'execution');
+  const missing = partial || !demandId || execution.length < workerCalls;
+  const detail = (key: 'input' | 'output' | 'cacheRead' | 'uncachedInput' | 'reasoning') => {
+    const known = details.flatMap(row => row[key] == null ? [] : [row[key]]);
+    return known.length ? known.reduce((sum, n) => sum + n, 0) : undefined;
+  };
+  const data: GoalUsage = {
+    calls: details.length, reported: details.filter(r => r.tokens != null).length,
+    tokens: details.reduce((sum, r) => sum + (r.tokens ?? 0), 0),
+    durationMs: details.reduce((sum, r) => sum + (r.durationMs ?? 0), 0),
+    planningCalls: planning.length, planningTokens: planning.reduce((sum, r) => sum + (r.tokens ?? 0), 0),
+    failedCalls: details.filter(r => r.status === 'failed').length,
+    input: detail('input'), output: detail('output'), cacheRead: detail('cacheRead'),
+    uncachedInput: detail('uncachedInput'), reasoning: detail('reasoning'),
+    incomplete: missing || details.some(r => r.tokens == null && !r.inFlight),
+    rows: details,
+  };
+  if (context.checks) data.localChecks = context.checks.filter(c =>
+    c.state === 'passed' || c.state === 'failed' || c.state === 'existing').length;
+  const verified = count(context.verifiedAt);
+  if (!missing && verified != null) {
+    const first = match.find(r => r.kind === 'task' && phaseFor(r) === 'development' && r.continuation !== 'steer');
+    if (first && (first.result !== 'started' || first.inFlight) && count(first.start) != null && first.start >= verified)
+      data.handoffMs = first.start - verified;
+  }
+  return data;
+}
+
 // Concurrent native processes overlap. Sum their union for wall-clock time;
 // the sum of individual durations is only an effort metric.
 export function usageTiming(rows:UsageRecord[], start:number, end:number) {
@@ -125,25 +200,47 @@ export function usageTiming(rows:UsageRecord[], start:number, end:number) {
   const elapsedMs=end-start;
   let cursor=start, occupied=0;
   for(const r of [...rows].sort((a,b)=>a.start-b.start)) {
-    if(r.duration==null||r.result==='started'||r.start<start||r.start+r.duration>end)return {elapsedMs};
+    if(!Number.isFinite(r.start)||r.duration==null||!Number.isFinite(r.duration)||r.duration<0||
+      r.result==='started'||r.start<start||r.start+r.duration>end)return {elapsedMs};
     const until=r.start+r.duration;
     occupied+=Math.max(0,until-Math.max(cursor,r.start));
     cursor=Math.max(cursor,until);
   }
   return {elapsedMs,overheadMs:elapsedMs-occupied};
 }
-export async function goalUsage(dir:string,record:CoordinationRecord,demandId?:string,localPlan=false,submitted?:string){
+
+function executionContext(record: CoordinationRecord, verifiedAt?: number): GoalUsageContext {
+  const checks = new Map<string, Check[]>();
+  for (const task of record.tasks ?? []) {
+    const round = task.round;
+    if (round?.id) checks.set(round.id, round.checks ?? []);
+  }
+  if (record.combination?.id) checks.set(record.combination.id, record.combination.checks ?? []);
+  const events = record.progress?.events ?? [];
+  return {
+    runIds: [...checks.keys(), ...events.flatMap(e => e.roundId ? [e.roundId] : [])],
+    verifiedAt, checks: checks.size ? [...checks.values()].flat() : undefined,
+  };
+}
+
+export async function goalUsage(
+  dir: string, record: CoordinationRecord, demandId?: string, localPlan = false, submitted?: string, verifiedAt?: number,
+) {
   try {
-    const report=await usageReport(dir,'month');
-    const data=goalTotals(report.records,record.grant.id,demandId,report.incomplete,record.calls);
-    if(localPlan)data.localPlan=true;
-    if(demandId && !data.planningCalls && !localPlan)data.incomplete=true;
-    if(record.ended && submitted && demandId){
-      const rows=report.records.filter(r=>r.grantId===record.grant.id||(!r.grantId&&r.demandId===demandId));
-      const times=usageTiming(rows,Date.parse(submitted),record.ended);
-      if(data.incomplete)delete times.overheadMs;
-      Object.assign(data,times);
+    const report = await usageReport(dir, 'month');
+    const start = submitted ? Date.parse(submitted) : undefined;
+    const validTime = verifiedAt != null && (start == null || verifiedAt >= start) &&
+      (record.ended == null || verifiedAt <= record.ended);
+    const context = executionContext(record, validTime ? verifiedAt : undefined);
+    const data = goalTotals(report.records, record.grant.id, demandId, report.incomplete, record.calls, context);
+    if (localPlan) data.localPlan = true;
+    if (demandId && !data.planningCalls && !localPlan) data.incomplete = true;
+    if (record.ended && start != null && demandId) {
+      const rows = linkedCalls(report.records, record.grant.id, demandId, context.runIds);
+      const times = usageTiming(rows, start, record.ended);
+      if (data.incomplete) delete times.overheadMs;
+      Object.assign(data, times);
     }
-    return data.calls || localPlan ? data:undefined;
-  }catch{return undefined;}
+    return data.calls || localPlan ? data : undefined;
+  } catch { return undefined; }
 }
