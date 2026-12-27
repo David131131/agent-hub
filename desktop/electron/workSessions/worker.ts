@@ -24,7 +24,7 @@ import { workRoot } from '../../../src/core/review.js';
 import { checkBudget, withTurnLimit } from '../../../src/core/usageStore.js';
 import { checkStatus, discoverChecks, verify } from '../../../src/core/verification.js';
 import { validationAdvice } from '../../../src/core/validationAdvice.js';
-import { checkAssets } from './assetChecks.js';
+import { approvedCopy, checkAssets } from './assetChecks.js';
 import {
   nativeCapabilities,
   runNativeTurn,
@@ -116,7 +116,13 @@ export async function perform(input: Input) {
 async function performRound(input: Input, progress: ReturnType<typeof workProgress>) {
   const { sessions, dir, cid, item, round, target, signal, save, notify, confirm } = input;
   const resources = input.files?.filter(f => resourceOnly(target.member.id, f.name)) ?? [];
-  if (resources.length && (input.binding || target.member.engine !== 'native')) throw stale();
+  if (resources.length && target.member.engine !== 'native') throw stale();
+  if (resources.length && input.binding) {
+    const file=input.binding.primaryImage;
+    if (!file || !approvedCopy(input.binding,target.member.id,resources) ||
+      !Buffer.from(await file.bytes()).equals(resources[0].bytes)) throw stale();
+    signal.throwIfAborted();
+  }
   const { session } = item;
   const { hub, mode, approve, ask } = sessions.repairContext(dir, cid);
   const { member, recipient, version } = target;
@@ -325,10 +331,13 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
         validationAdvice(member.id,round.prompt,{
           checks:hub.config.verification.enabled,
           page:!!input.binding?.batchPage && hub.config.verification.browserChecks !== false,
-          image:!!input.binding?.primaryImage && !!input.files?.length && !resumeId,
+          image:!!input.binding?.primaryImage && input.binding.primaryImage.name===input.files?.[0]?.name && !resumeId,
           repair:pin?.kind==='repair',
         }),
       );
+      // Keep the task reservation and native identity for a repair. Only its
+      // attribution within the request changes.
+      if (pin?.kind==='repair') tag.phase='repair';
       const priorUsage = checkout.codexUsage;
       const codex: CodexMeter = { version, thread: resumeId, total: resumeId ? priorUsage : undefined };
       const sharedSlot = {

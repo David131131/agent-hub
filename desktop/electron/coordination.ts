@@ -175,6 +175,7 @@ export function approvalText(dir: string, setup: CoordinationSetup, grant: Coord
 
 export type ImageConfirm = (title:string,detail:string,signal:AbortSignal)=>Promise<ImageDecision>;
 type ApprovedImage = {
+  signal:AbortSignal;
   demandId:string; userId:string; artist:AgentId; deadline:number; config:string;
   route:string; pins:ReferencePin[]; decisionAt:number;
 };
@@ -339,10 +340,11 @@ export class LeadCoordinator {
     } catch { signal.throwIfAborted(); return; }
     const {setup,plan}=prepared;
     const tasks=setup.suggested.tasks;
+    const fileOnly = tasks.length===1 && providerId(tasks[0].member)==='dsh';
     if (setup.blocked || !setup.base || !setup.ref || references.length>=5 ||
         (setup.remaining!=null && setup.remaining<tasks.length+1) ||
-        tasks.some((t,i)=>t.member!==plan.tasks[i].agent || !acceptsReference(t.member,'output.png') ||
-          !setup.members.some(m=>m.id===t.member && !m.blocked && m.engine==='native' && m.images))) return;
+        tasks.some((t,i)=>t.member!==plan.tasks[i].agent || (!fileOnly && !acceptsReference(t.member,'output.png')) ||
+          !setup.members.some(m=>m.id===t.member && !m.blocked && m.engine==='native' && (m.images || fileOnly)))) return;
     const config = settings(dir);
     const single = tasks.length===1;
     const repairs = single && config.verification.enabled && config.verification.maxRepairRounds > 0 &&
@@ -362,6 +364,7 @@ export class LeadCoordinator {
       request.input.length ? tr('生图参考')+' · '+request.input.join(' / ') : tr('仅发送下列生图描述'),
       request.prompt,
       tr('新图接收者')+' · '+[...new Set(bound.map(t=>t.label))].join(' / '),
+      ...(fileOnly ? [tr('仅作资源文件，可复制到开发副本，不按多模态输入解析。')] : []),
       ...(references.length ? [tr('另行转交已选择的原件'), ...bound.map(t=>referenceLine(t.member,references))] : []),
       tr('以下开发授权只对这次生成的图片生效。生成失败、重启或内容变化后需要重新确认。'),
       ...(this.batchPage && config.verification.enabled && config.verification.browserChecks!==false ? [tr('如有静态首页，将在离线隔离页面检查布局、控制台和播放控件。')] : []),
@@ -373,7 +376,7 @@ export class LeadCoordinator {
     signal.throwIfAborted();
     if (answer!=='develop') return {decision:answer==='image'?'image':'cancel'};
     const decisionAt=Date.now();
-    const approved:ApprovedImage={artist,demandId,userId,config:configKey,route,pins:references,
+    const approved:ApprovedImage={artist,demandId,userId,signal,config:configKey,route,pins:references,
       decisionAt, deadline:decisionAt+choice.minutes*60000};
     let spent=false;
     return {decision:'develop',authorizedAt:decisionAt,start:async message=>{
@@ -397,11 +400,14 @@ export class LeadCoordinator {
     const user=workspace.state.messages.slice(0,workspace.state.messages.indexOf(message)).reverse().find(m=>m.role==='user');
     const isImage=primary?.kind==='image' && primary.id===message.artifact?.id &&
       (message.imageJob?.status==='generated' || message.imageJob?.flow?.state==='recovered');
+    const single=grant.tasks.length===1 && grant.tasks[0].member;
+    const copyFor=single && providerId(single)==='dsh' && !grant.backupMembers?.length ? single : undefined;
     return {
       batchPage:settings(dir).verification.browserChecks===false ? undefined : this.batchPage,
       primaryImage:isImage ? {
+        name:primary.name,copyFor,
         exact:grant.tasks.length===1 && !!user && requestsOriginal(user.content) &&
-          acceptsReference(grant.tasks[0].member,primary.name),
+          (!!copyFor || acceptsReference(grant.tasks[0].member,primary.name)),
         bytes:async()=> (await resolveSealedChatFiles(dir,grant.projectKey,grant.conversationId,[primary]))[0].bytes,
       } : undefined,
     };
@@ -418,6 +424,7 @@ export class LeadCoordinator {
     const { setup, plan, authorization, references } = await this.prepare(dir, cid, mid);
     const matchImage = (current:typeof setup, currentPlan:Plan, pins:ReferencePin[]) => {
       if (!image) return;
+      image.signal.throwIfAborted();
       const {workspace,message}=this.context(dir,cid,mid);
       const user=workspace.state.messages.at(-2);
       if (draft || image.deadline<=Date.now() || image.decisionAt>Date.now() ||
@@ -434,6 +441,7 @@ export class LeadCoordinator {
     else if (setup.revision !== action.revision) throw changed();
     if (setup.blocked && !(draft && setup.draftOnly)) throw Error(setup.blocked);
     const verify = () => {
+      image?.signal.throwIfAborted();
       this.sessions.assertFree(dir);
       if (this.work.isCoordinating(dir)) throw Error('本项目已有协调任务。');
       if (!draft) checkBudget(dir, action.choice.strategy==='solo'||action.choice.strategy==='review'?1:action.choice.tasks.length);
@@ -464,6 +472,7 @@ export class LeadCoordinator {
         t.candidateHead = setup.sessions.find((s) => s.id === t.sessionId)?.candidateHead;
         if (!t.candidateHead) throw changed();
       }
+    const extra=draft ? undefined : this.extraChecks(dir,grant,references);
     if (!draft) {
       for (const t of tasks)
         if (t.sessionId && t.candidateId) {
@@ -471,7 +480,7 @@ export class LeadCoordinator {
           if (pin.key !== grant.projectKey || pin.base !== grant.base || pin.ref !== grant.ref) throw changed();
           if (t.candidateHead !== pin.head) throw changed();
         }
-      if (!image && !(await this.confirm(approvalReferences(grant, references) +
+      if (!image && !(await this.confirm(approvalReferences(grant, references,extra?.primaryImage?.copyFor) +
         (this.batchPage && settings(dir).verification.enabled && settings(dir).verification.browserChecks!==false ?
           tr('如有静态首页，将在离线隔离页面检查布局、控制台和播放控件。')+'\n\n' : '') +
         approvalText(dir, setup, grant)))) throw Error('已取消，没有开始协调。');
@@ -483,6 +492,7 @@ export class LeadCoordinator {
     grant.expiresAt = image?.deadline ?? Date.now() + grant.minutes * 60000;
     let claimed = false;
     const check = () => {
+      image?.signal.throwIfAborted();
       const { message, identity, workspace } = this.context(dir, cid, mid);
       if (claimed) {
         if (message.coordinationId !== grant.id) throw changed();
@@ -508,8 +518,8 @@ export class LeadCoordinator {
       dir,
       grant,
       {
-        references: draft ? undefined : referenceDispatch(dir, grant, references),
-        ...(!draft && this.extraChecks(dir,grant,references)),
+        references: draft ? undefined : referenceDispatch(dir, grant, references,extra?.primaryImage?.copyFor),
+        ...extra,
         confirmBudget: async (used, missing, member, signal) => {
           check();
           const yes = await this.confirm([
@@ -550,12 +560,13 @@ export class LeadCoordinator {
       const state=this.work.command(dir,{type:'list'});
       const {workspace, message} = this.context(dir,cid,mid);
       const references = boundReferences(workspace.state, message);
+      const extra=this.extraChecks(dir,grant,references);
       const remaining=grant.tasks.slice(progress.current);
       if(remaining.some(t=>t.lastId || t.sessionId || t.candidateId ||
         !state.members.some(m=>m.id===t.member && m.fingerprint===t.fingerprint && !m.blocked)))throw changed();
       checkBudget(dir,remaining.length);
       if(!await this.confirm([
-        ...(references.length ? [approvalReferences(grant, references)] : []),
+        ...(references.length ? [approvalReferences(grant, references,extra.primaryImage?.copyFor)] : []),
         ...(this.batchPage && settings(dir).verification.enabled && settings(dir).verification.browserChecks!==false
           ? [tr('如有静态首页，将在离线隔离页面检查布局、控制台和播放控件。')] : []),
         tr('恢复未派发的阶段，不重做已完成的工作。'),dir,grant.goal,
@@ -567,8 +578,8 @@ export class LeadCoordinator {
       ].join('\n\n'))) throw Error(tr('已取消恢复。'));
       check();
       return await this.work.recoverGoal(dir,record,{
-        references: referenceDispatch(dir, grant, references),
-        ...this.extraChecks(dir,grant,references),
+        references: referenceDispatch(dir, grant, references,extra.primaryImage?.copyFor),
+        ...extra,
         claim:()=>{throw changed();},validate:async()=>check(),
         confirmBudget:async(used,_,member,signal)=>{
           check();
@@ -613,7 +624,8 @@ export class LeadCoordinator {
     const advised=this.advise(dir,cid,mid,result);
     const {message,workspace}=this.context(dir,cid,mid);
     const submitted=message.demandId && workspace.state.messages.find(m=>m.role==='user'&&m.demandId===message.demandId)?.timestamp;
-    const usage=await goalUsage(dir,result,message.demandId,message.leadRoute?.level==='local',submitted);
+    const usage=await goalUsage(dir,result,message.demandId,message.leadRoute?.level==='local',submitted,
+      message.imageJob?.flow?.verifiedAt);
     return {...advised, usage};
   }
   private async execute(dir: string, cid: string, mid: string, input: CoordinationAction) {

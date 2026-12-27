@@ -386,6 +386,8 @@ export interface ChatMessage {
   references?: import('./references.js').ReferencePin[];
   leadRoute?: Omit<import('./leadRouting.js').LeadRoute,'request'>;
   planningUsage?: import('./coordination.js').GoalUsage;
+  /** Last classic run of this plan, used only to attribute resumed work. */
+  executionRunId?: string;
   demandId?: string;
   leadSkills?: string[];
   assistance?: import('../../../src/core/assistance.js').AssistanceHistory;

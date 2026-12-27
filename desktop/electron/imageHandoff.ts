@@ -40,11 +40,15 @@ export function followUpPlan(text: string, available: readonly AgentId[]): Plan 
   if (leadIntent(text) !== 'normal' || text.length > 14500 ||
       /[?？]|不用|不需要|不要(?:让|安排|再|开发|实现)|不(?:让|安排|开发|实现)|禁止|不必|无需(?:让|安排|再|开发|实现)|\b(?:no coding|don.t|do not|never|without (?:coding|developing))\b/iu.test(text)) return null;
   const plain = text.replace(/\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\x60\n]*\x60|^\s*>.*$|“[^”\n]*”|「[^」\n]*」|"[^"\n]*"/gm, ' ');
-  const next = plain.split(/然后|接着|之后|再让|再由|\b(?:then|afterwards|next)\b/iu).slice(1).join(' ');
-  const matches = [...next.matchAll(/(?:^|[^a-z])@?(claude|codex|gemini|dsh|kimi)(?=$|[^a-z])/giu)];
-  if (matches.length !== 1 || !/(?:开发|实现|接入|集成|搭建|制作网页|制作网站|写代码|做网站|做网页|\b(?:implement|develop|build|code|integrate)\b)/iu.test(next) ||
-      /@[\p{L}\p{N}_-]+@|(?:claude|codex|gemini|dsh|kimi)@/iu.test(next)) return null;
-  const candidates = available.filter(id => providerId(id) === matches[0][1].toLowerCase() && supportsRole(id, 'worker'));
+  // Only an affirmative, adjacent recipient + verb counts. Mentions in a
+  // later sentence, read-only requests and countermanded tasks are not work.
+  const next = plain.split(/然后|接着|之后|再让|再由|\b(?:then|afterwards|next)\b/iu).slice(1).join(' ').trim();
+  if (!next || /(?:先别|暂缓|先不|暂不|暂时不|不准|只读|勿让|别让|别由|不要由|不得(?:让|安排|开发|实现)|稍后再议|等我(?:确认|通知)|(?:只|仅)(?:作|做|进行)?(?:评审|审查|评估|讨论|分析|规划)|\b(?:review only|only review|read.only|not yet|wait for|hold off)\b)/iu.test(next)) return null;
+  const owner = /^[,，：:\s]*(?:只|仅)?(?:请|交给|交由|安排|让|由|请让|have|ask|assign(?: it)? to|let)?\s*@?(claude|codex|gemini|dsh|kimi)(?![a-z0-9_@.-])\s*(?:(?:负责|来|帮我|直接|继续|一个|一项|单独|独立|to|will)\s*){0,3}(?:开发(?!团队|人员)|实现|接入|集成|搭建|制作网页|制作网站|写代码|做网站|做网页|implement\b|develop\b|build\b|code\b|integrate\b)/iu.exec(next);
+  if (!owner) return null;
+  const rest=next.slice(owner[0].length).replace(/(?:本轮|刚才|刚刚|上述|这次)\s*(?:gemini|codex)\s*(?:生成的?|提供的?)?\s*(?:新图|原图|图片|插画|图像|海报|素材|封面)/giu,' ');
+  if (/(?:^|[^a-z])@?(?:claude|codex|gemini|dsh|kimi)(?=$|[^a-z])/iu.test(rest)) return null;
+  const candidates = available.filter(id => providerId(id) === owner[1].toLowerCase() && supportsRole(id, 'worker'));
   if (candidates.length !== 1) return null;
   const title = tr('使用新图完成后续开发');
   return { goal:title, summary:title, tasks:[{

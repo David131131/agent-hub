@@ -6,6 +6,7 @@ import { Coordinations, type Binding, type CoordinationHooks } from './coordinat
 import { checkAgain, pinCandidate } from './recheck.js';
 import type { Upload } from '../../../src/core/mediaTypes.js';
 import { acceptsReference, resourceOnly } from '../../../src/core/references/capabilities.js';
+import { approvedCopy } from './assetChecks.js';
 import { checkFiles } from '../../../src/core/attachments.js';
 import { combine, prepareCombination } from './combine.js';
 import { checkTransfer, editGroup, groupOwner, groupView, inheritedSource } from './groups.js';
@@ -565,9 +566,11 @@ export class WorkCenter {
       if (files) checkFiles(files, 'chat');
       const opaque = files?.filter(f => !acceptsReference(target.member.id, f.name)) ?? [];
       if (opaque.length) {
-        // A manual work session has a separate approval for opaque resources.
-        // A plan, handoff, consultation or Hub tool loop cannot opt in.
-        if (action.allowResources !== true || binding || target.member.engine !== 'native' ||
+        // A manual session needs the existing separate approval. Coordination
+        // can only provide the one host-pinned output authorized for DSH.
+        const allowed = binding ? action.allowResources===undefined && approvedCopy(binding,target.member.id,opaque)
+          : action.allowResources===true;
+        if (!allowed || target.member.engine !== 'native' ||
             opaque.some(f => !resourceOnly(target.member.id, f.name)))
           throw Error('当前成员不支持此类原件，不会转交其他成员解析。');
       } else if (action.allowResources !== undefined) throw stale();

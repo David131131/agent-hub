@@ -7,7 +7,7 @@ import { AssistanceQueue, type HelpTools } from './assistance.js';
 import { questionSchema, type HelpRecipient, type HelpResponse, type Interaction, type RecipientIdentity } from '../../src/core/assistance.js';
 import { randomUUID as newDemand } from 'node:crypto';
 import { decideRoute, localPlan, projectHints } from './leadRouting.js';
-import { goalTotals } from './strategy.js';
+import { goalTotals, goalUsageForRun } from './strategy.js';
 import { tr } from '../src/i18n/index.js';
 import type { ChatMessage } from '../src/shared/types.js';
 import { targets } from './workSessions/worker.js';
@@ -142,6 +142,9 @@ export class ProjectSessions {
   coordinating: (dir:string) => boolean = () => false;
   proposeHandoff?: ProposeHandoff;
   private imageImports = new Set<string>();
+  // The Lead turn ends before the work ledger can claim a generated image.
+  // A stop in that interval must still revoke the one-use authorization.
+  private handoffs = new Map<AbortController,{path:string;jobId?:string|null}>();
 
   async recoverImagePlan(dir:string, cid:string, mid:string, file:import('../../src/core/mediaTypes.js').Upload) {
     const {workspace,identity} = this.coordinationContext(dir,cid);
@@ -239,10 +242,11 @@ export class ProjectSessions {
   }
 
   get busy() {
-    return this.singleWorkers.size>0 || this.consultations.busy || [...this.sessions.values()].some((s) => s.workspace.busy || this.coordinating(s.workspace.state.path));
+    return this.handoffs.size>0 || this.singleWorkers.size>0 || this.consultations.busy || [...this.sessions.values()].some((s) => s.workspace.busy || this.coordinating(s.workspace.state.path));
   }
 
   stopAll() {
+    for (const controller of this.handoffs.keys()) controller.abort();
     for(const lock of this.singleWorkers.values())for(const controller of lock.controllers.values())controller.abort();
     this.consultations.stopAll();
     for (const { workspace } of this.sessions.values()) {
@@ -620,6 +624,8 @@ export class ProjectSessions {
   action(dir: string, action: WorkspaceAction) {
     // A moved or removed directory must never prevent stopping its existing job.
     if (action.type === 'stop') {
+      for (const [controller,recipient] of this.handoffs)
+        if (recipient.jobId===action.jobId && recipient.path===pathFor(dir)) controller.abort();
       this.sessions.get(pathFor(dir))?.workspace.action(action, () => {});
       return;
     }
@@ -709,6 +715,7 @@ export class ProjectSessions {
     const scope: {id:string;skills:import('../../src/core/leadSkills/index.js').LeadSkill[];
       route?:ChatMessage['leadRoute']; lightIndex?:string; usage?:ChatMessage['planningUsage']} = { id:id && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id) ? id : newDemand(), skills:[] };
     let automatic: ImageApproval | undefined;
+    let handoff: AbortController | undefined;
     let staged: ChatMessage | undefined;
     return workspace.chat(
       text,
@@ -860,10 +867,13 @@ export class ProjectSessions {
           staged = makeImageCheckpoint(workspace.state,session.identity,user,turn.image.agent,proposal,selected,turn.agent);
           if (this.proposeHandoff) {
             onActivity(tr('核对生图与开发分工'),turn.image.agent);
+            handoff=new AbortController();
+            this.handoffs.set(handoff,{path:pathFor(dir),jobId:workspace.state.jobId});
             automatic = await this.proposeHandoff({
               dir,cid,userId:user.id, demandId:scope.id, plan:proposal,references:selected,
               artist:turn.image.agent,prompt:turn.image.prompt,
-              input:media?.shareReferences ? media.files.filter(f=>inputKind(f.name)==='image').map(f=>f.name) : [], signal,
+              input:media?.shareReferences ? media.files.filter(f=>inputKind(f.name)==='image').map(f=>f.name) : [],
+              signal:AbortSignal.any([signal,handoff.signal]),
             });
             signal.throwIfAborted();
           }
@@ -948,14 +958,14 @@ export class ProjectSessions {
       if (!automatic?.start || !staged || !message || message.id!==staged.id || !message.plan ||
           message.imageJob?.flow?.state!=='ready' || message.demandId!==scope.id) return;
       try {
-        if (workspace.state.saveError) throw Error();
+        if (workspace.state.saveError || handoff?.signal.aborted) throw Error();
         await automatic.start(message);
       } catch {
         // The durable claim takes precedence over a late failure. Never
         // retry a possibly dispatched task or replace a completed candidate.
         workspace.markHandoffIssue(message.id,'图片已保留，自动交接未启动。请核对项目、成员和预算后确认计划。');
       }
-    });
+    }).finally(()=>{ if(handoff)this.handoffs.delete(handoff); });
   }
 
   controlTask(dir: string, cid: string, command: TaskCommand) {
@@ -999,6 +1009,12 @@ export class ProjectSessions {
     const adaptive =
       workspace.state.messages.find((m) => m.id === messageId)?.adaptive ?? hub.config.adaptivePlanning.enabled;
     const cap = hub.config.adaptivePlanning.maxReviews;
+    const previousRun = resumeId ?? retryId;
+    const origins = workspace.state.messages.filter(m=>m.role==='lead' && m.plan &&
+      !m.coordinationId && (previousRun ? m.executionRunId===previousRun : m.id===messageId));
+    const source = origins.length===1 ? origins[0] : undefined;
+    const demandId = source?.demandId;
+    const submitted = demandId && workspace.state.messages.find(m=>m.role==='user' && m.demandId===demandId)?.timestamp;
     const reviewsLeft = recovery
       ? Math.max(0, Math.min(cap, recovery.data.reviewLimit ?? 0) - (recovery.data.planReviews?.length ?? 0))
       : adaptive
@@ -1029,7 +1045,7 @@ export class ProjectSessions {
         session.controls = controls;
         const conversationId = workspace.state.conversationId;
         let archive: Promise<void> | undefined;
-        const result = await hub.execute(plan, {
+        const execute = () => hub.execute(plan, {
           taskReferences: !references.length ? undefined : async (taskId, member, taskSignal) => {
             const active = taskSignal ?? signal;
             const recipient = leadRecipient(hub.config, member).recipient;
@@ -1078,13 +1094,19 @@ export class ProjectSessions {
           routingPool: this.routing,
           routingHistory: signals.history,
           overrides: resumeId ? undefined : overrides,
-        }).finally(() => {
+        });
+        const result = await (demandId ? demand.run({id:demandId,skills:[]},execute) : execute()).finally(() => {
           if (session.controls === controls) session.controls = undefined;
         });
         await archive;
         return { ...result, totalCostUsd: hub.lead.totalCostUsd };
       },
       () => this.routing.snapshot(hub.cwd, hub.config),
+      source && demandId ? {
+        messageId:source.id,
+        summarize:runId=>goalUsageForRun(dir,demandId,runId,submitted,Date.now(),source.leadRoute?.level==='local',
+          source.imageJob?.flow?.verifiedAt,workspace.state.delivery?.verification.checks),
+      } : undefined,
     );
   }
 

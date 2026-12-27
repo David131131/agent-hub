@@ -219,9 +219,13 @@ const pendingImage = z.object({
 }).strict();
 const references = z.array(referencePin).min(1).max(5);
 const planningUsage=z.object({
+  localPlan:z.boolean().optional(),elapsedMs:count.optional(),overheadMs:count.optional(),
+  uncachedInput:count.optional(),reasoning:count.optional(),localChecks:count.optional(),handoffMs:count.optional(),
   calls:count, reported:count, tokens:count, input:count.optional(), output:count.optional(), cacheRead:count.optional(),
   durationMs:count, planningTokens:count, planningCalls:count, failedCalls:count, incomplete:z.boolean(),
   rows:z.array(z.object({agent:z.custom(isAgentId),kind:z.string(),status:z.string(),tokens:count.optional(),
+    phase:z.enum(['development','repair','verification']).optional(),inFlight:z.literal(true).optional(),
+    uncachedInput:count.optional(),reasoning:count.optional(),
     durationMs:count.optional(),cacheRead:count.optional(),stage:z.enum(['planning','media','execution']).optional(),
     input:count.optional(),output:count.optional(),cacheInInput:z.boolean().optional(),promptChars:count.optional()})),
 });
@@ -251,6 +255,8 @@ export function parseConversation(raw: string, id?: string, allowLegacy = false)
            m.pendingImage.conversationId !== chat.conversationId || !!m.plan || !!m.coordinationId)) ||
         (m.references !== undefined && !references.safeParse(m.references).success) ||
         (m.planningUsage !== undefined && !planningUsage.safeParse(m.planningUsage).success) ||
+        (m.executionRunId !== undefined && (m.role!=='lead' || !m.plan || typeof m.executionRunId!=='string' ||
+          !/^[a-zA-Z0-9_-]{1,128}$/.test(m.executionRunId))) ||
         (m.leadRoute !== undefined && (!leadRoute.safeParse(m.leadRoute).success ||
           (m.leadRoute.level==='local' && (!m.leadRoute.member || m.plan?.tasks?.length!==1 ||
             typeof m.plan.tasks[0]?.instructions!=='string')))) ||

@@ -1,6 +1,6 @@
 import { validateSelection, type Upload } from '../../src/core/mediaTypes.js';
 import { acceptsReference } from '../../src/core/references/capabilities.js';
-import { agentMeta, type AgentId } from '../../src/core/registry.js';
+import { agentMeta, providerId, type AgentId } from '../../src/core/registry.js';
 import { tr } from '../src/i18n/index.js';
 import type { ChatMessage, WorkspaceState } from '../src/shared/types.js';
 import type { ReferencePin } from '../src/shared/references.js';
@@ -45,10 +45,13 @@ function recipients(grant: CoordinationGrant) {
   return new Set([...grant.tasks.map(t => t.member), ...(grant.backupMembers ?? []).map(m => m.id)]);
 }
 
-export function approvalReferences(grant: CoordinationGrant, refs: ReferencePin[]) {
+export function approvalReferences(grant: CoordinationGrant, refs: ReferencePin[], copyFor?: AgentId) {
   if (!refs.length) return '';
   return [tr('以下参考原件可发送给本次任务及授权交接的成员。'),
-    ...[...recipients(grant)].map(member => referenceLine(member, refs)), ''].join('\n\n');
+    ...[...recipients(grant)].map(member => member===copyFor ?
+      [agentMeta(member).name+' · '+refs[0].name, tr('仅作资源文件，可复制到开发副本，不按多模态输入解析。'),
+        ...(refs.length>1 ? [referenceLine(member,refs.slice(1))] : [])].join('\n') :
+      referenceLine(member, refs)), ''].join('\n\n');
 }
 
 export async function readForTask(dir: string, projectKey: string, refs: ReferencePin[], member: AgentId, signal?: AbortSignal) {
@@ -60,11 +63,20 @@ export async function readForTask(dir: string, projectKey: string, refs: Referen
   return files;
 }
 
-export function referenceDispatch(dir: string, grant: CoordinationGrant, refs: ReferencePin[]) {
+export function referenceDispatch(dir: string, grant: CoordinationGrant, refs: ReferencePin[], copyFor?: AgentId) {
   if (!refs.length) return;
   const authorized = recipients(grant);
   return (member: AgentId, signal: AbortSignal): Promise<Upload[]> => {
     if (!authorized.has(member)) throw stale();
+    // Only the generated (or explicitly restored) image can be a file
+    // resource. Never convert the user's other originals to opaque inputs.
+    if (member===copyFor) {
+      if (providerId(member)!=='dsh' || refs[0].kind!=='image' || grant.tasks.length!==1 ||
+          grant.tasks[0].member!==member || grant.backupMembers?.length) throw stale();
+      signal.throwIfAborted();
+      return resolveSealedChatFiles(dir,grant.projectKey,grant.conversationId,
+        [refs[0],...refs.slice(1).filter(r=>acceptsReference(member,r.name))]);
+    }
     return readForTask(dir, grant.projectKey, refs, member, signal);
   };
 }

@@ -5,12 +5,22 @@ import { runCommand } from '../../../src/core/exec.js';
 import { objectId } from '../../../src/core/review.js';
 import type { Check } from '../../../src/core/verification.js';
 import type { Binding } from './coordination.js';
+import { providerId, type AgentId } from '../../../src/core/registry.js';
+import type { Upload } from '../../../src/core/mediaTypes.js';
 import { assertProject, projectKey } from '../../../src/core/projectIdentity.js';
 
 export interface ApprovedImageFile {
+  copyFor?:AgentId;
+  name:string;
   /** The file may be used for inspiration or transformed unless exact copying was requested. */
   exact:boolean;
   bytes:()=>Promise<Uint8Array>;
+}
+
+// A renderer-supplied allowResources flag never authorizes a coordinator.
+export function approvedCopy(binding:Binding | undefined, member:AgentId, files:Upload[]) {
+  const pin=binding?.primaryImage;
+  return !!pin && member===pin.copyFor && providerId(member)==='dsh' && files.length===1 && files[0].name===pin.name;
 }
 
 export function requestsOriginal(text:string) {

@@ -619,10 +619,18 @@ export class ProjectWorkspace {
       ctx: JobContext<HubEvent> & { signals: RoutingSignals; overrides: ChatMessage['overrides'] },
     ) => Promise<ExecuteResponse>,
     getRouting?: () => Promise<RoutingSignals>,
+    usage?: {messageId:string; summarize:(runId:string)=>Promise<ChatMessage['planningUsage']>},
   ) {
     const overrides = this.current.messages.find((m) => m.id === messageId)?.overrides;
     const controller = this.begin('running', { phase: '检查工作区' });
     let started = false;
+    const withUsage = async (messages:ChatMessage[]) => {
+      const id = this.current.runId;
+      if (!started || !usage || !id) return messages;
+      const data = await usage.summarize(id).catch(()=>undefined);
+      if (!data || this.controller!==controller || this.current.runId!==id) return messages;
+      return messages.map(m=>m.id===usage.messageId && m.executionRunId===id ? {...m,planningUsage:data} : m);
+    };
     try {
       const signals = getRouting ? await getRouting() : {};
       controller.signal.throwIfAborted();
@@ -660,7 +668,8 @@ export class ProjectWorkspace {
                 delivery: undefined,
                 lastReview: undefined,
                 lastReviewer: undefined,
-                messages: decision(this.current.messages, messageId, 'running'),
+                messages: decision(this.current.messages, messageId, 'running').map(m=>
+                  m.id===usage?.messageId ? {...m,executionRunId:e.runId} : m),
               },
               true,
               'run-start',
@@ -692,7 +701,7 @@ export class ProjectWorkspace {
           } else this.onRun(e);
         },
       });
-      const messages = decision(this.current.messages, messageId, 'executed');
+      const messages = await withUsage(decision(this.current.messages, messageId, 'executed'));
       const { delivery, runId } = res.run;
       const completed = messages.find((m) => m.id === messageId);
       if (completed) {
@@ -733,7 +742,7 @@ export class ProjectWorkspace {
         this.finish(undefined, {});
         throw err;
       }
-      const messages = decision(this.current.messages, messageId, started ? 'executed' : 'pending');
+      const messages = await withUsage(decision(this.current.messages, messageId, started ? 'executed' : 'pending'));
       messages.push(message('system', stopped ? '已停止执行。' : '执行失败：' + error, { isError: !stopped }));
       const liveTasks = this.current.liveTasks.map((t) =>
         started && (t.status === 'queued' || t.status === 'running' || t.status === 'merging')
