@@ -2,8 +2,10 @@ import type { UsageTag } from '../../../src/core/usage.js';
 import type { WorkRound } from '../../src/shared/workSessions.js';
 import { redactText } from '../runtime/process.js';
 
+// The fallback also serves native mode and disabled verification. It must
+// not add pacing suggestions, especially for intentional repeated trials.
 const instructions =
-  '遵守项目规则和授权，保留已有成果，仅改当前隔离目录。不自行发布、切换分支或安装依赖。优先定位指定文件，相关读取尽量合并。只看必要输出，未改动时避免重复同一检查。简述影响、失败和未验证项，按需详答。需用户操作时请求协助。';
+  '遵守项目规则和授权，保留已有成果，仅改当前隔离目录。不自行发布、切换分支或安装依赖。简述影响、失败和未验证项，按需详答。需用户操作时请求协助。';
 // A planned round already has explicit scope, batching and evidence rules.
 // In particular, don't discourage a repeated check requested by the user.
 const plannedInstructions =

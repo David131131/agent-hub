@@ -55,6 +55,29 @@ it('uses the whole current request, keeps permission rules and does not duplicat
   expect(tag).toMatchObject({ continuation: 'native', contextChars: { summary: 0, attachments: 0 } });
   expect(JSON.stringify(tag)).not.toContain(task.prompt);
 });
+it('leaves test pacing to the official agent in native mode or when automatic guidance is off', ({ onTestFinished }) => {
+  const home = tempDir();
+  vi.stubEnv('AGENT_HUB_HOME', home);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+  const request = '复现播放器卡顿。原地连续执行 4 次，保留每轮记录。';
+  for (const options of [{enabled: true, mode: 'native'}, {enabled: false, mode: 'smart'}] as const) {
+    const v = validationPlan(request, options, { page: true, extended: true }, []);
+    for (const image of [true, false]) {
+      const text = validationAdvice('gemini', request, { ...v.advice, image });
+      const { prompt } = workPrompt(round(request), [], undefined, undefined, undefined, false, {
+        planned: !!v.advice.coverage, text,
+      });
+      expect(prompt.endsWith(request)).toBe(true);
+      expect(prompt).not.toMatch(/避免重复同一检查|相关读取尽量合并|证据充分即交付|批跑关联测试/);
+      expect(prompt.includes('勿再次生图')).toBe(image);
+      expect(prompt).toContain('未验证项');
+      expect(prompt).toContain('不自行发布、切换分支或安装依赖');
+    }
+  }
+});
 it('keeps the original task and permission boundaries while taking a single set of verification rules', ({ onTestFinished }) => {
   const home = tempDir();
   vi.stubEnv('AGENT_HUB_HOME', home);
