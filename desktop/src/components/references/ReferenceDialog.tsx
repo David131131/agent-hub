@@ -7,7 +7,7 @@ import { Button } from '../ui/Button';
 import { AgentSprite } from '../pixel/AgentSprite';
 import { shouldShowMascot, useMascotMode } from '../pixel/registry';
 import type { Request, ReferencePickerProps } from './ReferencePicker';
-import { fileAccept, formats, pinKey, selectionIssue, sizeLabel, uploads, visibleItem, asFile } from './model';
+import { fileAccept, formats, pinKey, selectionIssue, sizeLabel, uploads, visibleItem, asFile, libraryMessage, warningText } from './model';
 import { useListing } from './useListing';
 import { Preview, ReferenceIcon } from './Preview';
 
@@ -69,7 +69,7 @@ export function ReferenceDialog(props: Props) {
     working(true);
     clear();
     try { await action(); }
-    catch { if (live.current) fail(fallback); }
+    catch (e) { if (live.current) fail(libraryMessage(e, fallback)); }
     finally { lock.current = false; if (live.current) working(false); }
   }
 
@@ -85,7 +85,8 @@ export function ReferenceDialog(props: Props) {
       focus();
       setQuery('');
       list.reload();
-      notify(result.warning ? tr(result.warning) : tr("已存入项目素材，勾选后可加入草稿。"));
+      if (result.warning) fail(warningText(result.warning));
+      else notify(tr("已存入项目素材，勾选后可加入草稿。"));
     }, tr("添加素材失败，请检查文件后重试。"));
   }
 
@@ -99,7 +100,8 @@ export function ReferenceDialog(props: Props) {
         focus();
         list.reload();
       }
-      notify(result.warning ? tr(result.warning) : project ? tr("已从项目素材移除。") : tr("已转存到项目素材。"));
+      if (result.warning) fail(warningText(result.warning));
+      else notify(project ? tr("已从项目素材移除。") : tr("已转存到项目素材。"));
     }, tr("未能更新素材，请刷新后重试。"));
   }
 
@@ -108,7 +110,7 @@ export function ReferenceDialog(props: Props) {
     void run(async () => {
       // Read the exact revision again for attachment. Never reuse a preview
       // or partially append when one of the requested files has changed.
-      const loaded = await Promise.all(selected.map(async item => asFile(item, (await request({ type: 'read', pin: item })).bytes)));
+      const loaded = await Promise.all(selected.map(async item => asFile(item, await request({ type: 'read', pin: item }))));
       if (!live.current) return;
       try { add(loaded, files); }
       catch { fail(tr("草稿附件已变化，请核对后重试。")); }
@@ -182,7 +184,7 @@ export function ReferenceDialog(props: Props) {
               <p>{query ? tr("未找到匹配的素材") : list.items.length ? tr("本页没有符合当前格式的素材。") :
                 project ? tr("添加文件，在本项目的不同对话中复用。") : tr("此项目的对话中还没有素材。")}</p>
             </div>}
-            {list.warning && <p className="text-xs text-warn p-2 break-all">{tr(list.warning)}</p>}
+            {list.warning && <p className="text-xs text-warn p-2 break-all">{warningText(list.warning)}</p>}
             {list.error ? <p role="alert" className="px-2 py-3 text-err">{list.error}
               <Button size="sm" variant="ghost" onClick={list.reload}>{tr("重试")}</Button></p> :
               list.pending ? <p role="status" className="text-ink-muted text-center py-3">{tr("正在读取素材…")}</p> :

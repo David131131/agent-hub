@@ -148,7 +148,8 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
   const source = candidate?.head || candidateId;
   const closed = !!candidate && ['published','reverted','discarded'].includes(candidate.phase);
   const inherited = group && group.ids[1] === id && !candidateId && !session.rounds.length && !group.starting[1] && group.starting[0];
-  return <footer className="shrink-0 px-3 pb-3 pt-1 max-h-[53%] overflow-auto">
+  return <footer className={'shrink-0 px-3 pb-3 pt-1 overflow-auto ' +
+    (evidence || hasFiles ? 'max-h-[72%]' : 'max-h-[53%]')}>
     <div className="max-w-3xl mx-auto space-y-1.5">
       {inherited && !group?.afterFirst && <p className="text-ink-secondary px-1 truncate" title={inherited}>{tr("从 A 的受邀版本继续 · ")}{inherited.slice(0,10)}</p>}
       {candidateId && !closed && <div className="px-1 flex items-center gap-2 text-ink-secondary">
@@ -176,7 +177,7 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
       </p> : null}
       {steering && locked && <p role="status" className="px-1 text-ink-secondary">{tr("正在核对本轮补充，请等待确认…")}</p>}
       {notice && <p role="status" className="px-1 text-warn">{notice}</p>}
-      <DraftAttachments key={attachments.key} scope={attachments.key} count={attachments.files.length}/>
+      <DraftAttachments key={attachments.key} scope={state.projectKey+':work:'+id} count={attachments.files.length}/>
       {(fileIssue || fileError) && <p role="alert" className="text-err break-all">{fileIssue || fileError}</p>}
       <div className="px-3 py-2 rounded-2xl border border-line bg-surface focus-within:border-line-strong">
         {evidence && <EvidenceChip evidence={evidence} issue={issue} disabled={locked} remove={onClearEvidence}/>}
@@ -201,7 +202,7 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
               if (!e.repeat) run();
             }
           }}/>
-        <div className="flex flex-wrap gap-1 items-center mt-1">
+        <div className="sticky bottom-0 bg-surface flex flex-wrap gap-1 items-center mt-1">
           {!closed && <AttachmentButtons scope={attachments.key} projectKey={state.projectKey} files={allFiles}
             member={session.member.id} kinds={kinds} recipient={agentMeta(session.member.id).shortName}
             disabled={!canAttach} inputRef={input} onAdd={addFiles}/>}

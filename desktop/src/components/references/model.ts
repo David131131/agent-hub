@@ -1,7 +1,8 @@
 import { FORMATS, inputKind, validateSelection, type InputKind, type MediaMode } from '../../../../src/core/mediaTypes.js';
 import { acceptsReference } from '../../../../src/core/references/capabilities.js';
 import { tr } from '../../i18n/index.js';
-import type { ReferenceItem } from '../../shared/references.js';
+import { libraryMessages } from '../../i18n/references913.js';
+import type { ReferenceItem, ReferenceResult } from '../../shared/references.js';
 import type { AgentId } from '../../shared/types.js';
 
 export type FileInfo = Pick<File, 'name' | 'size'>;
@@ -57,8 +58,12 @@ export function selectionIssue(files: readonly FileInfo[], policy: Restrictions)
     return message.startsWith('暂不支持 .') ? tr("请选择支持的文件格式。") : tr(message);
   }
   const allowed = extensions(policy);
-  if (files.some(f => !allowed.includes(f.name.split('.').at(-1)!.toLowerCase())))
+  if (files.some(f => !allowed.includes(f.name.split('.').at(-1)!.toLowerCase()))) {
+    if (allowed.length && allowed.every(ext => FORMATS.text.includes(ext))) return tr("这位成员仅支持文本文件。");
+    if (allowed.includes('png') && allowed.includes('mp4') && allowed.includes('docx') && !allowed.includes('pdf'))
+      return tr("该成员仅支持文本文件和图片，以及 Office 文档、音频和视频。");
     return tr("当前成员不支持这些文件，请移除后再发送。");
+  }
   return '';
 }
 
@@ -66,6 +71,18 @@ export function selectionIssue(files: readonly FileInfo[], policy: Restrictions)
 // can legitimately have the same file ID or the same filename.
 export const pinKey = (item: ReferenceItem) =>
   JSON.stringify([item.scope, item.conversationId, item.id, item.revision]);
+
+// Electron can prepend the IPC operation to the message. Keep only known,
+// application-owned explanations, never a local path or a raw stack trace.
+export function libraryMessage(e: unknown, fallback: string) {
+  const text = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
+  for (const [source, english] of Object.entries(libraryMessages)) {
+    if (text.endsWith(source) || text.endsWith(english)) return tr(source);
+  }
+  return fallback;
+}
+
+export const warningText = (message: string) => libraryMessage(message, tr("部分素材暂时不可用，请刷新后再试。"));
 
 export function visibleItem(item: ReferenceItem, scope: ReferenceItem['scope'], allowed: readonly string[]) {
   if (item.scope !== scope || !item.id || !item.revision || item.kind === 'model' ||
@@ -92,7 +109,11 @@ const mime: Record<string, string> = {
   mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', pdf: 'application/pdf',
 };
 
-export function asFile(item: ReferenceItem, bytes?: Uint8Array) {
+export function asFile(item: ReferenceItem, { items, bytes }: ReferenceResult) {
+  const reply = items[0];
+  if (items.length && (items.length !== 1 || pinKey(reply) !== pinKey(item) ||
+    reply.name !== item.name || reply.kind !== item.kind || reply.size !== item.size))
+    throw Error(tr("素材已变化，请刷新后重新选择。"));
   if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.byteLength !== item.size)
     throw Error(tr("素材已变化，请刷新后重新选择。"));
   const ext = item.name.split('.').at(-1)!.toLowerCase();

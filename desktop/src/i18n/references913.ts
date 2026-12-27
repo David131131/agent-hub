@@ -1,4 +1,18 @@
+export const libraryMessages = {
+  "部分素材无法核对、超过附件限制或暂不支持，已跳过。未修改原文件。": "Skipped unverified, oversized or unsupported files. The originals are unchanged.",
+  "已移出项目素材列表，但独立副本未能清理。原件未受影响。": "Removed from the library, but the saved copy couldn’t be deleted. The original is unchanged.",
+  "项目素材索引损坏，已保留原文件。": "The project library index is damaged. The original files are intact.",
+  "当前对话记录无法核对，已保留原文件。": "The current chat couldn’t be verified. The original files are intact.",
+  "素材或所属项目已变化，请刷新后重新选择。": "The file or its project changed. Refresh and select again.",
+  "每次最多选 5 份素材，单份不超过 20 MB，合计不超过 32 MB，文本合计不超过 48 KB。": "Select up to 5 files, 20 MB each, 32 MB total and 48 KB of text.",
+  "项目素材索引已满，请先移除不再使用的项目素材。": "The project library index is full. Remove unused files first.",
+  "请检查素材名称、格式和大小。每次最多添加 5 份，单份 20 MB，合计 32 MB，文本合计 48 KB。": "Check filenames, types and sizes. Add up to 5 files, 20 MB each, 32 MB total and 48 KB of text.",
+  "项目素材已达上限（512 份或 512 MB），请先移除不再使用的项目素材。": "The library limit is 512 files or 512 MB. Remove unused files first.",
+};
+
 export const references913: Readonly<Record<string, string>> = {
+  ...libraryMessages,
+  "部分素材暂时不可用，请刷新后再试。": "Some files are unavailable. Refresh and try again.",
   "素材库": "Library",
   "素材库 · 输入 @ 打开": "Library · Type @ to open",
   "项目素材": "Project files",
@@ -41,6 +55,7 @@ export const references913: Readonly<Record<string, string>> = {
   "请检查附件大小。": "Check the attachment size.",
   "请选择支持的文件格式。": "Choose a supported file type.",
   "当前成员不支持这些文件，请移除后再发送。": "This member can’t use these files. Remove them before sending.",
+  "该成员仅支持文本文件和图片，以及 Office 文档、音频和视频。": "This member accepts only text, images, Office documents, audio and video.",
   "素材已变化，请刷新后重新选择。": "The file changed. Refresh and select it again.",
   "附件已变化，请重新选择。": "The attachment changed. Select it again.",
   "读取素材库失败，请重试。": "Couldn’t load the library. Try again.",
