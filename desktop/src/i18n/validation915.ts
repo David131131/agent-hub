@@ -14,7 +14,6 @@ export const validation915: Readonly<Record<string, string>> = {
   "成员可能在重复验证": "The agent may be repeating a check",
   "继续观察": "Keep watching",
   "自测建议草稿": "Self-test suggestion draft",
-  "只追加到当前会话的草稿。确认发送前，成员会继续工作。": "Only adds to this session’s draft. The agent keeps working until you send it.",
   "正在添加…": "Adding…",
   "追加到草稿": "Append to draft",
   "未能追加草稿，请核对当前会话和剩余字数。": "Could not append. Check the current session and available draft space.",
@@ -38,5 +37,7 @@ export const validation915: Readonly<Record<string, string>> = {
   "自测明细": "Self-test details",
   "仅列出已观察到的自测。阶段用量属于对应轮次，不重复计入总量。": "Only observed self-tests are listed. Each phase is part of its own round and is counted only once.",
   "连续三轮输入量上升。如有「带摘要新开」选项，可用它精简上下文。": "Input grew over three consecutive rounds. If available, start a new session with a summary to shorten the context.",
-  "估算仅统计本轮首次写入并完成项目检查后，后续模型请求上报的用量，含调整和总结。本机检查本身不消耗 Token。": "The estimate counts only reported model usage after the first write and a completed project check in this round. It includes adjustments and summaries. Local checks use no tokens."
+  "估算仅统计本轮首次写入并完成项目检查后，后续模型请求上报的用量，含调整和总结。本机检查本身不消耗 Token。": "The estimate counts only reported model usage after the first write and a completed project check in this round. It includes adjustments and summaries. Local checks use no tokens.",
+  "仅追加到当前会话草稿，不会发送或暂停任务。": "Adds to this draft without sending or pausing work.",
+  "{0} Token": "{0} tokens"
 };

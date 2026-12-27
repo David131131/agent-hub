@@ -20,15 +20,15 @@ export function repetition(summary: ValidationSummary): ValidationProgress | und
   const p = summary.repeat;
   if (!p || !['repeat','wrap'].includes(p.level) ||
       !['test','typecheck','build','lint'].includes(p.kind) ||
-      !['passed','failed'].includes(p.result) ||
+      !['passed','failed'].includes(p.result) || (p.level==='wrap' && p.result!=='passed') ||
       !valid(summary.checks) || !valid(p.count) || p.count < 2 || p.count > summary.checks) return;
   return p;
 }
 
 export function reminder(round: WorkRound) {
   if (round.phase !== 'running' || round.ended != null || round.awaitingApproval ||
-      (round.live && round.live.stage!=='executing') ||
-      !round.validation || round.validation.mode === 'native') return;
+      round.live?.stage!=='executing' || round.guidance?.some(item=>item.status==='sending') ||
+      !round.validation || !['economy','smart','deep'].includes(round.validation.mode)) return;
   return repetition(round.validation);
 }
 

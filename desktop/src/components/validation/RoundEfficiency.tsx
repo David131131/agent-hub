@@ -4,6 +4,7 @@ import { tr } from '../../i18n';
 import type { WorkRound } from '../../shared/workSessions';
 import type { ValidationProgress } from '../../../../src/core/validationPolicy';
 import { Button } from '../ui/Button';
+import { active } from '../workSessions/model';
 import { reminder, suggestFork } from '../efficiency/model';
 import { evidenceText, ValidationRecord } from '../efficiency/UsageEfficiency';
 
@@ -17,9 +18,11 @@ export function RoundEfficiency({round,history,onDraft}:Props) {
   if (!round.validation) return null;
   const signal = reminder(round);
   if (signal) {
-    return <Suggestion key={[round.id,signal.kind,signal.result].join(':')} signal={signal} onDraft={onDraft}/>;
+    // Keep an edit across updates to the same streak, never across a fresh series.
+    const start = round.validation.checks - signal.count;
+    return <Suggestion key={[round.id,signal.kind,signal.result,start].join(':')} signal={signal} onDraft={onDraft}/>;
   }
-  if (['confirming','running','waiting','checking','stopping'].includes(round.phase)) return null;
+  if (active(round)) return null;
   return <>
     <ValidationRecord entry={round.validation}/>
     {suggestFork(round,history) && <p className="text-xs text-ink-secondary">
@@ -88,11 +91,13 @@ function Suggestion({signal,onDraft}:{signal:ValidationProgress;onDraft:Props['o
           if (e.key==='Escape' && !e.nativeEvent.isComposing) {e.preventDefault();cancel();}
         }}/>
       <div className="flex flex-wrap items-center gap-1.5">
-        <p className="grow basis-48 text-ink-secondary">{tr("只追加到当前会话的草稿。确认发送前，成员会继续工作。")}</p>
-        <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={cancel}>{tr("取消")}</Button>
-        <Button type="button" size="sm" variant="primary" disabled={pending || !text.trim()} onClick={()=>void append()}>
-          {pending ? tr("正在添加…") : tr("追加到草稿")}
-        </Button>
+        <p className="grow basis-48 text-ink-secondary">{tr("仅追加到当前会话草稿，不会发送或暂停任务。")}</p>
+        <div className="ml-auto flex flex-wrap justify-end gap-1.5">
+          <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={cancel}>{tr("取消")}</Button>
+          <Button type="button" size="sm" variant="primary" disabled={pending || !text.trim()} onClick={()=>void append()}>
+            {pending ? tr("正在添加…") : tr("追加到草稿")}
+          </Button>
+        </div>
       </div>
       {status==='failed' && <p role="alert" className="text-err">{tr("未能追加草稿，请核对当前会话和剩余字数。")}</p>}
     </div>}
