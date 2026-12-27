@@ -1,15 +1,19 @@
-import { lstatSync, readdirSync } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import { inputKind, type Upload } from '../mediaTypes.js';
 import { providerId, type AgentId } from '../registry.js';
 import type { AgentRunOptions, AgentRunResult } from '../types.js';
+import { acceptsReference } from './capabilities.js';
 
 const prefix = 'agent-hub-references-';
 const invalid = '本轮附件已失效、改变或与成员不匹配，未发送请求。';
 type Paths = Pick<AgentRunOptions, 'images' | 'referenceFiles'>;
 interface Batch {
+  dir: string;
+  live: boolean;
   member: AgentId;
   signal?: AbortSignal;
   images: string[];
@@ -17,16 +21,25 @@ interface Batch {
   stamp: string;
 }
 
-// A path or a matching prefix alone must never authorize --add-dir.
-const active = new Map<string, Batch>();
+// Never authorize --add-dir from a caller-supplied path, even if it points
+// to a real selection being used by a different job on the same account.
+const current = new AsyncLocalStorage<Batch>();
+
+function directoryKey(dir: string) {
+  const s = lstatSync(dir, { bigint: true });
+  if (!s.isDirectory()) throw Error(invalid);
+  return [s.dev, s.ino, s.birthtimeNs].join(':');
+}
 
 function fingerprint(dir: string, files: string[]) {
+  const identity = directoryKey(dir);
   if (readdirSync(dir).length !== files.length) throw Error(invalid);
-  return [dir, ...files].map((path) => {
+  const stamps = files.map((path) => {
     const s = lstatSync(path, { bigint: true });
-    if (path === dir ? !s.isDirectory() : !s.isFile() || s.nlink !== 1n) throw Error(invalid);
+    if (!s.isFile() || s.nlink !== 1n) throw Error(invalid);
     return [s.dev, s.ino, s.size, s.mode, s.mtimeNs, s.ctimeNs].join(':');
-  }).join('|');
+  });
+  return [identity, ...stamps].join('|');
 }
 
 export async function withNativeFiles<T>(
@@ -37,28 +50,50 @@ export async function withNativeFiles<T>(
 ): Promise<T> {
   const root = tmpdir();
   if (!isAbsolute(root) || /[\0\r\n]/.test(root)) throw Error('附件暂存目录不可用。');
-  const dir = await mkdtemp(join(root, prefix)).catch(() => { throw Error('无法创建附件暂存目录。'); });
+  let dir: string, identity: string;
+  try {
+    dir = await mkdtemp(join(realpathSync.native(root), prefix));
+    identity = directoryKey(dir);
+  } catch {
+    throw Error('无法创建附件暂存目录。');
+  }
   try {
     const images: string[] = [], originals: string[] = [];
+    let batch: Batch;
     try {
       for (const [index, file] of files.entries()) {
         signal?.throwIfAborted();
+        if (!acceptsReference(member, file.name) || directoryKey(dir) !== identity) throw Error(invalid);
         const path = join(dir, `input-${index + 1}${extname(file.name).toLowerCase()}`);
         await writeFile(path, file.bytes, { mode: 0o600, flag: 'wx', signal });
         (inputKind(file.name) === 'image' ? images : originals).push(path);
       }
-      active.set(dir, { member, signal, images, originals, stamp: fingerprint(dir, [...images, ...originals]) });
+      if (directoryKey(dir) !== identity) throw Error(invalid);
+      const stamp = fingerprint(dir, [...images, ...originals]);
+      batch = { dir, live: true, member, signal, images, originals, stamp };
     } catch {
       signal?.throwIfAborted();
       throw Error('无法准备附件，请重新选择。');
     }
     signal?.throwIfAborted();
-    return await use(images.length ? [...images] : undefined, originals.length ? [...originals] : undefined);
+    try {
+      return await current.run(
+        batch,
+        use,
+        images.length ? [...images] : undefined,
+        originals.length ? [...originals] : undefined,
+      );
+    } finally {
+      // Detached promises may retain their async context after the callback.
+      batch.live = false;
+    }
   } finally {
-    active.delete(dir);
-    await rm(dir, { recursive: true, force: true, maxRetries: 2 }).catch(() => {
-      throw Error('附件暂存目录未能完全清理，请检查临时目录权限。');
-    });
+    try {
+      if (directoryKey(dir) !== identity) throw Error(invalid);
+      await rm(dir, { recursive: true, force: true, maxRetries: 2 });
+    } catch {
+      throw Error('附件暂存目录未能完全清理，请检查临时目录。');
+    }
   }
 }
 
@@ -71,16 +106,23 @@ function matches(paths: string[], expected: string[]) {
 function batchFor(member: AgentId, opts: Paths, vendor = false) {
   const { images = [], referenceFiles = [] } = opts;
   if (!Array.isArray(images) || !Array.isArray(referenceFiles)) throw Error(invalid);
-  const first = referenceFiles.length ? referenceFiles[0] :
-    images.find((file) => typeof file === 'string' && basename(dirname(file)).startsWith(prefix));
-  if (first === undefined && !referenceFiles.length) return; // Existing screenshot and creation paths.
-  if (typeof first !== 'string') throw Error(invalid);
+  const batch = current.getStore();
+  // Keep legacy screenshots and creation paths outside the new attachment
+  // callback. Inside it, replacing every image is still a selection change.
+  if (
+    !batch?.live &&
+    !referenceFiles.length &&
+    !images.some((path) => typeof path === 'string' && basename(dirname(path)).startsWith(prefix))
+  ) return;
+  if (
+    !batch?.live ||
+    batch.signal?.aborted ||
+    (vendor ? providerId(batch.member) : batch.member) !== member ||
+    !matches(images, batch.images) ||
+    !matches(referenceFiles, batch.originals)
+  ) throw Error(invalid);
   try {
-    const dir = dirname(first);
-    const batch = active.get(dir);
-    if (batch && !batch.signal?.aborted && (vendor ? providerId(batch.member) : batch.member) === member &&
-        matches(images, batch.images) && matches(referenceFiles, batch.originals) &&
-        batch.stamp === fingerprint(dir, [...images, ...referenceFiles])) return dir;
+    if (batch.stamp === fingerprint(batch.dir, [...images, ...referenceFiles])) return batch.dir;
   } catch { /* The files may have disappeared while the request was queued. */ }
   throw Error(invalid);
 }
@@ -118,6 +160,7 @@ export async function runWithReferences(
   let dir: string | undefined;
   try {
     dir = batchFor(provider, opts, true);
+    if (dir && opts.signal?.aborted) throw Error(invalid);
   } catch {
     return { ok: false, dispatched: false, text: '', stdout: '', stderr: '', exitCode: null, durationMs: 0, error: invalid };
   }

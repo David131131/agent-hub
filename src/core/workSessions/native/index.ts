@@ -1,3 +1,4 @@
+import { validSelection } from '../../references/native.js';
 import { containsSecret } from '../../assistance.js';
 import { isAbsolute } from 'node:path';
 import { agentMeta, isAgentId, providerId, supportsRole, type AgentId } from '../../registry.js';
@@ -117,6 +118,7 @@ export const runNativeTurn: RunNativeTurn = async ({
     (options.workerAccess !== 'auto' && options.workerAccess !== 'full')
   )
     return rejected('缺少本次工作的执行授权或固定目录，未派发工作。');
+  if (!validSelection(member, options)) return rejected('附件已失效或接收成员已改变，未派发工作。');
   if (resumeId !== undefined && !validSession(member, resumeId))
     return rejected('原生会话标识无效，请核对原工作会话。');
   if (onSteer !== undefined && (typeof onSteer !== 'function' || !supportsNativeSteer(member, cliVersion) || !signal))

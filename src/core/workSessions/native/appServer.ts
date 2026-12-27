@@ -96,6 +96,7 @@ export async function runAppServer(input: Launch): Promise<AgentRunResult> {
     opts.isolatedMedia ||
     !Object.hasOwn(modes, sandbox) ||
     (sandbox === 'danger-full-access' && opts.workerAccess !== 'full') ||
+    opts.referenceFiles !== undefined ||
     opts.images?.some((path) => !isAbsolute(path))
   )
     return failure(incompatible);

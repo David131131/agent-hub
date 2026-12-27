@@ -34,6 +34,7 @@ export async function runHubWorker(
     opts.mode !== 'worker' ||
     !tag?.runId ||
     !['task', 'repair'].includes(tag.kind) ||
+    opts.referenceFiles !== undefined ||
     opts.images?.length ||
     opts.isolatedMedia ||
     opts.resumeId
