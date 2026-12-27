@@ -1,4 +1,5 @@
 import { tr } from '../../i18n/index.js';
+import { checkDetail, checkTitle } from '../../i18n/checks914.js';
 import { useState } from 'react';
 import type { WorkCombination, WorkSession } from '../../shared/workSessions';
 import { Button } from '../ui/Button';
@@ -145,8 +146,8 @@ function Combination({result:r,stale,review,preview,disabled}:{
     {!!r.files.length && <details><summary className="cursor-pointer">{tr("组合变更 · ")}{r.files.length}{tr(" 个文件")}</summary>
       {r.files.map(f=><div key={f} className="font-mono text-xs">{f}</div>)}</details>}
     {r.checks.map((check,i)=><details key={i} className="text-xs">
-      <summary className="cursor-pointer">{checkName[check.state]} · {check.name}</summary>
-      {check.detail && <pre className="whitespace-pre-wrap select-text break-all p-2 bg-hover rounded-lg max-h-48 overflow-auto">{check.detail}</pre>}
+      <summary className="cursor-pointer">{checkName[check.state]} · {checkTitle(check.name)}</summary>
+      {check.detail && <pre className="whitespace-pre-wrap select-text break-all p-2 bg-hover rounded-lg max-h-48 overflow-auto">{checkDetail(check)}</pre>}
     </details>)}
     {!stale && <div className="flex gap-2">
       {r.canReview && <Button size="sm" disabled={disabled} onClick={()=>review(r.id)}>{tr("审阅组合差异")}</Button>}

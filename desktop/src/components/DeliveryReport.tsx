@@ -1,4 +1,5 @@
 import { tr } from '../i18n/index.js';
+import { checkDetail, checkTitle } from '../i18n/checks914.js';
 import { CheckSummary, ResultReply } from './briefs/Report';
 import { checkEvidence, deliveryImpact, pairedReview, type Inspect } from './briefs/result';
 import { agentShortName } from '../shared/routing';
@@ -36,15 +37,15 @@ function Checks({ checks }: { checks: Check[] }) {
         <span className={c.state === 'passed' ? 'text-ok' : c.state === 'failed' ? 'text-err' : 'text-warn'}>
           {states[c.state]}
         </span>
-        <span className="text-ink-secondary font-mono truncate flex-1" title={c.name}>
-          {c.name}
+        <span className="text-ink-secondary font-mono truncate flex-1" title={checkTitle(c.name)}>
+          {checkTitle(c.name)}
         </span>
         {c.durationMs !== undefined && (
           <span className="text-ink-muted tabular-nums">{(c.durationMs / 1000).toFixed(1)}s</span>
         )}
         <ChevronDown className="w-3.5 h-3.5 text-ink-muted group-open:rotate-180" />
       </summary>
-      <pre className="text-[11px] whitespace-pre-wrap break-all bg-hover p-2 rounded-lg select-text">{c.detail}</pre>
+      <pre className="text-[11px] whitespace-pre-wrap break-all bg-hover p-2 rounded-lg select-text">{checkDetail(c)}</pre>
     </details>
   ));
 }

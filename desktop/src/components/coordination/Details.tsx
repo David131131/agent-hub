@@ -1,4 +1,5 @@
 import { tr } from '../../i18n/index.js';
+import { checkDetail, checkTitle } from '../../i18n/checks914.js';
 import { useRef, useState } from 'react';
 import type { CoordinationProps, CoordinationRecord } from '../../shared/coordination';
 import type { WorkCombination, WorkRound } from '../../shared/workSessions';
@@ -58,10 +59,10 @@ export function Evidence({result, title, close, prompt, acceptance, unconfirmed}
       {result.checks.map((check,i)=><details key={i} open={check.state==='failed'}>
         <summary className="cursor-pointer">
           <span className={check.state==='failed'?'text-err':'text-ink-secondary'}>{checkName[check.state]}</span>
-          {' · '}{check.name}{check.durationMs!=null && ' · '+check.durationMs+' ms'}
+          {' · '}{checkTitle(check.name)}{check.durationMs!=null && ' · '+check.durationMs+' ms'}
         </summary>
         <pre className="font-mono mt-2 select-text whitespace-pre-wrap break-all max-h-56 overflow-auto rounded-lg bg-hover p-2">
-          {check.detail || tr("未记录详细输出")}
+          {checkDetail(check) || tr("未记录详细输出")}
         </pre>
       </details>)}
     </div>

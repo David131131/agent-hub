@@ -1,4 +1,5 @@
 import { tr } from '../../i18n/index.js';
+import { checkDetail, checkTitle } from '../../i18n/checks914.js';
 import { InlineResults } from '../deliverables/InlineResults';
 import { RecheckResults } from './RecheckResults';
 import { useState } from 'react';
@@ -211,11 +212,11 @@ export function RoundView({
                   >
                     {checkName[check.state]}
                   </span>
-                  {check.name}
+                  {checkTitle(check.name)}
                   {check.durationMs !== undefined && ' · ' + check.durationMs + ' ms'}
                   {check.detail && (
                     <pre className="bg-hover rounded-lg p-2 mt-1 whitespace-pre-wrap break-all max-h-48 overflow-auto">
-                      {check.detail}
+                      {checkDetail(check)}
                     </pre>
                   )}
                 </div>

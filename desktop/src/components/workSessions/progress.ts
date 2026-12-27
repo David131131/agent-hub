@@ -34,6 +34,8 @@ export function progressLabel(round: WorkRound) {
 }
 
 export function activityLabel(label: string) {
+  const viewport = /^页面验收 · 视口 ([1-7])\/7 · 浅色与深色$/.exec(label);
+  if (viewport) return tr('页面验收 · 视口 {0}/7 · 浅色与深色',viewport[1]);
   // Only the prefix is produced by Agent Hub. Keep the check command verbatim.
   if (label.startsWith('验收 · ')) return tr("验收 · {0}", label.slice('验收 · '.length));
   if (label.startsWith('基线 · ')) return tr("基线 · {0}", label.slice('基线 · '.length));

@@ -1,4 +1,5 @@
 import { tr } from '../../i18n/index.js';
+import { checkDetail, checkTitle } from '../../i18n/checks914.js';
 import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Activity, FileCode2, FileDiff, ListChecks, MonitorPlay, X } from 'lucide-react';
@@ -51,9 +52,9 @@ function CheckList({round}:{round: WorkRound}) {
     {checks.length ? checks.map((check,i) => <details key={i} className="py-1" open={check.state === 'failed'}>
       <summary className="cursor-pointer">
         <span className={check.state === 'passed' ? 'text-ok' : 'text-warn'}>{checkName[check.state]}</span>
-        {' · '}{check.name}{check.durationMs != null && ' · ' + check.durationMs + ' ms'}
+        {' · '}{checkTitle(check.name)}{check.durationMs != null && ' · ' + check.durationMs + ' ms'}
       </summary>
-      <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all mt-2 p-2 rounded-lg bg-hover select-text">{check.detail || tr("未记录详情")}</pre>
+      <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all mt-2 p-2 rounded-lg bg-hover select-text">{checkDetail(check) || tr("未记录详情")}</pre>
     </details>) : !active(round) && <p>{tr("暂无检查记录")}</p>}
   </div>;
 }

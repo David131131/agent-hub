@@ -1,4 +1,5 @@
 import { tr } from '../../i18n/index.js';
+import { checkDetail, checkTitle } from '../../i18n/checks914.js';
 import { checkEvidence } from '../briefs/result';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useWorkbench } from '../workbench';
@@ -176,10 +177,10 @@ export function Checks({ target, d, dock, review, ...rest }: InspectionProps & {
             >
               {labels[c.state]}
             </span>
-            {c.name}
+            {checkTitle(c.name)}
           </summary>
           <pre className="p-2 whitespace-pre-wrap break-all mt-2 bg-canvas rounded-lg max-h-48 overflow-auto select-text">
-            {c.detail || tr("无详细输出")}
+            {checkDetail(c) || tr("无详细输出")}
           </pre>
         </details>
       ))}
