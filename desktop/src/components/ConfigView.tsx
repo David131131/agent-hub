@@ -466,7 +466,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                           setDraft(prev => ({...prev,verification:{...prev.verification,browserChecks}}));
                           setStatus(null);
                         }}>
-                        <option value="default">{tr("默认 · 已授权的分工")}</option>
+                        <option value="default">{scope==='project' ? tr("沿用全局网页检查设置") : tr("默认 · 已授权的分工")}</option>
                         <option value="true">{tr("同时检查常规交付")}</option>
                         <option value="false">{tr("关闭自动网页检查")}</option>
                       </select>

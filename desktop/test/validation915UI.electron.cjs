@@ -160,7 +160,7 @@ app.whenReady().then(async()=>{
     await wait('el("[data-validation-record]")');
     await check('has("26,000") && has("130,000") && has("20%") && has("135,000") && !has("161,000")');
     await check(en?'has("Phase estimate") && has("first write") && !/[一-龥]/.test(document.body.innerText)':
-      'has("阶段估算") && has("首次写入") && has("含调整和总结") && has("需另行确认")');
+      'has("阶段估算") && has("首次写入") && has("含调整和总结") && has("授权包含离线交互抽查")');
     await shot(en?'usage-en-dark':'usage-zh-light');
     await step('patch({entries:60,narrow:true})');
     await check('el("[data-usage-efficiency] ol").scrollHeight>el("[data-usage-efficiency] ol").clientHeight');

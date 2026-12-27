@@ -33,7 +33,7 @@ export const validation915: Readonly<Record<string, string>> = {
   "整轮 {0} Token": "Whole round · {0} tokens",
   "本轮占比 {0}": "{0} of this round",
   "未单独上报": "No separate usage reported",
-  "离线交互抽查需另行确认。执行情况和结果见检查记录。": "Offline interaction spot checks require separate approval. See the check log for runs and results.",
+  "授权包含离线交互抽查。执行情况和结果见检查记录。": "Offline interaction spot checks were authorized. See the check log for runs and results.",
   "自测明细": "Self-test details",
   "仅列出已观察到的自测。阶段用量属于对应轮次，不重复计入总量。": "Only observed self-tests are listed. Each phase is part of its own round and is counted only once.",
   "连续三轮输入量上升。如有「带摘要新开」选项，可用它精简上下文。": "Input grew over three consecutive rounds. If available, start a new session with a summary to shorten the context.",

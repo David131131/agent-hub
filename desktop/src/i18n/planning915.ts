@@ -1,5 +1,6 @@
 export const planning915 = {
   '默认 · 已授权的分工': 'Default · Approved team plans',
+  '沿用全局网页检查设置': 'Use global page check setting',
   '同时检查常规交付': 'Include regular deliveries',
   '关闭自动网页检查': 'Disable automatic page checks',
   '分工授权中会列出静态网页的离线检查。常规交付可另行检查网页，复制或启动服务前会询问。修复会计入项目用量。': 'Plan approval lists offline checks for static pages. Regular deliveries can also include page checks. Hub asks before copying or starting a service. Repairs count toward project usage.',

@@ -47,7 +47,7 @@ export function ValidationRecord({entry}:{entry: ValidationSummary}) {
     {self?.method==='estimated' && <p className="text-ink-muted">
       {tr("估算仅统计本轮首次写入并完成项目检查后，后续模型请求上报的用量，含调整和总结。本机检查本身不消耗 Token。")}
     </p>}
-    {entry.extended && <p className="text-ink-muted">{tr("离线交互抽查需另行确认。执行情况和结果见检查记录。")}</p>}
+    {entry.extended && <p className="text-ink-muted">{tr("授权包含离线交互抽查。执行情况和结果见检查记录。")}</p>}
     {repeat && <p>{evidenceText(repeat)}</p>}
   </div>;
 }
