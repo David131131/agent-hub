@@ -13,12 +13,19 @@ export interface GoalUsage {
   localPlan?: boolean; elapsedMs?: number; overheadMs?: number;
   calls:number; reported:number; tokens:number; input?:number; output?:number; cacheRead?:number;
   durationMs:number; planningTokens:number; planningCalls:number; failedCalls:number; incomplete:boolean;
+  /** Only rows with an explicit overlap convention contribute. */
+  uncachedInput?:number; reasoning?:number;
+  /** Completed host checks do not start a model. */
+  localChecks?:number;
+  handoffMs?:number;
   rows:{
     agent:AgentId; kind:string; status:string; tokens?:number; durationMs?:number; cacheRead?:number;
     stage?:'planning'|'media'|'execution';
     /** Only set for a live reservation in the current process, never restored from the ledger. */
     inFlight?:true;
     input?:number; output?:number; cacheInInput?:boolean; promptChars?:number;
+    uncachedInput?:number; reasoning?:number;
+    phase?:'repair'|'verification'|'development';
   }[];
 }
 export interface TaskChoice {

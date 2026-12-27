@@ -104,9 +104,30 @@ export interface CreativeReceipt {
   agent: AgentId;
   status: 'generated' | 'declined' | 'failed';
   reason?: string;
+  /** Display data only. A receipt never grants permission to start work. */
+  flow?: {
+    state: 'waiting' | 'ready' | 'recovered';
+    recipients: AgentId[];
+    tasks: number;
+    finish?: 'completed' | 'early' | 'late-failure' | 'timeout';
+    evidence?: 'workspace' | 'tool';
+    verifiedAt?: number;
+    authorizedAt?: number;
+  };
+}
+
+/** Inert, recoverable proposal. No CLI sessions or authorization survive here. */
+export interface PendingImagePlan {
+  projectKey: string;
+  conversationId: string;
+  userId: string;
+  plan: Plan;
+  references: import('./references.js').ReferencePin[];
+  binding: string;
 }
 
 export interface LeadTurnResponse {
+  pendingImage?: PendingImagePlan;
   imageJob?: CreativeReceipt;
   references?: import('./references.js').ReferencePin[];
   artifact?: Asset;
@@ -360,6 +381,7 @@ export interface LiveTaskRecord {
 export type PlanDecision = 'pending' | 'running' | 'executed' | 'revised' | 'cancelled';
 
 export interface ChatMessage {
+  pendingImage?: PendingImagePlan;
   imageJob?: CreativeReceipt;
   references?: import('./references.js').ReferencePin[];
   leadRoute?: Omit<import('./leadRouting.js').LeadRoute,'request'>;
