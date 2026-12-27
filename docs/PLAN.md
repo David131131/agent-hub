@@ -2,7 +2,7 @@
 
 ## v0.9.15 原生自测效率与稳定性
 
-本次将原生调试、本机验收和人工判断分开，保留用户指定的测试与原生工作流。重点是缩短重复反馈、明确交互检查证据、减少误判并准确记录多轮用量。设置和操作见[自测与验收](VALIDATION.md)。通过[配对实验](../benchmarks/validation915/README.md)分别评估功能质量、Token、耗时和失败代价。实际节省幅度以实验结果为准。
+本次将原生调试、本机验收和人工判断分开，保留用户指定的测试与原生工作流。重点是缩短重复反馈、明确交互检查证据、减少误判并准确记录多轮用量。设置和操作见[自测与验收](VALIDATION.md)。通过[配对实验](../benchmarks/validation915/README.md)分别评估功能质量、Token、耗时和失败代价。[24 次开发对照](TOKEN_BENCHMARK_0915.md)中，新版通过 12 次，旧版通过 10 次。两版都通过的任务里，Codex 和 Gemini 的整轮用量与用时均增加。
 
 下一阶段计划完善 ADE 调试与运行管理，再继续大型项目性能和公开测试准备。
 
@@ -21,7 +21,7 @@
 
 ## 路线图
 
-当前开发版本为 [v0.9.14 自动交接和本机验收](HANDOFF_VERIFICATION.md)。[多模态工作区](MULTIMODAL_WORKSPACE.md)、[文件编辑器](WORKSPACE.md)与[分工、工作进度和用量说明](LEAD_SKILLS.md)仍适用。
+当前开发版本为 [v0.9.15 自测与验收](VALIDATION.md)，沿用 [v0.9.14 自动交接和本机验收](HANDOFF_VERIFICATION.md)。[多模态工作区](MULTIMODAL_WORKSPACE.md)、[文件编辑器](WORKSPACE.md)与[分工、工作进度和用量说明](LEAD_SKILLS.md)仍适用。
 
 ### v0.9.14 自动交接和本机验收
 
