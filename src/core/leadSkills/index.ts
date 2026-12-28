@@ -68,8 +68,9 @@ export function selectSkills(text:string,prefs:SkillPreferences,mode:ValidationM
         pick.add('context-efficiency');
       if ((review || browser) && /claude|gemini|codex|kimi|\bdsh\b|原生|\bnative\b/i.test(text)) pick.add('native-validation');
     }
-    if (checks && (review || browser || media)) pick.add('verification-planner');
-    if (checks && mode !== 'native' && (browser || review && (multi || stages || text.length > 160))) pick.add('efficient-validation');
+    const focused = scope.scope === 'focused' && !multi && !stages && !media && !review;
+    if (checks && (review || browser || media) && !focused) pick.add('verification-planner');
+    if (checks && mode !== 'native' && !focused && (browser || review && (multi || stages || text.length > 160))) pick.add('efficient-validation');
     if (/修复|修正|调试|修好|复验|回归失败|\b(?:fix|repair|debug|retest|regression)\b/i.test(problem)) pick.add('targeted-repair');
   }
   return [...pick].filter(id=>!prefs.disabled.includes(id));

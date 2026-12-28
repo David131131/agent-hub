@@ -20,7 +20,7 @@ export function validationDraft(
     current.validation?.mode === 'native' || current.validation?.mode !== round.validation?.mode ||
     !seen || !evidence || evidence.level === 'observe' || evidence.level !== seen.level ||
     current.validation?.checks !== round.validation?.checks || target.candidateId !== session.candidateId ||
-    evidence.kind !== seen.kind || evidence.count !== seen.count || evidence.result !== seen.result ||
+    evidence.period !== seen.period || evidence.kind !== seen.kind || evidence.count !== seen.count || evidence.result !== seen.result ||
     (evidence.level === 'wrap' && evidence.result !== 'passed') ||
     !text.trim()) throw Error(tr('请重新连接并核对工作版本。'));
   const draft = read(target);

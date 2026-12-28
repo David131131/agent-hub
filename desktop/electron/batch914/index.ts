@@ -23,6 +23,8 @@ interface Input {
   progress?: (line: string) => void;
   /** True only after the main process obtained explicit extended consent. */
   extended?: boolean;
+  /** Host-only frozen resources from this dispatch. Missing entries fail closed. */
+  sources?: ReadonlyMap<string, Uint8Array>;
 }
 
 const skipped = (detail: string): Check[] => [{ name: '页面验收 · 布局', state: 'skipped', detail }];
@@ -105,7 +107,7 @@ async function observe(wc: WebContents, probe: BrowserProbe, signal: AbortSignal
  * renderer-supplied URL, script, selector, command or action is accepted.
  * Unlike a visible PageView, this window must be muted BEFORE navigation.
  */
-export async function checkLocalPage({ root, signal: parent, progress, extended }: Input): Promise<Check[]> {
+export async function checkLocalPage({ root, signal: parent, progress, extended, sources }: Input): Promise<Check[]> {
   const deadline = AbortSignal.timeout(20_000);
   const signal = AbortSignal.any([parent, deadline]);
   const host = randomUUID();
@@ -121,7 +123,7 @@ export async function checkLocalPage({ root, signal: parent, progress, extended 
     if (!isAbsolute(root) || !lstatSync(root).isDirectory() || lstatSync(join(root, 'package.json'), { throwIfNoEntry: false }))
       return skipped('只支持本地静态页面入口。');
     const identity = projectKey(root);
-    const page = await pageResources(canonicalPath(root), 'index.html', host, true);
+    const page = await pageResources(canonicalPath(root), 'index.html', host, true, sources);
     signal.throwIfAborted();
     assertProject(root, identity);
     ses = session.fromPartition('agent-hub-offline-' + host, { cache: false });

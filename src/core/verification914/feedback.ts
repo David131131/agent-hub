@@ -10,11 +10,15 @@ const location = (value: string) =>
 
 // No free-form project output, URLs, command arguments, stack traces or
 // success logs go into model feedback. The local report remains unchanged.
-export function verificationFeedback(checks: readonly Check[]): string {
+export function verificationFeedback(checks: readonly Check[], changedFiles: readonly string[] = []): string {
   if (!checks.length) return '未收到验收记录，需核对检查范围。';
   const totals = { passed: 0, failed: 0, skipped: 0, existing: 0 };
   const notes = new Set<string>();
-  for (const check of checks) {
+  // A skipped probe must never crowd out a real failure. Within a category
+  // keep deterministic report order. Only allow known changed source paths.
+  const files = new Set(changedFiles.filter(f=>location(f) && /\.[cm]?[jt]sx?$/i.test(f)));
+  const priority = (c: Check) => c.state==='failed'?0:1;
+  for (const check of [...checks].sort((a,b)=>priority(a)-priority(b))) {
     totals[check.state]++;
     if ((check.state !== 'failed' && check.state !== 'skipped') || notes.size >= 8) continue;
     if (check.name === '新图原件' || check.name === '随附图片原件') {
@@ -49,6 +53,16 @@ export function verificationFeedback(checks: readonly Check[]): string {
           .filter(Boolean).join(' '));
       }
       continue;
+    }
+    if (files.size && check.state==='failed' && /^(?:npm|pnpm|yarn|bun) run (?:typecheck|build|test)$/.test(name)) {
+      let linked = false;
+      for (const line of detail.split(/\r?\n/)) {
+        const item = /^([\p{L}\p{N}._/-]{1,88})\(([1-9]\d{0,6}),([1-9]\d{0,5})\): error (TS\d{4,5}):/u.exec(line);
+        if (!item || !files.has(item[1]) || notes.size>=8) continue;
+        notes.add(label+' '+item[4]+' '+item[1]+':'+item[2]+':'+item[3]);
+        linked = true;
+      }
+      if (linked) continue;
     }
     const category = first || /\b(?:TS\d{4,5}|SyntaxError|AssertionError|TypeError|ReferenceError)\b/.exec(detail)?.[0];
     notes.add(category ? label + ' ' + category : label);

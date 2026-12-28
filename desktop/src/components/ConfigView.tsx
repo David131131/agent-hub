@@ -1,5 +1,6 @@
 import { tr } from '../i18n/index.js';
 import { LeadSkills } from './LeadSkills';
+import { canOfferPageTool } from '../../../src/core/validationPolicy';
 import { ValidationModePicker } from './validation';
 import { DesktopPreferences, LanguagePicker } from './DesktopPreferences';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -474,6 +475,21 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
                     <p className="text-[11.5px] text-ink-muted leading-relaxed">
                       {tr("分工授权中会列出静态网页的离线检查。常规交付可另行检查网页，复制或启动服务前会询问。修复会计入项目用量。")}
                     </p>
+                    <label className="flex items-start gap-2">
+                      <input type="checkbox" data-live-page="" className="mt-0.5 shrink-0" checked={draft.verification.livePage === true}
+                        disabled={saving || !draft.verification.enabled || draft.verification.browserChecks === false ||
+                          !canOfferPageTool(draft.verification.mode)}
+                        onChange={e => {
+                          const livePage = e.target.checked;
+                          setDraft(prev => ({...prev, verification:{...prev.verification,livePage}}));
+                          setStatus(null);
+                        }} />
+                      <span>{tr("开发中按需检查网页")}
+                        <span className="mt-1 block text-[11.5px] leading-relaxed text-ink-muted">
+                          {tr("智能或深度模式下，已授权的静态网页分工可在开发中抽查。支持 macOS 上的 Codex 0.179.0，实时补充和局部小改动除外。临时工具可能增加用量。")}
+                        </span>
+                      </span>
+                    </label>
                     <label className="flex justify-between items-center">
                       {tr("自动修复上限")}
                       <select className="rounded-lg border border-line px-2 py-1 bg-canvas" disabled={!draft.verification.enabled}

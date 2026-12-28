@@ -42,38 +42,40 @@ export function validationPlan(
 ) {
   const mode = settings.mode ?? 'smart';
   const { scope, repeatExpected, page: web } = validationScope(request, mode);
-  const page = !!authorized.page && settings.enabled && settings.browserChecks !== false;
-  const extended = page && !!authorized.extended && (mode === 'smart' || mode === 'deep');
+  const site = /静态页|静态网站|网页|网站|浏览器|播放器|电台|\b(?:html?|website|browser|static site|web page|radio|player)\b/iu.test(request);
+  // A coordinator can carry a page hook for every task, including CLI and IPC work.
+  // Never advertise a page check just because the hook is installed.
+  const page = !!authorized.page && web && (site || !/\bIPC\b|Electron|桌面应用/iu.test(request)) && settings.enabled && settings.browserChecks !== false;
+  const extended = !!authorized.page && settings.enabled && settings.browserChecks!==false &&
+    !!authorized.extended && (mode === 'smart' || mode === 'deep');
   const summary: ValidationSummary = {mode, scope, checks:0, ...(extended ? {extended} : {})};
   const guidance = settings.enabled && mode !== 'native' && !!disabled && !disabled.includes('efficient-validation');
   const hints: string[] = [];
   if (guidance && !disabled!.includes('verification-ownership')) {
     // A frontend can be an IPC client. "Page" alone doesn't imply a static site.
-    const site = page || /静态页|静态网站|网页|网站|浏览器|播放器|\b(?:html?|website|browser|static site)\b/iu.test(request);
-    hints.push('Hub 验文件，按授权跑项目检查。');
+    hints.push('Hub 交付时按授权验文件和项目。');
     if (page) {
-      hints.push('根目录 index.html 无 package.json 时离线查资源、经典 JS、7 种尺寸、双主题和控制台，抽查播放切换。');
+      hints.push('无 package.json 的根 index.html 另查资源、经典脚本、7 种尺寸双主题、控制台，抽查播放切换。');
       if (extended) hints.push(spotChecks(request));
     } else if (site) hints.push('无 package.json 的静态页另查资源与经典脚本。');
     // A coverage list alone can prompt another item-by-item walkthrough.
     // Ask for one result set, never fewer required tests or reproductions.
     if (!repeatExpected && scope !== 'investigation') {
-      hints.push(site
-        ? '集中验证关键缺口，避免逐步截图或轮询。'
-        : '集中验证关键缺口，长任务等汇总。');
+      if (site || page) hints.push('集中验证缺口，勿逐步截图。');
       hints.push('必测项完成且证据充分即交付。');
-    } else hints.push('补验核心行为。');
+    }
   }
   if (guidance && !disabled!.includes('validation-scope')) {
-    if (repeatExpected) hints.push('可按需多次复现，记录触发条件和差异。');
-    else if (scope === 'investigation') hints.push('交叉核对边界、失败恢复及关联功能。');
-    else if (scope === 'focused') hints.push('先核对改动与相邻状态，有风险再扩大范围。');
+    if (repeatExpected) hints.push('按需多次复现，记录差异。');
+    else if (scope === 'investigation') hints.push('核对异常与恢复。');
+    else if (scope === 'focused') hints.push('先查相邻状态。');
   }
-  if (guidance && web && /播放器|音乐|电台|插画|视觉|美术|听感|\b(?:audio|radio|music|artwork)\b/iu.test(request))
+  if (guidance && web && !/听感.*(?:确认|判断)|人工评审/iu.test(request) && /播放器|音乐|电台|插画|视觉|美术|听感|\b(?:audio|radio|music|artwork)\b/iu.test(request))
     hints.push('听感与美感留给评审。');
   return {
-    summary,
-    advice: {mode, checks:settings.enabled, page, coverage:hints.join('')},
+    summary, repeatExpected, web, ownership:guidance && !disabled!.includes('verification-ownership'),
+    advice: {mode, checks:settings.enabled, page, coverage:hints.join(''),
+      investigation: repeatExpected || scope === 'investigation', focused:scope === 'focused'},
     observe: guidance && !disabled!.includes('progress-detection') && !repeatExpected,
   };
 }

@@ -9,7 +9,7 @@ const instructions =
 // A planned round already has explicit scope, batching and evidence rules.
 // In particular, don't discourage a repeated check requested by the user.
 const plannedInstructions =
-  '遵守授权和项目规则，仅改当前隔离目录，保留已有成果。不自行发布、切换分支或安装依赖。简述影响与失败，按需详答。需用户操作时请求协助。';
+  '按授权和项目规则仅改当前隔离目录，保留成果。不自行发布、切换分支或安装依赖。需用户操作时请求协助。';
 const stageInstructions =
   '按原授权和项目规则继续，保留已有成果。仅改当前隔离目录，不发布、不切分支、不装依赖。说明影响及未通过或未验证项，需要时请求协助。';
 const clip = (value: string, limit: number) =>
@@ -44,6 +44,7 @@ export function handoffText(seed: Handoff, current = '') {
 function history(rounds: WorkRound[], current: string) {
   const versions = new Set<string>(),
     texts = new Set<string>();
+  const paths = new Set<string>();
   const rows: string[] = [];
   for (let i = rounds.length - 1; i >= 0 && rows.length < 3; i--) {
     const r = rounds[i];
@@ -60,11 +61,14 @@ function history(rounds: WorkRound[], current: string) {
       ? rounds.find(item => item.id === r.revalidatedFrom && item.head === r.head)
       : r;
     const request = include(authored?.prompt);
-    const files = [...new Set(authored?.files ?? r.files)].slice(0, 8).map((path) => clip(redactText(path), 160));
+    // The newest version owns a repeated location. Retain the most recent
+    // request and check verdict for every supported distinct candidate.
+    const files = [...new Set(authored?.files ?? r.files)].filter(name=>!paths.has(name)).slice(0, 8)
+      .map((path) => { paths.add(path); return clip(redactText(path), 160); });
     const evidence = r.verification;
     // Retain a compact conclusion, not repeated transcripts or test traces.
     const answer = include(authored?.answer?.trim().split('\n').filter(Boolean).at(-1), 320);
-    if (request || files.length || answer || evidence) rows.push(JSON.stringify({ request, files, evidence, answer }));
+    if (request || files.length || answer || evidence) rows.push(JSON.stringify({ request, files:files.length?files:undefined, evidence, answer }));
   }
   return rows.length ? ['近期候选摘要，仅供参考', ...rows.reverse()].join('\n') : '';
 }

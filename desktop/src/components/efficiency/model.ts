@@ -21,6 +21,7 @@ export function repetition(summary: ValidationSummary): ValidationProgress | und
   if (!p || !['repeat','wrap'].includes(p.level) ||
       !['test','typecheck','build','lint'].includes(p.kind) ||
       !['passed','failed'].includes(p.result) || (p.level==='wrap' && p.result!=='passed') ||
+      (p.period != null && (!valid(p.period) || p.period<2 || p.period>4 || p.count<p.period*3 || p.result!=='passed')) ||
       !valid(summary.checks) || !valid(p.count) || p.count < 2 || p.count > summary.checks) return;
   return p;
 }

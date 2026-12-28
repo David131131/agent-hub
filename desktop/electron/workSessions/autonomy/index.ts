@@ -38,6 +38,7 @@ export function nextPrompt(task: TaskGrant, round: WorkRound, kind: 'repair' | '
       ),
     ),
   ].slice(0, 8);
+  const compact = verificationFeedback(round.checks,files);
   const errors = [
     ...new Set(
       round.checks
@@ -49,8 +50,12 @@ export function nextPrompt(task: TaskGrant, round: WorkRound, kind: 'repair' | '
             )
               ? c.name
               : '项目检查';
-          return name + ' · ' + (problem(c) ?? '未通过');
-        }),
+          const reason=problem(c);
+          // Keep additional classification only when the bounded feedback
+          // did not already identify this failure.
+          if (compact.includes('失败 '+name) && (!reason || compact.includes(reason))) return '';
+          return name + ' · ' + (reason ?? '未通过');
+        }).filter(Boolean),
     ),
   ].slice(0, 6);
   const text = [
@@ -60,7 +65,7 @@ export function nextPrompt(task: TaskGrant, round: WorkRound, kind: 'repair' | '
     round.head && kind === 'repair' && '当前候选 ' + round.head.slice(0, 12),
     files.length && '文件线索（仅供定位）' + JSON.stringify(files),
     errors.length && '未通过的检查 ' + JSON.stringify(errors),
-    errors.length && verificationFeedback(round.checks),
+    round.checks.some(c=>c.state==='failed') && compact,
     '不要削弱检查或更改验收标准。仅改当前授权范围，说明修复及未验证项。',
   ]
     .filter(Boolean)

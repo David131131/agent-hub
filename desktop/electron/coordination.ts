@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { agentMeta, providerId, type AgentId } from '../../src/core/registry.js';
 import { leadRecipient } from '../../src/core/leadRecipient.js';
 import { acceptsReference } from '../../src/core/references/capabilities.js';
+import { canOfferPageTool } from '../../src/core/validationPolicy.js';
 import { offerInteractions } from '../../src/core/validation915/plan.js';
 import { skillSettings } from '../../src/core/leadSkills/index.js';
 import type { ImageApproval, ImageDecision, ImageOffer } from './imageHandoff.js';
@@ -176,9 +177,10 @@ export function approvalText(dir: string, setup: CoordinationSetup, grant: Coord
 }
 
 export type ImageConfirm = (title:string,detail:string,signal:AbortSignal)=>Promise<ImageDecision>;
-function pageApproval(extended: boolean) {
+function pageApproval(extended: boolean, live = false) {
   const base = tr('如有静态首页，将离线检查布局与控制台，静音抽查播放和暂停，并尝试切换及还原一个标注清楚的频道或曲目。');
-  return extended ? base + '\n' + tr('还将在临时离线页面抽查可识别的音量与静音、搜索与筛选、标签页切换、收藏与刷新、主题和键盘操作，并尝试还原。不更改系统音量，不使用真实账号。') : base;
+  const tool = live ? '\n' + tr('兼容的 Codex 执行可临时使用 validate_page，在开发中离线抽查静态首页并接收精简结果。每次派发最多 4 批，可能产生额外模型用量。') : '';
+  return (extended ? base + '\n' + tr('还将在临时离线页面抽查可识别的音量与静音、搜索与筛选、标签页切换、收藏与刷新、主题和键盘操作，并尝试还原。不更改系统音量，不使用真实账号。') : base) + tool;
 }
 type ApprovedImage = {
   extended: boolean;
@@ -377,7 +379,7 @@ export class LeadCoordinator {
       ...(fileOnly ? [tr('仅作资源文件，可复制到开发副本，不按多模态输入解析。')] : []),
       ...(references.length ? [tr('另行转交已选择的原件'), ...bound.map(t=>referenceLine(t.member,references))] : []),
       tr('以下开发授权只对这次生成的图片生效。生成失败、重启或内容变化后需要重新确认。'),
-      ...(this.batchPage && config.verification.enabled && config.verification.browserChecks!==false ? [pageApproval(extended)] : []),
+      ...(this.batchPage && config.verification.enabled && config.verification.browserChecks!==false ? [pageApproval(extended, config.verification.livePage && canOfferPageTool(config.verification.mode))] : []),
       approvalText(dir,setup,{...choice,id:'',revision:setup.revision,projectKey:setup.projectKey,
         conversationId:cid,messageId:userId,goal:plan.goal,base:setup.base,ref:setup.ref,tasks:bound,expiresAt:0}),
     ].join('\n\n');
@@ -416,9 +418,11 @@ export class LeadCoordinator {
     const pair=single && !copyFor && !grant.backupMembers?.length && reference?.kind==='image' &&
       user?.files?.length===1 && user.files[0].id===reference.id &&
       acceptsReference(single,reference.name) && requestsImagePair(user.content);
+    const { verification } = settings(dir);
     return {
-      batchPage:settings(dir).verification.browserChecks===false ? undefined : this.batchPage,
-      extendedPage:!!this.batchPage && offerInteractions(settings(dir).verification,grant.goal,grant.tasks),
+      livePage:verification.livePage === true && canOfferPageTool(verification.mode),
+      batchPage:verification.browserChecks===false ? undefined : this.batchPage,
+      extendedPage:!!this.batchPage && offerInteractions(verification,grant.goal,grant.tasks),
       primaryImage:isImage ? {
         name:primary.name,copyFor,
         exact:grant.tasks.length===1 && !!user && requestsOriginal(user.content) &&
@@ -501,7 +505,7 @@ export class LeadCoordinator {
         }
       if (!image && !(await this.confirm(approvalReferences(grant, references,extra?.primaryImage?.copyFor) +
         (this.batchPage && settings(dir).verification.enabled && settings(dir).verification.browserChecks!==false ?
-          pageApproval(!!extra?.extendedPage)+'\n\n' : '') +
+          pageApproval(!!extra?.extendedPage,extra?.livePage)+'\n\n' : '') +
         approvalText(dir, setup, grant)))) throw Error('已取消，没有开始协调。');
       const again = await this.prepare(dir, cid, mid);
       if (again.setup.revision !== grant.revision || again.setup.blocked) throw changed();
@@ -587,7 +591,7 @@ export class LeadCoordinator {
       if(!await this.confirm([
         ...(references.length ? [approvalReferences(grant, references,extra.primaryImage?.copyFor)] : []),
         ...(this.batchPage && settings(dir).verification.enabled && settings(dir).verification.browserChecks!==false
-          ? [pageApproval(extra.extendedPage)] : []),
+          ? [pageApproval(extra.extendedPage,extra.livePage)] : []),
         tr('恢复未派发的阶段，不重做已完成的工作。'),dir,grant.goal,
         tr('沿用原授权，到期时间')+' '+new Date(grant.expiresAt).toLocaleString(),
         tr('剩余调用')+' '+(grant.callLimit-record.calls),

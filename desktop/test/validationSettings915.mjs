@@ -47,6 +47,7 @@ app.once('browser-window-created', (_, win) => {
     await until('!!' + selector);
     await js(selector + '.click()');
   };
+  const live = 'document.querySelector("[data-live-page]")';
   const checked = 'document.querySelector("[data-validation-mode] input:checked")';
   const page = '[...document.querySelectorAll("select")].find(s=>s.querySelector("option[value=default]")&&s.querySelector("option[value=false]"))';
   async function open() {
@@ -72,12 +73,17 @@ app.once('browser-window-created', (_, win) => {
       await open();
       assert.equal(await js(checked + '.value'), 'smart');
       assert.equal(await js(page + '.value'), 'default');
-      for (const [mode,option] of [['deep','true'], ['economy','false'], ['native','default']]) {
+      assert.equal(await js(live+'.checked'),false);
+      await click(live);
+      assert.equal(await js(live+'.checked'),true);
+      for (const [mode,option] of [['deep','true'], ['economy','true'], ['economy','false'], ['native','default']]) {
         await choose(mode, option);
         const {verification} = saved();
         assert.equal(verification.mode, mode);
         assert.equal(verification.browserChecks, {true:true,false:false}[option]);
         assert.equal(verification.enabled, true);
+        assert.equal(verification.livePage,true);
+        assert.equal(await js(live+'.disabled'), mode==='native'||mode==='economy'||option==='false');
         assert.equal(saved().agents.codex.bin, agents.codex.bin);
       }
       const loaded = new Promise(resolve => win.webContents.once('did-finish-load',resolve));
@@ -88,6 +94,11 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await js(page + '.value'), 'default');
       await choose('smart','true');
       assert.equal(saved().verification.browserChecks,true);
+      assert.equal(await js(live+'.checked'),true);
+      assert.equal(await js(live+'.disabled'),false);
+      await click(live);
+      await choose('smart','true');
+      assert.equal(saved().verification.livePage,false);
       assert(!existsSync(join(data, 'unexpected')), existsSync(join(data, 'unexpected')) ? readFileSync(join(data, 'unexpected'), 'utf8') : '');
       console.log('PASS settings bridge and reload preserved all four modes and page preferences, metadata only');
       clearTimeout(timer);

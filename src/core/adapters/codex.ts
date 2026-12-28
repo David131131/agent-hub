@@ -1,3 +1,4 @@
+import { pageArgs } from '../validation916/mcp.js';
 import { imageJob, withImage } from '../nativeMedia/index.js';
 import { runWithReferences } from '../references/native.js';
 import { runAppServer } from '../workSessions/native/appServer.js';
@@ -106,6 +107,7 @@ export class CodexAdapter extends CliAdapter {
     if (this.cfg.effort) args.push('-c', `model_reasoning_effort=${JSON.stringify(this.cfg.effort)}`);
     if (files.schema) args.push('--output-schema', files.schema);
     if (opts.mode === 'worker' && !opts.isolatedMedia && !workerAccess(opts)) args.push(...this.cfg.extraArgs);
+    if (isCodexWork(opts) && !steeringListener(opts)) args.push(...pageArgs(opts));
     if ((isCodexWork(opts) || isCodexConsultation(opts)) && opts.resumeId) args.push('resume', opts.resumeId);
     for (const image of opts.images ?? []) args.push('--image', image);
     args.push('--');

@@ -12,7 +12,7 @@ const noEdit = /只读|仅(?:查看|检查|审阅)|只(?:看|检查|审阅)|不(
 const discuss = /[?？]|先别|不要(?:修改|执行|动手|实现|写|开始|改动)|只(?:讨论|分析|建议|评估|解释|回答)|不(?:要)?动代码|能否|可否|可以吗|怎么|是否|有没有|你觉得|建议|讨论|仅分析|规划|计划|方案|解释|比较|分析一下|先看|先聊|别改|不改代码|\b(?:why|could|would|should|how|explain|discuss|evaluate|compare|advice|plan|planning|suggest|no changes|don't (?:edit|implement|start)|do not (?:edit|implement|start))\b/i;
 const team = /多人|协作|并行|分工|分别|复核|评审|审查|前后端|前端.{0,240}后端|后端.{0,240}前端|分阶段|持续开发|逐步|依次|多阶段|转交|交接|部署|发布|迁移|重构|架构|安全审计|权限|账号|支付|数据库|删除|清空|全盘|全局|\b(?:team|collaborate|delegate|parallel|separately|review|handoff|independent|stages?|phases?|continuous|deploy|release|migrate|migration|delete|remove|architecture|refactor|security|auth|payments?|database)\b/i;
 const previous = /上述|刚才|上次|之前|接着|继续|这个版本|按前面|按你|依照你|原会话|\b(?:continue|resume|previous|earlier|above|as discussed)\b/i;
-const verb = /修复|完善|更新|实现|增加|添加|修改|改成|改为|调整|重命名|新增|补充|更改|替换|编写|创建|\b(?:fix|implement|add|edit|replace|rename|change|update|create|write|set)\b/i;
+const verb = /换成|调成|设为|设置为|修复|完善|更新|实现|增加|添加|修改|改成|改为|调整|重命名|新增|补充|更改|替换|编写|创建|\b(?:fix|implement|add|edit|replace|rename|change|update|create|write|set)\b/i;
 const spec = /(?:按|依据|根据|遵循|实现|照|参照|完成).{0,65}readme(?:\.md)?|readme(?:\.md)?.{0,40}(?:要求|规范|需求|规则)|\b(?:per|from|according to|in|follow|implement)\b.{0,45}\breadme\b/i;
 const source = /(?<![\w./-])(?:[\w-]+\/)*[\w.-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|vue|html|css|scss|swift|kt|md|sql)(?![\w-])/gi;
 
@@ -50,7 +50,12 @@ export function decideRoute(input:RouteInput):LeadRoute {
   if(!member||!supportsRole(member,'worker'))return deep;
   const doc=spec.test(text)&&hasReadme;
   const paths=new Set((text.match(source)??[]).map(s=>s.trim().replace(/^[^\w.-]/,'' )).filter(s=>!/^readme\.md$/i.test(s)));
-  const specific=singleEdit(text) || (paths.size===1&&text.length<=600) ||
+  // A small style or copy request can include an explicit test without
+  // requiring paid planning. Never infer permission or pick an extra reviewer.
+  const styleEdit = text.length<=145 && paths.size<=1 &&
+    /文案|措辞|行距|圆角|边距|字号|字体|字色|颜色|色值|间距|阴影|对齐|\b(?:color|colour|padding|margin|radius|spacing|typo|wording|alignment)\b/i.test(text) &&
+    !/多处|所有|同时|全站|逻辑|后端|接口|功能|性能|状态管理|\b(?:across|all|server|api|performance|workflow)\b/i.test(text);
+  const specific=singleEdit(text) || styleEdit || (paths.size===1&&text.length<=600) ||
     (!!matches.length&&text.length<=350) ||
     (mode==='economy'&&text.length<=150&&/按钮|文本|标题|字号|颜色|文案|样式|typo|button|label|heading/i.test(text));
   if (mode==='manual'||doc||specific)

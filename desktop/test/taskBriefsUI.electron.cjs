@@ -164,8 +164,10 @@ app.whenReady().then(async()=>{
   await wait('has("候选来源已失效")');
   await step('flags.reject=false');
   await click('带摘要新开');
+  await step(`const area=el("[data-fork-notes]");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(area,"保留快捷键");area.dispatchEvent(new Event("input",{bubbles:true}));`);
   await step('const b=btn("确认新建草稿");b.click();b.click()');
   await wait('has("从摘要新开") && has("尚未发送")');
+  await check('all("fork")[1].notes==="保留快捷键"');
   await check('all("fork").length===2 && all("fork")[1].head==="new-version" && !all("run").length && !btn("带摘要新开")');
   await check('el("textarea").value.includes("保留现有筛选功能")');
   await click('查看原会话');

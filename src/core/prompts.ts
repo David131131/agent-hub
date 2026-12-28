@@ -86,6 +86,8 @@ export function taskPrompt(opts: {
   const { plan, task, deps, projectContext } = opts;
   const goal = plan.goal || plan.summary;
   const contracts = new Map<string, string>();
+  const taskScope=[goal,task.title,task.instructions,task.acceptance].join('\n');
+  const ui = /界面|预览|样式|交互|前端|页面|图片|播放器|网页|电台|网站|\b(?:ui|website|app|browser|frontend|react|vue|html|css|playback)\b/iu.test(taskScope);
   const depText = deps.map((d) => {
     const limit = opts.compact ? Math.min(950, Math.floor(3600 / deps.length)) : 2500;
     const body = excerpt(d.text || '（没有文字说明）', limit);
@@ -114,7 +116,7 @@ ${projectContext ? `# 项目说明\n${projectContext}\n` : ''}
 ${opts.validation ? '- ' + opts.validation + '\n' : ''}- 只在当前目录里工作，把成果写成文件。不要改与你的任务无关的文件。
 - 不要执行 git commit / git push，程序会替你提交。
 ${opts.guiScripts?.length ? `- 当前为 macOS 后台任务。不要直接启动 Electron 图形程序或运行这些启动脚本（${opts.guiScripts.join('、')}），也不要通过 headless、重复启动或提权重试。请执行不启动界面的单元测试、语法检查或模拟测试，在最终汇报中列出未验证的界面检查和原因。\n` : ''}- 如果项目的图形进程出现 SIGABRT，请停止重复启动它，保留失败信息并继续可独立完成的检查。
-${opts.economy ? '- 节省模式：依据交接中的文件和接口定向读取，已有检查在输入未变时直接引用结果，避免重复扫描。汇报控制在 200 字内。\n' : ''}- 先查依赖结果与文件，复用已完成工作。只做职责内的定向验证，全量验收由交付阶段统一进行。界面改动优先交付可本地打开的页面或真实截图，页面资源使用本目录或子目录内的相对路径。预览不得伪造后端结果，不要提交敏感数据。
+${opts.economy ? '- 节省模式：依据交接中的文件和接口定向读取，已有检查在输入未变时直接引用结果，避免重复扫描。汇报控制在 200 字内。\n' : ''}- ${deps.length ? '按需复用已完成的依赖。' : ''}${opts.validation ? '' : '完成职责内的验证，保留指定测试与项目必测项。'}${ui?'使用本地相对路径，交付可打开的页面或真实截图，预览不得伪造后端结果。':''}不要提交敏感数据。
 - 做完后，最后一条消息用下面的格式简短汇报（使用总目标所用的语言）：
   做了什么：…
   改动的文件：…
@@ -142,6 +144,8 @@ export function reviewPrompt(
   // Kimi and text-only reviewers cannot open a candidate or run a project.
   // Give them the actual recorded outcome and never ask them to simulate tools.
   const roleAdvice = mode && reviewer ? reviewAdvice(reviewer,mode) : '';
+  const shortReview = !!roleAdvice && textOnly && mode!=='deep' && !/完整日志|全文|原始输出|\b(?:full log|verbatim)\b/iu.test(plan.goal||plan.summary);
+  const maxReport = economy ? 360 : compact ? 650 : shortReview ? 950 : 2_000;
   const limit = !textOnly && (economy || compact) ? (economy ? '总结限 200 字。' : '总结限 600 字。') : '';
   const instruction = roleAdvice ? roleAdvice + limit : (textOnly
     ? '只依据提供的报告核对，缺少的证据标为未验证。不声称读过项目文件或执行过命令。'
@@ -158,7 +162,7 @@ export function reviewPrompt(
         (r.task.acceptance ? `完成标准：${r.task.acceptance}\n` : '') +
         (r.filesChanged.length ? `改动文件：${r.filesChanged.slice(0, compact ? 8 : 30).join(', ')}\n` : '') +
         (r.error ? `错误：${excerpt(r.error, 800)}\n` : '') +
-        reportExcerpt(r.text || '（无汇报）', economy ? 360 : compact ? 650 : 2_000, !!r.filesChanged.length),
+        reportExcerpt(r.text || '（无汇报）', maxReport, !!r.filesChanged.length),
     )
     .join('\n\n');
   return `一轮任务计划刚刚执行完毕。下面是各成员的执行汇报。${instruction}以系统实际交付和自动验收记录为准，逐项核对完成标准，标明未验证的内容。

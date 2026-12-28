@@ -21,20 +21,35 @@ export async function withReferences<T>(
   signal: AbortSignal | undefined,
   use: UseReferences<T>,
   allowResources = false,
+  shareIdenticalPictures = false,
 ): Promise<T> {
   signal?.throwIfAborted();
   checkFiles(files, 'chat');
   if (!files.length) return use('', undefined, undefined);
 
   const binary: Upload[] = [];
-  let images = 0, originals = 0, assets = 0;
+  const picturesByName = new Map<string, {image:number; bytes:Uint8Array}[]>();
+  let images = 0, originals = 0, assets = 0, shared = 0;
   const notes = files.map(({ name, bytes }) => {
     const asFile = allowResources && resourceOnly(member, name);
     if (!asFile && !acceptsReference(member, name)) throw Error('当前成员不支持所选附件，请检查格式或更换成员。');
     const kind = inputKind(name);
     if (kind === 'text') return { name, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
-    // Snapshot the bytes before the first await. Ignore any source metadata.
-    binary.push({ name, bytes: Uint8Array.from(bytes) });
+    // This is a host-only optimization on a single selection of ordinary
+    // visual references. Retain every logical slot, filename and role. Never
+    // share file bodies between recipients, separate dispatches or modalities.
+    const snapshot = Uint8Array.from(bytes);
+    if (!asFile && kind==='image' && shareIdenticalPictures) {
+      const prior = picturesByName.get(name) ?? [];
+      const same = prior.find(entry=>entry.bytes.length===snapshot.length && Buffer.from(entry.bytes.buffer).equals(snapshot));
+      if (same) {
+        shared++;
+        return {name,image:same.image};
+      }
+      prior.push({image:images+1,bytes:snapshot});
+      picturesByName.set(name,prior);
+    }
+    binary.push({ name, bytes: snapshot });
     if (asFile) return { name, resourceOnly: ++assets };
     return kind === 'image' ? { name, image: ++images } : { name, referenceFile: ++originals };
   });
@@ -51,6 +66,7 @@ export async function withReferences<T>(
       ...(binary.length ? [
         'image 和 referenceFile 分别按图片和其他原件从 1 编号。temporaryPath 仅本次可用。仅在获准修改且任务需要时，才可将所需素材复制到工作目录。不得将临时路径写进项目或返回给用户。',
       ] : []),
+      ...(shared ? ['相同 image 编号指向同名且字节相同的图片，读取一次即可。保留各位置及用户指定的不同用途。'] : []),
       ...(assets ? [
         'resourceOnly 仅供原样复制为项目资源。不要解析、执行、转码或上传，不得声称已听过或看过。按照用户要求用原生文件工具复制到副本的适当位置并使用相对路径，不能访问时如实说明。',
       ] : []),

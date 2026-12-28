@@ -10,19 +10,23 @@ export interface ValidationContext {
   page?: boolean;
   image?: boolean;
   repair?: boolean;
+  investigation?: boolean;
+  focused?: boolean;
 }
 
-function workerHint(agent: AgentId) {
-  if (canHostHub(agent)) return '仅用已授权的 Hub 工具，先查位置再分段读，运行检查须获批准。';
+function workerHint(agent: AgentId, context: ValidationContext) {
+  if (canHostHub(agent)) return '合并已授权的独立读取，检查须批准。';
   switch (providerId(agent)) {
     case 'codex':
-      return '用原生工具批跑关联测试，先看失败行。';
+      if (context.page && !context.investigation && !context.focused)
+        return '尽量用一次脚本串联交互断言，只取汇总与失败行，按缺陷调试。';
+      return '批跑关联项，只取汇总与失败行。';
     case 'claude':
-      return '合并关联读取和测试，只取失败附近的日志，避免多个子任务重复探索。';
+      return '按相关路径合查，子任务共享定位与失败行。';
     case 'gemini':
-      return '批查文件与交互，按需截取异常，避免重读大附件。';
+      return '批查后汇总异常，只重读有变化的素材。';
     case 'dsh':
-      return '按文件和行定位，批跑关联测试，只取异常片段，避免反复列目录。';
+      return '按路径和行定位，批查异常，少列目录。';
     default:
       return '';
   }
@@ -77,7 +81,7 @@ export function validationAdvice(agent: AgentId, request: string, context: Valid
     lines.push(
       provider === 'dsh'
         ? '本轮新图是仅供复制的资源文件。用文件工具按原字节接入，不要尝试解读或再次生成。'
-        : '图片 1 是本轮新图，勿再次生图。其余附件按用户指定用途使用，未指定时只作参考。',
+        : '图片 1 是新图，勿再次生图。其余附件按用户指定用途，默认参考。',
     );
   if (context.mode === 'native') return lines.join('');
   let disabled;
@@ -89,20 +93,18 @@ export function validationAdvice(agent: AgentId, request: string, context: Valid
   if (context.mode) {
     if (!context.checks) return lines.join('');
     if (context.repair && !disabled.includes('targeted-repair'))
-      lines.push('先按原条件复现故障，修复后回归原失败项及受影响行为。');
+      lines.push('先按原条件复现，改后回归原失败项。');
     if (!disabled.includes('efficient-validation')) {
       if (context.coverage) lines.push(context.coverage);
       lines.push(
-        context.mode === 'deep'
-          ? '按风险补查边界、异常和关联回归。'
-          : context.mode === 'economy'
-            ? '优先补验变更直接影响的行为。'
-            : '同版同环境合并检查，改后复验受影响项。',
-        workerHint(agent),
-        '保留用户指定的测试、项目必测项、故障复现与调试。仅报实测，缺证据标未验。',
+        context.mode === 'deep' ? '查边界和关联回归。'
+          : context.mode === 'economy' ? '优先查直接影响。'
+          : context.investigation ? '' : '同版同环境合查，改后复验。',
+        workerHint(agent,context),
+        '保留用户指定的测试、项目必测项与故障复现。未验标明。',
       );
     }
-    return lines.join('\n');
+    return lines.join('');
   }
   // Older callers supply no policy or responsibility statement.
   if (context.repair && !disabled.includes('targeted-repair')) lines.push('聚焦失败证据及受影响文件，保留原验收标准。');

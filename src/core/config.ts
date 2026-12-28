@@ -134,6 +134,7 @@ export const ConfigSchema = z.object({
     .object({
       enabled: z.boolean().default(true),
       browserChecks: z.boolean().optional(),
+      livePage: z.boolean().optional(),
       mode: z.enum(validationModes).optional(),
       maxRepairRounds: z.number().int().min(0).max(5).default(2),
       repairAgent: agentId.optional(),

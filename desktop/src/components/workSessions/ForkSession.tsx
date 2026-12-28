@@ -13,6 +13,8 @@ export function ForkSession({session,state,disabled,confirm}:{
   session:WorkSession; state:WorkState; disabled:boolean; confirm:(request:Fork)=>void;
 }) {
   const [pin,select]=useState<Fork>();
+  const [notes,edit]=useState('');
+  const open=()=>{edit('');select(request);};
   const request=forkRequest(state,session);
   const same=pin && request && pin.id===request.id && pin.projectKey===request.projectKey &&
     pin.candidateId===request.candidateId && pin.fingerprint===request.fingerprint && pin.head===request.head;
@@ -22,13 +24,13 @@ export function ForkSession({session,state,disabled,confirm}:{
   return <>
     {request && trend && !disabled && <button type="button" className="text-xs text-warn truncate hover:underline cursor-pointer"
       title={tr("最近三轮报告的输入量持续上升。可查看详情并选择是否带摘要新开。")}
-      onClick={()=>select(request)}>{tr("输入量上升")}</button>}
+      onClick={open}>{tr("输入量上升")}</button>}
     {request && <Button size="sm" className="ml-auto shrink-0" disabled={disabled}
-      onClick={()=>select(request)}>{tr("带摘要新开")}</Button>}
+      onClick={open}>{tr("带摘要新开")}</Button>}
     {pin && <GroupSurface title={tr("选择接续方式")} close={close} footer={<>
       <Button variant="ghost" onClick={close}>{tr("继续原会话")}</Button>
       <Button className="ml-auto" variant="primary" disabled={disabled || !same}
-        onClick={()=>{if (same && !disabled) {close();confirm(pin);}}}>{tr("确认新建草稿")}</Button>
+        onClick={()=>{if (same && !disabled) {close();confirm(notes.trim()?{...pin,notes}:pin);}}}>{tr("确认新建草稿")}</Button>
     </>}>
       <p className="font-medium">{session.member.label} · {session.title}</p>
       <p className="text-xs text-ink-secondary">{tr("候选 ")}{pin.candidateId}{tr(" · 版本 ")}{pin.head}</p>
@@ -46,6 +48,15 @@ export function ForkSession({session,state,disabled,confirm}:{
       <div className="rounded-xl border border-line p-3 space-y-2">
         <strong>{tr("带摘要新开")}</strong>
         <p>{tr("由同一成员从这个候选版本开始，创建可编辑的摘要草稿。不会复制原生线程、原会话草稿或附件。原会话保留。")}</p>
+        {same && <label className="block space-y-1">
+          <span>{tr("补充目标、限制或已确定的方案（可选）")}</span>
+          <textarea value={notes} maxLength={2400} disabled={disabled} rows={3} data-fork-notes=""
+            className="block w-full resize-y rounded-lg border border-line bg-surface px-3 py-2"
+            placeholder={tr("只加入你希望新会话保留的文字")}
+            onKeyDown={event=>{ if (event.key!=='Escape'||event.nativeEvent.isComposing)event.stopPropagation(); }}
+            onChange={event=>edit(event.target.value)} />
+          <span className="block text-xs text-ink-secondary">{tr("仅加入新草稿，原对话和附件不会自动带入。")} · {notes.length}/2400</span>
+        </label>}
         <p>{tr("现在不会调用模型。请在新会话核对草稿后再执行。若原候选失效，需要重新选择。")}</p>
       </div>
     </GroupSurface>}

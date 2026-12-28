@@ -356,8 +356,12 @@ it('starts an explicit summary fork on the pinned files without borrowing or rep
   };
   expect(() => center.command(dir, { ...command, head: '0'.repeat(40) })).toThrow();
   expect(() => center.command(dir, { ...command, fingerprint: '0'.repeat(64) })).toThrow();
-  const state = center.command(dir, command);
+  const notes='保留快捷键，沿用已经核对的接口。';
+  expect(()=>center.command(dir,{...command,notes:'a'.repeat(2401)})).toThrow();
+  const state = center.command(dir, {...command,notes});
   const next = state.sessions[0];
+  expect(next.draft.endsWith(notes)).toBe(true);
+  expect(state.sessions.find(item=>item.id===id)?.draft).not.toContain(notes);
   expect(next.forkedFrom?.sessionId).toBe(id);
   expect(next.draft).toContain('feature.txt');
   expect(JSON.stringify(state)).not.toContain(native);

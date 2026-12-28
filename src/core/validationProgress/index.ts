@@ -24,7 +24,48 @@ export function createValidationProgress(opts: { mode: ValidationMode; repeatExp
     ? thresholds[opts.mode] : undefined;
   let streak: (NativeCheckEvent & { first: number; last: number; count: number }) | undefined;
 
+  // Recognize a serial sequence like typecheck → test → build. Compare
+  // exact opaque receipts, not a list of similarly named commands. Never
+  // include an identifier in a persisted summary or carry it across a reset.
+  type Item = Pick<NativeCheckEvent,'key'|'kind'>;
+  let sequence: Item[] = [];
+  let position = 0;
+  let since = 0;
+
+  function pattern(event: NativeCheckEvent, now: number): ValidationProgress | undefined {
+    if (!policy || event.result !== 'passed') {
+      sequence = [];
+      position = 0;
+      return;
+    }
+    const {kind,key} = event;
+    const expected = sequence[position % (sequence.length || 1)];
+    if (position === sequence.length && sequence.length < 4 &&
+        !sequence.some(item => item.kind === kind || item.key === key)) {
+      if (!position) since = now;
+      sequence.push({kind,key});
+      position++;
+      return;
+    }
+    if (sequence.length < 2 || expected?.kind !== kind || expected.key !== key) {
+      sequence = [{kind,key}];
+      position = 1;
+      since = now;
+      return;
+    }
+    const period = sequence.length;
+    const cycles = Math.floor(++position / period);
+    for (const level of ['wrap','repeat','observe'] as const) {
+      const [required,duration] = policy[level];
+      if (cycles >= Math.max(3,required - 1) && now - since >= duration) {
+        return {level,kind:sequence[0].kind,result:'passed',count:position,period};
+      }
+    }
+  }
+
   function reset() {
+    sequence = [];
+    position = 0;
     streak = undefined;
   }
 
@@ -39,10 +80,12 @@ export function createValidationProgress(opts: { mode: ValidationMode; repeatExp
       reset();
       return;
     }
+    if (streak && now - streak.last > 120_000) reset();
+    const cycle = pattern(event,now);
     const { kind, result, key } = event;
-    if (!streak || now - streak.last > 120_000 || streak.key !== key || streak.kind !== kind || streak.result !== result) {
+    if (!streak || streak.key !== key || streak.kind !== kind || streak.result !== result) {
       streak = { kind, result, key, first: now, last: now, count: 1 };
-      return;
+      return cycle;
     }
     streak.last = now;
     const count = ++streak.count;

@@ -1,5 +1,6 @@
 import { references913 } from './references913.js';
 import { planning915 } from './planning915.js';
+import { validation916 } from './validation916.js';
 import { validation915 } from './validation915.js';
 import { interactions915 } from './interactions915.js';
 import { handoff914 } from './handoff914.js';
@@ -22,6 +23,7 @@ import { workspace95 } from './workspace95.js';
 // English UI copy, keyed by the original Simplified Chinese message.
 export const english: Readonly<Record<string, string>> = {
   ...planning915,
+  ...validation916,
   ...validation915,
   ...interactions915,
   ...editor912,

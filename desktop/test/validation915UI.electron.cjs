@@ -171,6 +171,17 @@ app.whenReady().then(async()=>{
     await step('el("[data-usage-efficiency] > summary").click()');
     await wait('!el("[data-validation-record]")');
   }
+  for(const en of [false,true]) {
+    await step('show({view:"finished",en:'+en+',dark:'+en+',trend:true,narrow:true,'+
+      'round:{includedCacheRead:10000,outputTokens:500},receipt:{self:undefined,livePage:{runs:3,failures:1,incomplete:1,reads:2,unchanged:1}}})');
+    await wait('el("[data-work-context]") && el("[data-page-validation]")');
+    await check('has("12,500") && has("+120%")');
+    await check(en?'has("Verified native resumes") && has("Page checks during development") && !/[一-龥]/.test(document.body.innerText)':
+      'has("连续确认原生续接") && has("3 轮") && has("自动复用 1 次") && has("未单独上报")');
+    await shot(en?'context-916-en':'context-916-zh');
+    await step('show({en:'+en+',dark:'+en+',validation:{checks:9,repeat:{period:3,count:9,kind:"typecheck",level:"repeat",result:"passed"}}})');
+    await check(en?'has("same sequence of 3 checks passed 3 times")':'has("同一组 3 项检查已连续通过 3 轮")');
+  }
   await check('all("draft").length===3 && !events.some(e=>!["draft","mode"].includes(e.type))');
   assert.deepEqual(errors,[]);
   console.log('PASS validation · controlled modes, draft-only suggestions, receipts, zh/en and 980×640');

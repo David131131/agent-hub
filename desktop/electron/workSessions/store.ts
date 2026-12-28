@@ -39,7 +39,7 @@ export const workCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('recheck'), ...scope, candidateId: runId, head: hash }).strict(),
   z.object({ type: z.literal('revalidate'), ...scope, candidateId: runId, head: hash }).strict(),
   z.object({ type: z.literal('pinReview'), ...scope, candidateId: runId, head: hash }).strict(),
-  z.object({ type: z.literal('fork'), ...scope, candidateId: runId, head: hash, fingerprint: key }).strict(),
+  z.object({ type: z.literal('fork'), ...scope, candidateId: runId, head: hash, fingerprint: key, notes: z.string().max(2400).optional() }).strict(),
   z.object({
     type: z.literal('appendReview'), ...scope, topicId: uuid, messageId: uuid, candidateId: runId,
     head: hash, fingerprint: key, text: text.refine(t => !!t.trim() && !t.includes('\0')), expectedDraft: text,
@@ -83,12 +83,16 @@ const validation = z.object({
   scope: z.enum(['focused','standard','investigation']),
   checks: count, local: count.optional(), extended: z.boolean().optional(),
   sleepObserved: z.boolean().optional(),
+  livePage: z.object({
+    runs: count, reads: count, unchanged: count, failures: count, incomplete: count,
+  }).optional(),
   repeat: z.object({
     level: z.enum(['observe','repeat','wrap']),
     kind: z.enum(['test','typecheck','build','lint']),
     result: z.enum(['passed','failed']),
     count: count,
-  }).optional(),
+    period: z.number().int().min(2).max(4).optional(),
+  }).refine(r=>!r.period || (r.result==='passed' && r.count>=3*r.period)).optional(),
   self: z.object({tokens:count, total: count, method:z.enum(['reported','estimated'])})
     .refine(v=>v.tokens<=v.total).optional(),
 }).refine(v=>!v.repeat || v.repeat.count<=v.checks).optional().catch(undefined);

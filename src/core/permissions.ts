@@ -35,6 +35,7 @@ export async function runWorker(
     beforeDispatch?: () => Promise<void>;
     /** Host-only and single-turn. File bodies and temporary paths never enter a saved task. */
     allowResources?: boolean;
+    shareIdenticalPictures?: boolean;
     references?: (agent: AgentId, signal?: AbortSignal) => Promise<Upload[]>;
   },
   prompt: string,
@@ -79,7 +80,8 @@ export async function runWorker(
       if (!files.length) return invoke(text, opts);
       return withReferences(adapter.id, files, signal, (context, images, referenceFiles) =>
         invoke(text + context, { ...opts, images, referenceFiles }),
-        !!action.isolatedProject && !!policy && !!action.allowResources);
+        !!action.isolatedProject && !!policy && !!action.allowResources,
+        !!action.isolatedProject && !!policy && !!action.shareIdenticalPictures);
     },
     restored,
     action.controlled,

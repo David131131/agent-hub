@@ -40,7 +40,8 @@ export async function runHubWorker(
     opts.resumeId
   )
     throw Error('Hub 工具仅能在已确认的隔离任务或修复副本中使用。');
-  const target = engineTarget(loadConfig(dir), agent);
+  const config=loadConfig(dir);
+  const target = engineTarget(config, agent);
   const validate = () => {
     opts.signal?.throwIfAborted();
     assertProject(opts.cwd, workKey);
@@ -90,6 +91,7 @@ export async function runHubWorker(
       {
         turn,
         tools: hubTools,
+        compact: config.verification.enabled && ['smart','economy'].includes(config.verification.mode ?? 'smart'),
         execute: async (call, stepSignal) => {
           validate();
           stepSignal.throwIfAborted();

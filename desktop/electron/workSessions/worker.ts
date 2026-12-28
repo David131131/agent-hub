@@ -24,6 +24,10 @@ import { workRoot } from '../../../src/core/review.js';
 import { checkBudget, withTurnLimit } from '../../../src/core/usageStore.js';
 import { checkStatus, discoverChecks, verify } from '../../../src/core/verification.js';
 import { validationPlan } from '../../../src/core/validation915/plan.js';
+import { continuationAdvice } from './continuationAdvice.js';
+import { openPageTool, supportsPageTool } from '../../../src/core/validation916/mcp.js';
+import { canOfferPageTool } from '../../../src/core/validationPolicy.js';
+import { createPageSession } from './pageTool.js';
 import { validationAdvice } from '../../../src/core/validationAdvice.js';
 import { approvedCopy, checkAssets } from './assetChecks.js';
 import {
@@ -247,6 +251,7 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
   };
   let nextId: string | undefined;
   let nextUsage: CodexMeter['total'];
+  let commitAdvice: ReturnType<typeof continuationAdvice>['commit'] | undefined;
   let dispatched = false;
   const delivery = await makeRepairCandidate({
     dir,
@@ -334,15 +339,19 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
         if (item.checkout !== checkout || checkout.head !== source.head || checkout.mode !== mode ||
           checkout.nativeId !== resumeId) throw stale();
       };
+      const advice = validationAdvice(member.id,round.prompt,{
+        ...validation.advice,
+        image: !!input.binding?.primaryImage && input.binding.primaryImage.name === input.files?.[0]?.name && !resumeId,
+        repair: pin?.kind === 'repair',
+      });
+      const hints = continuationAdvice(checkout, member.fingerprint, advice,
+        member.engine === 'native' && !!validation.advice.coverage && !validation.advice.investigation &&
+        !input.evidence && !input.files?.length && !seed && !pin && !round.liveInput, resumeId);
       const { prompt: initialPrompt, tag } = workPrompt(
         round, pin ? [] : session.rounds, resumeId, seed, input.evidence?.head, continuing,
         {
           planned: !!validation.advice.coverage,
-          text: validationAdvice(member.id, round.prompt, {
-            ...validation.advice,
-            image: !!input.binding?.primaryImage && input.binding.primaryImage.name === input.files?.[0]?.name && !resumeId,
-            repair: pin?.kind === 'repair',
-          }),
+          text: hints.text,
         },
       );
       // Keep the task reservation and native identity for a repair. Only its
@@ -412,23 +421,54 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
                     },
                   })
                 : undefined;
+              const binding = input.binding;
+              let tool: Awaited<ReturnType<typeof openPageTool>> | undefined;
               try {
+                if (binding?.livePage && binding.batchPage && canOfferPageTool(validation.summary.mode) && validation.ownership && !validation.advice.focused && validation.web &&
+                    validation.advice.page && hub.config.verification.livePage === true && member.engine === 'native' &&
+                    supportsPageTool(member.id, version, round.liveInput) && options.cwd === cwd) {
+                  // One server per actual dispatch. Neither the renderer nor the model
+                  // supplies an identity, a command, a URL, an entry point or a path.
+                  const page = createPageSession({
+                    cwd, cache:binding.fileChecks?.site, check:binding.batchPage, extended:!!validation.summary.extended,
+                    repeat:validation.repeatExpected, summary:validation.summary,
+                    verify:async () => {
+                      guard();
+                      if (!dispatched || item.checkout !== checkout || round.phase !== 'running' ||
+                          round.ended || round.awaitingApproval || checkout.head !== source.head) throw stale();
+                      await binding.validate();
+                      await validate();
+                      if ((await checkedTaskTree(dir,'work',checkout.runId,source.head,dir)).dir !== cwd) throw stale();
+                      checkMember();
+                      guard();
+                    },
+                    report:() => {
+                      if (!signal.aborted && !round.ended && round.phase === 'running') notify();
+                    },
+                  });
+                  tool = await openPageTool(cwd,signal,page).catch(() => undefined);
+                  guard();
+                }
+                const usageTag = calls === 1 ? tag : followUpTag(tag, options.resumeId, current.includes(initialPrompt));
+                const hint = tool ? '可先用 validate_page 一次抽查静态首页，按实测补缺口。\n' : '';
                 const currentOptions = {
                   ...options,
                   ...(images ? { images } : {}),
-                  usageTag: calls === 1 ? tag : followUpTag(tag, options.resumeId, current.includes(initialPrompt)),
+                  usageTag: hint ? {...usageTag, contextChars: {...usageTag.contextChars,
+                    instructions:(usageTag.contextChars?.instructions ?? 0) + hint.length}} : usageTag,
                 };
                 return await runNativeTurn({
                   onSteer: bridge?.bind,
                   member: member.id,
                   requestId: round.id,
                   adapter: base,
-                  options: providerId(member.id) === 'codex' ? trackCodex(currentOptions, codex) : currentOptions,
-                  prompt: current,
+                  options: providerId(member.id) === 'codex' ? trackCodex(tool?.bind(currentOptions) ?? currentOptions, codex) : currentOptions,
+                  prompt: hint + current,
                   cliVersion: version,
                 });
               } finally {
                 progress.clear();
+                await tool?.close();
                 await bridge?.close();
               }
             };
@@ -535,6 +575,12 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
               boundSession: member.resume,
               references: input.files && (async () => input.files!),
               allowResources: resources.length > 0,
+              // Never conflate a generated asset, original or evidence with a
+              // visual reference, or alter positional native --image arguments.
+              shareIdenticalPictures: member.engine === 'native' && validation.ownership &&
+                (providerId(member.id)==='gemini' || providerId(member.id)==='claude') &&
+                !input.binding?.primaryImage && !input.evidence && !resources.length &&
+                !/逐[个张一]|分别|按顺序|每[张份]|原件|复制|独立|不同路径|\b(?:copy|separate|each|in order|distinct|originals?)\b/iu.test(round.prompt),
               beforeDispatch: async () => {
                 if (
                   calls &&
@@ -627,6 +673,8 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
           throw Error('未收到同一原生会话的回执，已停止后续阶段。');
         Object.assign(round, workReply(result.text));
         nextId = member.resume === 'native' ? result.sessionId : undefined;
+        if (calls === 1 && (round.continuity === 'new' || round.continuity === 'verified'))
+          commitAdvice = hints.commit;
         if (nextId && nextId === codex.thread && !round.liveInput) nextUsage = codex.total;
       } finally {
         progress.clear();
@@ -662,6 +710,7 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
     item.checkout.head = delivery.head;
     item.checkout.nativeId = nextId;
     item.checkout.codexUsage = nextUsage;
+    commitAdvice?.(nextId);
   }
   round.files = delivery.files;
   round.head = delivery.head;

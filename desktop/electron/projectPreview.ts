@@ -136,9 +136,19 @@ export function isPageOrigin(raw: string, host: string) {
 
 // A page sees only its own directory, with a fresh random origin and a narrow set of resource types.
 // The main document is frozen at open. Never return source maps, JSON, preload scripts from parent folders or file URLs.
-export async function pageResources(root: string, name: string, host: string, interactive: boolean) {
+export function isPageResource(name: string) {
+  return !!mime(name,true);
+}
+export async function pageResources(root: string, name: string, host: string, interactive: boolean,
+  sources?: ReadonlyMap<string, Uint8Array>) {
   if (supported(name) !== 'text/html') throw new Error('请选择 HTML 页面。');
-  const html = (await bounded(root, name, limit('text/html'))).bytes;
+  const read = async (base: string, path: string, size: number) => {
+    if (!sources) return (await bounded(base,path,size)).bytes;
+    const bytes = sources.get(path);
+    if (!bytes || bytes.length > size) throw Error('页面资源不可用。');
+    return bytes;
+  };
+  const html = await read(root, name, limit('text/html'));
   const base = dirname(join(root, name));
   const filename = name.split('/').at(-1)!;
   const url = pageUrl(host, filename);
@@ -170,7 +180,7 @@ export async function pageResources(root: string, name: string, host: string, in
         const page = path === filename;
         const type = page ? 'text/html' : mime(path, interactive);
         if (!type || !resolve(base, path).startsWith(base + sep)) return denied();
-        const bytes = page ? html : (await bounded(base, path, Math.min(remaining, 12 * MB))).bytes;
+        const bytes = page ? html : await read(base, path, Math.min(remaining, 12 * MB));
         remaining -= bytes.length;
         if (remaining < 0) return denied();
         return new Response(new Uint8Array(bytes), {

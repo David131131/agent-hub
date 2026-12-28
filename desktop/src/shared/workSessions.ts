@@ -137,7 +137,7 @@ export type WorkCommand =
       | { type: 'recheck'; id: string; candidateId: string; head: string }
       | { type: 'revalidate'; id: string; candidateId: string; head: string }
       | { type: 'pinReview'; id: string; candidateId: string; head: string }
-      | { type: 'fork'; id: string; candidateId: string; head: string; fingerprint: string }
+      | { type: 'fork'; id: string; candidateId: string; head: string; fingerprint: string; notes?: string }
       | { type: 'appendReview'; id: string; topicId: string; messageId: string; text: string;
           candidateId: string; head: string; fingerprint: string; expectedDraft: string }
       | { type: 'draft'; id: string; text: string }

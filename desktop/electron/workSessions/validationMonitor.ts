@@ -29,7 +29,7 @@ export function observeChecks(round: WorkRound, enabled: boolean, notify: () => 
       reset();
     }
     return round.phase === 'running' && !round.awaitingApproval && !round.ended &&
-      round.live?.stage === 'executing' && instruction?.status !== 'sending';
+      round.live?.stage === 'executing' && !round.guidance?.some(g=>g.status==='sending');
   }
   return {
     reset,

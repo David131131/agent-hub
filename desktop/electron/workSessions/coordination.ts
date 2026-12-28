@@ -23,8 +23,9 @@ import { groupOwner, inheritedSource } from './groups.js';
 
 export type CoordinationHooks = {
   primaryImage?: import('./assetChecks.js').ApprovedImageFile;
+  livePage?: boolean;
   extendedPage?: boolean;
-  batchPage?: (input:{root:string;signal:AbortSignal;progress?:(line:string)=>void;extended?:boolean}) =>
+  batchPage?: (input:{root:string;signal:AbortSignal;progress?:(line:string)=>void;extended?:boolean;sources?:ReadonlyMap<string,Uint8Array>}) =>
     Promise<import('../../../src/core/verification.js').Check[]>;
   references?: (member: TaskGrant['member'], signal: AbortSignal) => Promise<import('../../../src/core/mediaTypes.js').Upload[]>;
   confirmBudget?: (used: number, missing: number, label: string, signal: AbortSignal) => Promise<boolean>;
@@ -34,6 +35,7 @@ export type CoordinationHooks = {
 // Passed only by the coordinator, never parsed from WorkCommand or stored.
 export interface Binding extends TurnLimit {
   primaryImage?:CoordinationHooks['primaryImage'];
+  livePage?:boolean;
   extendedPage?:boolean;
   batchPage?:CoordinationHooks['batchPage'];
   autonomy?: { kind: 'stage' | 'repair' | 'handoff' | 'continue'; owner: string; runId: string; head: string };
@@ -520,6 +522,7 @@ class Job {
       grantId: grant.id,
       primaryImage:this.hooks.primaryImage,
       batchPage:this.hooks.batchPage,
+      livePage:this.hooks.livePage,
       extendedPage:this.hooks.extendedPage,
       fileChecks: this.files,
       beforeTurn: async () => {

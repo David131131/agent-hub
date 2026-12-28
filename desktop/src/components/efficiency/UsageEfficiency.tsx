@@ -19,6 +19,7 @@ function modeName(mode:ValidationMode) {
 }
 
 export function evidenceText(p:ValidationProgress) {
+  if (p.period) return tr("同一组 {0} 项检查已连续通过 {1} 轮",number(p.period),number(Math.floor(p.count/p.period)));
   const kind = {test:tr("测试"),typecheck:tr("类型检查"),build:tr("构建"),lint:tr("代码规范检查")}[p.kind];
   return tr("同一项检查已运行 {0} 次",number(p.count))+' · '+kind+' · '+
     (p.result==='passed' ? tr("最近一次通过") : tr("最近一次失败"));
@@ -47,8 +48,13 @@ export function ValidationRecord({entry}:{entry: ValidationSummary}) {
     {self?.method==='estimated' && <p className="text-ink-muted">
       {tr("估算仅统计本轮首次写入并完成项目检查后，后续模型请求上报的用量，含调整和总结。本机检查本身不消耗 Token。")}
     </p>}
+    {!!entry.livePage && entry.livePage.runs > 0 && <p data-page-validation="" className="rounded-lg bg-hover px-2 py-1.5">
+      {tr("开发中网页抽查 {0} 批，发现失败 {1} 批，未完整验证 {2} 批",number(entry.livePage.runs),number(entry.livePage.failures),number(entry.livePage.incomplete))}
+      {entry.livePage.reads>0 && <span className="block">{tr("读取已有结果 {0} 次，其中自动复用 {1} 次",number(entry.livePage.reads),number(entry.livePage.unchanged))}</span>}
+      <span className="block text-ink-muted">{tr("交付时独立验收。模型读取工具结果可能产生用量。")}</span>
+    </p>}
     {entry.sleepObserved && <p>{tr("电脑在本轮工作期间进入过休眠。用时包含休眠时间，若任务中断，请先核对已有成果。")}</p>}
-    {entry.extended && <p className="text-ink-muted">{tr("授权包含离线交互抽查。执行情况和结果见检查记录。")}</p>}
+    {entry.extended && !entry.livePage?.runs && <p className="text-ink-muted">{tr("授权包含离线交互抽查。执行情况和结果见检查记录。")}</p>}
     {repeat && <p>{evidenceText(repeat)}</p>}
   </div>;
 }

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Repeat2 } from 'lucide-react';
-import { tr } from '../../i18n';
+import { tr, language } from '../../i18n';
+import { measuredContext } from '../efficiency/context';
 import type { WorkRound } from '../../shared/workSessions';
 import type { ValidationProgress } from '../../../../src/core/validationPolicy';
 import { Button } from '../ui/Button';
@@ -20,11 +21,32 @@ export function RoundEfficiency({round,history,onDraft}:Props) {
   if (signal) {
     // Keep an edit across updates to the same streak, never across a fresh series.
     const start = round.validation.checks - signal.count;
-    return <Suggestion key={[round.id,signal.kind,signal.result,start].join(':')} signal={signal} onDraft={onDraft}/>;
+    return <Suggestion key={[round.id,signal.kind,signal.result,signal.period,start].join(':')} signal={signal} onDraft={onDraft}/>;
   }
   if (active(round)) return null;
+  const context = measuredContext(round,history);
   return <>
     <ValidationRecord entry={round.validation}/>
+    {context && <div data-work-context="" className="border-t border-line mt-2 pt-2 space-y-1 text-xs text-ink-secondary tabular-nums">
+      <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1 items-baseline">
+        {context.net!=null && <>
+          <dt>{tr("未缓存输入与输出")}</dt>
+          <dd className="text-right text-ink">{tr("{0} Token",context.net.toLocaleString(language()))}</dd>
+        </>}
+        {context.verified>0 && <>
+          <dt>{tr("连续确认原生续接")}</dt>
+          <dd className="text-right text-ink">{tr("{0} 轮",context.verified)}</dd>
+        </>}
+        {context.growth!=null && <>
+          <dt>{tr("输入量与两轮前相比")}</dt>
+          <dd className="text-right text-ink">{context.growth.toLocaleString(language(),{signDisplay:'exceptZero'})}%</dd>
+        </>}
+      </dl>
+      <details className="text-ink-muted">
+        <summary className="cursor-pointer hover:text-ink">{tr("如何解读用量")}</summary>
+        {tr("按整轮报告统计，含工具往返。无法据此计算费用或剩余容量。")}
+      </details>
+    </div>}
     {suggestFork(round,history) && <p className="text-xs text-ink-secondary">
       {tr("连续三轮输入量上升。如有「带摘要新开」选项，可用它精简上下文。")}
     </p>}

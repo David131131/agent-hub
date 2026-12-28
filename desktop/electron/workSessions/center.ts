@@ -45,11 +45,15 @@ const stale = () => Error('工作会话、项目或候选已改变，请刷新�
 /** Derive a handoff locally. Never trust renderer-supplied paths, summaries or native IDs. */
 function sourceNotes(round: WorkRound) {
   const files = round.files.slice(0, 10).map(name => redact(name).replace(/\s+/g, ' ').slice(0, 110));
-  const checks = round.checks.slice(0, 8).map(c => redact(c.name).slice(0, 65) + ' ' + c.state);
+  const missed = round.checks.filter(c => c.state !== 'passed');
+  const checks = missed.slice(0, 8).map(c => redact(c.name).slice(0, 65) + ' ' + c.state);
+  const passed = round.checks.length - missed.length;
   return [
     '来源版本 ' + round.head?.slice(0, 12),
     files.length && '已改动 ' + JSON.stringify(files),
-    checks.length && '上轮检查 ' + JSON.stringify(checks),
+    round.checks.length && '上轮检查 ' + passed + '/' + round.checks.length + ' 通过' +
+      (checks.length ? '，需核对 ' + JSON.stringify(checks) : '') +
+      (missed.length > checks.length ? '（仅列前 8 项）' : ''),
   ].filter(Boolean).join('\n');
 }
 
@@ -437,6 +441,8 @@ export class WorkCenter {
       if (this.isCoordinating(dir) || state().busy) throw stale();
       const pin = { sessionId: action.id, candidateId: action.candidateId, head: action.head };
       const source = pinnedSource(book, pin, action.fingerprint);
+      if (action.notes != null && (typeof action.notes !== 'string' || action.notes.length>2400)) throw stale();
+      const notes = action.notes?.trim() ? '\n\n'+action.notes : '';
       const original = book.entries.get(action.id)!.session;
       const found = members.find(t => t.member.id === original.member.id &&
         t.member.fingerprint === action.fingerprint && !t.member.blocked && t.member.resume === 'native');
@@ -444,7 +450,7 @@ export class WorkCenter {
       const session: WorkSession = {
         id: randomUUID(), member: found.member, forkedFrom: pin, updated: Date.now(), rounds: [],
         title: sessionTitle('接续 · ' + original.title, 80),
-        draft: '继续修改这份候选。请优先检查相关文件，保留已有成果。\n' + source.summary,
+        draft: '继续修改这份候选。请优先检查相关文件，保留已有成果。\n' + source.summary + notes,
       };
       book.save({ projectKey: key, session });
       const result = state();
