@@ -182,6 +182,7 @@ const api: HubClient = {
   editorDirty: dirty => ipcRenderer.invoke('hub:editorDirty', dirty),
   workspaceSearch: query => ipcRenderer.invoke('hub:workspaceSearch', query),
   openProject: (dir, reuseOverview, key, teamFirst) => ipcRenderer.invoke('hub:openProject', dir, reuseOverview, key, teamFirst),
+  reopenProject: (dir, reuse, key, known)=>ipcRenderer.invoke('hub:openProject',dir,reuse,key,true,known),
   completeAccounts: (dir, key) => ipcRenderer.invoke('hub:completeAccounts', dir, key),
   pickFolder: () => ipcRenderer.invoke('hub:pickFolder'),
   gitAvailable: () => ipcRenderer.invoke('hub:gitAvailable'),
@@ -209,7 +210,12 @@ const api: HubClient = {
   executePlan: (dir, messageId, resumeId, retryId) =>
     ipcRenderer.invoke('hub:executePlan', dir, messageId, resumeId, retryId),
   workspaceAction: (dir, action) => ipcRenderer.invoke('hub:workspaceAction', dir, action),
-  getOpenWorkspaces: () => ipcRenderer.invoke('hub:getOpenWorkspaces'),
+  getOpenWorkspaces: dir => ipcRenderer.invoke('hub:getOpenWorkspaces',dir),
+  onTranscript: fn=>{
+    const listener=(_e:Electron.IpcRendererEvent, delta:import('../src/shared/transcript.js').TranscriptChange)=>fn(delta);
+    ipcRenderer.on('hub:transcript',listener);
+    return ()=>ipcRenderer.removeListener('hub:transcript',listener);
+  },
   listRuns: (filterCwd) => ipcRenderer.invoke('hub:listRuns', filterCwd),
   readRunLog: (runId, name) => ipcRenderer.invoke('hub:readRunLog',runId,name),
   getRunDetail: (runId) => ipcRenderer.invoke('hub:getRunDetail', runId),

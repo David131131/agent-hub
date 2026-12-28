@@ -57,7 +57,7 @@ ipcMain.handle = (channel, handler) =>
 process.argv.push('--background');
 const { agents, data, projectsDir } = isolatedDesktop({ language: 'zh-CN' });
 const config = join(data, 'config.json');
-const profile = ['history', 'soak', 'activity'].includes(mode);
+const profile = ['history', 'soak', 'activity', 'idle'].includes(mode);
 const corpus = profile ? projectsDir : base;
 if (!profile) for (const n of sizes) assert.equal(JSON.parse(readFileSync(join(base, 'project-' + n + '.json'))).n, n);
 writeFileSync(
@@ -187,7 +187,15 @@ app.once('browser-window-created', (_, win) => {
         app.exit(0);
         return;
       }
-      const env = { api, win, wc, metrics, lag, write, call, wait, all };
+      const processes = () =>
+        app
+          .getAppMetrics()
+          .map((m) => ({
+            type: m.type,
+            elapsed: m.cpu.cumulativeCPUUsage,
+            rss: Math.round(m.memory.workingSetSize / 1024),
+          }));
+      const env = { api, win, wc, processes, metrics, lag, write, call, wait, all };
       if (profile) await scenario.run(env);
       else {
         assert.equal(mode, 'files');

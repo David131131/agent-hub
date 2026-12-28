@@ -93,6 +93,7 @@ export interface HubClient extends ReferenceClient, EditorClient, DeveloperClien
   projectOverview?(): Promise<{ projects: ProjectEntry[]; runs: HistoricalRun[] }>;
   /** The renderer supplies counts from its current projectOverview when restoring the last project. */
   openProject(dir: string, reuseOverview?: boolean, expectedKey?:string, teamFirst?:boolean): Promise<OpenProjectResult>;
+  reopenProject?(dir:string,reuse:boolean,key:string|undefined,known:import('./transcript.js').KnownWorkspace):Promise<import('./transcript.js').ReopenedProject>;
   completeAccounts?(dir:string, key:string): Promise<AgentSnapshot[]>;
   pickFolder(): Promise<string | null>;
   gitAvailable?(): Promise<boolean>;
@@ -123,7 +124,8 @@ export interface HubClient extends ReferenceClient, EditorClient, DeveloperClien
   controlTask?(dir: string, conversationId: string, command: import('./types.js').TaskCommand): Promise<void>;
   executePlan(dir: string, messageId: string, resumeRunId?: string, retryRunId?: string): Promise<void>;
   workspaceAction(dir: string, action: WorkspaceAction): Promise<void>;
-  getOpenWorkspaces(): Promise<WorkspaceState[]>;
+  getOpenWorkspaces(dir?:string): Promise<WorkspaceState[]>;
+  onTranscript?(cb:(update:import('./transcript.js').TranscriptChange)=>void):()=>void;
   onWorkspace(cb: (update: WorkspaceUpdate) => void): () => void;
   listRuns(filterCwd?: string): Promise<HistoricalRun[]>;
   readRunLog?(runId: string, name: string): Promise<string>;

@@ -94,7 +94,6 @@ import type {
   CreateProjectInput,
   InitialTeam,
   DesktopMeta,
-  OpenProjectResult,
   WorkspaceAction,
   UpdateProjectInput,
 } from '../src/shared/types.js';
@@ -116,6 +115,7 @@ import { getConfigSnapshot, saveConfigLayer } from './settings.js';
 import { offerMigration, openWithRecovery } from './projectDialogs.js';
 import { prepareArtifactTrash, prepareMemoryTrash, prepareWorkspaceTrash } from './workspaces.js';
 import type { PermissionMode } from '../../src/core/permissions.js';
+import {sameSnapshot, type ReopenedProject, type KnownWorkspace} from '../src/shared/transcript.js';
 import { ProjectSessions, type PermissionDialog, type Preflight } from './sessions.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme, privileges: { standard: true, secure: true, corsEnabled: true } }]);
@@ -1045,7 +1045,7 @@ function registerIpc() {
     return removed;
   });
 
-  handle('hub:openProject', async (_e, dir: string, reuseOverview = false, expectedKey?:string, teamFirst = false): Promise<OpenProjectResult> => {
+  handle('hub:openProject', async (_e, dir: string, reuseOverview = false, expectedKey?:string, teamFirst = false, knownState?: KnownWorkspace): Promise<ReopenedProject> => {
     const resolved = resolve(expandHome(dir));
     if (!existsSync(resolved) || !statSync(resolved).isDirectory()) throw new Error(`目录不存在：${resolved}`);
     if (!known(resolved)) throw new Error('请通过文件夹选择器打开或导入项目。');
@@ -1090,7 +1090,7 @@ function registerIpc() {
       statuses: buildAgentSnapshots(runtime, extra.length?[...raw,...extra]:raw, resolved),
       ...(pendingAccounts && teamFirst ? {pendingAccounts:true} : {}),
       config,
-      workspace: session.workspace.state,
+      workspace: sameSnapshot(knownState, session.identity, session.workspace.state) ? undefined : session.workspace.state,
       leadReady:
         !!session.hub && !providerPaused(session.hub.config.lead) &&
         raw.some((s) => !providerPaused(s.id) && config.effective.enabledAgents.includes(s.id) && s.installed && s.auth !== 'missing'),
@@ -1189,7 +1189,7 @@ function registerIpc() {
     assertOpenProject(dir);
     return sessions.direct(dir, message, cid);
   });
-  handle('hub:getOpenWorkspaces', () => sessions.states);
+  handle('hub:getOpenWorkspaces', (_e, dir?:string) => dir ? sessions.states.filter(s=>s.path===dir) : sessions.states);
   handle('hub:workspaceAction', (_e, dir: string, action: WorkspaceAction) => sessions.action(dir, action));
   handle('hub:goalInbox', (_e,action:GoalInboxAction)=>inbox().handle(action));
   handle('hub:currentWork',()=>work.progress());

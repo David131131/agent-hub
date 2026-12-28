@@ -89,7 +89,7 @@ export async function setup({ corpus, data, mode, param, write }) {
     approve(info) {
       return info.buttons?.[1] === '打开终端' && info.detail?.includes(places[0].dir);
     },
-    async run({ api, win, wc, metrics, lag, write, call, wait }) {
+    async run({ api, win, wc, metrics, processes, lag, write, call, wait }) {
       const { js, button, click, until, get, open } = api;
       async function select(idx, measure = true) {
         const { dir, marker } = places[idx];
@@ -129,6 +129,33 @@ export async function setup({ corpus, data, mode, param, write }) {
         heap: Math.round(await heap()),
         nodes: await js("document.getElementsByTagName('*').length"),
       });
+      if (mode === 'idle') {
+        await wait(1600);
+        const inspect = async (row) => {
+          const info = await js(`(()=>{const list=document.getAnimations().map(a=>a.animationName || 'script');
+          return {shown:document.visibilityState,focus:document.hasFocus(), animations:[...new Set(list)], playing:list.length,
+            active:document.activeElement?.tagName}})()`);
+          write({
+            metric: row === 0 ? 'idleStart' : row === 1 ? 'idle' : 'instrument',
+            row,
+            ...info,
+            processes: processes(),
+            ...(await stats()),
+          });
+        };
+        await inspect(0);
+        await wait(5000);
+        await inspect(1);
+        if (param === 'diagnose') {
+          await js('document.getAnimations().forEach(a=>a.pause())');
+          await wait(5000);
+          await inspect(2);
+          await js('document.activeElement.blur()');
+          await wait(5000);
+          await inspect(3);
+        }
+        return;
+      }
       if (mode === 'history') {
         for (let i = 0; i < 20; i++) await input(i);
         for (let i = 0; i < 9; i++) {

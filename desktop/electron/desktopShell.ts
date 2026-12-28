@@ -1,5 +1,6 @@
 import { tr } from '../src/i18n/index.js';
 import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, powerMonitor, Tray } from 'electron';
+import {TranscriptRelay} from '../src/shared/transcript.js';
 import type { WorkspaceState, WorkspaceUpdate } from '../src/shared/types.js';
 import type { DesktopCommand, DesktopStatus, QuietTask } from '../src/shared/desktop.js';
 import type { NotificationTarget } from '../src/shared/notifications.js';
@@ -39,7 +40,7 @@ export class DesktopShell {
   private lastMenu = '';
   private refreshTimer?: ReturnType<typeof setTimeout>;
   private timer: ReturnType<typeof setInterval>;
-  private sent = new WeakSet<WorkspaceState['messages']>();
+  private sent = new TranscriptRelay();
   private saveWindow?: () => void;
   private launch = false;
   private authorizing?: symbol;
@@ -97,7 +98,7 @@ export class DesktopShell {
     }
     this.saveWindow = trackWindow(win, this.store);
     win.webContents.on('did-start-loading', () => {
-      this.sent = new WeakSet();
+      this.sent.clear();
     });
     win.webContents.on('render-process-gone', (_event, details) => {
       if (details.reason === 'clean-exit' || win.isDestroyed()) return;
@@ -123,13 +124,8 @@ export class DesktopShell {
     this.refresh();
   }
   send(view: Electron.WebContents, update: WorkspaceUpdate) {
-    const { messages, ...progress } = update.state;
-    if (update.reason === 'change' && this.sent.has(messages)) {
-      view.send('hub:progress', progress);
-    } else {
-      view.send('hub:workspace', update);
-      this.sent.add(messages);
-    }
+    const packet=this.sent.next(update);
+    view.send('hub:'+packet.kind,packet.value);
   }
   approval(path: string, waiting: boolean) {
     const count = (this.approvals.get(path) ?? 0) + (waiting ? 1 : -1);

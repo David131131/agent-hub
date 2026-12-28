@@ -26,7 +26,8 @@ import { TaskActions } from './components/TaskActions';
 import { AssistancePanel } from './components/AssistancePanel';
 import { useAssistance } from './components/assistance/useAssistance';
 import { byTask, preferred, requestSummary, shortSummary, taskGroups, requestStatus, toneClass } from './components/assistance/displayState';
-import { applyProgress, type DesktopStatus } from './shared/desktop';
+import { useWorkspaceFeed } from './components/useWorkspaceFeed';
+import { type DesktopStatus } from './shared/desktop';
 import { useSyncExternalStore } from 'react';
 import { language, subscribeLanguage } from './i18n';
 import { DesktopBanner, DesktopProvider, NewTaskDialog } from './components/DesktopPreferences';
@@ -54,7 +55,6 @@ import type {
   ProjectEntry,
   UpdateProjectInput,
   WorkspaceAction,
-  WorkspaceState,
 } from './shared/types';
 import { OpenResultPage } from './components/ResultsGallery';
 import { SetupGuide } from './components/SetupGuide';
@@ -214,7 +214,14 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
   }, [client,newProjectOpen]);
   const [editingProject, setEditingProject] = useState<ProjectEntry | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ project: ProjectEntry; mode: 'remove' | 'trash' } | null>(null);
-  const [sessions, setSessions] = useState<Record<string, WorkspaceState>>({});
+  const {sessions,setSessions,cache:sessionCache}=useWorkspaceFeed(client,({state,reason})=>{
+    if (reason === 'run-start' && currentPath.current === state.path) setActiveTab('board');
+    if (reason === 'finished') {
+      if (currentPath.current === state.path) status.refresh();
+      void refreshProjectsAndRuns().catch(reportError);
+      if (currentPath.current === state.path) void refreshQuotas();
+    }
+  });
   const [target, setTarget] = useState<{conversationId: string; messageId: string}>();
   const [mediaDrafts, setMediaDrafts] = useState<Record<string, MediaDraft>>({});
   const [configDirty, setConfigDirty] = useState(false);
@@ -433,10 +440,6 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
     void refreshQuotas();
   }, [refreshQuotas]);
 
-  useEffect(() => client.onProgress?.(update => {
-    setSessions(prev => applyProgress(prev, update));
-  }), [client]);
-
   useEffect(() => client.onConnectionChange?.((id, disabled) => {
     // Do not let a slow refresh repopulate the sidebar or verify a previous login.
     ++detection.current;
@@ -505,9 +508,15 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
       setOpening(dir);
       setError('');
       try {
-        const res = !fallback && client.completeAccounts
-          ? await client.openProject(dir, !!overview, expectedKey, true)
+        const previous=sessionCache.current[dir];
+        const opened=!fallback && previous && previous.messages.length>=240 && overview?.projectKey && client.reopenProject
+          ? await client.reopenProject(dir,true,expectedKey,{
+              projectKey:overview.projectKey,revision:previous.revision,conversationId:previous.conversationId,
+            })
+          : !fallback && client.completeAccounts ? await client.openProject(dir, !!overview, expectedKey, true)
           : expectedKey ? await client.openProject(dir, !!overview, expectedKey) : await client.openProject(dir, !!overview);
+        // The main process elides the snapshot only for an exact revision match.
+        const res={...opened, workspace:opened.workspace ?? previous!};
         if(expectedKey && expectedKey!==res.project.projectKey) throw Error(tr("项目已更换，请重新搜索。"));
         if (request !== openSequence.current) return;
         const path = res.project.path;
@@ -588,21 +597,6 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
     });
   }), [client]);
 
-  useEffect(
-    () =>
-      client.onWorkspace(({ state, reason }) => {
-        setSessions((prev) => mergeWorkspace(prev, state));
-        if (reason === 'run-start' && currentPath.current === state.path) setActiveTab('board');
-        if (reason === 'finished') {
-          if (currentPath.current === state.path) status.refresh();
-          void refreshProjectsAndRuns().catch(reportError);
-          if (currentPath.current === state.path) void refreshQuotas();
-        }
-      }),
-    [client, refreshProjectsAndRuns, refreshQuotas, reportError, status.refresh],
-  );
-
-  // The main process keeps working if the last window is closed on macOS.
   useEffect(() => {
     if (initDone.current) return;
     initDone.current = true;
