@@ -18,7 +18,7 @@ function identity(dir) {
     .update('\0' + s.dev + '\0' + s.ino + '\0' + s.birthtimeNs)
     .digest('hex');
 }
-export async function setup({ corpus, data, mode, param, write }) {
+export async function setup({ corpus, data, mode, param, write, agents }) {
   const begin = now(),
     places = [];
   const work = folder(join(data, 'workspaces'));
@@ -83,6 +83,10 @@ export async function setup({ corpus, data, mode, param, write }) {
     }
     places.push({ dir, marker, projectKey });
   }
+  if (mode === 'transcript') {
+    const { localAnswer } = await import('./transcript918.mjs');
+    writeFileSync(agents.codex.bin, localAnswer, { mode: 0o755 });
+  }
   assert.equal(count, 50000);
   write({ metric: 'seed', messages: count, mediaMiB: miB, ms: rounded(now() - begin) });
   return {
@@ -129,6 +133,10 @@ export async function setup({ corpus, data, mode, param, write }) {
         heap: Math.round(await heap()),
         nodes: await js("document.getElementsByTagName('*').length"),
       });
+      if (mode === 'transcript') {
+        const { measureLog } = await import('./transcript918.mjs');
+        return measureLog({ call, wc, js, select, places, lag, write, data });
+      }
       if (mode === 'idle') {
         await wait(1600);
         const inspect = async (row) => {
