@@ -139,22 +139,32 @@ export class ProjectTerminals {
   get busy() {
     return this.entries.size > 0;
   }
+  // A disappearing renderer cannot acknowledge data. Stop the affected PTY
+  // without letting a late send prevent the other PTYs from being released.
+  private emit(event: TerminalEvent) {
+    try {
+      this.host.emit(event);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   // Acknowledge bytes only after xterm has consumed them. Coalescing many
   // small writes must not weaken flow control or reorder the final output.
   private flush(id:string,item:Session) {
     clearTimeout(item.timer);
     item.timer=undefined;
-    if(!item.pending || this.entries.get(id)!==item)return;
+    if(!item.pending || this.entries.get(id)!==item)return true;
     const data=item.pending;
     item.pending='';
-    this.host.emit({type:'data',id,data});
+    return this.emit({type:'data',id,data});
   }
   private finish(id: string, item: Session, exited = false, code?: number) {
     if (this.entries.get(id) !== item) return;
     this.flush(id,item);
     this.entries.delete(id);
     if (item.pty && !exited) shutdown(item.pty);
-    this.host.emit({ type: 'exit', id, code });
+    this.emit({ type: 'exit', id, code });
   }
   close(dir?: string) {
     for (const [id, item] of this.entries) if (!dir || item.dir === dir) this.finish(id, item);
@@ -183,6 +193,9 @@ export class ProjectTerminals {
         }
         const term = (item.pty = this.spawn(item.root, cmd.cols, cmd.rows));
         term.onExit((e) => this.finish(id, item, true, e.exitCode));
+        const drain = () => {
+          if (!this.flush(id, item)) this.finish(id, item);
+        };
         term.onData((data) => {
           if (this.entries.get(id) !== item || !data.length) return;
           item.outstanding += data.length;
@@ -191,8 +204,8 @@ export class ProjectTerminals {
             term.pause();
           }
           item.pending+=data;
-          if(item.pending.length>=32768 || item.paused)this.flush(id,item);
-          else item.timer??=setTimeout(()=>this.flush(id,item),10);
+          if (item.pending.length >= 32768 || item.paused) drain();
+          else item.timer ??= setTimeout(drain, 10);
         });
         return true;
       } catch {

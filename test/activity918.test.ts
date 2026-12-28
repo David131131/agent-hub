@@ -138,6 +138,51 @@ it('keeps order and backpressure, flushes the terminal tail before exit and igno
   }
 });
 
+it('releases all terminals even if the renderer disappears before a buffered write or during exit', async () => {
+  const dir = realpathSync(tempDir());
+  try {
+    const kill = vi.fn();
+    const emit = vi.fn(() => {
+      throw new Error('Object has been destroyed');
+    });
+    const feeds: Array<(data: string) => void> = [];
+    const shell = new ProjectTerminals(
+      { root: () => dir, confirm: async () => true, focused: () => true, emit },
+      () => ({
+        pid: -1,
+        onData: (cb) => {
+          feeds.push(cb);
+          return { dispose() {} };
+        },
+        onExit: () => ({ dispose() {} }),
+        kill,
+        write() {},
+        resize() {},
+        pause() {},
+        resume() {},
+      }),
+    );
+    for (let i = 0; i < 3; i++) {
+      expect(
+        await shell.handle({ dir, projectKey: projectKey(dir), id: randomUUID(), type: 'open', cols: 80, rows: 20 }),
+      ).toBe(true);
+    }
+    feeds[0]!('in flight');
+    vi.advanceTimersByTime(12);
+    expect(kill).toHaveBeenCalledTimes(1);
+    feeds[1]!('pending');
+    shell.close();
+    expect(shell.busy).toBe(false);
+    for (const feed of feeds) feed('ignored');
+    shell.close();
+    vi.advanceTimersByTime(50);
+    expect(kill).toHaveBeenCalledTimes(3);
+    expect(emit).toHaveBeenCalledTimes(5);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it('bounds console update frequency and signals breakpoints without forwarding raw page data', async () => {
   const changed = vi.fn();
   let attached = false;

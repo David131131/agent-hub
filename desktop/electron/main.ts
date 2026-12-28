@@ -137,6 +137,15 @@ KimiAdapter.runtimePath = DshAdapter.runtimePath;
 useSystemVault();
 
 let mainWindow: BrowserWindow | null = null;
+// Electron can invalidate the native window before its 'closed' callbacks run.
+// Reading webContents on that object throws, even with optional chaining.
+function attachedWindow() {
+  return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+}
+function activeView() {
+  const view = attachedWindow()?.webContents;
+  return view && !view.isDestroyed() && !view.isCrashed() ? view : undefined;
+}
 let cancelSetup: (() => void) | undefined;
 let desktop: DesktopShell | undefined;
 let menuTarget: DesktopTarget | undefined;
@@ -145,7 +154,7 @@ function openFromMenu(target: DesktopTarget) {
   menuTarget = target;
   notificationTarget = undefined;
   focusWindow();
-  mainWindow?.webContents.send('hub:notification');
+  activeView()?.send('hub:notification');
 }
 let quitting = false;
 let notificationTarget: NotificationTarget | undefined;
@@ -154,10 +163,12 @@ const alerts = new Map<string, { target: NotificationTarget; notification?: Noti
 function focusWindow() {
   if (quitting || !app.isReady()) return;
   if (!mainWindow) createWindow();
-  if (mainWindow?.isMinimized()) mainWindow.restore();
-  if (mainWindow?.webContents.isCrashed()) mainWindow.reload();
-  mainWindow?.show();
-  mainWindow?.focus();
+  const win = attachedWindow();
+  if (!win || win.webContents.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  if (win.webContents.isCrashed()) win.reload();
+  win.show();
+  win.focus();
 }
 function markRead(path: string) {
   if (unread.delete(path)) app.dock?.setBadge(unread.size ? String(unread.size) : '');
@@ -221,7 +232,7 @@ function showAlert(target:NotificationTarget, title:string) {
     menuTarget = undefined;
     notificationTarget = target;
     focusWindow();
-    mainWindow?.webContents.send('hub:notification');
+    activeView()?.send('hub:notification');
   });
   notification.on('close', () => {
     if (alerts.get(key) === entry) entry.notification = undefined;
@@ -331,8 +342,7 @@ function projectReplied(dir: string) {
   // A sidebar preference must never turn a successful reply into a failed job.
   try {
     recordRecentProject(dir);
-    const view = mainWindow?.webContents;
-    if (!quitting && view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:projectReply', dir);
+    if (!quitting) activeView()?.send('hub:projectReply', dir);
   } catch {
     console.warn('未能更新项目最近回复顺序。');
   }
@@ -351,8 +361,8 @@ const sessions: ProjectSessions = new ProjectSessions((update) => {
     } catch {
       /* Do not interrupt a job if macOS declines notifications. */
     }
-  const view = mainWindow?.webContents;
-  if (view && !view.isDestroyed() && !view.isCrashed()) desktop?.send(view, update);
+  const view = activeView();
+  if (view) desktop?.send(view, update);
   if (quitting && !sessions.busy) setImmediate(() => app.quit());
 }, dir => Hub.open(dir, {teamFirst:true}), confirmPermission, {
   login: async change => {
@@ -377,7 +387,7 @@ const sessions: ProjectSessions = new ProjectSessions((update) => {
     // An optional archive must never change the review decision or lose a delivery.
     console.warn('成果快照未保存，原有交付与撤销记录已保留。');
   }
-}, project => deliveryBrowser(project, browserCenter, () => quitting ? null : mainWindow));
+}, project => deliveryBrowser(project, browserCenter, () => quitting ? null : attachedWindow()));
 const work=new WorkCenter(sessions,async(dir,detail,signal)=>{
   if(quitting || signal.aborted || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())return false;
   const result=await dialog.showMessageBox(mainWindow,{
@@ -389,15 +399,14 @@ const work=new WorkCenter(sessions,async(dir,detail,signal)=>{
 let goalInbox:ReturnType<typeof createGoalInbox>|undefined;
 function inbox() {
   return goalInbox??=createGoalInbox({
-    visible:()=>!!mainWindow?.isFocused(),
+    visible:()=>!!attachedWindow()?.isFocused(),
     open:notice=>{
       if(quitting)return;
       focusWindow();
-      mainWindow?.webContents.send('hub:openGoal',notice);
+      activeView()?.send('hub:openGoal',notice);
     },
     changed:state=>{
-      const view=mainWindow?.webContents;
-      if(!quitting && view&&!view.isDestroyed()&&!view.isCrashed())view.send('hub:goalInboxChanged',state);
+      if (!quitting) activeView()?.send('hub:goalInboxChanged', state);
     }
   });
 }
@@ -457,23 +466,21 @@ sessions.proposeHandoff = request => coordinator.proposeImage(request, (message,
   return result;
 });
 onUsageChanged(dir => {
-  const view = mainWindow?.webContents;
-  if (!quitting && view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:usageChanged', dir);
+  if (!quitting) activeView()?.send('hub:usageChanged', dir);
 });
 work.onChange=(dir,completed)=>{
   refreshWorkClock();
   library.invalidate(dir);
   if (completed?.rounds.at(-1)?.phase === 'pending') projectReplied(dir);
   if(quitting){if(!sessions.busy)setImmediate(()=>app.quit());return;}
-  const view=mainWindow?.webContents;
-  if(view&&!view.isDestroyed()&&!view.isCrashed())view.send('hub:workChanged',dir,work.progress()[dir]);
+  activeView()?.send('hub:workChanged', dir, work.progress()[dir]);
   const goal=work.activeGoal(dir);
   if(goal) {
     if(goal.entry) inbox().upsert(goal.entry);
     else goalInbox?.remove(goal.id);
     return;
   }
-  if(!completed || mainWindow?.isFocused())return;
+  if(!completed || attachedWindow()?.isFocused())return;
   const state=sessions.states.find(s=>s.path===dir);
   if(!state || completed.rounds.at(-1)?.phase==='stopped')return;
   sessions.previewRoot(dir);
@@ -485,13 +492,12 @@ sessions.consultations.onChange = (dir, topic) => {
   library.invalidate(dir);
   if (topic?.phase === 'idle' && topic.messages.at(-1)?.role === 'assistant') projectReplied(dir);
   work.notify(dir);
-  const view = mainWindow?.webContents;
   if (quitting) {
     if (!sessions.busy) setImmediate(() => app.quit());
     return;
   }
-  if (view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:consultationsChanged', dir);
-  if (!topic || topic.phase==='stopped' || mainWindow?.isFocused()) return;
+  activeView()?.send('hub:consultationsChanged', dir);
+  if (!topic || topic.phase==='stopped' || attachedWindow()?.isFocused()) return;
   const state = sessions.states.find(s=>s.path===dir);
   if (!state) return;
   try {
@@ -502,11 +508,11 @@ sessions.consultations.onChange = (dir, topic) => {
   } catch { /* A notification is optional, including after a project move. */ }
 };
 
-const browserCenter = new BrowserCenter(sessions, pageView, () => quitting ? null : mainWindow);
-const trials:TrialSessions = new TrialSessions(sessions, pageView, () => (quitting ? null : mainWindow), undefined,
+const browserCenter = new BrowserCenter(sessions, pageView, () => quitting ? null : attachedWindow());
+const trials:TrialSessions = new TrialSessions(sessions, pageView, () => (quitting ? null : attachedWindow()), undefined,
   source=>repairs.origin(source));
-const desktopChecks = new DesktopCheckCenter(sessions, trials, () => quitting ? null : mainWindow);
-const repairs:RepairCenter = new RepairCenter(sessions, trials, desktopChecks, () => quitting ? null : mainWindow);
+const desktopChecks = new DesktopCheckCenter(sessions, trials, () => quitting ? null : attachedWindow());
+const repairs:RepairCenter = new RepairCenter(sessions, trials, desktopChecks, () => quitting ? null : attachedWindow());
 const results = new ArtifactActions(sessions, () => {
   if (quitting || !mainWindow || mainWindow.isDestroyed()) throw Error('请重新打开应用。');
   return mainWindow;
@@ -514,7 +520,7 @@ const results = new ArtifactActions(sessions, () => {
 
 const terminals = new ProjectTerminals({
   root:dir => sessions.previewRoot(dir),
-  focused:()=>!!mainWindow?.isFocused() && !quitting && !updates.installing,
+  focused:()=>!!attachedWindow()?.isFocused() && !quitting && !updates.installing,
   confirm:async root=>{
     const win = mainWindow;
     if (!win || win.isDestroyed() || !win.isVisible() || quitting) return false;
@@ -526,8 +532,7 @@ const terminals = new ProjectTerminals({
     return response===1 && mainWindow===win && !win.isDestroyed() && win.isVisible() && !quitting;
   },
   emit:event=>{
-    const wc = mainWindow?.webContents;
-    if (wc && !wc.isDestroyed() && !wc.isCrashed()) wc.send('hub:terminalOutput', event);
+    activeView()?.send('hub:terminalOutput', event);
   },
 });
 
@@ -547,8 +552,7 @@ const updates = new AppUpdates({
   packaged: app.isPackaged,
   rollback: process.argv.includes('--hub-update-failed'),
   publish: (state) => {
-    const view = mainWindow?.webContents;
-    if (view && !view.isDestroyed() && !view.isCrashed()) view.send('hub:updateState', state);
+    activeView()?.send('hub:updateState', state);
   },
   assertIdle: () => {
     if (quitting || !mainWindow || mainWindow.isDestroyed()) throw new Error('请先打开 Agent Hub。');
@@ -650,7 +654,9 @@ function createWindow(show = true) {
       }
     });
   }
-  const syncFullscreen = () => win.webContents.send('hub:fullscreen', win.isFullScreen());
+  const syncFullscreen = () => {
+    if (mainWindow === win) activeView()?.send('hub:fullscreen', win.isFullScreen());
+  };
   win.on('enter-full-screen', syncFullscreen);
   win.on('leave-full-screen', syncFullscreen);
   win.webContents.on('dom-ready', syncFullscreen);
@@ -682,10 +688,11 @@ function createWindow(show = true) {
     editorDirty = false;
     closeTrials('主窗口进程已退出');
   });
-  mainWindow.on('closed', () => {
+  win.on('closed', () => {
+    if (mainWindow !== win) return;
+    mainWindow = null;
     editorDirty = false;
     closeTrials('主窗口已关闭');
-    mainWindow = null;
   });
 }
 
@@ -740,18 +747,19 @@ function registerIpc() {
     knownProjectPaths().includes(dir) || sessions.states.some((s) => s.path === dir) || picked.has(dir);
   const handle: typeof ipcMain.handle = (channel, listener) =>
     ipcMain.handle(channel, async (event, ...args) => {
-      if (
-        !mainWindow ||
-        event.sender !== mainWindow.webContents ||
-        !event.senderFrame ||
-        event.senderFrame !== event.sender.mainFrame
-      )
-        throw new Error('拒绝非主窗口请求。');
+      const checkSender = () => {
+        if (event.sender !== activeView() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame)
+          throw new Error('拒绝非主窗口请求。');
+      };
+      checkSender();
       validateIpc(channel, args);
       // Probes, login and workers all need the same PATH, including during first launch.
       if (!runtime.current && !['hub:appUpdate', 'hub:desktop', 'hub:projectIndex', 'hub:getConfig',
         'hub:getOpenWorkspaces', 'hub:workspaceSearch', 'hub:projectOverview', 'hub:editorDirty',
-        'hub:editorRecovery','hub:performanceSettings'].includes(channel)) await runtime.ensure();
+        'hub:editorRecovery','hub:performanceSettings'].includes(channel)) {
+        await runtime.ensure();
+        checkSender();
+      }
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
         /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|references|recoverImagePlan|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|leadSkills|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
@@ -898,7 +906,7 @@ function registerIpc() {
   });
   handle('hub:previewVisible', (_e, token,visible) => pageView.visible(token,visible));
   handle('hub:debugPage', async (_e, source,token,command) => {
-    const valid = () => !quitting && mainWindow?.isVisible() &&
+    const valid = () => !quitting && attachedWindow()?.isVisible() &&
       projectKey(sessions.previewRoot(source.dir))===source.projectKey;
     if(command.type==='detach')return pageView.inspect(source,token,command);
     try {
@@ -921,7 +929,7 @@ function registerIpc() {
     if (command.type === 'save') savingFiles++;
     try {
       return await editorCommand(sessions, work, command, () => quitting || updates.installing,fileIndex,
-        progress=>{if(mainWindow?.webContents===event.sender && !event.sender.isDestroyed())
+        progress=>{if(activeView() === event.sender)
           event.sender.send('hub:editorProgress',progress)});
     } finally {
       if (command.type === 'save') savingFiles--;
@@ -1152,7 +1160,7 @@ function registerIpc() {
         void localAction({ type: 'cancel', provider: id }, guardConnections);
       sessions.connectionChanged(id);
       for (const state of sessions.states) work.notify(state.path);
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('hub:connectionChange',id,disabled);
+      activeView()?.send('hub:connectionChange', id, disabled);
     },
   });
   setProviderPolicy(id => controls.disabled(id));
@@ -1519,7 +1527,7 @@ function registerIpc() {
     projectMedia(await resolveSource(source), name),
   );
   handle('hub:startDevPage', (_e, request: DevPageRequest) => {
-    if (quitting || !mainWindow?.isVisible()) throw new Error('请在主窗口打开项目预览。');
+    if (quitting || !attachedWindow()?.isVisible()) throw new Error('请在主窗口打开项目预览。');
     return trials.startVite(request);
   });
   handle('hub:devPageStatus', (_e, token: string) => pageView.status(token));
@@ -1736,7 +1744,7 @@ else {
   });
   app.whenReady().then(() => {
     void runtime.ensure();
-    desktop = new DesktopShell(() => sessions.states, () => mainWindow, focusWindow, openFromMenu);
+    desktop = new DesktopShell(() => sessions.states, attachedWindow, focusWindow, openFromMenu);
     registerIpc();
     // A macOS background update can warm the renderer without taking keyboard
     // focus. An explicit Dock, menu or second launch still opens the window.
