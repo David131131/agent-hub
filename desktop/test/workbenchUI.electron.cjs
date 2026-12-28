@@ -16,7 +16,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
 
 app.whenReady().then(async()=>{
   const assets=path.resolve(__dirname,'../dist/assets');
-  const style=fs.readdirSync(assets).find(n=>n.endsWith('.css'));
+  const style=fs.readdirSync(assets).find(n=>n.startsWith('index-') && n.endsWith('.css'));
   fs.copyFileSync(path.join(assets,style),path.join(tmp,'theme.css'));
   await require('esbuild').build({
     entryPoints:[path.join(__dirname,'workbenchUI.fixture.jsx')],bundle:true,jsx:'automatic',format:'esm',

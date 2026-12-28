@@ -44,6 +44,14 @@ while [ "$1" != "-o" ] && [ "$#" -gt 0 ]; do shift; done
 echo '已添加收支汇总说明。' > "$2"
 echo '{"type":"turn.completed","usage":{"input_tokens":18,"output_tokens":8}}'
 `,{mode:0o755});
+// On macOS import confirms even a typed path. Limit the fake file picker to
+// this disposable project, never open an OS dialog during the offline run.
+dialog.showOpenDialog = async (_win,options)=>{
+  assert.equal(options.defaultPath,dir);
+  assert.deepEqual(options.properties,['openDirectory','dontAddToRecent']);
+  assert.equal(options.buttonLabel,'导入');
+  return {canceled:false,filePaths:[dir]};
+};
 dialog.showMessageBox = async (...args)=>{
   const {buttons,message}=args.at(-1);
   if (buttons[1]==='导入' || buttons[1]==='确认执行' || buttons[1]==='允许这一次') return {response:1};
@@ -127,7 +135,7 @@ app.once('browser-window-created',(_,win)=>{
       };
       await openUsage();
       await button('调用明细');
-      await until("document.querySelector('dialog summary')?.innerText.includes('调用中')");
+      await until("document.querySelector('dialog input[aria-label=筛选用量明细] ~ details > summary')?.innerText.includes('调用中')");
       await input('input[aria-label=筛选用量明细]','codex');
       await shot('usage-light','light');
       hold=true;
@@ -136,10 +144,10 @@ app.once('browser-window-created',(_,win)=>{
       assert.ok(release);
       await button('今天');
       writeFileSync(join(data,'reply'),'ok');
-      await until("document.querySelector('dialog summary')?.innerText.includes('26 Token')");
+      await until("document.querySelector('dialog input[aria-label=筛选用量明细] ~ details > summary')?.innerText.includes('26 Token')");
       release();
       await wait(400);
-      assert.ok(await js("document.querySelector('dialog summary')?.innerText.includes('26 Token')"));
+      assert.ok(await js("document.querySelector('dialog input[aria-label=筛选用量明细] ~ details > summary')?.innerText.includes('26 Token')"));
       assert.equal(await js("document.querySelector('input[aria-label=筛选用量明细]').value"),'codex');
       await click("document.querySelector('button[aria-label=关闭用量中心]')");
       await openUsage();

@@ -16,7 +16,7 @@ app.on('quit', () => fs.rmSync(tmp, { recursive: true, force: true }));
 
 app.whenReady().then(async () => {
   const assets = path.join(dist, 'assets');
-  fs.copyFileSync(path.join(assets, fs.readdirSync(assets).find(f => f.endsWith('.css'))), path.join(tmp, 'theme.css'));
+  fs.copyFileSync(path.join(assets, fs.readdirSync(assets).find(f => f.startsWith('index-') && f.endsWith('.css'))), path.join(tmp, 'theme.css'));
   fs.cpSync(path.join(dist, 'mascots'), path.join(tmp, 'mascots'), { recursive: true });
   await require('esbuild').build({
     entryPoints: [path.join(__dirname, 'liveStudio.fixture.jsx')],
