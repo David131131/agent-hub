@@ -1,0 +1,18 @@
+const schedule = [
+  {name: '北岸', line:'B', time:'09:12'},
+  {name: '新桥', line:'A', time:'09:20'},
+  {name: '北闸', line:'B', time:'09:25'},
+  {name: '南岸', line:'A', time:'10:10'},
+]
+const filter = document.querySelector('#filter')
+const routes = document.querySelector('#routes')
+function render() {
+  const showing = schedule.filter(row => row.name.includes(filter.value))
+  routes.replaceChildren(...showing.map(row => {
+    const li = document.createElement('li')
+    li.textContent = row.time + ' · ' + row.name
+    return li
+  }))
+}
+filter.addEventListener('input', render)
+render()

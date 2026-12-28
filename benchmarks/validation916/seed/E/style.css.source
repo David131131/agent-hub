@@ -1,0 +1,14 @@
+:root {
+  --accent: #9b4521;
+  --gap: 12px;
+  --card-radius: 8px;
+  color: #203844;
+  background: #f6f3ee;
+}
+body { margin: 0; font: 16px system-ui, sans-serif; }
+main { max-width: 34rem; margin: 0 auto; padding: 1.25rem; }
+h1 { font-size: 1.8rem; color: var(--accent); }
+#intro { color: #375360; }
+input { padding: .5rem; max-width: 100%; box-sizing: border-box; }
+#routes { list-style: none; display: grid; gap: var(--gap); padding: 0; }
+#routes li { background: #fff; padding: 1rem; border-radius: var(--card-radius); }

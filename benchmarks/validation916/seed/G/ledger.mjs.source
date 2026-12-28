@@ -1,0 +1,9 @@
+// Input rows are snapshots. A canceled transaction reverses an earlier entry.
+export function daily(rows, date) {
+  const records = new Map()
+  for (const r of rows) {
+    if (r.at.slice(0, 10) !== date) continue
+    if (!records.has(r.id) || records.get(r.id).at <= r.at) records.set(r.id, r)
+  }
+  return [...records.values()].filter(r => !r.cancelled).reduce((n,r)=>n+r.cents,0)
+}

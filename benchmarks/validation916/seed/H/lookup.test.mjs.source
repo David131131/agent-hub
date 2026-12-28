@@ -1,0 +1,9 @@
+import {createLookup} from './lookup.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+test('standard search', async () => {
+  let events=[]
+  const lookup=createLookup(async q=>q+'?',(...args)=>events.push(args))
+  await lookup('tree')
+  assert.deepEqual(events,[['loading'],['ready','tree?']])
+})

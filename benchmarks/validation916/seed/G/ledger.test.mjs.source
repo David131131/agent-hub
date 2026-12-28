@@ -1,0 +1,8 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {daily} from './ledger.mjs'
+test('groups by day',()=>assert.equal(daily([
+  {id:'a', at:'2025-01-01T03:00:00Z', cents:401},
+  {id:'b', at:'2025-01-01T05:00:00Z', cents:243}
+],'2025-01-01'),644))
+test('no rows',()=>assert.equal(daily([], '2025-01-01'),0))

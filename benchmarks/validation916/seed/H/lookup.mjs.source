@@ -1,0 +1,11 @@
+export function createLookup(loader, show) {
+  return async query => {
+    show('loading')
+    try {
+      const answer = await loader(query)
+      show('ready', answer)
+    } catch {
+      show('error')
+    }
+  }
+}

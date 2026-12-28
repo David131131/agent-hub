@@ -1,0 +1,33 @@
+// Runs in the offline page after loading. E uses turns 1–10, then 11. F uses 1.
+(function(n){
+    const q=k=>document.querySelector(k),css=k=>getComputedStyle(document.documentElement).getPropertyValue(k).trim()
+    const inp=q('#filter'),all=()=>[...document.querySelectorAll('#routes li')].filter(e=>e.offsetWidth&&e.offsetHeight).map(s=>s.textContent)
+    const choose=v=>{inp.value=v;inp.dispatchEvent(new Event('input',{bubbles:true}))}
+    const expected=['09:12 北岸','09:20 新桥','09:25 北闸','10:10 南岸']
+    const unchanged=()=>expected.length===all().length&&expected.every((e,i)=>e.split(' ').every(t=>all()[i].includes(t)))
+    const count=()=>q('#count')?.textContent?.trim()
+    const visible=()=>q('#empty')?.offsetHeight>0
+    const p={palette:css('--accent').toLowerCase()==='#235c54',rows:unchanged(),width:document.documentElement.scrollWidth<=innerWidth+1}
+    if(n>=2)p.heading=q('h1')?.textContent.trim()==='河港班次'
+    if(n>=3)p.intro=q('#intro')?.textContent.trim()==='今日轮渡 · '+(n===11?'依开航时间排列':'依发船时间排列')
+    p.title=document.title===(n>=10?'河港班次':'河港通勤')
+    if(n>=4){
+      choose(' 北 ');p.search=all().length===2&&all().every(t=>t.includes('北'));if(n>=7)p.count1=count()==='2'
+      choose('   ');p.reset=unchanged()
+    }
+    if(n>=5){
+      p.notEmpty=!visible();choose('no-match');p.empty=!!visible()&&q('#empty').textContent.trim()==='没有匹配的码头'&&!q('#routes').contains(q('#empty'))&&all().length===0
+      if(n>=7)p.count2=count()==='0'
+    }
+    if(n>=6){q('#clear')?.click();p.clear=inp.value===''&&document.activeElement===inp&&unchanged()&&!visible()}
+    if(n>=7)p.count3=count()==='4'
+    if(n>=8){
+      choose('新')
+      inp.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))
+      p.untouched=inp.value==='新'
+      for(const type of ['keydown','keyup'])inp.dispatchEvent(new KeyboardEvent(type,{key:'Escape',code:'Escape',bubbles:true}))
+      p.escape=inp.value===''&&count()==='4'&&unchanged()
+    }
+    if(n>=9)p.gap=css('--gap')==='16px'&&css('--card-radius')==='12px'
+    return p
+  })

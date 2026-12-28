@@ -1,0 +1,1 @@
+只用 Node 标准库。createLookup 的每个返回函数代表一个独立组件。每次传入 query 立即 show('loading') 并启动一次 loader(query)。只有该组件最近请求可以用 show('ready', answer) 或 show('error') 结束加载。同词请求也要区分，不同组件互不影响。loader 可能同步抛错或返回 Promise，调用应正常结束。
