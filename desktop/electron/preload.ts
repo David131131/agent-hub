@@ -162,6 +162,9 @@ const api: HubClient = {
   } : {}),
   projectStatus: (dir,key) => ipcRenderer.invoke('hub:projectStatus', dir, key),
   projectOverview: () => ipcRenderer.invoke('hub:projectOverview'),
+  projectEnvironment: source=>ipcRenderer.invoke('hub:projectEnvironment',source),
+  repository: (source,command) => ipcRenderer.invoke('hub:repository',source,command),
+  debugPage: (source,token,command) => ipcRenderer.invoke('hub:debugPage',source,token,command),
   terminal: command => ipcRenderer.invoke('hub:terminal',command),
   onTerminal: fn => {
     const listener = (_: Electron.IpcRendererEvent, value: import('../src/shared/development.js').TerminalEvent) => fn(value);

@@ -4,6 +4,8 @@ import { createGoalInbox } from './goalNotifications/index.js';
 import type { GoalInboxAction } from '../src/shared/goals.js';
 import { LeadCoordinator } from './coordination.js';
 import { checkLocalPage } from './batch914/index.js';
+import { projectEnvironment } from './development/environment.js';
+import { projectRepository } from './development/repository.js';
 import { ProjectTerminals } from './development/terminal.js';
 import { editorCommand } from './editorCommands.js';
 import type { EditorCommand } from '../src/shared/editor.js';
@@ -829,6 +831,62 @@ function registerIpc() {
       recent: state.messages.slice(-8).map(({role,id,content}) =>
         ({role,id,content:content.length > 2000 ? content.slice(0,2000)+'…' : content})),
     };
+  });
+  handle('hub:projectEnvironment', async (_e,source) => {
+    const check = () => {
+      const root=sessions.previewRoot(source.dir);
+      if(projectKey(root)!==source.projectKey)throw Error(tr("项目或版本已变化，请重新打开并核对来源。"));
+      return root;
+    };
+    const info=await projectEnvironment(check(),runtime.current?.info);
+    check();
+    return info;
+  });
+  handle('hub:repository', async (_e, source, command) => {
+    const mutation = !['status','diff'].includes(command.type);
+    const win = mainWindow;
+    if (mutation) savingFiles++;
+    try {
+      return await projectRepository({
+        root: dir=>sessions.previewRoot(dir),
+        lock:(dir,run)=>sessions.withIdleProject(dir,run),
+        blocked:()=>editorDirty || savingFiles>1 || quitting || updates.installing ||
+          !win || win!==mainWindow || win.isDestroyed() || !win.isVisible(),
+        confirm:async (root,repo,action)=>{
+          if(!win || win.isDestroyed() || !win.isVisible()) return false;
+          const caption = action.type==='commit' ? tr("仅提交所选文件") :
+            action.type==='create' ? tr("创建并切换分支") : action.type==='switch' ? tr("切换分支") :
+            action.type==='merge' ? tr("快进合并") : tr("撤销最近一次提交");
+          const scope = action.type==='commit' ? action.message+'\n\n'+action.paths.join('\n') :
+            action.type==='revert' ? tr("会新增撤销提交并更新工作区，保留原有历史。") :
+              tr("目标分支 {0}",action.branch);
+          const result = await dialog.showMessageBox(win,{
+            type:'warning', message:caption,
+            detail:root+'\n'+repo.branch+' · '+(repo.head?.slice(0,12)??'—')+'\n\n'+scope+'\n\n'+
+              tr("仅更改本地 Git 仓库。切换版本可能使待审阅的候选失效。"),
+            buttons:[tr("取消"),caption],defaultId:0,cancelId:0,
+          });
+          return result.response===1;
+        },
+      },source,command);
+    } finally { if (mutation) savingFiles--; }
+  });
+  handle('hub:debugPage', async (_e, source,token,command) => {
+    const valid = () => !quitting && mainWindow?.isVisible() &&
+      projectKey(sessions.previewRoot(source.dir))===source.projectKey;
+    if(command.type==='detach')return pageView.inspect(source,token,command);
+    try {
+      if (valid()) {
+        const value = await pageView.inspect(source,token,command);
+        if(valid())return value;
+      }
+    } catch {throw Error(tr("调试状态已改变，请刷新后重试。"));}
+    finally {
+      let stale = true;
+      try { stale = !valid(); } catch { /* project closed */ }
+      if(stale)await pageView.inspect(source,token,{type:'detach'}).catch(()=>{});
+    }
+    return null;
   });
   handle('hub:terminal', (_e, command) => terminals.handle(command));
   handle('hub:editorDirty', (_e, dirty: boolean) => { editorDirty = dirty; });

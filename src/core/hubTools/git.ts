@@ -14,7 +14,7 @@ function pointer(file: string) {
   return readFileSync(file, 'utf8').trim();
 }
 
-function metadata(root: string) {
+export function metadata(root: string) {
   const marker = join(root, '.git');
   const st = lstatSync(marker, { throwIfNoEntry: false });
   if (!st || st.isSymbolicLink()) throw gitError();

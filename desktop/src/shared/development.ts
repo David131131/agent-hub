@@ -47,7 +47,7 @@ export type DebugCommand =
   | { type:'attach'; exceptions:boolean }
   | { type:'breakpoints'; paths: {path:string;line:number}[]; exceptions:boolean }
   | { type:'control'; action:DebugAction; pauseId?:number }
-  | { type:'detach' | 'read' | 'clear' };
+  | { type:'detach' | 'read' | 'clear' | 'reload' };
 export type DebugMessage = {
   level:'error'|'warning'|'log'; text:string; at?:CodeLocation; count:number;
 };
@@ -57,7 +57,15 @@ export interface DebugState {
   breakpoints:{path:string;line:number;resolved:boolean}[];
   exceptions:boolean;
 }
+export interface ProjectEnvironment {
+  node?:string;
+  npm?:string;
+  python?:string;
+  lockfiles:string[];
+  packages?:{found:number;missing:string[];partial:boolean};
+}
 export interface DeveloperClient {
+  projectEnvironment?(source:ProjectScope):Promise<ProjectEnvironment>;
   terminal?(command:TerminalCommand):Promise<boolean>;
   onTerminal?(listener:(event:TerminalEvent)=>void):()=>void;
   repository?(source:ProjectScope, command:RepositoryCommand):Promise<RepositoryResponse>;

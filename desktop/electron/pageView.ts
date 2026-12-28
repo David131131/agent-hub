@@ -1,3 +1,5 @@
+import type { DebugCommand, ProjectScope } from '../src/shared/development.js';
+import { PageDebugger } from './development/debugger.js';
 import { tr } from '../src/i18n/index.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
@@ -31,6 +33,9 @@ type OpenPage = {
   interactive?: boolean;
   source?: PreviewSource;
   probe?: BrowserProbe;
+  inspector?: PageDebugger;
+  url?: string;
+  folder?: string;
 };
 function pageSource({ dir, runId }: PreviewSource): PreviewSource {
   return runId === undefined ? { dir } : { dir, runId };
@@ -56,6 +61,8 @@ export class PageView {
   }
 
   private detach(current: OpenPage) {
+    current.inspector?.close();
+    current.inspector = undefined;
     void current.probe?.dispose();
     current.probe = undefined;
     current.loaded = false;
@@ -102,7 +109,8 @@ export class PageView {
   async open(parent: BrowserWindow, request: PageRequest, root: () => Promise<string>) {
     this.close(this.active?.token);
     const { token, interactive, name } = request;
-    const current = (this.active = { token, bounds: request.bounds, parent, source: pageSource(request) });
+    const current = (this.active = { token, bounds: request.bounds, parent, source: pageSource(request),
+      folder:name.slice(0,name.lastIndexOf('/')+1) });
     try {
       const host = randomUUID();
       const page = await pageResources(await root(), name, host, interactive);
@@ -220,9 +228,27 @@ export class PageView {
     return source && pageSource(source);
   }
 
+  async inspect(source:ProjectScope, token:string, command:DebugCommand) {
+    // A reload can pause on the first script, before did-stop-loading. A
+    // previously bound debugger must remain resumable during that interval.
+    const page = command.type==='attach' ? this.readyPage(token) : this.active;
+    if(!page || page.token!==token || !page.view || !page.url || !page.interactive || page.source?.dir!==source.dir ||
+       page.source.runId || page.view.webContents.isDestroyed() || (page.probe && !page.probe.signal.aborted)) return null;
+    if(command.type==='attach') {
+      if(page.inspector?.active)return null;
+      page.inspector = new PageDebugger(page.view.webContents,page.url,page.folder||'',source.projectKey);
+      await page.inspector.start(command.exceptions);
+    }
+    const inspector=page.inspector;
+    if(!inspector || inspector.projectKey!==source.projectKey)return null;
+    const result=await inspector.handle(command);
+    return this.active===page && page.inspector===inspector ? result : null;
+  }
+
   probe(token: string): BrowserProbe {
     const page = this.readyPage(token);
     if (!page?.interactive || !page.view) throw Error('请先打开可交互的本地预览。');
+    if (page.inspector?.active) throw Error(tr("请先结束调试，再运行页面检查。"));
     if (page.probe && !page.probe.signal.aborted) throw Error('当前页面已有验收任务。');
     return (page.probe = createBrowserProbe(page.view.webContents));
   }
@@ -301,6 +327,7 @@ export class PageView {
       void ses.closeAllConnections().catch(() => {});
       void ses.clearStorageData().catch(() => {});
     });
+    current.url = page.url;
     current.interactive = javascript;
     if (javascript) watchIssues(wc);
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');

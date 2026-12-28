@@ -32,6 +32,18 @@ const runId = z.string().regex(/^\d{8}-\d{6}-[a-f0-9]{4}$/);
 const editorPath = path.refine(name => !/[\\\x00-\x1f\x7f]/.test(name) &&
   !/^[a-z]:/i.test(name) && name.split('/').every(p => p && p !== '.' && p !== '..'));
 const projectSource = z.object({ dir: path, projectKey: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+const revision = z.string().regex(/^[a-f0-9]{64}$/);
+const branch = z.string().min(1).max(160).regex(/^[^\0-\x20]+$/);
+const repositoryCommand = z.discriminatedUnion('type',[
+  z.object({type:z.literal('status')}).strict(),
+  z.object({type:z.literal('diff'),revision,path:editorPath}).strict(),
+  z.object({type:z.literal('commit'),revision,paths:z.array(editorPath).min(1).max(100),
+    message:z.string().min(1).max(240).regex(/^[^\0-\x1f\x7f\u202a-\u202e\u2066-\u2069]+$/)}).strict(),
+  z.object({type:z.literal('create'),revision,branch}).strict(),
+  z.object({type:z.literal('switch'),revision,branch}).strict(),
+  z.object({type:z.literal('merge'),revision,branch}).strict(),
+  z.object({type:z.literal('revert'),revision}).strict(),
+]);
 const terminalSession = projectSource.extend({id:z.string().uuid()});
 const size = {cols:z.number().int().min(2).max(500), rows:z.number().int().min(1).max(180)};
 const terminalCommand = z.discriminatedUnion('type', [
@@ -94,6 +106,14 @@ const runtimeRequest = source
   })
   .strict().refine(r => r.desktop === undefined || r.kind === 'electron');
 const token = z.string().uuid();
+const debugCommand = z.discriminatedUnion('type',[
+  z.object({type:z.literal('attach'),exceptions:z.boolean()}).strict(),
+  z.object({type:z.literal('breakpoints'),exceptions:z.boolean(),
+    paths:z.array(z.object({path:editorPath,line:z.number().int().positive().max(1_000_000)}).strict()).max(24)}).strict(),
+  z.object({type:z.literal('control'),action:z.enum(['pause','resume','over','into','out']),
+    pauseId:z.number().int().positive().safe().optional()}).strict(),
+  ...(['clear','read','detach','reload'] as const).map(type=>z.object({type:z.literal(type)}).strict()),
+]);
 const repairScope = z.object({dir: path, conversationId: id.optional()}).strict();
 const stepIndex = z.number().int().min(0).max(7);
 const coord = z.number().finite().min(0).max(32768);
@@ -142,6 +162,9 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   ],
   updateProject: [z.object({ dir: path, name: id.optional(), context }).strict()],
   deleteProject: [path, z.boolean().optional()],
+  projectEnvironment: [projectSource],
+  repository: [projectSource,repositoryCommand],
+  debugPage: [projectSource,token,debugCommand],
   terminal: [terminalCommand],
   editor: [editorCommand],
   editorDirty: [z.boolean()],
