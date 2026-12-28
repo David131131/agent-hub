@@ -21,6 +21,8 @@ type Session = {
   key: string;
   pty?: Shell;
   outstanding: number;
+  pending: string;
+  timer?: ReturnType<typeof setTimeout>;
   paused: boolean;
 };
 const limit = 128 * 1024;
@@ -137,8 +139,19 @@ export class ProjectTerminals {
   get busy() {
     return this.entries.size > 0;
   }
+  // Acknowledge bytes only after xterm has consumed them. Coalescing many
+  // small writes must not weaken flow control or reorder the final output.
+  private flush(id:string,item:Session) {
+    clearTimeout(item.timer);
+    item.timer=undefined;
+    if(!item.pending || this.entries.get(id)!==item)return;
+    const data=item.pending;
+    item.pending='';
+    this.host.emit({type:'data',id,data});
+  }
   private finish(id: string, item: Session, exited = false, code?: number) {
     if (this.entries.get(id) !== item) return;
+    this.flush(id,item);
     this.entries.delete(id);
     if (item.pty && !exited) shutdown(item.pty);
     this.host.emit({ type: 'exit', id, code });
@@ -160,7 +173,7 @@ export class ProjectTerminals {
     const active = this.entries.get(id);
     if (cmd.type === 'open') {
       if (active || this.entries.size >= 4 || !this.host.focused()) return false;
-      const item: Session = { dir, key, root: this.host.root(dir), outstanding: 0, paused: false };
+      const item: Session = { dir, key, root: this.host.root(dir), outstanding: 0, pending:'', paused: false };
       if (!this.valid(item)) return false;
       this.entries.set(id, item);
       try {
@@ -177,7 +190,9 @@ export class ProjectTerminals {
             item.paused = true;
             term.pause();
           }
-          this.host.emit({ type: 'data', id, data });
+          item.pending+=data;
+          if(item.pending.length>=32768 || item.paused)this.flush(id,item);
+          else item.timer??=setTimeout(()=>this.flush(id,item),10);
         });
         return true;
       } catch {
@@ -194,7 +209,7 @@ export class ProjectTerminals {
     if (!pty) return false;
     try {
       if (cmd.type === 'ack') {
-        if (cmd.count > active.outstanding) return false;
+        if (cmd.count > active.outstanding - active.pending.length) return false;
         active.outstanding -= cmd.count;
         if (active.paused && active.outstanding < limit / 2) {
           active.paused = false;

@@ -51,6 +51,7 @@ export function usePage(args: {
   const placeNow = useRef<(() => void) | undefined>(undefined);
   const owner = useRef('');
   const control = useRef(false);
+  const wakeRead = useRef<(()=>void)|undefined>(undefined);
   const seq = useRef(0);
   const [saved, changed] = useState(book.saveCount);
   const observed = useRef(book.saveCount);
@@ -60,6 +61,7 @@ export function usePage(args: {
   });
   useLayoutEffect(() => {
     placeNow.current?.();
+    if(visible)wakeRead.current?.();
   }, [visible]);
   useEffect(() => {
     const count = book.saveCount;
@@ -161,7 +163,11 @@ export function usePage(args: {
         place();
     });
     modal.observe(document.body, { childList: true, subtree: true });
-    const timer = setInterval(place, 240);
+    const reposition=(e:Event)=>{
+      if(e.target===document || (e.target instanceof Element && e.target.contains(el)))place();
+    };
+    document.addEventListener('scroll',reposition,true);
+    const timer = setInterval(()=>{ if(latest.current.visible && !document.hidden)place(); }, 1200);
     document.addEventListener('visibilitychange', place);
     window.addEventListener('resize', place);
     queueMicrotask(place);
@@ -172,6 +178,7 @@ export function usePage(args: {
       placeNow.current = undefined;
       observer.disconnect();
       modal.disconnect();
+      document.removeEventListener('scroll',reposition,true);
       clearInterval(timer);
       document.removeEventListener('visibilitychange', place);
       window.removeEventListener('resize', place);
@@ -192,24 +199,42 @@ export function usePage(args: {
     let dead = false;
     let timer: ReturnType<typeof setTimeout>;
     let configured = false;
+    let reading=false, pending=false;
+    const showing=()=>latest.current.visible && !document.hidden;
+    const wake=()=>{
+      if(dead || !showing())return;
+      if(reading || control.current){pending=true;return;}
+      clearTimeout(timer);
+      timer=setTimeout(poll,16);
+    };
     const poll = async () => {
       if (dead || token !== owner.current) return;
+      reading=true;
+      pending=false;
       try {
         if (!control.current) {
           if (!configured) {
             await send({ type: 'breakpoints', paths: points, exceptions }, token);
             configured = true;
-          } else if (latest.current.visible && !document.hidden) await send({ type: 'read' }, token);
+          } else if (showing()) await send({ type: 'read' }, token);
         }
       } catch (e) {
         if (!dead) fail(detail(e));
         return;
-      }
-      if (!dead) timer = setTimeout(poll, latest.current.visible ? 380 : 1000);
+      } finally { reading=false; }
+      // The notification contains no debug data. Keep a slow wake-up for a
+      // lost notification, and the former cadence on an older bridge.
+      if (!dead && showing()) timer=setTimeout(poll,!configured || pending ? 32 : client.onDebugChanged?4000:380);
     };
+    wakeRead.current=wake;
+    const off=client.onDebugChanged?.(id=>{ if(id===token)wake(); });
+    document.addEventListener('visibilitychange',wake);
     void poll();
     return () => {
       dead = true;
+      wakeRead.current=undefined;
+      off?.();
+      document.removeEventListener('visibilitychange',wake);
       seq.current++;
       clearTimeout(timer);
     };
@@ -233,6 +258,7 @@ export function usePage(args: {
       if (owner.current === token) {
         control.current = false;
         setSending(false);
+        wakeRead.current?.();
       }
     }
   }

@@ -88,5 +88,6 @@ export interface DeveloperClient {
   onTerminal?(listener: (event: TerminalEvent) => void): () => void;
   repository?(source: ProjectScope, command: RepositoryCommand): Promise<RepositoryResponse>;
   previewVisible?(token: string, visible: boolean): Promise<void>;
+  onDebugChanged?(listener:(token:string)=>void):()=>void;
   debugPage?(source: ProjectScope, token: string, command: DebugCommand): Promise<DebugState | null>;
 }

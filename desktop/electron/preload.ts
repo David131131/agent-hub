@@ -165,6 +165,11 @@ const api: HubClient = {
   projectEnvironment: source=>ipcRenderer.invoke('hub:projectEnvironment',source),
   repository: (source,command) => ipcRenderer.invoke('hub:repository',source,command),
   previewVisible: (token,visible) => ipcRenderer.invoke('hub:previewVisible',token,visible),
+  onDebugChanged: fn=>{
+    const listener=(_e:Electron.IpcRendererEvent, token:string)=>fn(token);
+    ipcRenderer.on('hub:debugChanged',listener);
+    return ()=>ipcRenderer.removeListener('hub:debugChanged',listener);
+  },
   debugPage: (source,token,command) => ipcRenderer.invoke('hub:debugPage',source,token,command),
   terminal: command => ipcRenderer.invoke('hub:terminal',command),
   onTerminal: fn => {

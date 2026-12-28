@@ -1,3 +1,4 @@
+import { useVisibleScene } from './sceneClock';
 import { language, tr } from '../../i18n/index.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Sparkles } from 'lucide-react';
@@ -69,6 +70,8 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
   const pokeTimesRef = useRef<Map<AgentId, number[]>>(new Map());
   const lastPokeAtRef = useRef<Map<AgentId, number>>(new Map());
   const mutterCursorRef = useRef(0);
+  const frame=useRef<HTMLElement>(null);
+  const visible=useVisibleScene(frame);
   const slotsRef = useRef<DeskSlot[]>([]);
   const bubblesRef = useRef<Record<string, BubbleEntry>>({});
 
@@ -87,10 +90,11 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
   const hasTransient =
     Object.keys(bubbles).length > 0 || Object.keys(celebrating).length > 0 || Object.keys(pokes).length > 0;
   useEffect(() => {
-    if (!anyRunning && !hasTransient) return;
+    if (!visible || (!anyRunning && !hasTransient)) return;
+    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(timer);
-  }, [anyRunning, hasTransient]);
+  }, [anyRunning, hasTransient, visible]);
 
   const pushBubble = (agent: AgentId, text: string, durationMs: number, ts = Date.now(), priority = 1) => {
     const status = slotsRef.current.find(s => s.agent === agent)?.status;
@@ -140,7 +144,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
 
   // Slow, cozy ambient muttering loop ("碎碎念"), priority 0 so pokes/done/start always win.
   useEffect(() => {
-    if (collapsed || !slots.length || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (!visible || collapsed || !slots.length || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     let cancelled = false;
     let timer: number | undefined;
     let first = true;
@@ -191,7 +195,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [collapsed, slots.length > 0]);
+  }, [collapsed, slots.length > 0,visible]);
 
   // Prune expired bubbles, celebration states, and poke hops.
   useEffect(() => {
@@ -259,7 +263,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
       : tr("{0}/{1} 位已完成", doneWorkersCount, slots.length);
 
   return (
-    <section
+    <section ref={frame}
       aria-label={tr("像素工位")}
       className="@container rounded-2xl bg-surface/70 border border-line overflow-hidden"
     >

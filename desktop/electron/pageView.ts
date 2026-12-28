@@ -242,7 +242,14 @@ export class PageView {
        page.source.runId || page.view.webContents.isDestroyed() || (page.probe && !page.probe.signal.aborted)) return null;
     if(command.type==='attach') {
       if(page.inspector?.active)return null;
-      page.inspector = new PageDebugger(page.view.webContents,page.url,page.folder||'',source.projectKey);
+      const inspector = new PageDebugger(page.view.webContents,page.url,page.folder||'',source.projectKey,()=>{
+        // Notify only the owning window. The renderer must read through the
+        // same token, project and visibility checks as before.
+        if(this.active!==page || page.inspector!==inspector || page.parent.isDestroyed())return;
+        const host=page.parent.webContents;
+        if(!host.isDestroyed() && !host.isCrashed())host.send('hub:debugChanged',token);
+      });
+      page.inspector=inspector;
       await page.inspector.start(command.exceptions);
     }
     const inspector=page.inspector;

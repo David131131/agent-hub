@@ -59,9 +59,21 @@ export class PageDebugger {
     url: string,
     private folder: string,
     readonly projectKey: string,
+    private changed?:()=>void,
   ) {
     this.debug = wc.debugger;
     this.origin = new URL(url);
+  }
+  private wake?: ReturnType<typeof setTimeout>;
+  private invalidate(immediate=false) {
+    if(this.disposed || !this.changed)return;
+    const emit=()=>{
+      clearTimeout(this.wake);
+      this.wake=undefined;
+      try{ this.changed?.(); } catch { /* the owning window is closing */ }
+    };
+    if(immediate)emit();
+    else this.wake??=setTimeout(emit,75);
   }
   get active() {
     return this.attached && !this.disposed && !this.wc.isDestroyed() && this.debug.isAttached();
@@ -82,6 +94,7 @@ export class PageDebugger {
       last.count++;
     else rows.push({ level, text, at, count: 1 });
     if (rows.length > 80) rows.shift();
+    this.invalidate();
   }
   private async locals(pause: Pause, top?: Frame) {
     const objectId = top?.scopeChain?.find((s) => s.type === 'local')?.object.objectId;
@@ -105,6 +118,7 @@ export class PageDebugger {
         continue;
       pause.locals.push({ name: clean(prop.name), value: simple(prop.value) });
     }
+    if(pause.locals.length)this.invalidate();
   }
   private onMessage = (event: unknown, method: string, data: any, sessionId?: string) => {
     if (this.disposed || sessionId) return;
@@ -114,6 +128,7 @@ export class PageDebugger {
         this.mapBytes = 0;
         this.state.paused = undefined;
         for (const { point } of this.points.values()) point.resolved = false;
+        this.invalidate();
         break;
       case 'Debugger.scriptParsed': {
         if (this.scripts.size >= 512 || !data.url) return;
@@ -132,7 +147,7 @@ export class PageDebugger {
       }
       case 'Debugger.breakpointResolved': {
         const point = this.points.get(data.breakpointId)?.point;
-        if (point) point.resolved = true;
+        if (point){ point.resolved = true; this.invalidate(); }
         break;
       }
       case 'Runtime.exceptionThrown': {
@@ -165,15 +180,19 @@ export class PageDebugger {
           locals: [],
         };
         this.state.paused = pause;
+        this.invalidate(true);
         void this.locals(pause, frames[0]).catch(() => {});
         break;
       }
       case 'Debugger.resumed':
         this.state.paused = undefined;
+        this.invalidate(true);
         break;
     }
   };
   private onDetach = () => {
+    this.invalidate(true);
+    clearTimeout(this.wake);
     this.disposed = true;
     this.debug.off('message', this.onMessage);
     this.debug.off('detach', this.onDetach);
@@ -254,6 +273,7 @@ export class PageDebugger {
             } else {
               this.points.set(result.breakpointId, { point, binding });
               point.resolved = !!result.locations?.length;
+              this.invalidate();
             }
           }
         }

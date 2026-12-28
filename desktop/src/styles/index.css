@@ -372,7 +372,11 @@ aside[data-mac] { --sidebar-inset: 18px; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .mascot-anim-idle { animation: mascot-idle-kf 2.6s ease-in-out infinite; }
+  .mascot-anim-idle[data-bob="1"] { translate: 0 -1px; }
+  .mascot-anim-idle[data-bob="2"] { translate: 0 -2px; }
+  [data-performance="performance"] .mascot-anim-idle { animation: mascot-idle-kf 2.6s ease-in-out infinite; }
+  .pixelated-sprite[data-offscreen],
+  [data-offscreen] :is(.studio-monitor-glow,.studio-sparkle,.handoff-scroll-dot) { animation-play-state: paused !important; }
   .mascot-anim-work { animation: mascot-work-kf 0.9s steps(4, end) infinite; }
   .mascot-anim-think { animation: mascot-think-kf 2.2s ease-in-out infinite; }
   .mascot-anim-happy { animation: mascot-happy-kf 1.3s ease-in-out infinite; }

@@ -26,6 +26,8 @@ import { TaskActions } from './components/TaskActions';
 import { AssistancePanel } from './components/AssistancePanel';
 import { useAssistance } from './components/assistance/useAssistance';
 import { byTask, preferred, requestSummary, shortSummary, taskGroups, requestStatus, toneClass } from './components/assistance/displayState';
+import {workspaceMode} from './workspaceMode';
+import {progressBatch} from './components/workSessions/progressBatch';
 import { useWorkspaceFeed } from './components/useWorkspaceFeed';
 import { type DesktopStatus } from './shared/desktop';
 import { useSyncExternalStore } from 'react';
@@ -1087,10 +1089,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
     const touched=new Set<string>();
     let alive=true;
     const live=new Set<string>();
-    const off=client.onWorkSessions((dir,current)=>{
-      touched.add(dir);
-      if(current)live.add(dir);
-      else if(live.delete(dir))void refreshProjectsAndRuns().catch(reportError);
+    const labels=progressBatch((dir,current)=>{
       setWorkProgress(prev=>{
         if(!current && !prev[dir])return prev;
         const next={...prev};
@@ -1098,6 +1097,12 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
         else delete next[dir];
         return next;
       });
+    },workspaceMode);
+    const off=client.onWorkSessions((dir,current)=>{
+      touched.add(dir);
+      if(current)live.add(dir);
+      else if(live.delete(dir))void refreshProjectsAndRuns().catch(reportError);
+      labels.next(dir,current);
     });
     void client.currentWork?.().then(snapshot=>{
       if(!alive)return;
@@ -1105,7 +1110,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
       for(const key of Object.keys(snapshot))live.add(key);
       setWorkProgress(prev=>({...snapshot,...prev}));
     }).catch(reportError);
-    return ()=>{alive=false;off();};
+    return ()=>{alive=false;off();labels.dispose();};
   },[client,refreshProjectsAndRuns,reportError]);
   const projectActivities = useMemo<Record<string, ProjectActivity>>(
     () => Object.fromEntries(Object.values(sessions).map((s) => [s.path, workProgress[s.path]?'running':s.activity])),

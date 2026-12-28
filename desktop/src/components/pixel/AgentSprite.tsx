@@ -1,5 +1,6 @@
 import { tr } from '../../i18n/index.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { observeScene } from './sceneClock';
 import { providerId, type AgentId } from '../../shared/types.js';
 import { AgentDot } from '../ui/Icons';
 import { getMascotProfile, poseForState, type MascotVisualState } from './registry.js';
@@ -44,8 +45,15 @@ export function AgentSprite({
   const profile = getMascotProfile(agent);
   const useTyping = !!profile && seatedTyping && (state === 'working' || state === 'thinking');
 
+  const image=useRef<HTMLImageElement>(null);
+  const [visible,show]=useState(true);
+  const idlePose=useTyping?slowTyping:state==='idle';
+  useEffect(()=>{
+    if(image.current)return observeScene(image.current,idlePose,useTyping?show:undefined);
+  },[idlePose,useTyping,profile]);
+
   useEffect(() => {
-    if (!useTyping) {
+    if (!useTyping || !visible) {
       setFrame(0);
       return;
     }
@@ -85,7 +93,7 @@ export function AgentSprite({
       cancelled = true;
       if (timer) window.clearTimeout(timer);
     };
-  }, [useTyping, slowTyping, agent]);
+  }, [useTyping, slowTyping, agent, visible]);
 
   // No licensed official Doubao artwork is bundled. Keep its identity text-only.
   if (!profile && providerId(agent) !== 'doubao') {
@@ -131,6 +139,7 @@ export function AgentSprite({
       ) : null}
       {profile ? (
         <img
+          ref={image}
           src={profile.sprites[pose]}
           alt={profile.persona}
           width={size}
