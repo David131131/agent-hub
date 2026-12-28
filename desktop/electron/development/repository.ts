@@ -1,6 +1,8 @@
+import { records } from './gitRecords.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
+import { setImmediate } from 'node:timers/promises';
 import { devNull, homedir } from 'node:os';
 import { dirname, delimiter, join, resolve } from 'node:path';
 import { metadata } from '../../../src/core/hubTools/git.js';
@@ -17,7 +19,7 @@ import type {
   WorkspaceChange,
 } from '../../src/shared/development.js';
 import { readEditorFile } from '../editor/index.js';
-import { legalPart, target } from '../editor/paths.js';
+import { legalPart, target, stamp as fileStamp } from '../editor/paths.js';
 
 type Failure = Extract<RepositoryResponse, { ok: false }>['reason'];
 class GitIssue extends Error {
@@ -56,10 +58,32 @@ function marker(root: string) {
 const gid = (dir: string) => lstatSync(dir, { bigint: true });
 const stamp = (file: string) => {
   const s = gid(file);
-  return [s.dev, s.ino, s.birthtimeNs, s.mtimeNs, s.size].join('.');
+  return [s.dev, s.ino, s.birthtimeNs, s.mtimeNs, s.ctimeNs, s.size].join('.');
 };
 
-function repository(root: string, validate: () => void) {
+interface StatusCache {
+  configuration?: string;
+  keys?: string;
+  history?: { head: string; log: string };
+  files?: Map<string, { stamp: string; revision: string }>;
+  previous?: { status: Repository; metadata: string };
+  pending?: Promise<Repository>;
+}
+// Read-only acceleration. A write always obtains two fresh snapshots (before
+// asking, then under the project lock), even if the preview is still current.
+const recent = new Map<string, StatusCache>();
+function forProject(key: string) {
+  const cache = recent.get(key) ?? {};
+  recent.delete(key);
+  recent.set(key, cache);
+  if (recent.size > 8) recent.delete(recent.keys().next().value!);
+  return cache;
+}
+export function clearGitStatus() {
+  recent.clear();
+}
+
+function repository(root: string, validate: () => void, hot?: StatusCache) {
   const dir = marker(root);
   const common = dir === join(root, '.git') ? dir : dirname(dirname(dir));
   const exe = executable(root, 'git');
@@ -139,7 +163,11 @@ function repository(root: string, validate: () => void) {
   }
   async function configure() {
     configuration = stamp(join(common, 'config'));
-    const keys = await git(['config', '--local', '--no-includes', '--name-only', '--list', '-z']);
+    const keys =
+      hot?.configuration === configuration && hot.keys !== undefined
+        ? hot.keys
+        : await git(['config', '--local', '--no-includes', '--name-only', '--list', '-z']);
+    check();
     if (
       keys
         .split('\0')
@@ -150,6 +178,10 @@ function repository(root: string, validate: () => void) {
         )
     )
       fail('unsupported');
+    if (hot) {
+      hot.keys = keys;
+      hot.configuration = configuration;
+    }
     const hooks = join(common, 'hooks');
     const extra =
       keys
@@ -161,13 +193,25 @@ function repository(root: string, validate: () => void) {
       );
     return !extra;
   }
+  function metadataStamp() {
+    const index = join(dir, 'index');
+    return [dir, configuration, stamp(join(dir, 'HEAD')), existsSync(index) ? stamp(index) : 'empty'].join('\0');
+  }
   async function read() {
     const writable = await configure();
-    const [symbol, refRows, raw, staged] = await Promise.all([
+    const before = metadataStamp();
+    const stream = (args: string[], capacity = 0) => {
+      check();
+      return records(exe, [...base, ...args], root, env, capacity);
+    };
+    const [symbol, refRows, working, staged] = await Promise.all([
       git(['symbolic-ref', '--quiet', 'HEAD'], [1]),
       git(['for-each-ref', '--format=%(refname)%00%(objectname)', 'refs/heads']),
-      git(['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=none']),
-      git(['diff', '--cached', '--raw', '--no-renames', '--no-ext-diff', '--no-textconv', '--abbrev=64', '-z']),
+      stream(
+        ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=none'],
+        512 * 1024,
+      ),
+      stream(['diff', '--cached', '--raw', '--no-renames', '--no-ext-diff', '--no-textconv', '--abbrev=64', '-z']),
     ]);
     const ref = symbol.trim();
     const refs = new Map<string, string>();
@@ -180,8 +224,11 @@ function repository(root: string, validate: () => void) {
     const head = name ? refs.get(name) : (await git(['rev-parse', '--verify', 'HEAD'])).trim();
     if (head && !sha.test(head)) fail('unsupported');
     const history = head
-      ? await git(['log', '-25', '--no-show-signature', '--format=%H%x00%ct%x00%s', head, '--'])
+      ? hot?.history?.head === head
+        ? hot.history.log
+        : await git(['log', '-25', '--no-show-signature', '--format=%H%x00%ct%x00%s', head, '--'])
       : '';
+    if (hot && head) hot.history = { head, log: history };
     const commits = history.split('\n').flatMap((row) => {
       const [id, at, title] = row.split('\0');
       return sha.test(id) && Number.isFinite(+at)
@@ -190,10 +237,17 @@ function repository(root: string, validate: () => void) {
     });
     const changes: WorkspaceChange[] = [];
     let hidden = 0,
-      hasMore = false;
-    const fingerprints = [ref, refRows, head || '', configuration, raw, staged];
+      hasMore = working.partial;
+    const fingerprints = [ref, refRows, head || '', configuration, working.fingerprint, staged.fingerprint];
+    const files: NonNullable<StatusCache['files']> = new Map();
     let total = 0;
-    for (const row of raw.split('\0')) {
+    let tick = performance.now();
+    for (const row of working.raw.split('\0')) {
+      if (performance.now() - tick > 5) {
+        await setImmediate();
+        check();
+        tick = performance.now();
+      }
       if (!row) continue;
       if (changes.length >= 200) {
         hasMore = true;
@@ -209,9 +263,17 @@ function repository(root: string, validate: () => void) {
       let selectable = /^(?:\?\?| [MD]|[MAD] )$/.test(status);
       if (!status.includes('D')) {
         try {
-          const size = Number(target(root, path).stats?.size ?? 0);
-          if (size > 1048576 || (total += size) > 16 * 1048576) selectable = false;
-          else fingerprints.push((await readEditorFile(root, path)).revision);
+          const location = target(root, path);
+          const size = Number(location.stats?.size ?? 0);
+          if (!location.stats || size > 1048576 || (total += size) > 16 * 1048576) selectable = false;
+          else {
+            const stamp = location.parent.key + '/' + fileStamp(location.stats);
+            const previous = hot?.files?.get(path);
+            const revision =
+              previous?.stamp === stamp ? previous.revision : (await readEditorFile(root, path)).revision;
+            fingerprints.push(revision);
+            files.set(path, { stamp, revision });
+          }
         } catch {
           selectable = false;
         }
@@ -219,6 +281,7 @@ function repository(root: string, validate: () => void) {
       changes.push({ path, status, selectable });
     }
     check();
+    if (before !== metadataStamp()) fail('stale');
     const branches = [...refs.keys()].filter(branchName).slice(0, 500);
     const status: Repository = {
       branch,
@@ -229,9 +292,13 @@ function repository(root: string, validate: () => void) {
       changes,
       hidden,
       hasMore,
-      clean: !raw,
-      writable: writable && !!branch && !/^(?:DD|AU|UD|UA|DU|AA|UU)/m.test(raw.replaceAll('\0', '\n')),
+      clean: working.empty,
+      writable: writable && !!branch && !working.conflict,
     };
+    if (hot) {
+      hot.files = files;
+      hot.previous = { status, metadata: before };
+    }
     return { status, refs };
   }
   async function diff(repo: Repository, path: string): Promise<RepositoryResponse> {
@@ -252,6 +319,29 @@ function repository(root: string, validate: () => void) {
     check();
     const safe = masked(text);
     return { ok: true, diff: safe.slice(0, 96 * 1024), truncated: safe.length > 96 * 1024 };
+  }
+  // Opening one patch does not need status/log for the entire repository.
+  // Revalidate the configured Git directory, index, branch, exact commit and
+  // the selected file on BOTH sides of the read. Never reuse patch contents.
+  async function inspectPatch(revision: string, path: string) {
+    const cached = hot?.previous;
+    const pin = hot?.files?.get(path);
+    if (!cached || cached.status.revision !== revision || !pin || !cached.status.head) return;
+    await configure();
+    const verify = async () => {
+      check();
+      if (metadataStamp() !== cached.metadata) fail('stale');
+      try {
+        if ((await readEditorFile(root, path)).revision !== pin.revision) fail('stale');
+      } catch {
+        fail('stale');
+      }
+    };
+    await verify();
+    const [out, current] = await Promise.all([diff(cached.status, path), git(['rev-parse', '--verify', 'HEAD'])]);
+    if (current.trim() !== cached.status.head) fail('stale');
+    await verify();
+    return out;
   }
   async function author() {
     // Only read identity settings. Do not import global filters or helpers.
@@ -336,7 +426,7 @@ function repository(root: string, validate: () => void) {
     if (base !== repo.head || id === repo.head) fail('diverged');
     return () => git(['merge', '--ff-only', '--no-overwrite-ignore', id]);
   }
-  return { read, diff, prepare, check };
+  return { read, diff, prepare, check, inspectPatch };
 }
 
 export async function projectRepository(
@@ -355,9 +445,26 @@ export async function projectRepository(
       }
     }
     validate();
-    const session = repository(root, validate);
+    const readOnly = cmd.type === 'status' || cmd.type === 'diff';
+    const hot = readOnly ? forProject(source.projectKey) : undefined;
+    if (!readOnly) recent.delete(source.projectKey);
+    const session = repository(root, validate, hot);
+    if (cmd.type === 'status') {
+      const cached = hot!;
+      const current = (cached.pending ??= session.read().then((s) => s.status));
+      try {
+        const status = await current;
+        validate();
+        return { ok: true, status: structuredClone(status) };
+      } finally {
+        if (cached.pending === current) cached.pending = undefined;
+      }
+    }
+    if (cmd.type === 'diff') {
+      const preview = await session.inspectPatch(cmd.revision, cmd.path);
+      if (preview) return preview;
+    }
     const snapshot = await session.read();
-    if (cmd.type === 'status') return { ok: true, status: snapshot.status };
     if (snapshot.status.revision !== cmd.revision) fail('stale');
     if (cmd.type === 'diff') return await session.diff(snapshot.status, cmd.path);
     if (host.blocked()) fail('busy');

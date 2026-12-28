@@ -162,3 +162,39 @@ it('rejects pathspec injection or cross-version writes and does not overwrite ig
   expect(existsSync(join(dir, 'local.txt'))).toBe(true);
   expect(readFileSync(join(dir, 'local.txt'), 'utf8')).toBe('keep\n');
 });
+
+it('rechecks the selected content and Git state rather than using a previous diff as evidence', async () => {
+  write('hello.txt', 'new content\n');
+  const ask = (revision: string) => call({ type: 'diff', path: 'hello.txt', revision });
+  const initial = await status();
+  expect(await ask(initial.revision)).toMatchObject({ ok: true, diff: expect.stringContaining('new content') });
+  write('hello.txt', 'new report!\n');
+  expect(await ask(initial.revision)).toEqual({ ok: false, reason: 'stale' });
+  const second = await status();
+  expect(await ask(second.revision)).toMatchObject({ ok: true, diff: expect.stringContaining('new report!') });
+  git('add', 'hello.txt');
+  expect(await ask(second.revision)).toMatchObject({ ok: false, reason: 'stale' });
+  const staged = await status();
+  git('switch', '-qc', 'same-hash');
+  expect(await ask(staged.revision)).toMatchObject({ ok: false, reason: 'stale' });
+  const branch = await status();
+  git('config', 'diff.demo.textconv', 'false');
+  expect(await ask(branch.revision)).toEqual({ ok: false, reason: 'unsupported' });
+});
+it('concurrent readers get independent objects, writes recheck unrelated changes and still require confirmation', async () => {
+  write('hello.txt', 'changed\n');
+  const [a, b] = await Promise.all([status(), status()]);
+  expect(a).toEqual(b);
+  a.changes[0].path = 'forged';
+  expect(b.changes[0].path).toBe('hello.txt');
+  expect(await call({ type: 'diff', path: 'forged', revision: b.revision })).toMatchObject({ ok: false });
+  write('other.txt', 'new work\n');
+  expect(await call({ type: 'commit', revision: b.revision, message: 'no', paths: ['hello.txt'] })).toEqual({
+    ok: false,
+    reason: 'stale',
+  });
+  expect(host.confirm).not.toHaveBeenCalled();
+  await act({ type: 'commit', message: 'one', paths: ['hello.txt'] });
+  expect(host.confirm).toHaveBeenCalledOnce();
+  expect(git('status', '--short')).toContain('other.txt');
+});

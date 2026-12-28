@@ -873,7 +873,12 @@ function registerIpc() {
           return result.response===1;
         },
       },source,command);
-    } finally { if (mutation) savingFiles--; }
+    } finally {
+      if (mutation) {
+        savingFiles--;
+        try {fileIndex.invalidate(sessions.previewRoot(source.dir));} catch {/* closed */}
+      }
+    }
   });
   handle('hub:previewVisible', (_e, token,visible) => pageView.visible(token,visible));
   handle('hub:debugPage', async (_e, source,token,command) => {
