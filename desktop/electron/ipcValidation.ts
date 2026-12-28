@@ -60,12 +60,13 @@ const editorCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('search'), source: editorSource,
     query: z.object({
       text: z.string().min(1).max(160).regex(/^[^\0\r\n]+$/), matchCase:z.boolean(), wholeWord:z.boolean(),
+      ticket:z.string().uuid().optional(),refresh:z.boolean().optional(),
     }).strict(),
   }).strict(),
   z.object({ type: z.literal('list'), source: editorSource,
     query: z.object({
       folder: z.union([editorPath, z.literal('')]).optional(),
-      search: z.string().max(1024).optional(), offset: z.number().int().min(0).max(1_000_000).optional(),
+      refresh:z.boolean().optional(), search: z.string().max(1024).optional(), offset: z.number().int().min(0).max(1_000_000).optional(),
     }).strict(),
   }).strict(),
   z.object({ type: z.literal('read'), source: editorSource, path: editorPath }).strict(),
@@ -169,6 +170,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   terminal: [terminalCommand],
   editor: [editorCommand],
   editorDirty: [z.boolean()],
+  cancelEditorSearch: [z.string().uuid()],
   workspaceSearch: [z.object({
     query:z.string().max(512), member:z.string().max(256).optional(), projectKey:z.string().regex(/^[a-f0-9]{64}$/).optional(),
     kind:z.enum(['project','lead','work','consult']).optional(),

@@ -11,6 +11,7 @@ export interface EditorQuery {
   folder?: string;
   search?: string;
   offset?: number;
+  refresh?: boolean;
 }
 export interface EditorEntry {
   path: string;
@@ -34,6 +35,9 @@ export interface ContentQuery {
   text: string;
   matchCase: boolean;
   wholeWord: boolean;
+  /** Renderer request identity, never a path or a worker id. */
+  ticket?: string;
+  refresh?: boolean;
 }
 export interface CodeLocation {
   path: string;
@@ -51,6 +55,7 @@ export interface ContentResults {
   files: number;
   truncated: boolean;
 }
+export type SearchProgress={ticket:string; content:ContentResults};
 export interface EditorWrite {
   path: string;
   /** null is exclusive creation in an existing folder. */
@@ -72,6 +77,8 @@ export type EditorResult = { ok: false; error: EditorFailure }
 export interface EditorClient {
   editor?(command: EditorCommand): Promise<EditorResult>;
   editorDirty?(dirty: boolean): Promise<void>;
+  onEditorProgress?(fn:(value:SearchProgress)=>void):()=>void;
+  cancelEditorSearch?(ticket:string):Promise<void>;
 }
 
 export interface EditorTab {

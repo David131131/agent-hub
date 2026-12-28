@@ -9,7 +9,7 @@ type BrowserProps = Pick<EditorWorkspaceProps,'list'|'onOpen'> & {
   selected?: string;
   create?: (folder:string)=>void;
 };
-type BranchProps = BrowserProps & {folder?:string; search?:string; depth:number};
+type BranchProps = BrowserProps & {refresh?:boolean;folder?:string; search?:string; depth:number};
 
 function failure(e:unknown) {
   return e instanceof Error && e.message ? e.message : tr("操作失败，请重试。");
@@ -17,7 +17,7 @@ function failure(e:unknown) {
 
 // Each mounted branch owns its pages. Changing the source, search or folder
 // unmounts the old branch, even when its first page has not arrived yet.
-function Branch({folder,search,depth,...props}:BranchProps) {
+function Branch({folder,search,depth,refresh,...props}:BranchProps) {
   const [page,setPage] = useState<EditorListing>({entries:[]});
   const [busy,loading] = useState(true);
   const [error,fail] = useState('');
@@ -32,7 +32,7 @@ function Branch({folder,search,depth,...props}:BranchProps) {
     loading(true);
     fail('');
     try {
-      const data=await latest.current({...(folder?{folder}:{}),...(search?{search}:{}),...(offset?{offset}:{})});
+      const data=await latest.current({...(folder?{folder}:{}),...(search?{search}:{}),...(offset?{offset}:refresh?{refresh:true}:{})});
       if (token===epoch.current) setPage(previous=>mergePage(previous,data,offset));
     } catch(e) {
       if (token===epoch.current) fail(failure(e));
@@ -41,7 +41,7 @@ function Branch({folder,search,depth,...props}:BranchProps) {
     }
   }
   useLayoutEffect(()=>{
-    const timer=window.setTimeout(()=>void load(),search?120:0);
+    const timer=window.setTimeout(()=>void load(),search?70:0);
     return ()=>{clearTimeout(timer);epoch.current++;lock.current=false;};
   },[]);
   return <div data-editor-branch="" aria-busy={busy}>
@@ -228,7 +228,7 @@ export function FileTree({visible,command,list,selected,onOpen,onNew,close}:Brow
     {onNew && folder!=null && <NewFile key={folder} folder={folder} save={onNew}
       done={()=>{create(undefined);close();}} cancel={()=>{create(undefined);input.current?.focus();}}/>}
     <div ref={tree} key={revision} hidden={!!needle} className="px-1.5 pb-2 flex-1 min-h-0 overflow-y-auto" onKeyDown={navigate}>
-      <Listing depth={0} selected={selected} {...handlers} create={onNew && folder==null ? create : undefined}/>
+      <Listing depth={0} refresh={revision>0} selected={selected} {...handlers} create={onNew && folder==null ? create : undefined}/>
     </div>
     {needle && !composing && <div ref={results} key={JSON.stringify([revision,needle])}
       className="px-1.5 pb-2 flex-1 min-h-0 overflow-y-auto" onKeyDown={navigate}>

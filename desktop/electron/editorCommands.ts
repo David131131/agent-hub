@@ -7,6 +7,9 @@ import type { ProjectSessions } from './sessions.js';
 import type { WorkCenter } from './workSessions/center.js';
 import { editorFailure, listEditorFiles, readEditorFile, saveEditorFile } from './editor/index.js';
 
+import type { EditorIndex } from './editor/background.js';
+import type { SearchProgress } from '../src/shared/editor.js';
+
 type Permissions = Pick<ProjectSessions, 'previewRoot' | 'withIdleProject'>;
 type Activity = Pick<WorkCenter, 'editorActivity'>;
 const stale = { ok: false, error: 'stale' } as const;
@@ -16,6 +19,7 @@ const stale = { ok: false, error: 'stale' } as const;
 // same project lock as accepting/reverting a delivery.
 export async function editorCommand(
   sessions: Permissions, work: Activity, command: EditorCommand, closing: () => boolean,
+  index?:EditorIndex, progress?:(value:SearchProgress)=>void,
 ): Promise<EditorResult> {
   const { dir, projectKey, candidate } = command.source;
   function project() {
@@ -36,6 +40,7 @@ export async function editorCommand(
         try { await revalidate(); } catch { return stale; }
         try {
           const file = await saveEditorFile(root, command.input, revalidate);
+          index?.invalidate(root,command.input.path);
           return {ok:true, file};
         } catch (e) {
           return {ok:false,error:editorFailure(e)};
@@ -72,7 +77,13 @@ export async function editorCommand(
   try { base = await resolve(); } catch { return stale; }
   let value: EditorResult;
   try {
-    value = command.type === 'search'
+    if(index && (command.type==='search'||command.type==='list')){
+      const ticket=command.type==='search'?command.query.ticket:undefined;
+      value=await index.lookup(base,command,content=>{
+        if(!ticket||candidate||!progress)return;
+        try{if(project()===base)progress({ticket,content})}catch{/* closed or replaced */}
+      });
+    }else value = command.type === 'search'
       ? {ok:true,content:await searchContent(base,command.query)}
       : command.type === 'list'
       ? {ok:true,listing:await listEditorFiles(base,command.query)}

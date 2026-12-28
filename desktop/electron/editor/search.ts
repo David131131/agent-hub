@@ -12,13 +12,7 @@ const searches = new Map<string, AbortController>();
 // A literal query only. Word boundaries include Unicode identifiers. Locate the
 // line lazily to keep minified files and files with many empty lines inexpensive.
 export async function searchContent(root: string, query: ContentQuery): Promise<ContentResults> {
-  if (!query.text || query.text.length > 160 || /[\0\r\n]/.test(query.text)) fail('restricted');
-  const escaped = query.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const word = '[\\p{L}\\p{M}\\p{N}_$]';
-  const re = new RegExp(
-    query.wholeWord ? '(?<!' + word + ')' + escaped + '(?!' + word + ')' : escaped,
-    query.matchCase ? 'gu' : 'giu',
-  );
+  const re = textPattern(query);
   const request = new AbortController();
   searches.get(root)?.abort();
   searches.set(root, request);
@@ -53,34 +47,49 @@ export async function searchContent(root: string, query: ContentQuery): Promise<
         continue;
       } // Same exclusions as an explicit editor read.
       result.files++;
-      let line = 1,
-        start = 0;
-      re.lastIndex = 0;
-      for (let hit; (hit = re.exec(text));) {
-        let nl = text.indexOf('\n', start);
-        while (nl >= 0 && nl < hit.index) {
-          line++;
-          start = nl + 1;
-          nl = text.indexOf('\n', start);
-        }
-        const left = Math.max(start, hit.index - 64);
-        const right = Math.min(nl === -1 ? text.length : nl, re.lastIndex + 100);
-        result.matches.push({
-          path,
-          line,
-          column: hit.index - start + 1,
-          length: hit[0].length,
-          excerpt: text.slice(left, right),
-          offset: hit.index - left,
-        });
-        if (result.matches.length === maxHits) {
-          result.truncated = true;
-          return result;
-        }
+      if (appendMatches(result.matches, path, text, re)) {
+        result.truncated = true;
+        break;
       }
     }
     return result;
   } finally {
     if (searches.get(root) === request) searches.delete(root);
   }
+}
+
+export function textPattern(query: ContentQuery) {
+  if (!query.text || query.text.length > 160 || /[\0\r\n]/.test(query.text)) fail('restricted');
+  const escaped = query.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const word = '[\\p{L}\\p{M}\\p{N}_$]';
+  return new RegExp(
+    query.wholeWord ? '(?<!' + word + ')' + escaped + '(?!' + word + ')' : escaped,
+    query.matchCase ? 'gu' : 'giu',
+  );
+}
+
+export function appendMatches(matches: ContentResults['matches'], path: string, text: string, re: RegExp) {
+  let line = 1,
+    start = 0;
+  re.lastIndex = 0;
+  for (let hit; (hit = re.exec(text));) {
+    let nl = text.indexOf('\n', start);
+    while (nl >= 0 && nl < hit.index) {
+      line++;
+      start = nl + 1;
+      nl = text.indexOf('\n', start);
+    }
+    const left = Math.max(start, hit.index - 64);
+    const right = Math.min(nl === -1 ? text.length : nl, re.lastIndex + 100);
+    matches.push({
+      path,
+      line,
+      column: hit.index - start + 1,
+      length: hit[0].length,
+      excerpt: text.slice(left, right),
+      offset: hit.index - left,
+    });
+    if (matches.length === maxHits) return true;
+  }
+  return false;
 }

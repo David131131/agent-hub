@@ -26,6 +26,14 @@ await build({
   },
 });
 
+// Keep recursive directory and text scanning away from the main event loop.
+await build({
+  ...shared,
+  entryPoints: [resolve(root, 'electron/editor/worker.ts')],
+  outfile: resolve(outDir, 'workspace-index.cjs'),
+  format: 'cjs',
+});
+
 // Preload script bundled as CJS for full compatibility with Electron sandboxed renderers.
 await build({
   ...shared,

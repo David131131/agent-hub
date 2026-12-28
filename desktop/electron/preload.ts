@@ -173,6 +173,12 @@ const api: HubClient = {
     return () => ipcRenderer.removeListener('hub:terminalOutput',listener);
   },
   editor: command => ipcRenderer.invoke('hub:editor', command),
+  cancelEditorSearch: ticket=>ipcRenderer.invoke('hub:cancelEditorSearch',ticket),
+  onEditorProgress: fn=>{
+    const listener=(_:Electron.IpcRendererEvent,value:import('../src/shared/editor.js').SearchProgress)=>fn(value);
+    ipcRenderer.on('hub:editorProgress', listener);
+    return ()=>ipcRenderer.removeListener('hub:editorProgress', listener);
+  },
   editorDirty: dirty => ipcRenderer.invoke('hub:editorDirty', dirty),
   workspaceSearch: query => ipcRenderer.invoke('hub:workspaceSearch', query),
   openProject: (dir, reuseOverview, key) => ipcRenderer.invoke('hub:openProject', dir, reuseOverview, key),

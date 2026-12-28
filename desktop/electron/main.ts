@@ -7,6 +7,7 @@ import { checkLocalPage } from './batch914/index.js';
 import { projectEnvironment } from './development/environment.js';
 import { projectRepository } from './development/repository.js';
 import { ProjectTerminals } from './development/terminal.js';
+import { EditorIndex } from './editor/background.js';
 import { editorCommand } from './editorCommands.js';
 import type { EditorCommand } from '../src/shared/editor.js';
 import { ProjectStatus } from './projectStatus.js';
@@ -427,6 +428,7 @@ const coordinator=new LeadCoordinator(sessions,work,async (detail,signal,continu
   });
   return !quitting && result.response===1;
 });
+const fileIndex=new EditorIndex(app.getPath('userData'));
 const library=new WorkspaceIndex((dir,item)=>{
   if(item.kind==='work') return work.searchStatus(dir,item.id);
   if(item.kind==='consult') return item.request && sessions.consultations.hasRequest(item.request) ? 'running' : undefined;
@@ -821,6 +823,7 @@ function registerIpc() {
   const projectStatus = new ProjectStatus();
   app.once('will-quit', () => goalInbox?.dispose());
   app.once('will-quit', () => projectStatus.dispose());
+  app.once('will-quit', () => fileIndex.dispose());
   handle('hub:openingDraft', (_e, dir:string, key:string) => {
     // Only the workspace already opened after migration and configuration review.
     const state = sessions.states.find(row => row.path === dir);
@@ -892,10 +895,13 @@ function registerIpc() {
   });
   handle('hub:terminal', (_e, command) => terminals.handle(command));
   handle('hub:editorDirty', (_e, dirty: boolean) => { editorDirty = dirty; });
-  handle('hub:editor', async (_e, command: EditorCommand) => {
+  handle('hub:cancelEditorSearch', (_e,ticket:string) => fileIndex.cancel(ticket));
+  handle('hub:editor', async (event, command: EditorCommand) => {
     if (command.type === 'save') savingFiles++;
     try {
-      return await editorCommand(sessions, work, command, () => quitting || updates.installing);
+      return await editorCommand(sessions, work, command, () => quitting || updates.installing,fileIndex,
+        progress=>{if(mainWindow?.webContents===event.sender && !event.sender.isDestroyed())
+          event.sender.send('hub:editorProgress',progress)});
     } finally {
       if (command.type === 'save') savingFiles--;
     }

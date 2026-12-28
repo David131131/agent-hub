@@ -22,7 +22,7 @@ try {
     join(app, 'package.json'),
     JSON.stringify({ name, productName: 'Agent Hub', version, description, author: 'Agent Hub', main, type: 'module' }),
   );
-  for (const path of ['dist', 'dist-electron/main.mjs', 'dist-electron/preload.cjs', 'dist-electron/pty']) {
+  for (const path of ['dist', 'dist-electron/main.mjs', 'dist-electron/preload.cjs', 'dist-electron/workspace-index.cjs', 'dist-electron/pty']) {
     cpSync(join(desktop, path), join(app, path), { recursive: true });
   }
   const helper = join(stage, 'AgentHubUpdate.exe');
@@ -51,7 +51,7 @@ try {
       electronVersion,
       npmRebuild: false,
       // ConPTY helpers and native bindings need real, adjacent files.
-      asarUnpack: ['dist-electron/pty/**'],
+      asarUnpack: ['dist-electron/pty/**', 'dist-electron/workspace-index.cjs'],
       directories: { output },
       extraResources: [
         { from: runtimeArchive(), to: 'node-runtime.zip' },

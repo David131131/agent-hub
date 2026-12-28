@@ -39,6 +39,14 @@ export function bytesFor(file: Pick<Target, 'full' | 'stats'>) {
   }
 }
 
+// Used by the worker for negative matches. Only snapshot() may supply excerpts to the UI.
+export function searchText(bytes: Buffer) {
+  if (!isUtf8(bytes)) fail('binary');
+  const raw = bytes.toString('utf8');
+  checkText(raw);
+  return raw.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+}
+
 export function snapshot(root: string, file: Target, expected?: Buffer): EditorFile {
   const bytes = bytesFor(file);
   if (expected && !bytes.equals(expected)) fail('conflict');

@@ -29,6 +29,7 @@ export function FindPanel({
   const [error, fail] = useState('');
   const [pending, setPending] = useState(false);
   const [reload, increment] = useState(0);
+  const manual = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const [selected, select] = useState(0);
   const list = useRef<HTMLDivElement>(null);
@@ -54,12 +55,20 @@ export function FindPanel({
     }
     if (!term.trim()) return;
     setPending(true);
+    const ticket = client.onEditorProgress ? crypto.randomUUID() : undefined;
+    let sent = false;
+    const off = ticket ? client.onEditorProgress?.((ev) => {
+      if (active && sent && ev.ticket === ticket) setResult(ev.content);
+    }) : undefined;
     const timer = setTimeout(async () => {
       try {
+        const refresh = manual.current;
+        manual.current = false;
+        sent = true;
         const res = await client.editor!({
           type: 'search',
           source: { ...book.source, candidate: source },
-          query: { text: term, matchCase, wholeWord: whole },
+          query: { text: term, matchCase, wholeWord: whole, ...(ticket ? {ticket} : {}), ...(refresh ? {refresh} : {}) },
         });
         if (!active) return;
         if (!res.ok || !('content' in res)) throw Error(tr('无法搜索此版本，请重新核对文件来源。'));
@@ -69,14 +78,17 @@ export function FindPanel({
         }
         setResult(data);
       } catch (e) {
-        if (active) fail(detail(e));
+        if (active) { setResult(undefined); fail(detail(e)); }
       } finally {
+        sent = false;
         if (active) setPending(false);
       }
-    }, 180);
+    }, 90);
     return () => {
       active = false;
       clearTimeout(timer);
+      off?.();
+      if (ticket && sent) void client.cancelEditorSearch?.(ticket).catch(() => {});
     };
   }, [
     book,
@@ -172,7 +184,7 @@ export function FindPanel({
             </IconButton>
           </>
         )}
-        <IconButton label={tr('刷新')} onClick={() => increment((n) => n + 1)}>
+        <IconButton label={tr('刷新')} onClick={() => { manual.current = true; increment((n) => n + 1); }}>
           <RefreshCw size={13} />
         </IconButton>
       </div>
@@ -183,13 +195,13 @@ export function FindPanel({
       )}
       <div role="status" className="ade-hint text-ink-muted">
         {pending
-          ? tr('搜索中…')
+          ? result ? tr('搜索中 · {0} 处 · {1} 个文件',matches.length,result.files) : tr('搜索中…')
           : !result
             ? tr('搜索已保存的文本。隐藏文件、凭据和依赖不参与搜索。')
             : outline
               ? tr('找到 {0} 个符号', matches.length)
               : tr('找到 {0} 处 · 已搜索 {1} 个文件', matches.length, result.files)}
-        {!!result?.truncated && ' · ' + tr('已达到上限，部分结果未显示')}
+        {!pending && !!result?.truncated && ' · ' + tr('已达到上限，部分结果未显示')}
         {definition && ' · ' + tr('可能的定义排在前面')}
         {book.dirty && !outline && ' · ' + tr('未包含未保存的编辑')}
       </div>
