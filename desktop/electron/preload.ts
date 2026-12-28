@@ -164,6 +164,7 @@ const api: HubClient = {
   projectOverview: () => ipcRenderer.invoke('hub:projectOverview'),
   projectEnvironment: source=>ipcRenderer.invoke('hub:projectEnvironment',source),
   repository: (source,command) => ipcRenderer.invoke('hub:repository',source,command),
+  previewVisible: (token,visible) => ipcRenderer.invoke('hub:previewVisible',token,visible),
   debugPage: (source,token,command) => ipcRenderer.invoke('hub:debugPage',source,token,command),
   terminal: command => ipcRenderer.invoke('hub:terminal',command),
   onTerminal: fn => {

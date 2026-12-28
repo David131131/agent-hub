@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
-import { Columns2, X } from 'lucide-react';
+import { Columns2, ListTree, SquareSplitHorizontal, X } from 'lucide-react';
 import { tr } from '../../i18n';
 import type { HubClient } from '../../shared/client';
 import type { EditorQuery, EditorTab } from '../../shared/editor';
@@ -7,8 +7,12 @@ import { useWorkbench } from '../workbench';
 import { useSourceQuote } from '../inspection/SourceDraft';
 import { sensitiveReviewText } from '../workSessions/recovery';
 import { EditorWorkspace } from '../editor';
-import { CodeSurface, type Cursor, type SurfaceHandle } from './CodeSurface';
-import { detail, FileBook, modified, reason, type BufferTab, type Candidate, type Origin } from './book';
+import { type Cursor, type SurfaceHandle } from './CodeSurface';
+import { EditorPanes, type PinnedPane } from './EditorPanes';
+import { ToolBar, ToolFrame, Navigate, type ToolName } from '../development/Tools';
+import { useTools } from '../development/useTools';
+import { IconButton } from '../editor/Controls';
+import { detail, FileBook, bufferId, modified, reason, type BufferTab, type Candidate, type Origin } from './book';
 import { comparison, type Comparison, originLabel, version } from './compare';
 import { languageName } from './languages';
 import type { OpenFileRequest } from './useFilePanel';
@@ -58,6 +62,7 @@ export default function Workspace({book,request,projectName,client,hide,leadDraf
   const treePin = source === 'candidate' ? pin : undefined;
   const list = useCallback((q:EditorQuery)=>book.list(q,treePin),[book,treePin?.runId,treePin?.head]);
   const [expanded,enlarge] = useState(false);
+  const [neighbor,keep]=useState<PinnedPane>();
   const [cursor,move] = useState<Cursor>();
   const [comparisonView,set] = useState<Comparison>();
   const [search,focusSearch] = useState(0);
@@ -71,7 +76,25 @@ export default function Workspace({book,request,projectName,client,hide,leadDraf
   const mayCompare = tab && !tab.origin.live && (compareTo || (tab.conflict && !tab.origin.candidate));
   const cancelDiff = () => {latest.current++;set(undefined);loading(false);};
   const focus = () => requestAnimationFrame(()=>surface.current?.focus());
+  const swap = (id:string) => {
+    if (neighbor?.id===id&&tab&&tab.id!==id)keep({id:tab.id,left:!neighbor.left});
+  };
+  function splitFiles() {
+    if(!tab || comparing)return;
+    if(neighbor){keep(undefined);return;}
+    const second=book.tabs.find(t=>t!==tab);
+    if(second)keep({id:second.id,left:false});
+    else {
+      keep({id:tab.id,left:true});
+      book.message('',tr("打开另一个文件即可分屏编辑。"));
+      focusSearch(v=>v+1);
+    }
+  }
+  useLayoutEffect(()=>{
+    if(neighbor&&!book.tabs.some(t=>t.id===neighbor.id))keep(undefined);
+  },[neighbor,book.tabs.length]);
   const choose = (id:string) => {
+    swap(id);
     cancelDiff();
     book.choose(id);
     focus();
@@ -95,12 +118,38 @@ export default function Workspace({book,request,projectName,client,hide,leadDraf
   const open = async (path:string, origin:Origin, diff = false, against?:Candidate) => {
     cancelDiff();
     const id = latest.current;
+    swap(bufferId(path,origin));
     const result = await book.open(path,origin);
     if (!result || id !== latest.current || result !== book.active) return;
     if (diff) void compare(result,against);
     else focus();
+    return result;
   };
+  const tools=useTools(book,surface,cursor,open);
+  const restricted=!!(treePin || tab?.origin.candidate || tab?.origin.live);
+  function show(tool?:ToolName) {
+    if(tool && tool!=='find'&&restricted){book.message(tr("请先切回当前项目文件。"));return;}
+    tools.show(tool);
+  }
   useLayoutEffect(()=>{
+    book.toolsRunning=tools.running||tools.terminals>0;
+    return ()=>{book.toolsRunning=false;};
+  },[book,tools.running,tools.terminals]);
+  function closeEditor() {
+    if((tools.running||tools.terminals)&&!window.confirm(tr("关闭工作区会停止其中的终端和试运行。继续关闭？")))return;
+    hide();
+  }
+  function diagnostic(text:string) {
+    if(!recipient)return;
+    try{
+      if(sensitiveReviewText(text)||text.length>1600)throw Error(tr("选段可能含有凭证或本机路径，请先移除再继续。"));
+      quote(text);
+      book.message('',tr("已加入 {0} 的草稿，尚未发送。",recipient));
+      if(expanded)enlarge(false);
+    }catch(e){book.message(detail(e));}
+  }
+  useLayoutEffect(()=>{
+    if(request.tool)show(request.tool);
     if (request.search) focusSearch(request.nonce);
     if (request.candidate) {
       override({scope:identity,pin:request.candidate});
@@ -132,16 +181,41 @@ export default function Workspace({book,request,projectName,client,hide,leadDraf
       const lines = s.fromLine === s.toLine ? String(s.fromLine) : s.fromLine+'–'+s.toLine;
       quote(tr("参考文件 {0} · 第 {1} 行 · {2}",JSON.stringify(tab.path),lines,label)+'\n'+s.text);
       book.message('',tr("已加入 {0} 的草稿，尚未发送。",recipient));
-      if (expanded || document.querySelector('[data-editor-dock="full"]')) hide();
+      if (expanded || document.querySelector('[data-editor-dock="full"]')) {
+        if(!tools.running&&!tools.terminals)hide();
+        else enlarge(false);
+      }
     } catch(e) { book.message(detail(e)); }
   }
   function onKey(e:KeyboardEvent<HTMLElement>) {
-    if (e.nativeEvent.isComposing || e.defaultPrevented || e.altKey) return;
+    if (e.nativeEvent.isComposing || e.defaultPrevented) return;
+    const mod=e.metaKey||e.ctrlKey;
+    if(e.altKey){
+      if(e.key==='ArrowLeft'&&tools.back){e.preventDefault();tools.back();}
+      if(e.key==='ArrowRight'&&tools.forward){e.preventDefault();tools.forward();}
+      return;
+    }
+    if(mod&&e.shiftKey&&e.key.toLowerCase()==='o'&&tab){
+      e.preventDefault();tools.show('find','outline');return;
+    }
+    if(mod&&e.key==='\\'&&tab){
+      e.preventDefault();splitFiles();return;
+    }
+    if(e.key==='F12'&&tab&&!comparing&&!tab.origin.live){
+      e.preventDefault();tools.show('find','definition');return;
+    }
+    if(e.key==='F9'&&tab&&cursor&&!restricted&&!comparing){
+      e.preventDefault();tools.toggle({path:tab.path,line:cursor.line});return;
+    }
+    if(e.ctrlKey&&!e.shiftKey&&e.key.toLowerCase()==='g'&&tab){
+      e.preventDefault();surface.current?.goToLine();return;
+    }
     if (e.key === 'Escape') {
       if (e.target instanceof Element && e.target.closest('input,select,textarea,[role="dialog"]')) return;
       e.preventDefault();
       if (comparing || diffBusy) cancelDiff();
-      else hide();
+      else if(tools.tool)show(undefined);
+      else closeEditor();
       return;
     }
     if (!(e.metaKey || e.ctrlKey) || !tab) return;
@@ -159,7 +233,13 @@ export default function Workspace({book,request,projectName,client,hide,leadDraf
   }
   const compareLabel = comparing ? tr("退出对比") : tab?.conflict ? tr("对照磁盘文件") : tr("并排对比");
   return <Dock expanded={expanded} onKey={onKey}>
+    <ToolFrame tool={tools.tool} choose={show} client={client} book={book} candidate={treePin}
+      jump={tools.jump} search={tools.start} onTerminals={tools.count} onRunning={tools.onRunning}
+      addDraft={diagnostic} recipient={recipient} points={tools.points} toggle={tools.toggle} onState={tools.onState}
+      restricted={restricted}>
     <EditorWorkspace projectName={projectName}
+      headerTools={<ToolBar tool={tools.tool} choose={show} running={tools.running} terminals={tools.terminals}
+        restricted={restricted}/>}
       sourceKey={JSON.stringify([book.source.projectKey,treePin?.runId,treePin?.head,book.refreshTree])}
       candidateLabel={pin && version(pin)} source={source} list={list}
       onSource={value=>{book.cancelRead();chooseTree(value==='candidate' && sourceId || '');}}
@@ -173,17 +253,26 @@ export default function Workspace({book,request,projectName,client,hide,leadDraf
       selection={tab?cursor:undefined} language={tab && languageName(tab.path)}
       eol={!split && tab ? (tab.disk?.eol ?? 'lf').toUpperCase() + (tab.disk?.bom?' · BOM':'') : undefined}
       loading={book.loading || diffBusy} error={book.error} notice={book.notice} onDismiss={()=>book.message()}
-      expanded={expanded} onExpand={()=>enlarge(v=>!v)} onHide={hide} searchSignal={search}
-      tools={tab && (mayCompare || comparing) && <button type="button" title={compareLabel} aria-label={compareLabel}
+      expanded={expanded} onExpand={()=>enlarge(v=>!v)} onHide={closeEditor} searchSignal={search}
+      tools={<>
+        <Navigate back={tools.back} forward={tools.forward}/>
+        {!comparing&&<>
+          <IconButton label={tr("文件大纲")} onClick={()=>tools.show('find','outline')}><ListTree size={15}/></IconButton>
+          <IconButton label={neighbor?tr("取消分屏"):tr("分屏编辑")} aria-pressed={!!neighbor}
+            onClick={splitFiles} className={neighbor?'bg-active':''}><SquareSplitHorizontal size={14}/></IconButton>
+        </>}
+        {tab && (mayCompare || comparing) && <button type="button" title={compareLabel} aria-label={compareLabel}
         className="size-7 inline-flex items-center justify-center shrink-0 rounded-md cursor-pointer text-ink-secondary hover:bg-hover"
         aria-pressed={comparing} disabled={book.loading || diffBusy || tab.saving}
         onClick={()=>comparing ? cancelDiff() : void compare(tab,compareTo)}>
         {comparing ? <X size={14}/> : <Columns2 size={14}/>}
-      </button>}
+      </button>}</>}
       activity={<FileActivity key={identity+(live?.runId ?? pin?.runId ?? '')} book={book} client={client} live={live}
         pin={pin} at={target?.activityAt} open={(path,deleted)=>live ? void open(path,{live}) :
           void open(path,deleted?{}:{candidate:pin},true,pin)} />}>
-      {tab && <CodeSurface handle={surface} tab={tab} onCursor={move} book={book} split={split}/>}
+      <EditorPanes book={book} surface={surface} onCursor={move} split={split} other={neighbor} select={choose}
+        unpin={()=>keep(undefined)} debug={tools.debug} points={tools.points} toggle={tools.toggle}/>
     </EditorWorkspace>
+    </ToolFrame>
   </Dock>;
 }

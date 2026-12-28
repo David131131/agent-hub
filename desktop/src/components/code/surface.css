@@ -35,11 +35,21 @@
 .hub-code .cm-lineNumbers .cm-gutterElement { min-width: 32px; padding-inline: 6px }
 .hub-code .cm-activeLineGutter, .hub-code .cm-activeLine { background-color:var(--bg-hover) }
 .hub-code .cm-activeLineGutter { color:var(--text-primary) }
-.hub-code .cm-selectionBackground,
-.hub-code .cm-focused .cm-selectionLayer .cm-selectionBackground,
-.hub-code .cm-content ::selection {
-  background-color: color-mix(in srgb,var(--status-active) 25%,transparent);
+.hub-code .cm-editor .cm-selectionLayer .cm-selectionBackground,
+.hub-code .cm-editor.cm-focused .cm-selectionLayer .cm-selectionBackground {
+  background-color:color-mix(in srgb,var(--code-call) 24%,var(--bg-surface)) !important;
 }
+.hub-code .cm-editor .cm-content ::selection { background: transparent }
+.hub-code .cm-line.hub-break-line { background:color-mix(in srgb,var(--status-warn) 17%,transparent) }
+.hub-code .hub-break-column { width:16px; cursor:pointer; order:-1 }
+.hub-code .hub-break-column .cm-gutterElement { display:flex; align-items:center; justify-content:center }
+.hub-code .hub-stop-dot {
+  display:block; width:9px; height:9px; border-radius:50%; border:1.5px solid transparent;
+}
+.hub-code .hub-break-column .cm-gutterElement:hover .hub-stop-dot { border-color:var(--status-err) }
+.hub-code .hub-stop-dot.pending { border-color:var(--status-err) }
+.hub-code .hub-stop-dot.solid { background:var(--status-err) }
+.hub-code .hub-stop-dot.stopped { outline:2px solid var(--status-warn);outline-offset:1px }
 .hub-code .cm-panels {
   background:var(--bg-canvas);
   color:var(--text-secondary);

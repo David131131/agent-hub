@@ -11,6 +11,7 @@ export interface OpenFileRequest {
   compare?: boolean;
   deleted?: boolean;
   search?: boolean;
+  tool?: 'find'|'terminal';
 }
 export type FileControls = {
   open: (request?: OpenFileRequest) => void;
@@ -89,21 +90,29 @@ export function useFilePanel(props: Settings) {
     };
     const shortcut = (e: KeyboardEvent) => {
       if (!available || e.defaultPrevented || e.isComposing || e.repeat || !(e.ctrlKey || e.metaKey) ||
-          e.altKey || e.shiftKey || e.key.toLowerCase() !== 'p' ||
-          document.querySelector('dialog[open],[role="dialog"][aria-modal="true"]')) return;
-      e.preventDefault();
-      open({search:true});
+          e.altKey || document.querySelector('dialog[open],[role="dialog"][aria-modal="true"]')) return;
+      if(e.target instanceof Element && e.target.closest('[data-ade-terminal]') && e.code!=='Backquote')return;
+      const key=e.key.toLowerCase();
+      if(e.shiftKey && key==='f'){
+        // CodeMirror also accepts Shift-Mod-F as single-file find.
+        // Route this chord before its keymap, leaving Mod-F untouched.
+        e.preventDefault();e.stopPropagation();open({tool:'find'});
+      }
+      else if(!e.shiftKey && e.code==='Backquote'){e.preventDefault();open({tool:'terminal'});}
+      else if(!e.shiftKey && key==='p'){e.preventDefault();open({search:true});}
     };
     window.addEventListener('beforeunload',veto);
-    window.addEventListener('keydown',shortcut);
+    window.addEventListener('keydown',shortcut,true);
     return () => {
       window.removeEventListener('beforeunload',veto);
-      window.removeEventListener('keydown',shortcut);
+      window.removeEventListener('keydown',shortcut,true);
     };
   },[available,open]);
   const active = available && !inspecting && request?.book.source.projectKey === key ? request : undefined;
   const controls: FileControls | undefined = available
-    ? {open,hide,visible:!!active,dirty:!!books.current.get(key!)?.dirty} : undefined;
+    ? {open,hide:()=>{
+        if (!active?.book.toolsRunning || window.confirm(tr("关闭工作区会停止其中的终端和试运行。继续关闭？")))hide();
+      },visible:!!active,dirty:!!books.current.get(key!)?.dirty} : undefined;
   return {
     controls,
     dirty: dirty.current,

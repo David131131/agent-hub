@@ -15,8 +15,10 @@ export async function searchContent(root: string, query: ContentQuery): Promise<
   if (!query.text || query.text.length > 160 || /[\0\r\n]/.test(query.text)) fail('restricted');
   const escaped = query.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const word = '[\\p{L}\\p{M}\\p{N}_$]';
-  const re = new RegExp(query.wholeWord ? '(?<!' + word + ')' + escaped + '(?!' + word + ')' : escaped,
-    query.matchCase ? 'gu' : 'giu');
+  const re = new RegExp(
+    query.wholeWord ? '(?<!' + word + ')' + escaped + '(?!' + word + ')' : escaped,
+    query.matchCase ? 'gu' : 'giu',
+  );
   const request = new AbortController();
   searches.get(root)?.abort();
   searches.set(root, request);
@@ -24,21 +26,35 @@ export async function searchContent(root: string, query: ContentQuery): Promise<
   try {
     const index = await indexForSearch(root, signal);
     const result: ContentResults = { matches: [], files: 0, truncated: !!index.truncated };
-    let bytes = 0, scanned = 0, tick = performance.now();
+    let bytes = 0,
+      scanned = 0,
+      tick = performance.now();
     for (const { path } of index.entries) {
-      if (performance.now() - tick > 6) { await setImmediate(); tick = performance.now(); }
+      if (performance.now() - tick > 6) {
+        await setImmediate();
+        tick = performance.now();
+      }
       if (signal.aborted) fail('stale');
-      if (++scanned > maxFiles) { result.truncated = true; break; }
+      if (++scanned > maxFiles) {
+        result.truncated = true;
+        break;
+      }
       let text: string;
       try {
         const file = target(root, path);
         if (!file.stats || file.stats.size > 1024n * 1024n) continue;
         bytes += Number(file.stats.size);
-        if (bytes > maxBytes) { result.truncated = true; break; }
+        if (bytes > maxBytes) {
+          result.truncated = true;
+          break;
+        }
         text = snapshot(root, file).text;
-      } catch { continue; } // Same exclusions as an explicit editor read.
+      } catch {
+        continue;
+      } // Same exclusions as an explicit editor read.
       result.files++;
-      let line = 1, start = 0;
+      let line = 1,
+        start = 0;
       re.lastIndex = 0;
       for (let hit; (hit = re.exec(text));) {
         let nl = text.indexOf('\n', start);
@@ -50,10 +66,17 @@ export async function searchContent(root: string, query: ContentQuery): Promise<
         const left = Math.max(start, hit.index - 64);
         const right = Math.min(nl === -1 ? text.length : nl, re.lastIndex + 100);
         result.matches.push({
-          path, line, column: hit.index - start + 1, length: hit[0].length,
-          excerpt: text.slice(left, right), offset: hit.index - left,
+          path,
+          line,
+          column: hit.index - start + 1,
+          length: hit[0].length,
+          excerpt: text.slice(left, right),
+          offset: hit.index - left,
         });
-        if (result.matches.length === maxHits) { result.truncated = true; return result; }
+        if (result.matches.length === maxHits) {
+          result.truncated = true;
+          return result;
+        }
       }
     }
     return result;

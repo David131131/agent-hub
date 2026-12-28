@@ -118,6 +118,7 @@ export interface EditorWorkspaceProps {
   onHide(): void;
   /** Increment to focus file search on Cmd/Ctrl+P. */
   searchSignal: number;
+  headerTools?: ReactNode;
   tools?: ReactNode;
   activity?: ReactNode;
   children: ReactNode;

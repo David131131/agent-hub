@@ -93,6 +93,7 @@ export function EditorWorkspace(props:Props) {
         onClick={toggleFiles}><PanelLeft size={15}/></button>
       <SourcePicker {...props} onSource={s=>{ask(undefined);pin(true);show(true);props.onSource(s);}}/>
       <div className="ml-auto flex shrink-0 items-center">
+        {props.headerTools}
         {!visible && <IconButton label={tr("搜索文件名")} onClick={()=>reveal('search')}><Search size={15}/></IconButton>}
         {source==='project' && <IconButton label={tr("新建文件")} onClick={()=>reveal('new')}><FilePlus2 size={15}/></IconButton>}
         <IconButton label={expanded ? tr("还原编辑区") : tr("放大编辑区")} onClick={props.onExpand}>

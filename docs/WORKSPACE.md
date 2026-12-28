@@ -11,12 +11,48 @@
 
 如果想换人，先切到目标会话，再核对引用按钮上的名字。每次最多引用 4,000 个字符。检测到常见凭据或本机路径会提示重新选择。发送前仍请检查选段内容。
 
+## v0.9.17 在编辑器内运行、定位和修复
+
+打开「文件」，工具栏可展开全文搜索、源代码管理、终端或运行与调试。一次只显示一个工具面板。宽度允许时，拖动分隔条调整大小，或把面板移到右侧。收起工具面板仍保留本次工作区的终端和试运行。关闭文件工作区、切换项目或隐藏应用窗口会停止相关进程，请先保存正在处理的内容。像素工作室和对话仍在原位置。
+
+### 从报错回到代码
+
+1. 打开当前项目，保存更改，点「运行与调试」。检查运行入口、Node.js、Python、依赖清单和缺少的模块。这里只检查安装位置，最多核对 256 项直接 npm 依赖与开发依赖。依赖的版本兼容性仍需实际运行验证，应用不会替你安装。
+2. 查看网页时，普通 HTML「运行」禁用脚本。「调试」启用隔离页面中的本地脚本。Vite 等开发服务需核对项目、启动命令和访问范围，批准后才能运行。手动选择入口，避免把别的服务当作当前项目。保存静态文件后预览会刷新，支持热更新的项目由原开发服务更新。
+3. 在调试模式下，点行号旁的标记区或按 F9 设置断点，最多 24 个。用预览触发那段代码。暂停后可看调用栈和简单变量，继续、单步进入、跳过或跳出。可选在未捕获的异常处暂停。源码定位取决于浏览器实际加载的脚本和可核对的本地映射。未解析的断点不保证命中。
+4. 浏览器断点仅作用于本次预览页。Node.js、Python 等服务端请在「输出」中打开带文件位置的诊断。先查看项目内对应行，必要时展开完整输出。无法确认项目内位置时不会自动打开外部文件。
+5. 如需成员协助，选择一条诊断，确认草稿收件人并追加。先检查内容，尤其是密钥和个人数据，再自行发送。单纯打开工具、执行本机调试和生成草稿不会调用模型。
+
+### 多文件与代码导航
+
+同时打开两个文件后点「分屏编辑」，在任一侧点击可切换活动文件。每个文件分别保存。全文搜索只读取所选来源的已保存文本，支持区分大小写和全词匹配。单次最多扫描 3,000 个文件、24 MiB 文本，返回 300 处匹配，达到上限会提示。代码大纲和可能的定义来自文本匹配，遇到重名、动态调用、跨语言引用时请核对路径。
+
+### 终端与进程
+
+在当前项目点击「终端」并确认目录。最多打开四个本机终端。每个标签独立接收键盘输入。可在活动标签里中断命令、清屏或关闭该终端。命令输出里的项目文件位置可以点击。切换工具不会把输出追加到对话。运行面板启动的服务请在原面板停止或重启，手动命令请回终端处理。
+
+终端以当前系统用户身份运行，能读写本机文件、访问网络。仅在信任项目和命令时使用。macOS 默认使用 `zsh -f`，Windows 使用 `cmd.exe /d /q`，仅带入必要环境变量。依赖个人 shell 配置的工具可能需要手动设置。应用不会把官方 Agent 进程的输入接到这里，也不会用终端绕过成员审批。
+
+### 本地 Git
+
+- 在「源代码管理」查看改动、单文件差异和最近 25 条提交。核对后勾选要提交的文件并填写提交信息。只提交选中的完整文件，部分暂存、冲突或受保护的文件需用自己的 Git 工具处理。
+- 可以创建本地分支。切换已有分支、快进合并或撤销前，先保存编辑并保持工作区干净。每次写入均需确认。撤销仅支持最近一条有且仅有一个父提交的提交，会生成一条反向提交，历史仍保留。
+- 不自动推送远程。仓库有钩子、签名、过滤器或其他不支持的配置时，应用可能限制操作，请使用自己的 Git 工作流。候选和工作副本仍走原有审阅流程。
+
 ## 常用操作
 
 | 操作 | macOS | Windows |
 | --- | --- | --- |
 | 从工作台快速打开文件 | ⌘P | Ctrl+P |
 | 在当前文件内查找 | ⌘F | Ctrl+F |
+| 在项目中查找 | ⌘⇧F | Ctrl+Shift+F |
+| 文件大纲 | ⌘⇧O | Ctrl+Shift+O |
+| 查找可能的定义 | F12 | F12 |
+| 跳到指定行 | Ctrl+G | Ctrl+G |
+| 上一个或下一个位置 | Option+← 或 → | Alt+← 或 → |
+| 分屏或取消分屏 | ⌘加反斜线 | Ctrl 加反斜线 |
+| 打开终端面板 | ⌘加反引号 | Ctrl 加反引号 |
+| 切换断点 | F9 | F9 |
 | 保存当前编辑 | ⌘S | Ctrl+S |
 | 撤销 | ⌘Z | Ctrl+Z |
 | 关闭查找、退出对比或收起编辑器 | Esc | Esc |
@@ -49,7 +85,12 @@
 先运行根目录的 `npm run desktop:build`。下列桌面用例创建独立的临时项目，使用本地测试成员，不需要真实账号。
 
 ```sh
-npm test -- test/editor*.test.ts test/language.test.ts
+npm test -- test/editor*.test.ts test/developer*.test.ts test/language.test.ts
+node desktop/test/terminals917.mjs
+desktop/node_modules/.bin/electron desktop/test/debugger917.electron.cjs
+desktop/node_modules/.bin/electron desktop/test/debuggerVite917.electron.cjs
+desktop/node_modules/.bin/electron desktop/test/developer917.electron.mjs coverage/workspace-917
+desktop/node_modules/.bin/electron desktop/test/developer917.electron.mjs coverage/workspace-917-en --english
 desktop/node_modules/.bin/electron desktop/test/editor912UI.electron.cjs
 desktop/node_modules/.bin/electron desktop/test/editorWorkspace.electron.mjs
 desktop/node_modules/.bin/electron desktop/test/language.electron.mjs

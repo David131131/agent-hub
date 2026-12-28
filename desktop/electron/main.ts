@@ -576,7 +576,7 @@ function refreshWindowsMenu() {
   ]));
 }
 
-function createWindow() {
+function createWindow(show = true) {
   // electron-builder excludes its build resources directory from app.asar.
   const iconPath = windows && app.isPackaged
     ? join(process.resourcesPath, 'tray.png')
@@ -589,6 +589,7 @@ function createWindow() {
   const bounds = onScreen(desktop?.store.placement?.bounds);
   mainWindow = new BrowserWindow({
     ...bounds,
+    show,
     minWidth: Math.min(bounds.width, 980),
     minHeight: Math.min(bounds.height, 640),
     title: 'Agent Hub',
@@ -871,6 +872,7 @@ function registerIpc() {
       },source,command);
     } finally { if (mutation) savingFiles--; }
   });
+  handle('hub:previewVisible', (_e, token,visible) => pageView.visible(token,visible));
   handle('hub:debugPage', async (_e, source,token,command) => {
     const valid = () => !quitting && mainWindow?.isVisible() &&
       projectKey(sessions.previewRoot(source.dir))===source.projectKey;
@@ -1703,7 +1705,9 @@ else {
     void runtime.ensure();
     desktop = new DesktopShell(() => sessions.states, () => mainWindow, focusWindow, openFromMenu);
     registerIpc();
-    createWindow();
+    // A macOS background update can warm the renderer without taking keyboard
+    // focus. An explicit Dock, menu or second launch still opens the window.
+    createWindow(process.platform !== 'darwin' || !process.argv.includes('--background'));
     app.on('activate', focusWindow);
   });
 
@@ -1729,6 +1733,15 @@ else {
     if (updates.installing && !quitting) {
       event.preventDefault();
       return;
+    }
+    if (terminals.busy && !quitting) {
+      const choice=dialog.showMessageBoxSync({
+        type:'warning',message:tr("仍有工作区终端处于打开状态"),
+        detail:tr("退出会关闭这些终端并停止其中运行的命令。"),
+        buttons:[tr("取消"),tr("关闭终端并继续退出")],defaultId:0,cancelId:0,
+      });
+      if(choice!==1){event.preventDefault();return;}
+      terminals.close();
     }
     if (repairs.busy) {
       event.preventDefault();

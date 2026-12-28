@@ -1,7 +1,8 @@
 import { useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
+import { debugLines, markerExtension, type LineMarkers } from './debugLines';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { closeSearchPanel, openSearchPanel, searchPanelOpen } from '@codemirror/search';
+import { gotoLine, closeSearchPanel, openSearchPanel, searchPanelOpen } from '@codemirror/search';
 import { MergeView } from '@codemirror/merge';
 import type { Comparison } from './compare';
 import { language, tr } from '../../i18n';
@@ -11,6 +12,9 @@ import { bindings, codeExtensions, decorations, loadSyntax } from './surface';
 export type Cursor = { line:number; column:number; length:number };
 export type Selected = Cursor & { text:string; fromLine:number; toLine:number; label?:string };
 export interface SurfaceHandle {
+  jump(line:number,column?:number,length?:number):void;
+  word():string;
+  goToLine():void;
   find(): void;
   selected(): Selected | undefined;
   focus(): void;
@@ -32,17 +36,43 @@ function selected(view: EditorView, label?: string): Selected {
 // A tab owns its immutable EditorState (history, selection, folds). Only the
 // selected view has a DOM, listeners and parser work. Session changes never
 // recreate the view or transfer an edit to a different text buffer.
-export function CodeSurface({tab,book,split,onCursor,handle}:{
+export function CodeSurface({tab,book,split,onCursor,handle,markers,active=true}:{
   tab:BufferTab;
   book:FileBook;
   split?:Comparison;
   onCursor:(cursor:Cursor)=>void;
   handle:Ref<SurfaceHandle>;
+  markers?:LineMarkers;
+  active?:boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const focus = useRef<{view:EditorView; label?:string} | undefined>(undefined);
   const locale = language();
+  const primary = useRef(active);
+  const activeMarkers = useRef(markers);
+  useLayoutEffect(()=>{
+    primary.current=active;
+    if(active && focus.current)onCursor(coordinates(focus.current.view.state));
+  },[active,onCursor]);
+  useLayoutEffect(()=>{activeMarkers.current=markers;});
   useImperativeHandle(handle, () => ({
+    jump(number,column=1,length=0) {
+      const view=focus.current?.view;
+      if(!view)return;
+      const line=view.state.doc.line(Math.max(1,Math.min(view.state.doc.lines,number)));
+      const from=Math.min(line.to,line.from+Math.max(0,column-1));
+      view.dispatch({selection:{anchor:from,head:Math.min(line.to,from+length)},
+        effects:EditorView.scrollIntoView(from,{y:'center',x:'nearest'})});
+      view.focus();
+    },
+    word(){
+      const state=focus.current?.view.state;
+      if(!state)return '';
+      const sel=state.selection.main;
+      const found=sel.empty?state.wordAt(sel.head):sel;
+      return found && found.to-found.from<=160?state.sliceDoc(found.from,found.to):'';
+    },
+    goToLine(){if(focus.current)gotoLine(focus.current.view);},
     find() { if (focus.current) openSearchPanel(focus.current.view); },
     selected() { return focus.current && selected(focus.current.view, focus.current.label); },
     focus() { focus.current?.view.focus(); },
@@ -53,12 +83,12 @@ export function CodeSurface({tab,book,split,onCursor,handle}:{
     let merge: MergeView | undefined;
     const move = (view: EditorView) => {
       focus.current = {view,label:label(view)};
-      onCursor(coordinates(view.state));
+      if(primary.current)onCursor(coordinates(view.state));
     };
-    const dynamic = decorations(locale === 'zh-CN',EditorView.updateListener.of(u => {
+    const dynamic = decorations(locale === 'zh-CN',[debugLines.of([]),EditorView.updateListener.of(u => {
       if (u.docChanged && !split) book.edit(tab,u.state.doc.toString());
       if (u.docChanged || u.selectionSet || (u.focusChanged && u.view.hasFocus)) move(u.view);
-    }));
+    })]);
     const ext = (readOnly:boolean) => codeExtensions(tab.path,readOnly,!!split,dynamic);
     let views: EditorView[];
     if (split) {
@@ -105,6 +135,15 @@ export function CodeSurface({tab,book,split,onCursor,handle}:{
       }
     };
   },[book,tab,split,locale,onCursor]);
+  const markerKey=markers?.enabled ? JSON.stringify([markers.points,markers.stopped,markers.hint]):'';
+  useLayoutEffect(()=>{
+    const view=focus.current?.view;
+    if (!view || split)return;
+    const config=activeMarkers.current;
+    view.dispatch({effects:debugLines.reconfigure(markerExtension(config && {
+      ...config,toggle:n=>activeMarkers.current?.toggle(n),
+    }))});
+  },[book,tab,split,markerKey,locale,onCursor]);
   return <div className="hub-code flex flex-col h-full min-w-0 min-h-0" data-code-path={tab.path}>
     {split && <div className="grid grid-cols-2 gap-px border-y border-line bg-line" data-compare="">
       {[split.left,split.right].map((side,i) => <span key={i} title={side.label}

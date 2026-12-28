@@ -89,6 +89,12 @@ export class PageView {
       current.parent.webContents.send('hub:pageExit', current.token, error);
   }
 
+  visible(token:string,visible:boolean) {
+    const page=this.active;
+    if(page?.token!==token || !page.view || page.view.webContents.isDestroyed())return;
+    page.view.setVisible(visible);
+  }
+
   resize(token: string, bounds: PreviewBounds) {
     const current = this.active;
     if (!current || current.token !== token) return;

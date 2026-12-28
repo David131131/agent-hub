@@ -55,6 +55,17 @@ export class FileBook {
   notice = '';
   loading = false;
   refreshTree = 0;
+  saveCount = 0;
+  toolsRunning = false;
+  lastSaved?:string;
+  invalidate() {
+    this.lastSaved=undefined;
+    this.refreshTree++;
+    this.saveCount++;
+    this.publish();
+    for (const t of this.tabs) if(!t.origin.candidate && !t.origin.live)void this.check(t);
+    this.saved();
+  }
   private operation = 0;
   private generation = 0;
   private version = 0;
@@ -195,7 +206,9 @@ export class FileBook {
       // saved snapshot over the editor's newer text or clear its dirty state.
       const created = !t.disk;
       t.disk = data.file;
+      this.lastSaved=t.path;
       if (created) this.refreshTree++;
+      this.saveCount++;
       if (this.active === t && !modified(t)) this.notice = tr("已保存 {0}",t.path);
       this.saved();
     } catch(e) {

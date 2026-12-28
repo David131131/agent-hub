@@ -164,6 +164,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   deleteProject: [path, z.boolean().optional()],
   projectEnvironment: [projectSource],
   repository: [projectSource,repositoryCommand],
+  previewVisible: [token,z.boolean()],
   debugPage: [projectSource,token,debugCommand],
   terminal: [terminalCommand],
   editor: [editorCommand],

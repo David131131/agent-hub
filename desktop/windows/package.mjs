@@ -50,6 +50,8 @@ try {
       productName: 'Agent Hub',
       electronVersion,
       npmRebuild: false,
+      // ConPTY helpers and native bindings need real, adjacent files.
+      asarUnpack: ['dist-electron/pty/**'],
       directories: { output },
       extraResources: [
         { from: runtimeArchive(), to: 'node-runtime.zip' },
