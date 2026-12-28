@@ -505,7 +505,9 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
       setOpening(dir);
       setError('');
       try {
-        const res = expectedKey ? await client.openProject(dir, !!overview, expectedKey) : await client.openProject(dir, !!overview);
+        const res = !fallback && client.completeAccounts
+          ? await client.openProject(dir, !!overview, expectedKey, true)
+          : expectedKey ? await client.openProject(dir, !!overview, expectedKey) : await client.openProject(dir, !!overview);
         if(expectedKey && expectedKey!==res.project.projectKey) throw Error(tr("项目已更换，请重新搜索。"));
         if (request !== openSequence.current) return;
         const path = res.project.path;
@@ -541,6 +543,13 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
         setCurrentProject(project);
         status.refresh();
         setStatuses(res.statuses);
+        if (res.pendingAccounts && res.project.projectKey && client.completeAccounts) {
+          const generation = detection.current;
+          void client.completeAccounts(path, res.project.projectKey).then(rows => {
+            if (rows.length && currentPath.current === path && detection.current === generation && request === openSequence.current)
+              setStatuses(prev => [...prev,...rows.filter(row => !prev.some(s=>s.id===row.id))]);
+          }).catch(()=>{ /* The explicit connection refresh still verifies every provider. */ });
+        }
         setConfigSnap(res.config);
         setLeadReady(res.leadReady);
         setLeadError(res.leadError);

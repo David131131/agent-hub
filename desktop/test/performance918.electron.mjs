@@ -7,6 +7,9 @@ import { sizes, uniqueText, sourcePath, anchors, location } from '../../benchmar
 import { realpathSync, readFileSync, mkdirSync, writeFileSync, existsSync, appendFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { syncBuiltinESMExports } from 'node:module';
+import childProcess from 'node:child_process';
+import { basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
@@ -25,11 +28,31 @@ const write = (obj) => {
 app.dock?.hide();
 app.commandLine.appendSwitch('enable-precise-memory-info');
 let requests = 0;
+const timed = mode === 'timeline';
+if (timed) {
+  for (const method of ['spawn', 'execFile', 'spawnSync', 'execFileSync']) {
+    const fn = childProcess[method];
+    childProcess[method] = function (...args) {
+      const at = Date.now() - start;
+      const name = basename(args[0]);
+      const end = () => write({ metric: 'process', method, name, at, ms: Date.now() - start - at });
+      const result = fn.apply(this, args);
+      if (result?.once) result.once('close', end);
+      else end();
+      return result;
+    };
+  }
+  syncBuiltinESMExports();
+}
 const original = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (channel, handler) =>
   original(channel, (...args) => {
     requests++;
-    return handler(...args);
+    if (!timed) return handler(...args);
+    const at = Date.now() - start;
+    return Promise.resolve(handler(...args)).finally(() =>
+      write({ metric: 'ipc', channel, at, ms: Date.now() - start - at }),
+    );
   });
 process.argv.push('--background');
 const { agents, data, projectsDir } = isolatedDesktop({ language: 'zh-CN' });
@@ -137,12 +160,27 @@ app.once('browser-window-created', (_, win) => {
       const loaded = Date.now() - start;
       const ready =
         'document.querySelector("textarea[aria-label=消息]:not(:disabled)")&&document.querySelector("[aria-label=项目文件]")';
-      await js(
-        `new Promise((res,rej)=>{let n=0;function step(){if(${ready})return res(true);if(++n>3500)return rej(new Error("composer unavailable"));setTimeout(step,5)}step()})`,
+      const early = await js(
+        `new Promise((res,rej)=>{let n=0,early;function step(){
+        if(!early && document.querySelector('textarea[aria-label="负责人草稿"]'))early=Date.now();
+        if(${ready})return res(early||Date.now());if(++n>3500)return rej(new Error("composer unavailable"));setTimeout(step,5)}step()})`,
       );
       const input = Date.now() - start;
-      write({ metric: 'startup', loaded, input, lag: lag(), ...metrics() });
-      if (mode === 'cold') {
+      write({ metric: 'startup', loaded, input, early: early - start, lag: lag(), ...metrics() });
+      if (mode === 'warm') {
+        await wait(1500);
+        const readyAgain = () => new Promise((r) => wc.once('did-finish-load', r));
+        for (let row = 0; row < (Number(param) || 7); row++) {
+          const before = performance.now();
+          const end = readyAgain();
+          wc.reload();
+          await end;
+          await js(`new Promise(res=>{const step=()=>${ready}?res(true):setTimeout(step,5);step()})`);
+          write({ metric: 'warm', row, value: elapsed(before) });
+          await wait(400);
+        }
+      }
+      if (mode === 'cold' || timed || mode === 'warm') {
         await wait(900);
         if (existsSync(join(data, 'calls'))) throw Error(readFileSync(join(data, 'calls'), 'utf8').slice(0, 200));
         clearTimeout(guard);

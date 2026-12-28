@@ -92,7 +92,8 @@ export interface HubClient extends ReferenceClient, EditorClient, DeveloperClien
   workspaceSearch?(query: import('./workspaceSearch.js').WorkspaceQuery): Promise<import('./workspaceSearch.js').WorkspaceResults>;
   projectOverview?(): Promise<{ projects: ProjectEntry[]; runs: HistoricalRun[] }>;
   /** The renderer supplies counts from its current projectOverview when restoring the last project. */
-  openProject(dir: string, reuseOverview?: boolean, expectedKey?:string): Promise<OpenProjectResult>;
+  openProject(dir: string, reuseOverview?: boolean, expectedKey?:string, teamFirst?:boolean): Promise<OpenProjectResult>;
+  completeAccounts?(dir:string, key:string): Promise<AgentSnapshot[]>;
   pickFolder(): Promise<string | null>;
   gitAvailable?(): Promise<boolean>;
   createProject(input: string | CreateProjectInput, team?: InitialTeam): Promise<ProjectEntry & { setupError?: string }>;

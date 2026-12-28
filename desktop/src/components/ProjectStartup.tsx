@@ -83,7 +83,7 @@ export function OpeningProject({project,dir,client,cancel,runtimeReady,value,upd
     let alive=true;
     const timer=setTimeout(()=>{
       void client.openingDraft!(dir,key).then(row=>{if(alive)show(row);}).catch(()=>{ /* openProject reports errors */ });
-    },180);
+    },60);
     return ()=>{alive=false;clearTimeout(timer);};
   },[dir,key,client,runtimeReady]);
   return <div className="mx-auto flex flex-col gap-4 px-6 py-5 h-full max-w-3xl text-[13px]">

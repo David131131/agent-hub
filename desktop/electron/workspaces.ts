@@ -175,9 +175,27 @@ function currentRecord(projectDir: string, path: string) {
   }
 }
 
-export function loadWorkspace(projectDir: string): PersistedWorkspace | null {
-  const record = currentRecord(projectDir, fileFor(projectDir));
-  return record ? reconcileReviews(projectDir, record.data) : null;
+// Only skip re-parsing an idle, already-open workspace when a previous full
+// validation saw the exact same regular file. New sessions, saves and restores
+// always go through currentRecord, including the damaged-file recovery flow.
+export type WorkspaceCheck = { stamp?: string };
+function workspaceStamp(path:string) {
+  try {
+    const s=lstatSync(path,{bigint:true});
+    if (s.isFile() && s.nlink===1n) return [path,s.dev,s.ino,s.size,s.ctimeNs,s.mtimeNs].join(':');
+  } catch { /* Read normally to distinguish missing data from denied access. */ }
+}
+
+export function loadWorkspace(projectDir: string, check?:WorkspaceCheck, validateOnly=false): PersistedWorkspace | null {
+  const path=fileFor(projectDir);
+  const stamp=check && workspaceStamp(path);
+  if (validateOnly && stamp && check?.stamp===stamp) return null;
+  if(check)check.stamp=undefined;
+  const record = currentRecord(projectDir, path);
+  if(!record) return null;
+  const current=reconcileReviews(projectDir,record.data);
+  if(check && stamp && workspaceStamp(path)===stamp) check.stamp=stamp;
+  return current;
 }
 
 function writeSnapshot(path: string, data: PersistedWorkspace) {

@@ -76,7 +76,7 @@ import { onUsageChanged, usageReport, saveUsageSettings, usageSettings, usageMod
 import type { UsagePeriod, UsageSettings } from '../../src/core/usage.js';
 import { app, Menu, Tray, Notification, BrowserWindow, dialog, ipcMain, shell, protocol } from 'electron';
 import {
-  DshAdapter, isAgentId, providerId, agentMeta,
+  DshAdapter, isAgentId, providerId, agentMeta, Hub, AGENT_IDS,
   createAdapters,
   createProject as coreCreateProject,
   expandHome,
@@ -353,7 +353,7 @@ const sessions: ProjectSessions = new ProjectSessions((update) => {
   const view = mainWindow?.webContents;
   if (view && !view.isDestroyed() && !view.isCrashed()) desktop?.send(view, update);
   if (quitting && !sessions.busy) setImmediate(() => app.quit());
-}, undefined, confirmPermission, {
+}, dir => Hub.open(dir, {teamFirst:true}), confirmPermission, {
   login: async change => {
     const args=change?['auth','switch','--hostname','github.com']:['auth','login','--hostname','github.com','--web'];
     return openInTerminal(formatLogin({cmd:'gh',args}));
@@ -1045,7 +1045,7 @@ function registerIpc() {
     return removed;
   });
 
-  handle('hub:openProject', async (_e, dir: string, reuseOverview = false, expectedKey?:string): Promise<OpenProjectResult> => {
+  handle('hub:openProject', async (_e, dir: string, reuseOverview = false, expectedKey?:string, teamFirst = false): Promise<OpenProjectResult> => {
     const resolved = resolve(expandHome(dir));
     if (!existsSync(resolved) || !statSync(resolved).isDirectory()) throw new Error(`目录不存在：${resolved}`);
     if (!known(resolved)) throw new Error('请通过文件夹选择器打开或导入项目。');
@@ -1078,13 +1078,17 @@ function registerIpc() {
     const raw = changed
       ? await sessions.detect(resolved)
       : (session.hub?.statuses ?? (await sessions.detect(resolved)));
+    const pendingAccounts=!!session.hub && AGENT_IDS.some(id=>!raw.some(s=>s.id===id));
+    const extra=pendingAccounts&&!teamFirst?await sessions.completeAccounts(resolved,session.identity):[];
+    checkSearchTarget();
     const runs = reuseOverview ? [] : listHistoricalRuns(resolved);
     const runMap = new Map([[resolved, { count: runs.length, lastRunAt: runs[0]?.startedAt }]]);
     const project = await inspectProject(resolved, 'recent', lastOpenedAt, runMap, undefined, 'metadata');
     sessions.previewRoot(resolved);
     return {
       project,
-      statuses: buildAgentSnapshots(runtime, raw, resolved),
+      statuses: buildAgentSnapshots(runtime, extra.length?[...raw,...extra]:raw, resolved),
+      ...(pendingAccounts && teamFirst ? {pendingAccounts:true} : {}),
       config,
       workspace: session.workspace.state,
       leadReady:
@@ -1161,6 +1165,8 @@ function registerIpc() {
       (!status.pingTarget || status.pingTarget === id);
     return buildAgentSnapshots(runtime, [{ ...status, pingPassed: passed, pingTarget: passed ? id : undefined }], dir)[0];
   });
+  handle('hub:completeAccounts', async (_e, dir:string, key:string) =>
+    buildAgentSnapshots(runtime,await sessions.completeAccounts(dir,key),dir));
   handle('hub:detectAgents', async (_e, ping?: boolean, dir?: string): Promise<AgentSnapshot[]> =>
     buildAgentSnapshots(runtime, await sessions.detect(dir, !!ping), dir),
   );

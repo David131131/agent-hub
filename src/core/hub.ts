@@ -49,6 +49,8 @@ export interface HubOptions {
   adapters?: AdapterMap;
   /** Send a tiny test prompt to each agent to confirm sign-in. Costs a little usage. */
   ping?: boolean;
+  /** The desktop can populate disconnected account rows after the project is interactive. */
+  teamFirst?: boolean;
 }
 
 export class TeamUnavailableError extends Error {
@@ -107,7 +109,9 @@ export class Hub {
     const adapters = opts.adapters ?? createAdapters(config);
     const mode = usageSettings(cwd);
     const selected = applyUsageSettings(config, mode);
-    const statuses = await Hub.detect(adapters, opts.ping, selected.enabledAgents);
+    const team = opts.teamFirst && !opts.ping ? new Set(config.enabledAgents.map(providerId)) : undefined;
+    const statuses = await Hub.detect(adapters, opts.ping, selected.enabledAgents,
+      team ? id => team.has(providerId(id)) || providerPaused(id) : undefined);
     const members = statuses.filter((s) => selected.enabledAgents.includes(s.id));
     if (!members.some((s) => s.installed && s.auth !== 'missing'))
       throw new TeamUnavailableError(members, mode.mode === 'local-only');
@@ -118,11 +122,13 @@ export class Hub {
     adapters: AdapterMap,
     ping = false,
     enabled: readonly AgentId[] = DEFAULT_AGENT_IDS,
+    include?: (id: AgentId) => boolean,
   ): Promise<AgentStatus[]> {
     // Probe the first enabled target per account. Local models still need their
     // individual non-inference readiness checks, even when sharing a server.
     const localMembers = enabled.filter(id => isLocalAgent(id) && providerId(id) !== id);
     const probes = [...AGENT_IDS, ...localMembers].flatMap(id => {
+      if (include && !include(id)) return [];
       const selected = enabled.find(member => providerId(member) === providerId(id));
       const test = ping && !!selected && (!isLocalAgent(id) || selected === id);
       const target = test && selected && adapters[selected] ? selected : id;

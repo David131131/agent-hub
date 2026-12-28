@@ -176,12 +176,21 @@ export class WorkspaceIndex {
         (q.kind&&q.kind!==hit.kind)||(q.since&&hit.updatedAt<q.since))return;
       rows.push(hit);
     };
-    for(const p of await this.projects()){
-      const key=p.projectKey;
-      if(!key||seen.has(key)||(q.projectKey && q.projectKey!==key))continue;
-      seen.add(key);
+    const projects=await this.projects();
+    for(let offset=0;offset<projects.length;offset+=4){
+      // Bound file handles, memory and CPU work per turn. Process results in
+      // catalog order so duplicate folder identities never depend on I/O timing.
+      const batch=projects.slice(offset,offset+4).filter(p=>{
+        const key=p.projectKey;
+        if(!key || seen.has(key) || (q.projectKey && q.projectKey!==key))return false;
+        seen.add(key);
+        return true;
+      });
+      const loaded=await Promise.all(batch.map(p=>q.kind==='project'?{docs:[],incomplete:false}:this.load(p)));
+      for(const [index,p] of batch.entries()){
+      const key=p.projectKey!;
       const prefix={projectName:p.name,projectKey:key,dir:p.path};
-      const data=q.kind==='project'?{docs:[],incomplete:false}:await this.load(p);
+      const data=loaded[index]!;
       try{if(projectKey(p.path)!==key)throw Error();}catch{incomplete=true;continue;}
       incomplete ||= data.incomplete;
       const projectMatch=p.name.toLowerCase().includes(needle);
@@ -199,6 +208,8 @@ export class WorkspaceIndex {
         const snippet=(found??chunks[0])?.text.slice(start,start+140);
         accept({...prefix,...safe,snippet,matchId:found?.id,status:this.live(p.path,item)??item.status});
       }
+      }
+      if(offset%32===28 && offset+4<projects.length)await new Promise<void>(resolve=>setImmediate(resolve));
     }
     rows.sort((a,b)=>b.updatedAt-a.updatedAt||a.id.localeCompare(b.id));
     const start=q.offset??0;

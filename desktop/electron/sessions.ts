@@ -13,7 +13,7 @@ import type { ChatMessage } from '../src/shared/types.js';
 import { targets } from './workSessions/worker.js';
 import { demand, skillSettings } from '../../src/core/leadSkills/index.js';
 import { leadRecipient } from '../../src/core/leadRecipient.js';
-import { memberForProvider, agentMeta, providerId, type AgentId, type ProviderId } from '../../src/core/registry.js';
+import { AGENT_IDS, memberStatuses, memberForProvider, agentMeta, providerId, type AgentId, type ProviderId } from '../../src/core/registry.js';
 import { pausedStatus, providerPaused, requireConnection } from '../../src/core/providerAccess.js';
 import { availableAgents } from '../../src/core/router.js';
 import { remainingQuota } from '../../src/core/quotaCache.js';
@@ -88,6 +88,7 @@ function recoveryReason(path: string, saved: PersistedWorkspace, card: HelpCard)
 
 interface Session {
   identity: string;
+  workspaceCheck: import('./workspaces.js').WorkspaceCheck;
   assistance: AssistanceQueue;
   controls?: TaskControls;
   workspace: ProjectWorkspace;
@@ -96,6 +97,7 @@ interface Session {
   opening?: Promise<void>;
   detection?: symbol;
   connectionsChanged?: boolean;
+  supplementary?: { generation?:symbol; config:string; task:Promise<Hub['statuses']> };
   root: string;
 }
 
@@ -328,10 +330,11 @@ export class ProjectSessions {
       this.sessions.delete(path);
       session = undefined;
     }
+    const workspaceCheck=session?.workspaceCheck ?? {};
     let saved: PersistedWorkspace | null = null;
     if (!session?.workspace.busy && !session?.opening && !this.hasWorkSession(path)) {
       try {
-        saved = loadWorkspace(path);
+        saved = loadWorkspace(path, workspaceCheck, !!session?.hub);
       } catch (error) {
         if (session && error instanceof CorruptWorkspaceError) {
           this.revisions.set(path, session.workspace.state.revision + 1);
@@ -357,7 +360,7 @@ export class ProjectSessions {
       // The renderer merges snapshots by path and revision. A new folder must
       // supersede any prior snapshot cached under the same path.
       workspace.state.revision = this.revisions.get(path) ?? 0;
-      session = { workspace, root, identity, assistance: new AssistanceQueue(workspace, this.helpTools) };
+      session = { workspace, workspaceCheck, root, identity, assistance: new AssistanceQueue(workspace, this.helpTools) };
       this.sessions.set(path, session);
     }
     const entry = session;
@@ -1154,6 +1157,34 @@ export class ProjectSessions {
       }
       this.consultations.notify(path);
     }
+  }
+
+  // Only fill in accounts outside the active team. Never ping, re-check an
+  // active CLI, revive a paused provider, or overwrite a newer explicit test.
+  async completeAccounts(dir:string, identity:string) {
+    const session=this.get(dir);
+    const hub=session.hub;
+    if (!hub || session.identity!==identity || session.connectionsChanged) return [];
+    const generation=session.detection;
+    const config=loadConfig(dir);
+    const stamp=JSON.stringify(config);
+    const missing=new Set(AGENT_IDS.filter(id=>!hub.statuses.some(s=>s.id===id)));
+    if(!missing.size || config.enabledAgents.some(id=>missing.has(providerId(id)))) return [];
+    const pending=session.supplementary;
+    if (pending && pending.generation===generation && pending.config===stamp) return pending.task;
+    const task=Hub.detect(createAdapters(config),false,[],id=>missing.has(providerId(id))).then(rows=>{
+      if(this.sessions.get(pathFor(dir))!==session || session.detection!==generation ||
+        session.hub!==hub || session.supplementary?.task!==task || session.connectionsChanged ||
+        projectKey(dir)!==identity || JSON.stringify(loadConfig(dir))!==stamp) return [];
+      const extra=rows.filter(row=>missing.has(providerId(row.id)) && !hub.statuses.some(s=>s.id===row.id))
+        .map(row=>providerPaused(row.id)?pausedStatus(row.id):row);
+      // Leave any in-flight decisions and the current Lead untouched.
+      if (!session.workspace.busy && !this.hasWorkSession(dir))
+        hub.statuses=memberStatuses([...hub.statuses,...extra],config.enabledAgents);
+      return extra;
+    }).finally(()=>{if(session.supplementary?.task===task)session.supplementary=undefined;});
+    session.supplementary={generation,config:stamp,task};
+    return task;
   }
 
   async detect(dir?: string, ping = false) {

@@ -334,6 +334,7 @@ export type WorkspaceAction =
   | { type: 'stop'; jobId: string };
 
 export interface OpenProjectResult {
+  pendingAccounts?: boolean;
   workspace: WorkspaceState;
   project: ProjectEntry;
   statuses: AgentSnapshot[];
