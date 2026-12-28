@@ -2,6 +2,7 @@ import { tr } from '../i18n/index.js';
 import { LeadSkills } from './LeadSkills';
 import { canOfferPageTool } from '../../../src/core/validationPolicy';
 import { ValidationModePicker } from './validation';
+import { WorkspacePreferences } from './WorkspacePreferences';
 import { DesktopPreferences, LanguagePicker } from './DesktopPreferences';
 import { type ReactNode, useEffect, useState } from 'react';
 import {
@@ -264,6 +265,7 @@ export function ConfigView({ onDirty, snapshot, currentProject, onSave,initialSc
           {scope === 'global' && viewMode === 'visual' && <>
             <div className="surface-card rounded-2xl px-5 py-3"><LanguagePicker /></div>
             <DesktopPreferences />
+            <WorkspacePreferences />
             <LeadSkills />
           </>}
           {viewMode === 'json' ? (

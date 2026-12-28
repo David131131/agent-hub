@@ -1,7 +1,18 @@
 import { useSyncExternalStore } from 'react';
-import { workspaceDefaults, type PerformanceMode } from './shared/scale.js';
+import { workspaceDefaults, type PerformanceMode, type WorkspacePreferences } from './shared/scale.js';
 
+let defaults = workspaceDefaults;
 let current = workspaceDefaults.mode;
+export function applyWorkspacePreferences(prefs: WorkspacePreferences) {
+  defaults = { mode: prefs.mode, recovery: prefs.recovery };
+  setWorkspaceMode(prefs.mode);
+}
+export function workspacePreferences() {
+  return defaults;
+}
+export function useWorkspacePreferences() {
+  return useSyncExternalStore(watchMode, workspacePreferences, workspacePreferences);
+}
 const updates = new Set<() => void>();
 export function setWorkspaceMode(mode: PerformanceMode) {
   current = mode;

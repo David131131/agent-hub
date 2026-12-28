@@ -17,6 +17,7 @@ import { comparison, type Comparison, originLabel, version } from './compare';
 import { languageName } from './languages';
 import type { OpenFileRequest } from './useFilePanel';
 import { Dock } from './Dock';
+import { RecoveryShelf } from './RecoveryShelf';
 import { FileActivity } from './Activity';
 
 interface Props {
@@ -267,9 +268,11 @@ export default function Workspace({book,request,projectName,client,hide,leadDraf
         onClick={()=>comparing ? cancelDiff() : void compare(tab,compareTo)}>
         {comparing ? <X size={14}/> : <Columns2 size={14}/>}
       </button>}</>}
-      activity={<FileActivity key={identity+(live?.runId ?? pin?.runId ?? '')} book={book} client={client} live={live}
+      activity={<>
+      {!treePin && client.editorRecovery && <RecoveryShelf book={book} client={client} ready={!diffBusy} onRestore={()=>{cancelDiff();focus();}}/>}
+      <FileActivity key={identity+(live?.runId ?? pin?.runId ?? '')} book={book} client={client} live={live}
         pin={pin} at={target?.activityAt} open={(path,deleted)=>live ? void open(path,{live}) :
-          void open(path,deleted?{}:{candidate:pin},true,pin)} />}>
+          void open(path,deleted?{}:{candidate:pin},true,pin)} /></>}>
       <EditorPanes book={book} surface={surface} onCursor={move} split={split} other={neighbor} select={choose}
         unpin={()=>keep(undefined)} debug={tools.debug} points={tools.points} toggle={tools.toggle}/>
     </EditorWorkspace>

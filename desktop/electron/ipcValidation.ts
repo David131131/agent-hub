@@ -1,3 +1,4 @@
+import { performanceCommand,recoveryCommand } from './editor/continuity.js';
 import { preferencesSchema } from '../../src/core/leadSkills/index.js';
 import { changeSchema as caseChangeSchema } from './desktopChecks/cases.js';
 import { desktopPlan } from './desktopChecks/schema.js';
@@ -170,6 +171,8 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   terminal: [terminalCommand],
   editor: [editorCommand],
   editorDirty: [z.boolean()],
+  editorRecovery: [recoveryCommand],
+  performanceSettings: [performanceCommand],
   cancelEditorSearch: [z.string().uuid()],
   workspaceSearch: [z.object({
     query:z.string().max(512), member:z.string().max(256).optional(), projectKey:z.string().regex(/^[a-f0-9]{64}$/).optional(),

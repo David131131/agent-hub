@@ -1,3 +1,5 @@
+import type { RecoveryDraft } from '../../shared/scale.js';
+import type { BufferRecovery } from './bufferRecovery.js';
 import type { EditorState } from '@codemirror/state';
 import type {
   EditorClient, EditorCommand, EditorFailure, EditorFile, EditorQuery, EditorSource, LiveFileTarget,
@@ -14,6 +16,8 @@ export type BufferTab = {
   text: string;
   saving: boolean;
   conflict?: EditorFailure;
+  /** Original base for a conflicting restored buffer. Only a manual reload removes it. */
+  recoveryBase?: string|null;
   /** Changes only when replacing an entire buffer, never per keystroke. */
   generation: number;
   memory?: {state: EditorState; top: number; left: number};
@@ -46,9 +50,10 @@ export function detail(e: unknown) {
 }
 export type ReadFile = (path: string, origin: Origin) => Promise<EditorFile>;
 
-// One book per directory identity. Nothing here is serialized to chat, local
-// storage, usage records or the project. Only explicitly saved buffers leave it.
+// One book per directory identity. The optional backup stays in the private
+// editor store. Only an explicit save can write a buffer to the project.
 export class FileBook {
+  recovery?:BufferRecovery;
   tabs: BufferTab[] = [];
   activeId?: string;
   error = '';
@@ -168,7 +173,9 @@ export class FileBook {
     const slash = path.lastIndexOf('/');
     if (slash > 0 && this.operation === op) await this.list({folder:path.slice(0,slash)});
     if (this.operation !== op) throw new FileIssue('stale');
-    this.tabs.push({id,path,origin:{},text:'',saving:false,generation:++this.generation});
+    const tab={id,path,origin:{},text:'',saving:false,generation:++this.generation};
+    this.tabs.push(tab);
+    this.recovery?.changed(tab);
     this.activeId = id;
     this.message('',tr("新文件会在首次保存时创建。"));
   }
@@ -176,6 +183,7 @@ export class FileBook {
     if (!this.tabs.includes(t) || locked(t)) return;
     const was = modified(t);
     t.text = text;
+    this.recovery?.changed(t);
     if (was !== modified(t) || this.notice) {
       this.notice = '';
       this.publish();
@@ -187,6 +195,7 @@ export class FileBook {
     if (!tab || tab.saving || (modified(tab) && !discard(tab.path))) return;
     this.cancelRead();
     this.tabs.splice(index,1);
+    this.recovery?.release(tab);
     if (this.activeId === id) this.activeId = (this.tabs[index] ?? this.tabs.at(-1))?.id;
     this.message();
   }
@@ -217,11 +226,12 @@ export class FileBook {
       else this.error = tr("未能保存 {0}。{1}",t.path,detail(e));
     } finally {
       t.saving = false;
+      this.recovery?.changed(t);
       this.publish();
     }
   }
   async check(t: BufferTab) {
-    if (!t.disk || t.saving || !this.tabs.includes(t)) return;
+    if (!t.disk || t.saving || !this.tabs.includes(t) || t.recoveryBase!==undefined) return;
     const ticket = Symbol();
     this.checks.set(t,ticket);
     const before = t.disk;
@@ -233,6 +243,31 @@ export class FileBook {
     if (this.checks.get(t) !== ticket || t.disk !== before || t.saving || !this.tabs.includes(t) || next === t.conflict) return;
     t.conflict = next;
     this.publish();
+  }
+  async restore(draft:RecoveryDraft) {
+    const id=bufferId(draft.path,{});
+    const old=this.tabs.find(t=>t.id===id);
+    const available=()=>!old || (this.tabs.includes(old) && !old.saving && !modified(old));
+    if(!available())throw Error(tr('请先保存或关闭这个文件中已有的编辑。'));
+    if(!old)this.room();
+    const op=++this.operation;
+    this.loading=true;
+    this.message();
+    try{
+      let disk:EditorFile|undefined;
+      try{disk=await this.read(draft.path,{});}
+      catch(e){if(!(e instanceof FileIssue) || e.code!=='missing')throw e;}
+      if(this.operation!==op || !available())throw new FileIssue('stale');
+      if(disk?.readOnly)throw new FileIssue(disk.readOnly);
+      const conflict=(disk?.revision??null)!==draft.revision && disk?.text!==draft.text;
+      const tab:BufferTab={id,path:draft.path,origin:{},disk,text:draft.text,saving:false,generation:++this.generation,
+        ...(conflict?{conflict:'conflict',recoveryBase:draft.revision} as const:{})};
+      if(old)this.tabs[this.tabs.indexOf(old)]=tab;
+      else this.tabs.push(tab);
+      this.activeId=id;
+      this.recovery?.changed(tab,draft);
+      this.notice=conflict?tr('原文件已变化，恢复内容仅保留在编辑器中。'):tr('已恢复到编辑器，项目文件未更改。');
+    }finally{if(this.operation===op){this.loading=false;this.publish();}}
   }
   async reload(t: BufferTab, discard: (path:string) => boolean) {
     if (!this.tabs.includes(t) || t.saving || this.loading) return;
@@ -246,7 +281,8 @@ export class FileBook {
       const file = await this.read(t.path,t.origin);
       if (op !== this.operation || !this.tabs.includes(t)) return;
       if (t.saving || disk !== t.disk || t.text !== text) throw new FileIssue('conflict');
-      const updated = {...t,conflict:undefined,memory:undefined,disk:file,text:file.text,generation:++this.generation};
+      const updated = {...t,conflict:undefined,recoveryBase:undefined,memory:undefined,disk:file,text:file.text,generation:++this.generation};
+      this.recovery?.release(t);
       this.tabs[this.tabs.indexOf(t)] = updated;
     } catch(e) {
       if (op === this.operation) this.error = detail(e);

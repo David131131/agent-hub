@@ -35,7 +35,7 @@ class Slot {
   constructor(
     readonly worker: Worker,
     readonly start: IndexStart,
-    readonly retire: () => void,
+    readonly retire: (stopped: Promise<unknown>) => void,
   ) {
     worker.on('message', (message: IndexReply) => {
       const job = this.jobs.get(message.id);
@@ -74,16 +74,17 @@ class Slot {
   stop(result: EditorResult) {
     if (this.closed) return;
     this.closed = true;
-    this.retire();
     clearTimeout(this.timer);
     for (const id of this.jobs.keys()) this.end(id, result);
-    void this.worker.terminate().catch(() => {});
+    this.retire(this.worker.terminate().catch(() => {}));
   }
 }
 
 export class EditorIndex {
   private active = new Map<string, Slot>();
   private serial = 0;
+  private ending = new Set<Promise<unknown>>();
+  private clearing = false;
   constructor(
     private home: string,
     private mode: PerformanceMode = 'auto',
@@ -103,6 +104,17 @@ export class EditorIndex {
   dispose() {
     for (const slot of this.active.values()) slot.stop(stale);
   }
+  async clearCache<T>(remove: () => T) {
+    if (this.clearing) throw Error('Index cleanup in progress');
+    this.clearing = true;
+    try {
+      this.dispose();
+      await Promise.all([...this.ending]);
+      return remove();
+    } finally {
+      this.clearing = false;
+    }
+  }
   cancel(ticket: string) {
     for (const slot of this.active.values())
       for (const [id, job] of slot.jobs) {
@@ -113,6 +125,7 @@ export class EditorIndex {
     for (const slot of this.active.values()) if (slot.start.root === root) slot.post({ type: 'changed', path });
   }
   async lookup(root: string, command: Lookup, progress?: (data: ContentResults) => void): Promise<EditorResult> {
+    if (this.clearing) return { ok: false, error: 'busy' };
     const { candidate } = command.source;
     const key = projectKey(root);
     if (!candidate && key !== command.source.projectKey) return stale;
@@ -134,7 +147,9 @@ export class EditorIndex {
         mode: this.mode,
         cache: candidate ? undefined : nameCache(this.home, key),
       };
-      const fresh: Slot = new Slot(this.launch(start), start, () => {
+      const fresh: Slot = new Slot(this.launch(start), start, (ended) => {
+        this.ending.add(ended);
+        void ended.finally(() => this.ending.delete(ended));
         if (this.active.get(identity) === fresh) this.active.delete(identity);
       });
       this.active.set(identity, fresh);

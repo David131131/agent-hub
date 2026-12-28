@@ -2,6 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import type { HubClient } from '../../shared/client';
 import type { Delivery, ProjectEntry } from '../../shared/types';
 import { tr } from '../../i18n';
+import { BufferRecovery } from './bufferRecovery';
+import { watchMode } from '../../workspaceMode';
 import { type Candidate, FileBook } from './book';
 
 const Workspace = lazy(() => import('./Workspace'));
@@ -38,6 +40,9 @@ type Settings = {
 export function useFilePanel(props: Settings) {
   const {client,project,chat,inspecting,closeInspector} = props;
   const books = useRef(new Map<string,FileBook>());
+  useEffect(()=>watchMode(()=>{
+    for(const book of books.current.values())book.recovery?.sync(book.tabs);
+  }),[]);
   const callbacks = useRef(props);
   useLayoutEffect(() => { callbacks.current = props; });
   const dirty = useRef(false);
@@ -67,6 +72,7 @@ export function useFilePanel(props: Settings) {
       },() => {
         if (callbacks.current.project?.projectKey === key) callbacks.current.saved();
       });
+      if(client.editorRecovery)created.recovery=new BufferRecovery(created.source,client.editorRecovery,()=>refresh(n=>n+1));
       book = created;
       books.current.set(key,book);
     }

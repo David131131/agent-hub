@@ -7,6 +7,7 @@ import { checkLocalPage } from './batch914/index.js';
 import { projectEnvironment } from './development/environment.js';
 import { projectRepository } from './development/repository.js';
 import { ProjectTerminals } from './development/terminal.js';
+import { EditorContinuity } from './editor/continuity.js';
 import { EditorIndex } from './editor/background.js';
 import { editorCommand } from './editorCommands.js';
 import type { EditorCommand } from '../src/shared/editor.js';
@@ -429,6 +430,7 @@ const coordinator=new LeadCoordinator(sessions,work,async (detail,signal,continu
   return !quitting && result.response===1;
 });
 const fileIndex=new EditorIndex(app.getPath('userData'));
+const continuity=new EditorContinuity(app.getPath('userData'),fileIndex,dir=>sessions.previewRoot(dir));
 const library=new WorkspaceIndex((dir,item)=>{
   if(item.kind==='work') return work.searchStatus(dir,item.id);
   if(item.kind==='consult') return item.request && sessions.consultations.hasRequest(item.request) ? 'running' : undefined;
@@ -664,6 +666,7 @@ function createWindow(show = true) {
     // During app quit the same confirmation already ran before task cleanup.
     if (savingFiles) return;
     if (quitting || discardEditorChanges()) {
+      continuity.detach(true);
       editorDirty = false;
       event.preventDefault();
     }
@@ -675,6 +678,8 @@ function createWindow(show = true) {
   win.webContents.once('destroyed', () => cancelSetup?.());
   win.webContents.on('render-process-gone', () => {
     cancelSetup?.();
+    continuity.detach();
+    editorDirty = false;
     closeTrials('主窗口进程已退出');
   });
   mainWindow.on('closed', () => {
@@ -745,7 +750,8 @@ function registerIpc() {
       validateIpc(channel, args);
       // Probes, login and workers all need the same PATH, including during first launch.
       if (!runtime.current && !['hub:appUpdate', 'hub:desktop', 'hub:projectIndex', 'hub:getConfig',
-        'hub:getOpenWorkspaces', 'hub:workspaceSearch', 'hub:projectOverview', 'hub:editorDirty'].includes(channel)) await runtime.ensure();
+        'hub:getOpenWorkspaces', 'hub:workspaceSearch', 'hub:projectOverview', 'hub:editorDirty',
+        'hub:editorRecovery','hub:performanceSettings'].includes(channel)) await runtime.ensure();
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
         /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|references|recoverImagePlan|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|leadSkills|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
@@ -823,7 +829,17 @@ function registerIpc() {
   const projectStatus = new ProjectStatus();
   app.once('will-quit', () => goalInbox?.dispose());
   app.once('will-quit', () => projectStatus.dispose());
-  app.once('will-quit', () => fileIndex.dispose());
+  app.once('will-quit', () => {
+    if(quitting && editorDirty)continuity.detach(true);
+    fileIndex.dispose();
+  });
+  setTimeout(()=>continuity.trim(),8000).unref();
+  handle('hub:performanceSettings', async (_e, command)=>{
+    try{return await continuity.handle(command);}
+    catch{throw Error(tr("无法访问本机工作区存储，请检查目录权限后重试。"));}
+  });
+  handle('hub:editorRecovery', (_e, command)=>quitting
+    ? {ok:false,reason:'stale'} : continuity.recovery(command));
   handle('hub:openingDraft', (_e, dir:string, key:string) => {
     // Only the workspace already opened after migration and configuration review.
     const state = sessions.states.find(row => row.path === dir);

@@ -184,6 +184,8 @@ const api: HubClient = {
     ipcRenderer.on('hub:editorProgress', listener);
     return ()=>ipcRenderer.removeListener('hub:editorProgress', listener);
   },
+  editorRecovery: input => ipcRenderer.invoke('hub:editorRecovery',input),
+  performanceSettings: input => ipcRenderer.invoke('hub:performanceSettings',input),
   editorDirty: dirty => ipcRenderer.invoke('hub:editorDirty', dirty),
   workspaceSearch: query => ipcRenderer.invoke('hub:workspaceSearch', query),
   openProject: (dir, reuseOverview, key, teamFirst) => ipcRenderer.invoke('hub:openProject', dir, reuseOverview, key, teamFirst),
