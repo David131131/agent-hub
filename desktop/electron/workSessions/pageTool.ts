@@ -45,8 +45,9 @@ async function freeze(root: string, signal: AbortSignal) {
       signal.throwIfAborted();
       if (++visited > 1200 || (!prefix && /^package\.json$/i.test(item.name))) throw Error();
       if (!safePart(item.name)) continue;
-      const name = prefix + item.name;
-      if (item.isDirectory()) await visit(name + '/', depth + 1);
+      // Keep the trailing separator out of canonical directory comparisons.
+      const name = prefix ? prefix + '/' + item.name : item.name;
+      if (item.isDirectory()) await visit(name, depth + 1);
       else if (name === 'index.html' || isPageResource(name)) {
         if (!item.isFile() || paths.length >= 300) throw Error();
         paths.push(name);

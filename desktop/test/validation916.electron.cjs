@@ -26,11 +26,11 @@ harness(async ({ home, run }) => {
   });
   const { openPageTool, createPageSession, pageArgs } = require(outfile);
   const cwd = path.join(home, 'work');
-  fs.mkdirSync(cwd);
-  const write = (text) => fs.writeFileSync(path.join(cwd, 'site.js'), text);
+  fs.mkdirSync(path.join(cwd, 'assets', 'js'), { recursive: true });
+  const write = (text) => fs.writeFileSync(path.join(cwd, 'assets', 'js', 'site.js'), text);
   fs.writeFileSync(
     path.join(cwd, 'index.html'),
-    '<!doctype html><meta charset="utf-8"><h1>Demo</h1><script src="site.js"></script>',
+    '<!doctype html><meta charset="utf-8"><h1>Demo</h1><script src="assets/js/site.js"></script>',
   );
   write('document.body.style.width="1337px";throw Error("private-value");');
   const summary = { mode: 'smart', scope: 'standard', checks: 0 };

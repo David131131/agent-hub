@@ -1,7 +1,7 @@
 import { createConnection } from 'node:net';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { existsSync, linkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { openPageTool, pageArgs, supportsPageTool } from '../src/core/validation916/mcp.js';
@@ -66,6 +66,16 @@ describe('authorised in-turn checks', () => {
     expect(summary.livePage).toEqual({ runs: 3, reads: 2, unchanged: 1, failures: 0, incomplete: 0 });
     expect(summary.local).toBeUndefined();
     expect(JSON.stringify(summary)).not.toContain('app.js');
+  });
+  it('freezes assets nested below the root and notices a nested edit', async () => {
+    const { cwd, write, call, check } = setup();
+    mkdirSync(join(cwd, 'assets', 'art'), { recursive: true });
+    write('assets/art/banner.jpg', 'mock image');
+    write('index.html', '<img src="assets/art/banner.jpg" alt="Cover">');
+    expect(await call('check')).toContain('抽查通过');
+    expect(check.mock.calls[0][0].sources!.has('assets/art/banner.jpg')).toBe(true);
+    write('assets/art/banner.jpg', 'changed image');
+    expect(await call('result')).toContain('无可用');
   });
   it('invalidates static references outside the preview allowlist without serving them', async () => {
     const { write, call, check } = setup();
