@@ -91,10 +91,18 @@ export function compactRanges(messages: ToolMessage[]) {
     for (const prior of anchors) {
       const first = Math.max(item.first, prior.first);
       const end = Math.min(item.first + item.lines.length, prior.first + prior.lines.length);
-      if (first >= end || item.total !== prior.total) continue;
       const from = first - item.first,
         to = end - item.first;
-      if (item.lines.slice(from, to).some((line, i) => line !== prior.lines[first - prior.first + i])) continue;
+      // A file may change outside this tool session, then revert. A link to
+      // the earlier text would be ambiguous if a newer read disagreed.
+      if (
+        item.total !== prior.total ||
+        (first < end && item.lines.slice(from, to).some((line, i) => line !== prior.lines[first - prior.first + i]))
+      ) {
+        pages.set(path, [item]);
+        return m;
+      }
+      if (first >= end) continue;
       const lines = item.lines.slice();
       lines.splice(from, to - from, '第 ' + first + '–' + (end - 1) + ' 行与前文同文件相同行号的内容一致。');
       const copy = m.content.slice(0, m.content.indexOf('\n') + 1) + lines.join('\n') + '\n';

@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { guardedReader } from './closedHelp.js';
 import type { WebContents } from 'electron';
 import type { Check } from '../../../src/core/verification.js';
 import type { BrowserProbe, Observation } from '../checks/contract.js';
@@ -18,7 +19,7 @@ export interface Station {
 
 // Closed, read-only function in the isolated world. No user selectors,
 // actions, app globals, URLs or page-provided methods are evaluated.
-function station(): Station | null | undefined {
+function station(closedHelp: boolean): Station | null | undefined {
   const tidy = (s?: string | null) => s?.replace(/\s+/g, ' ').trim() ?? '';
   const hint = /频道|电台|曲目|\b(?:channels?|(?:radio )?stations?|tracks?)\b/i;
   const group = /^(?:(?:选择|切换)?(?:频道|电台|曲目)(?:列表|选择|切换)?|(?:select )?(?:channels?|(?:radio )?stations?|tracks?)(?: list)?)$/i;
@@ -44,7 +45,8 @@ function station(): Station | null | undefined {
     return direct.test(tidy(label?.innerText));
   })))) return;
   if (named.length > 1 || groups.length > 256 || text.length > 50000 || risk.test(text) || risk.test(document.title) ||
-    document.querySelector('form,[form],[formaction],input:not([type=radio],[type=range]),textarea,select,[contenteditable],a[href],[download],dialog[open],[role=dialog],[popover],[popovertarget],iframe,object,embed') ||
+    (!closedHelp && document.querySelector('form')) ||
+    document.querySelector('[form],[formaction],input:not([type=radio],[type=range]),textarea,select,[contenteditable],a[href],[download],dialog[open],[role=dialog],[popover],[popovertarget],iframe,object,embed') ||
     Array.from(groups).some(el => risk.test(el.getAttribute('aria-label')!))) return null;
 
   function visible(el: HTMLElement, rect = el.getBoundingClientRect()) {
@@ -173,7 +175,7 @@ export async function checkChannel(wc: WebContents, probe: BrowserProbe, signal:
   const name = '页面验收 · 频道';
   const skipped: Check = { name, state: 'skipped', detail: '未能安全核实频道切换与还原。' };
   const read = (): Promise<Station | null | undefined> =>
-    wc.executeJavaScriptInIsolatedWorld(17414, [{ code: '(' + station.toString() + ')()' }]);
+    wc.executeJavaScriptInIsolatedWorld(17414, [{ code: guardedReader(station) + '()' }]);
   const safe = () => !signal.aborted && !probe.signal.aborted && wc.isAudioMuted() && allowed();
   try {
     const first = await read();

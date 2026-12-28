@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron';
+import { guardedReader } from '../batch914/closedHelp.js';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { BrowserProbe } from '../checks/contract.js';
 import { uncertainStation } from '../../../src/core/verification914/viewport.js';
@@ -33,7 +34,7 @@ export class Interactions {
 
   private async read(adjust?: 'zero' | 'restore'): Promise<Scene | undefined> {
     this.guard();
-    const code = '(' + inspect.toString() + ')(' + (adjust ? JSON.stringify(adjust) : '') + ')';
+    const code = guardedReader(inspect) + '(' + (adjust ? JSON.stringify(adjust) : '') + ')';
     return this.env.wc.executeJavaScriptInIsolatedWorld(17415, [{ code }]);
   }
 

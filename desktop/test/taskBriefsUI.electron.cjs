@@ -154,6 +154,7 @@ app.whenReady().then(async()=>{
   await click('带摘要新开');
   await check('has("不会复制原生线程") && all("fork").length===0');
   await theme('light');
+  await check('has("重读项目文件可能增加未缓存输入")');
   await shot('continue-light');
   await step('round.head="new-version";refresh()');
   await wait('btn("确认新建草稿").disabled');

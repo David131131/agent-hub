@@ -1,5 +1,5 @@
 import { assertProject, projectKey } from './projectIdentity.js';
-import { validationAdvice } from './validationAdvice.js';
+import { plannedValidation } from './validationAdvice.js';
 import { validationPlan } from './validation915/plan.js';
 import { runWorker, type WorkerPolicy } from './permissions.js';
 import { requireAdapter } from './adapters/index.js';
@@ -735,8 +735,8 @@ export async function executePlan(plan: Plan, opts: ExecuteOptions): Promise<Run
             projectContext: context.text,
             compact: config.compactContext,
             economy,
-            validation: validationAdvice(worker, [plan.goal, task.instructions].join('\n'),
-              validationPlan([plan.goal, task.instructions].join('\n'), config.verification).advice),
+            validation: plannedValidation(worker, [plan.goal, task.instructions].join('\n'),
+              validationPlan([plan.goal, task.instructions].join('\n'), config.verification).advice).text,
             peers: wave
               .filter((t) => t !== task)
               .slice(0, 8)

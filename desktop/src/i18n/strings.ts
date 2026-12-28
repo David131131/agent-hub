@@ -553,7 +553,7 @@ export const english: Readonly<Record<string, string>> = {
   "↑ ↓ 选择　↵ 打开　Esc 关闭": "↑ ↓ Select   ↵ Open   Esc Close",
   "。合并后未能确认这些改动，请核对保留的任务分支。": ". Changes unconfirmed after merge. Check the retained task branches.",
   "。执行计划前仍需确认。": ". Plans require your approval before execution.",
-  "。新开可减少历史上下文，实际用量取决于成员的处理方式。": ". A fresh session can reduce context. Actual usage depends on the member.",
+  "。新会话携带的历史更少，重读项目文件可能增加未缓存输入。": ". A fresh session carries less history. Rereading project files may increase uncached input.",
   "。本次确认只允许继续一次，正在执行的工作仍会产生消耗。": ". Approval applies to one call only. Calls in progress still count.",
   "。确认前不会交给其他成员。": ". No other member receives it until you confirm.",
   "。请核对协助答复并确认剩余额度。": ". Check your response and the remaining quota.",

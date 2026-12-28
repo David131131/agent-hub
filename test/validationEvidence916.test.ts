@@ -93,6 +93,20 @@ it('compares exact numbered lines and rebuilds references after trim', () => {
     expect(compactRanges([...first, boundary, ...middle]).at(-1)).toEqual(middle[1]);
   }
 });
+it('keeps the restored text when a newer read conflicts with an earlier range', () => {
+  const initial = read('a', 1, 42);
+  const middle = read('b', 16, 50);
+  const restored = read('c', 17, 49);
+  const changed = (fragment: string, replacement: string) =>
+    middle.map((m) => ({ ...m, content: m.content.replace(fragment, replacement) }));
+  for (const rows of [changed('val26', 'amendedVal26'), changed('共 100', '共 102')]) {
+    const wire = compactRanges([...initial, ...rows, ...restored]);
+    expect(wire[3]).toEqual(rows[1]);
+    // No nearest-preceding match exists after a file has changed back.
+    expect(wire[5]).toEqual(restored[1]);
+    expect(compactRanges([...rows, ...restored])).toEqual([...rows, ...restored]);
+  }
+});
 it('does not skip an actual Hub command, and respects requests for logs', async () => {
   for (const full of [true, false]) {
     let count = 0,

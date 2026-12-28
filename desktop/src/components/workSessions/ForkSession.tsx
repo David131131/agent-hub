@@ -35,7 +35,7 @@ export function ForkSession({session,state,disabled,confirm}:{
       <p className="font-medium">{session.member.label} · {session.title}</p>
       <p className="text-xs text-ink-secondary">{tr("候选 ")}{pin.candidateId}{tr(" · 版本 ")}{pin.head}</p>
       {!same || disabled ? <p role="alert" className="text-warn">{tr("成员或候选状态已变化，请返回重新核对。")}</p> :
-        <p>{tr("上轮")}{last?.tokens!==undefined ? tr("已报告 ")+last.tokens.toLocaleString()+' Token' : tr("用量未报告")}{tr("。新开可减少历史上下文，实际用量取决于成员的处理方式。")}</p>}
+        <p>{tr("上轮")}{last?.tokens!==undefined ? tr("已报告 ")+last.tokens.toLocaleString()+' Token' : tr("用量未报告")}{tr("。新会话携带的历史更少，重读项目文件可能增加未缓存输入。")}</p>}
       {trend && same && <div className="bg-hover p-3 rounded-xl text-xs space-y-1">
         <p>{tr("最近三轮输入 Token")} · {trend.values.map(n=>n.toLocaleString()).join(' → ')}</p>
         <p>{trend.cache!==undefined ? tr("最近一轮已含缓存读取 {0} Token。",trend.cache.toLocaleString()) : ''}

@@ -1,3 +1,4 @@
+import { guardedReader } from './closedHelp.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { WebContents } from 'electron';
 import type { Check } from '../../../src/core/verification.js';
@@ -12,18 +13,19 @@ const uncertain = '未取得完整的播放、暂停与声音活动证据。';
 
 // Run in a separate world. Return no URLs, script variables, track titles,
 // element text, file names or microphone data. Never unmute any output.
-function readMedia() {
+function readMedia(closedHelp: boolean) {
   const elements = document.querySelectorAll('audio,video');
   const one = elements.length === 1 ? elements[0] as HTMLMediaElement : undefined;
   return {
     count: elements.length,
     paused: one?.paused,
     time: one?.currentTime,
-    interactive: !document.querySelector('form, input[type=file], [contenteditable=true], dialog[open]'),
+    interactive: (closedHelp || !document.querySelector('form')) &&
+      !document.querySelector('input[type=file], [contenteditable=true], dialog[open]'),
   };
 }
 const media = (wc: WebContents): Promise<ReturnType<typeof readMedia>> =>
-  wc.executeJavaScriptInIsolatedWorld(17414, [{ code: '(' + readMedia.toString() + ')()' }]);
+  wc.executeJavaScriptInIsolatedWorld(17414, [{ code: guardedReader(readMedia) + '()' }]);
 
 export async function checkPlayer(wc: WebContents, probe: BrowserProbe, signal: AbortSignal,
   activity: () => Promise<number>, extra?: Interactions): Promise<Check | undefined> {
@@ -96,7 +98,7 @@ export async function checkPlayer(wc: WebContents, probe: BrowserProbe, signal: 
       typeof before.time === 'number' && typeof current.time === 'number' && current.time > before.time;
     const stopped = (audible || active) && !wc.isCurrentlyAudible();
     const restored = await probe.observe();
-    if (restored.sensitive || !wc.isAudioMuted()) return skipped(uncertain);
+    if (!after.interactive || restored.sensitive || !wc.isAudioMuted()) return skipped(uncertain);
     if (idle >= 0 && playingAtPause && ending === 1 && ended === 1 &&
         playerButton(restored.controls, false))
       return { name, state: 'passed', detail: '页面已静音。播放时检测到音频信号，暂停后信号消失，未验证听感。' };

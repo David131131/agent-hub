@@ -28,7 +28,7 @@ import { continuationAdvice } from './continuationAdvice.js';
 import { openPageTool, supportsPageTool } from '../../../src/core/validation916/mcp.js';
 import { canOfferPageTool } from '../../../src/core/validationPolicy.js';
 import { createPageSession } from './pageTool.js';
-import { validationAdvice } from '../../../src/core/validationAdvice.js';
+import { plannedValidation } from '../../../src/core/validationAdvice.js';
 import { approvedCopy, checkAssets } from './assetChecks.js';
 import {
   nativeCapabilities,
@@ -339,18 +339,18 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
         if (item.checkout !== checkout || checkout.head !== source.head || checkout.mode !== mode ||
           checkout.nativeId !== resumeId) throw stale();
       };
-      const advice = validationAdvice(member.id,round.prompt,{
+      const advice = plannedValidation(member.id,round.prompt,{
         ...validation.advice,
         image: !!input.binding?.primaryImage && input.binding.primaryImage.name === input.files?.[0]?.name && !resumeId,
         repair: pin?.kind === 'repair',
       });
-      const hints = continuationAdvice(checkout, member.fingerprint, advice,
-        member.engine === 'native' && !!validation.advice.coverage && !validation.advice.investigation &&
+      const hints = continuationAdvice(checkout, member.fingerprint, advice.text,
+        member.engine === 'native' && advice.planned && !validation.advice.investigation &&
         !input.evidence && !input.files?.length && !seed && !pin && !round.liveInput, resumeId);
       const { prompt: initialPrompt, tag } = workPrompt(
         round, pin ? [] : session.rounds, resumeId, seed, input.evidence?.head, continuing,
         {
-          planned: !!validation.advice.coverage,
+          planned: advice.planned,
           text: hints.text,
         },
       );

@@ -7,6 +7,7 @@ import { projectKey, assertProject } from '../../../src/core/projectIdentity.js'
 import type { ValidationSummary } from '../../../src/core/validationPolicy.js';
 import type { PageAction } from '../../../src/core/validation916/mcp.js';
 import { verificationFeedback, type Check } from '../../../src/core/verification.js';
+import { uncertainStation, unverifiedPlayer } from '../../../src/core/verification914/viewport.js';
 import { staticSite, SiteCache } from '../../../src/core/verification914/site.js';
 import { canonicalPath } from '../../../src/core/windowsPaths.js';
 import { bounded } from '../preview.js';
@@ -90,7 +91,21 @@ const labels: Record<string, string> = {
   键盘: '键盘抽查',
 };
 
-function pageReport(checks: Check[]) {
+function pageFeedback(checks: Check[], repeat: boolean) {
+  const evidence = verificationFeedback(checks);
+  // Match only fixed limitations of the host probe. Preserve actual failures
+  // separately and never ask for changes just to make a probe work.
+  const skipped = (name: string, detail: string) =>
+    checks.some((c) => c.state === 'skipped' && c.name === name && c.detail === detail);
+  const gaps: string[] = [];
+  if (skipped('页面验收 · 播放', unverifiedPlayer)) gaps.push('交互未获核实');
+  if (skipped('页面验收 · 频道', uncertainStation)) gaps.push('频道读数未获核实');
+  if (!gaps.length) return evidence;
+  const next = repeat ? '按要求重复验证。' : '勿为抽查改控件或反复重试。';
+  return evidence + '\n' + gaps.join('，') + '。' + next + '必测项按原权限补验，其余标未验。';
+}
+
+function pageReport(checks: Check[], errors: string) {
   const passed: string[] = [];
   for (const c of checks) {
     if (c.state !== 'passed') continue;
@@ -100,7 +115,6 @@ function pageReport(checks: Check[]) {
     if (Object.hasOwn(labels, key))
       passed.push(key === '键盘' && c.detail?.startsWith('Tab ') ? '仅Tab焦点' : labels[key]);
   }
-  const errors = verificationFeedback(checks);
   const scope = checks
     .find((c) => c.name === '静态入口与本地资源')
     ?.detail?.split(' · ')
@@ -187,7 +201,8 @@ export function createPageSession({
       if (!checks.length) throw Error();
       await confirmVersion();
       const results = [site, ...checks];
-      const text = pageReport(results);
+      const failures = pageFeedback(results, repeat);
+      const text = pageReport(results, failures);
       const failed = results.some((c) => c.state === 'failed');
       const reusable =
         results.every((c) => c.state === 'passed') &&
@@ -195,7 +210,7 @@ export function createPageSession({
       checking = false;
       if (failed) stats.failures++;
       if (!reusable && !failed) stats.incomplete++;
-      prior = { version, at: performance.now(), text, failures: verificationFeedback(results), reusable };
+      prior = { version, at: performance.now(), text, failures, reusable };
       report();
       return text;
     } catch (error) {

@@ -5,6 +5,7 @@ import { existsSync, linkSync, mkdirSync, realpathSync, rmSync, symlinkSync, wri
 import { join } from 'node:path';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { openPageTool, pageArgs, supportsPageTool } from '../src/core/validation916/mcp.js';
+import { uncertainStation, unverifiedPlayer } from '../src/core/verification914/viewport.js';
 import { createPageSession } from '../desktop/electron/workSessions/pageTool.js';
 import { pageResources } from '../desktop/electron/projectPreview.js';
 import { type ValidationSummary } from '../src/core/validationPolicy.js';
@@ -93,6 +94,64 @@ describe('authorised in-turn checks', () => {
     await call('check');
     expect(check).toHaveBeenCalledTimes(2);
     expect(summary.livePage?.incomplete).toBe(2);
+  });
+  it('distinguishes an unsupported interaction from a bug without hiding mandatory tests', async () => {
+    const { call, check, summary } = setup(false, [
+      { name: '页面验收 · 布局', state: 'passed' },
+      { name: '页面验收 · 播放', state: 'skipped', detail: unverifiedPlayer },
+    ]);
+    const first = await call('check');
+    expect(first).toContain('缺项 页面验收 · 播放');
+    expect(first).toContain('交互未获核实');
+    expect(first).toContain('必测');
+    expect(await call('failures')).toContain('交互未获核实');
+    expect(first).not.toContain('音频活动与暂停');
+    expect(summary.livePage?.failures).toBe(0);
+    expect(summary.livePage?.incomplete).toBe(1);
+    expect(check).toHaveBeenCalledTimes(1);
+    await call('recheck');
+    expect(check).toHaveBeenCalledTimes(2);
+  });
+  it('identifies unreadable station controls without encouraging UI changes for a probe', async () => {
+    const { call, summary } = setup(false, [
+      { name: '页面验收 · 频道', state: 'skipped', detail: uncertainStation },
+      { name: '页面验收 · 布局', state: 'failed', detail: '横向溢出 · 390×844 浅 20 像素' },
+    ]);
+    const first = await call('check');
+    expect(first).toContain('频道读数未获核实');
+    expect(first).toContain('勿为抽查改控件');
+    expect(first).toContain('必测项');
+    expect(first).toContain('390×844 浅 20 像素');
+    expect(first).not.toContain('切台还原');
+    expect(await call('failures')).toContain('频道读数未获核实');
+    expect(summary.livePage?.failures).toBe(1);
+  });
+  it('keeps a requested repeated radio test and never emits page-authored skip instructions', async () => {
+    const gap = { name: '页面验收 · 频道', state: 'skipped' as const, detail: uncertainStation };
+    const { call, check } = setup(true, [gap]);
+    expect(await call('check')).toContain('按要求重复验证');
+    expect(await call('check')).not.toContain('反复重试');
+    expect(check).toHaveBeenCalledTimes(2);
+    const other = setup(false, [
+      { ...gap, name: '页面验收 · 曲目' },
+      { ...gap, detail: uncertainStation + ' PRIVATE' },
+      { ...gap, state: 'failed' },
+    ]);
+    expect(await other.call('check')).not.toMatch(/频道读数未获核实|PRIVATE/);
+  });
+  it('keeps requested repetitions even when the probe cannot interact', async () => {
+    const { call } = setup(true, [{ name: '页面验收 · 播放', state: 'skipped', detail: unverifiedPlayer }]);
+    const result = await call('check');
+    expect(result).toContain('按要求重复验证');
+    expect(result).not.toContain('反复重试');
+  });
+  it('does not use a safety skip hint for a real player failure or arbitrary text', async () => {
+    const { call } = setup(false, [
+      { name: '页面验收 · 播放', state: 'failed', detail: unverifiedPlayer },
+      { name: '页面验收 · 播放', state: 'skipped', detail: unverifiedPlayer + ' PRIVATE' },
+    ]);
+    expect(await call('check')).not.toMatch(/交互未获核实|PRIVATE/);
+    expect(await call('failures')).toContain('失败 页面验收 · 播放');
   });
   it('never caches a failure, reports bounded measured evidence, not diagnostics', async () => {
     const { call, check, summary } = setup(false, [

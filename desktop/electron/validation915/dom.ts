@@ -21,12 +21,13 @@ export interface Scene {
   focusVisible: boolean;
 }
 
-export function inspect(adjust?: 'zero' | 'restore'): Scene | undefined {
+export function inspect(closedHelp: boolean, adjust?: 'zero' | 'restore'): Scene | undefined {
   const trim = (s?: string | null) => s?.replace(/\s+/g, ' ').trim() ?? '';
   const risky = /登录|注册|退出登录|付款|支付|付费|转账|删除|注销|上传|下载|发布|下单|购买|会员|解锁|收费|充值|订阅|分享|授权|试用|银行卡|账户|账号|密码|验证码|隐私|清空记录|提交|重置|[￥$€£]|\b(?:sign[ -]?(?:in|out|up)|log[ -]?(?:in|out)|checkout|pay|paid|payment|purchase|buy|upload|download|publish|premium|vip|unlock|subscribe|trial|share|account|password|delete|submit|reset)\b/i;
   const text = document.body?.innerText ?? '';
   if (!text || text.length > 40000 || risky.test(text) || risky.test(document.title) ||
-      document.querySelector('form,[form],[formaction],[contenteditable],textarea,select,dialog[open],[role=dialog]:not([hidden]),a[href],[download],[popover],[popovertarget],iframe,object,embed,input:not([type=range],[type=search])')) return;
+      (!closedHelp && document.querySelector('form')) ||
+      document.querySelector('[form],[formaction],[contenteditable],textarea,select,dialog[open],[role=dialog]:not([hidden]),a[href],[download],[popover],[popovertarget],iframe,object,embed,input:not([type=range],[type=search])')) return;
   const labels = document.querySelectorAll('[aria-label],[title]');
   if (labels.length > 300 || Array.from(labels).some(el =>
     [el.getAttribute('aria-label'), el.getAttribute('title')].some(v => v && (v.length > 200 || risky.test(v))))) return;
