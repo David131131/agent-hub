@@ -15,15 +15,24 @@ import {
   localRules,
   relative,
   rootRules,
+  rowStamp,
   scanNames,
   type Rules,
 } from './rules.js';
 
 interface Plan {
+  row: NameRow;
   folder: string;
   key: string;
   rules: string;
   files: { path: string; folded: string }[];
+}
+interface PageCursor {
+  row: WeakRef<NameRow>;
+  offset: number;
+  prior: number;
+  query: string;
+  index: number;
 }
 interface Index {
   groups: Plan[];
@@ -56,6 +65,10 @@ export class ProjectFiles {
   private watcher?: FSWatcher;
   private readonly ceiling: number;
   private refreshed = 0;
+  // A list may stop at its first page, before a complete tree exists. Keep
+  // one wide directory to avoid sorting it every time the next page opens.
+  private wide?: { folder: string; row: NameRow; at: number };
+  private cursor?: PageCursor;
   constructor(
     private readonly root: string,
     mode: PerformanceMode = 'auto',
@@ -104,6 +117,8 @@ export class ProjectFiles {
   }
   changed(path?: string, contentOnly = false) {
     this.generation++;
+    this.cursor = undefined;
+    this.wide = undefined;
     if (!path || path.endsWith('.gitignore') || !path.split('/').every(legalPart)) {
       this.dirtyFolders.clear();
       this.tree = undefined;
@@ -208,7 +223,7 @@ export class ProjectFiles {
           if ((chars += path.length) > limits.pathChars) return;
           files.push({ path, folded: fold(path) });
         }
-        groups[at] = { ...old, files };
+        groups[at] = { ...old, files, row };
         updates.set(folder, row);
       }
     } catch {
@@ -223,6 +238,37 @@ export class ProjectFiles {
     this.refreshed = this.rows.size - updates.size;
     this.dirtyFolders.clear();
     return (this.tree = { ...tree, groups, entries, chars });
+  }
+  private async names(
+    folder: string,
+    dir: ReturnType<typeof directory>,
+    rules: Rules,
+    remaining: number,
+    signal: AbortSignal,
+    old?: NameRow,
+  ) {
+    const last = this.wide;
+    if (
+      last?.folder === folder &&
+      performance.now() - last.at < 30_000 &&
+      last.row.count <= remaining &&
+      last.row.stamp === rowStamp(dir, rules)
+    ) {
+      guard(signal);
+      return { row: last.row, limited: false, cached: false };
+    }
+    const generation = this.generation;
+    const result = await scanNames(this.root, folder, dir, rules, remaining, signal, old);
+    const { row } = result;
+    if (
+      !result.limited &&
+      row.count >= 256 &&
+      this.generation === generation &&
+      row.files.reduce((a, n) => a + n.length, 0) + row.dirs.reduce((a, n) => a + n.length, 0) <= 4_000_000
+    ) {
+      this.wide = { folder, row, at: performance.now() };
+    }
+    return result;
   }
   private async *walk(signal: AbortSignal, state: { limited: boolean }): AsyncGenerator<Plan> {
     this.check(signal);
@@ -266,7 +312,7 @@ export class ProjectFiles {
       try {
         dir = directory(this.root, folder);
         rules = localRules(parent, dir, folder);
-        scanned = await scanNames(this.root, folder, dir, rules, remaining, signal, old?.get(folder));
+        scanned = await this.names(folder, dir, rules, remaining, signal, old?.get(folder));
       } catch (error) {
         if (!i) throw error;
         errorFor(error);
@@ -294,7 +340,7 @@ export class ProjectFiles {
         }
         files.push({ path, folded: fold(path) });
       }
-      const group = { folder, key: dir.key, rules: rules.id, files };
+      const group = { folder, key: dir.key, rules: rules.id, files, row };
       groups.push(group);
       yield group;
     }
@@ -329,25 +375,44 @@ export class ProjectFiles {
       }
     };
     if (query.refresh) this.refresh();
+    const generation = this.generation;
+    const key = JSON.stringify([folder, search]);
+    // Resume at the first undisplayed name only for the same validated row
+    // and query. We still check every path about to enter the renderer.
+    const resume = (row: NameRow, prior: number) => {
+      const cursor = this.cursor;
+      if (
+        !cursor ||
+        cursor.offset !== offset ||
+        cursor.prior !== prior ||
+        cursor.query !== key ||
+        cursor.row.deref() !== row ||
+        generation !== this.generation
+      )
+        return 0;
+      matches = offset;
+      return cursor.index;
+    };
+    const savePage = (row: NameRow, prior: number, index: number) => {
+      if (generation === this.generation)
+        this.cursor = { row: new WeakRef(row), prior, index, offset: offset + 100, query: key };
+    };
     if (!search) {
       const rules = localRules(inheritedRules(this.root, folder), start, folder);
-      const { row, limited } = await scanNames(this.root, folder, start, rules, limits.entries, signal);
+      const { row, limited } = await this.names(folder, start, rules, limits.entries, signal);
       state.limited = limited;
-      for (const name of row.dirs) {
-        add(relative(folder, name), true);
-        if (matches % 128 === 0) {
+      for (let i = resume(row, 0); i < row.dirs.length + row.files.length; i++) {
+        const isDir = i < row.dirs.length;
+        const name = isDir ? row.dirs[i] : row.files[i - row.dirs.length];
+        add(relative(folder, name), isDir);
+        if (entries.length > 100) {
+          savePage(row, 0, i);
+          break;
+        }
+        if ((i + 1) % 128 === 0) {
           await setImmediate();
           guard(signal);
         }
-        if (entries.length > 100) break;
-      }
-      for (const name of row.files) {
-        add(relative(folder, name), false);
-        if (matches % 128 === 0) {
-          await setImmediate();
-          guard(signal);
-        }
-        if (entries.length > 100) break;
       }
     } else {
       const pattern = fold(search),
@@ -359,7 +424,9 @@ export class ProjectFiles {
           tick = performance.now();
         }
         guard(signal);
-        for (const { path, folded } of group.files) {
+        const prior = matches;
+        for (let i = resume(group.row, prior); i < group.files.length; i++) {
+          const { path, folded } = group.files[i];
           if (path.startsWith(prefix) && folded.includes(pattern)) {
             add(path, false);
             if (matches % 128 === 0) {
@@ -367,7 +434,10 @@ export class ProjectFiles {
               guard(signal);
             }
           }
-          if (entries.length > 100) break;
+          if (entries.length > 100) {
+            savePage(group.row, prior, i);
+            break;
+          }
         }
         if (entries.length > 100) break;
       }

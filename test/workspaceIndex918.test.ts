@@ -367,3 +367,42 @@ it('tracks in-flight validation before a worker starts, without cancelling anoth
   index.dispose();
   expect([...dirs, text].every((g) => !g.current())).toBe(true);
 });
+
+it('continues a wide folder across folders, files and filtered pages, without carrying a cursor to an unrelated search', async () => {
+  for (let i = 0; i < 5; i++) folder('group-' + i);
+  for (let i = 0; i < 330; i++) add('gen-' + i + '.ts');
+  const index = files();
+  const load = async (search: string, offset: number) =>
+    (await index.list({ search, offset }, signal())).entries.map((f) => f.path);
+  const names = Array.from({ length: 330 }, (_, i) => 'gen-' + i + '.ts');
+  const whole = [...Array.from({ length: 5 }, (_, i) => 'group-' + i), ...names];
+  expect(await load('', 0)).toEqual(whole.slice(0, 100));
+  expect(await load('', 100)).toEqual(whole.slice(100, 200));
+  expect(await load('gen-', 0)).toEqual(names.slice(0, 100));
+  expect(await load('gen-', 100)).toEqual(names.slice(100, 200));
+  expect(await load('gen-1', 100)).toEqual(names.filter((n) => n.startsWith('gen-1')).slice(100));
+  expect(await load('gen-', 200)).toEqual(names.slice(200, 300));
+  expect(await load('gen-', 300)).toEqual(names.slice(300));
+  expect(await load('', 200)).toEqual(whole.slice(200, 300));
+  expect(await load('', 300)).toEqual(whole.slice(300));
+});
+it('revalidates paths at page boundaries, notices a changed rule and does not re-use a removed directory', async () => {
+  folder('src');
+  add('first.ts');
+  add('second.ts');
+  for (let i = 0; i < 405; i++) add('src/doc-' + i + '.ts');
+  const index = files();
+  const page = (offset: number) =>
+    index.list({ offset, search: '.ts' }, signal()).then((r) => r.entries.map((e) => e.path));
+  expect((await page(0)).at(-1)).toBe('src/doc-97.ts');
+  expect((await page(100))[0]).toBe('src/doc-98.ts');
+  // Adding a hard link outside the scanned tree does not touch the parent directory's stamp.
+  linkSync(join(root, 'src/doc-198.ts'), join(home, 'link-to-next'));
+  expect((await page(200))[0]).toBe('src/doc-199.ts');
+  add('src/.gitignore', 'doc-299.ts\n');
+  expect((await page(300))[0]).toBe('src/doc-300.ts');
+  renameSync(join(root, 'src'), join(home, 'oldsrc'));
+  folder('src');
+  add('src/a.ts');
+  expect(await page(0)).toEqual(['first.ts', 'second.ts', 'src/a.ts']);
+});

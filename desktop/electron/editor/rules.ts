@@ -69,6 +69,10 @@ export function sameDirectory(root: string, path: string, dir: Dir) {
   return stamp(fresh.stats) === stamp(dir.stats);
 }
 export const limits = { entries: 200_000, directories: 12_000, bytes: 256 * 1024 * 1024, pathChars: 20_000_000 };
+export function rowStamp(dir: Dir, rules: Rules) {
+  return digest(stamp(dir.stats) + '\0' + dir.key + '\0' + rules.id);
+}
+
 export async function scanNames(
   root: string,
   folder: string,
@@ -78,7 +82,7 @@ export async function scanNames(
   signal: AbortSignal,
   prev?: NameRow,
 ) {
-  const signature = digest(stamp(dir.stats) + '\0' + dir.key + '\0' + rules.id);
+  const signature = rowStamp(dir, rules);
   const nested = folder ? folder.split('/').length : 0;
   const result: NameRow = { stamp: signature, count: 0, dirs: [], files: [] };
   const accept = (name: string, isDir: boolean) => {
