@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { mkdirSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
@@ -11,7 +11,7 @@ const shared = {
   platform: 'node',
   target: 'node20',
   sourcemap: true,
-  external: ['electron'],
+  external: ['electron', 'node-pty'],
   logLevel: 'info',
 };
 
@@ -33,3 +33,24 @@ await build({
   outfile: resolve(outDir, 'preload.cjs'),
   format: 'cjs',
 });
+
+// node-pty locates its binding relative to lib/ and needs a real executable
+// on macOS. Never ship another architecture or copy the developer module tree.
+const src = resolve(root, 'node_modules/node-pty');
+const dst = resolve(outDir, 'pty');
+const pre = 'prebuilds/' + process.platform + '-' + process.arch;
+const binary = existsSync(resolve(src, pre, 'pty.node')) ? pre : 'build/Release';
+rmSync(dst, {recursive:true, force:true});
+if (existsSync(resolve(src, binary, 'pty.node'))) {
+  for (const part of ['LICENSE', 'package.json', 'lib', binary]) {
+    cpSync(resolve(src, part), resolve(dst, part), {
+      recursive:true,
+      filter:file => !/\.(?:map|ts|pdb)$|\.test\.js$|[/\\](?:obj|obj\.target|test|fixtures)$/.test(file),
+    });
+  }
+  if (process.platform === 'darwin') chmodSync(resolve(dst, binary, 'spawn-helper'), 0o755);
+} else if (['darwin','win32'].includes(process.platform)) {
+  throw Error('Missing local PTY binary for ' + process.platform + '-' + process.arch);
+} else {
+  console.warn('Native terminal unavailable. Install node-pty for this platform to enable it.');
+}

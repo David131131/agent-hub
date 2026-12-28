@@ -30,6 +30,27 @@ export interface EditorFile {
   bom: boolean;
   readOnly?: 'mixed' | 'permissions';
 }
+export interface ContentQuery {
+  text: string;
+  matchCase: boolean;
+  wholeWord: boolean;
+}
+export interface CodeLocation {
+  path: string;
+  line: number;
+  column: number;
+  length?: number;
+}
+export interface ContentMatch extends CodeLocation {
+  excerpt: string;
+  offset: number;
+  length: number;
+}
+export interface ContentResults {
+  matches: ContentMatch[];
+  files: number;
+  truncated: boolean;
+}
 export interface EditorWrite {
   path: string;
   /** null is exclusive creation in an existing folder. */
@@ -41,10 +62,12 @@ export type EditorFailure =
   | 'permissions' | 'mixed' | 'stale' | 'busy' | 'io';
 export type EditorCommand =
   | { type: 'activity'; source: EditorSource; live: LiveFileTarget; path?: string }
+  | { type: 'search'; source: EditorSource; query: ContentQuery }
   | { type: 'list'; source: EditorSource; query: EditorQuery }
   | { type: 'read'; source: EditorSource; path: string }
   | { type: 'save'; source: EditorSource; input: EditorWrite };
 export type EditorResult = { ok: false; error: EditorFailure }
+  | { ok: true; content: ContentResults }
   | { ok: true; activity: string[] } | { ok: true; listing: EditorListing } | { ok: true; file: EditorFile };
 export interface EditorClient {
   editor?(command: EditorCommand): Promise<EditorResult>;

@@ -32,10 +32,24 @@ const runId = z.string().regex(/^\d{8}-\d{6}-[a-f0-9]{4}$/);
 const editorPath = path.refine(name => !/[\\\x00-\x1f\x7f]/.test(name) &&
   !/^[a-z]:/i.test(name) && name.split('/').every(p => p && p !== '.' && p !== '..'));
 const projectSource = z.object({ dir: path, projectKey: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+const terminalSession = projectSource.extend({id:z.string().uuid()});
+const size = {cols:z.number().int().min(2).max(500), rows:z.number().int().min(1).max(180)};
+const terminalCommand = z.discriminatedUnion('type', [
+  terminalSession.extend({type:z.literal('open'),...size}),
+  terminalSession.extend({type:z.literal('resize'),...size}),
+  terminalSession.extend({type:z.literal('input'),data:z.string().min(1).max(32768)}),
+  terminalSession.extend({type:z.literal('ack'),count:z.number().int().positive().max(1024*1024)}),
+  terminalSession.extend({type:z.literal('close')}),
+]);
 const editorSource = projectSource.extend({
   candidate: z.object({ runId, head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/) }).strict().optional(),
 });
 const editorCommand = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('search'), source: editorSource,
+    query: z.object({
+      text: z.string().min(1).max(160).regex(/^[^\0\r\n]+$/), matchCase:z.boolean(), wholeWord:z.boolean(),
+    }).strict(),
+  }).strict(),
   z.object({ type: z.literal('list'), source: editorSource,
     query: z.object({
       folder: z.union([editorPath, z.literal('')]).optional(),
@@ -128,6 +142,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   ],
   updateProject: [z.object({ dir: path, name: id.optional(), context }).strict()],
   deleteProject: [path, z.boolean().optional()],
+  terminal: [terminalCommand],
   editor: [editorCommand],
   editorDirty: [z.boolean()],
   workspaceSearch: [z.object({

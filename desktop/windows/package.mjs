@@ -15,14 +15,14 @@ const output = join(root, 'dist');
 mkdirSync(output, { recursive: true });
 const stage = mkdtempSync(join(output, '.windows-'));
 try {
-  // Stage only production bundles. No developer settings, node_modules, source maps or credentials.
+  // Stage only production bundles. Include only the staged PTY runtime, never the development dependency tree.
   const app = join(stage, 'app');
   mkdirSync(app);
   writeFileSync(
     join(app, 'package.json'),
     JSON.stringify({ name, productName: 'Agent Hub', version, description, author: 'Agent Hub', main, type: 'module' }),
   );
-  for (const path of ['dist', 'dist-electron/main.mjs', 'dist-electron/preload.cjs']) {
+  for (const path of ['dist', 'dist-electron/main.mjs', 'dist-electron/preload.cjs', 'dist-electron/pty']) {
     cpSync(join(desktop, path), join(app, path), { recursive: true });
   }
   const helper = join(stage, 'AgentHubUpdate.exe');

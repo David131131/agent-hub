@@ -162,6 +162,12 @@ const api: HubClient = {
   } : {}),
   projectStatus: (dir,key) => ipcRenderer.invoke('hub:projectStatus', dir, key),
   projectOverview: () => ipcRenderer.invoke('hub:projectOverview'),
+  terminal: command => ipcRenderer.invoke('hub:terminal',command),
+  onTerminal: fn => {
+    const listener = (_: Electron.IpcRendererEvent, value: import('../src/shared/development.js').TerminalEvent) => fn(value);
+    ipcRenderer.on('hub:terminalOutput',listener);
+    return () => ipcRenderer.removeListener('hub:terminalOutput',listener);
+  },
   editor: command => ipcRenderer.invoke('hub:editor', command),
   editorDirty: dirty => ipcRenderer.invoke('hub:editorDirty', dirty),
   workspaceSearch: query => ipcRenderer.invoke('hub:workspaceSearch', query),

@@ -4,6 +4,7 @@ import { createGoalInbox } from './goalNotifications/index.js';
 import type { GoalInboxAction } from '../src/shared/goals.js';
 import { LeadCoordinator } from './coordination.js';
 import { checkLocalPage } from './batch914/index.js';
+import { ProjectTerminals } from './development/terminal.js';
 import { editorCommand } from './editorCommands.js';
 import type { EditorCommand } from '../src/shared/editor.js';
 import { ProjectStatus } from './projectStatus.js';
@@ -505,6 +506,25 @@ const results = new ArtifactActions(sessions, () => {
   return mainWindow;
 });
 
+const terminals = new ProjectTerminals({
+  root:dir => sessions.previewRoot(dir),
+  focused:()=>!!mainWindow?.isFocused() && !quitting && !updates.installing,
+  confirm:async root=>{
+    const win = mainWindow;
+    if (!win || win.isDestroyed() || !win.isVisible() || quitting) return false;
+    const {response} = await dialog.showMessageBox(win, {
+      type:'warning', message:tr("在此项目中打开本地终端？"),
+      detail:root + '\n\n' + tr("仅在信任此项目时继续。你输入的命令将以当前用户的权限运行，可以访问本机文件和网络。终端与 Agent 独立，内容不会自动发给成员。"),
+      buttons:[tr("取消"), tr("打开终端")], defaultId:0, cancelId:0,
+    });
+    return response===1 && mainWindow===win && !win.isDestroyed() && win.isVisible() && !quitting;
+  },
+  emit:event=>{
+    const wc = mainWindow?.webContents;
+    if (wc && !wc.isDestroyed() && !wc.isCrashed()) wc.send('hub:terminalOutput', event);
+  },
+});
+
 let pendingWrites = 0;
 let editorDirty = false;
 let savingFiles = 0;
@@ -526,6 +546,7 @@ const updates = new AppUpdates({
   },
   assertIdle: () => {
     if (quitting || !mainWindow || mainWindow.isDestroyed()) throw new Error('请先打开 Agent Hub。');
+    if (terminals.busy) throw Error(tr("请先关闭工作区终端。"));
     if (editorDirty || savingFiles) throw Error(tr("请先保存或关闭编辑器中未保存的文件。"));
     if (pendingWrites || sessions.busy || sessions.applyingReview || pendingReviews.size)
       throw new Error('有项目正在运行或保存改动，请完成后再安装。');
@@ -627,6 +648,7 @@ function createWindow() {
   win.on('leave-full-screen', syncFullscreen);
   win.webContents.on('dom-ready', syncFullscreen);
   const closeTrials = (reason: string) => {
+    terminals.close();
     repairs.interruptInteractive(reason);
     void trials.closeAll(reason + '，试运行已停止。请重新授权启动。');
   };
@@ -808,6 +830,7 @@ function registerIpc() {
         ({role,id,content:content.length > 2000 ? content.slice(0,2000)+'…' : content})),
     };
   });
+  handle('hub:terminal', (_e, command) => terminals.handle(command));
   handle('hub:editorDirty', (_e, dirty: boolean) => { editorDirty = dirty; });
   handle('hub:editor', async (_e, command: EditorCommand) => {
     if (command.type === 'save') savingFiles++;
@@ -932,6 +955,7 @@ function registerIpc() {
       work.forget(dir);
       browserCenter.forget(dir);
       desktopChecks.forget(dir);
+      terminals.close(dir);
       await trials.stopProject(dir);
       const trash = (target: string) => shell.trashItem(target);
       const trashChats = moveToTrash ? prepareWorkspaceTrash(dir) : undefined;
@@ -1607,6 +1631,7 @@ else {
   app.once('will-quit', () => {
     browserCenter.forget();
     desktopChecks.forget();
+    terminals.close();
     trials.closeAll();
     desktop?.dispose();
     tray?.destroy();

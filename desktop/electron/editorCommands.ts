@@ -1,3 +1,4 @@
+import { searchContent } from './editor/search.js';
 import { realpath } from 'node:fs/promises';
 import { assertProject } from '../../src/core/projectIdentity.js';
 import { checkCandidate, reviewRecord } from '../../src/core/review.js';
@@ -71,7 +72,9 @@ export async function editorCommand(
   try { base = await resolve(); } catch { return stale; }
   let value: EditorResult;
   try {
-    value = command.type === 'list'
+    value = command.type === 'search'
+      ? {ok:true,content:await searchContent(base,command.query)}
+      : command.type === 'list'
       ? {ok:true,listing:await listEditorFiles(base,command.query)}
       : {ok:true,file:await readEditorFile(base,command.path)};
   } catch(e) { return {ok:false,error:editorFailure(e)}; }

@@ -10,7 +10,13 @@ const directoryLimit = 512;
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 const fold = (text: string) => text.normalize('NFC').toLowerCase();
 
-export async function listEditorFiles(root: string, query: EditorQuery): Promise<EditorListing> {
+export function listEditorFiles(root: string, query: EditorQuery): Promise<EditorListing> {
+  return scan(root, query);
+}
+export function indexForSearch(root: string, signal: AbortSignal) {
+  return scan(root, {}, signal);
+}
+async function scan(root: string, query: EditorQuery, full?: AbortSignal): Promise<EditorListing> {
   const { folder = '', search = '', offset = 0 } = query;
   if (typeof search !== 'string' || search.length > maxPath || !Number.isSafeInteger(offset) || offset < 0)
     fail('restricted');
@@ -22,6 +28,7 @@ export async function listEditorFiles(root: string, query: EditorQuery): Promise
   let examined = 0;
   // Count even excluded entries. A page is a slice of a bounded, sorted scan, never a recursive readdir.
   for (let i = 0; i < queue.length && examined < scanLimit; i++) {
+    if (full?.aborted) fail('stale');
     const item = queue[i];
     if (i && i % 16 === 0) await setImmediate();
     try {
@@ -36,6 +43,7 @@ export async function listEditorFiles(root: string, query: EditorQuery): Promise
           }
           if (++examined % 128 === 0) {
             await setImmediate();
+            if (full?.aborted) fail('stale');
             if (directory(root, item.path).key !== dir.key) fail('stale');
           }
           if (!legalPart(entry.name) || entry.isSymbolicLink()) continue;
@@ -54,7 +62,7 @@ export async function listEditorFiles(root: string, query: EditorQuery): Promise
             throw error;
           }
           if (!stats) continue;
-          if (needle && stats.isDirectory()) {
+          if ((full || needle) && stats.isDirectory()) {
             if (queue.length < directoryLimit)
               queue.push({ path, key: dir.key + '/' + identity(stats), depth: item.depth + 1 });
             else truncated = true;
@@ -81,6 +89,7 @@ export async function listEditorFiles(root: string, query: EditorQuery): Promise
         ? -1
         : 1,
   );
+  if (full) return { entries: found, truncated };
   const result: EditorListing = { entries: found.slice(offset, offset + page) };
   if (offset + page < found.length) result.nextOffset = offset + page;
   if (truncated) result.truncated = true;

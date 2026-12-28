@@ -31,11 +31,12 @@ import type { UpdateAction, UpdateState } from './updates.js';
 import type { DesktopCommand, DesktopStatus, ProgressUpdate } from './desktop.js';
 import type { ArtifactClient } from './artifacts.js';
 export interface SnapshotSummary { runId:string; created:number; size:number; count:number; pinned?:boolean }
+import type { DeveloperClient } from './development.js';
 import type { EditorClient } from './editor.js';
 
 import type { ReferenceClient } from './references.js';
 
-export interface HubClient extends ReferenceClient, EditorClient, Partial<import('./goals.js').GoalInboxClient>, DevPreviewClient, ArtifactClient, Partial<import('./workSessions.js').WorkClient>, Partial<import('./consultations.js').ConsultationClient> {
+export interface HubClient extends ReferenceClient, EditorClient, DeveloperClient, Partial<import('./goals.js').GoalInboxClient>, DevPreviewClient, ArtifactClient, Partial<import('./workSessions.js').WorkClient>, Partial<import('./consultations.js').ConsultationClient> {
   coordinate?:import('./coordination.js').CoordinationClient['coordinate'];
   leadDraft?(dir:string, cid:string, value?:string):Promise<string>;
   artifactSnapshots?(dir:string):Promise<SnapshotSummary[]>;
