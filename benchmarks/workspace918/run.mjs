@@ -8,8 +8,10 @@ import { generate, sizes } from './fixtures.mjs';
 import { collect } from './compare.mjs';
 
 const [baseline, run, profile = 'paired'] = process.argv.slice(2);
-if (!baseline || !run || process.argv.length > 5 || !['paired', 'retention', 'soak'].includes(profile)) {
-  console.error('Usage: node benchmarks/workspace918/run.mjs /path/to/v0.9.17 /path/to/lab [paired|retention|soak]');
+if (!baseline || !run || process.argv.length > 5 || !['paired', 'retention', 'soak', 'teardown'].includes(profile)) {
+  console.error(
+    'Usage: node benchmarks/workspace918/run.mjs /path/to/v0.9.17 /path/to/lab [paired|retention|soak|teardown]',
+  );
   process.exit(2);
 }
 assert.equal(process.platform, 'darwin', 'This runner requires hidden background windows on macOS.');
@@ -27,7 +29,7 @@ for (const id of ['917', '918']) {
 assert(existsSync(join(root, 'desktop/dist-electron/workspace-index.cjs')));
 const lab = resolve(run);
 if (!existsSync(lab)) mkdirSync(lab, { mode: 0o700 });
-const corpus = profile === 'soak' ? realpathSync(lab) : join(realpathSync(lab), 'corpus');
+const corpus = ['soak', 'teardown'].includes(profile) ? realpathSync(lab) : join(realpathSync(lab), 'corpus');
 const directory = join(realpathSync(lab), 'results');
 if (!existsSync(directory)) mkdirSync(directory, { mode: 0o700 });
 const pairs = [
@@ -46,6 +48,8 @@ if (profile === 'paired') {
     for (let i = 0; i < reps; i++)
       for (const id of i % 2 ? [918, 917] : [917, 918]) runs.push([id, mode, param, `round1-${id}-${mode}`]);
   }
+} else if (profile === 'teardown') {
+  runs.push([918, 'teardown', '', 'teardown-918']);
 } else if (profile === 'soak') {
   for (const id of [917, 918]) runs.push([id, 'soak', '14400', `soak-${id}`]);
 } else {
@@ -53,7 +57,7 @@ if (profile === 'paired') {
 }
 const output = (name) => join(directory, name + '.jsonl');
 for (const [, , , name] of runs) assert(!existsSync(output(name)), 'Results already exist for ' + name);
-if (profile !== 'soak' && !existsSync(corpus)) {
+if (!existsSync(corpus)) {
   mkdirSync(corpus, { mode: 0o700 });
   for (const n of sizes) generate(corpus, n);
 }
@@ -71,6 +75,21 @@ for (const [id, mode, param, name] of runs) {
   });
   if (done.error) throw done.error;
   assert.equal(done.status, 0, mode + ' did not complete');
+  if (mode === 'teardown' || mode === 'soak') {
+    const rows = readFileSync(output(name), 'utf8')
+      .trim()
+      .split('\n')
+      .map((s) => JSON.parse(s));
+    assert.equal(rows.at(-1)?.metric, 'complete');
+    if (mode === 'teardown') assert.equal(rows.find((r) => r.metric === 'destroyed')?.terminals, 2);
+    else {
+      const closed = rows.find((r) => r.metric === 'closed');
+      assert.deepEqual([closed?.children, closed?.terminals, closed?.previews], [3, 2, 1]);
+      assert.equal(rows.filter((r) => r.metric === 'steady').length, 240);
+      assert.equal(rows.filter((r) => r.metric === 'busyInput').length, 2400);
+      assert.equal(rows.findLast((r) => r.metric === 'burst')?.events, 28800);
+    }
+  }
 }
 if (profile === 'paired')
   console.log(

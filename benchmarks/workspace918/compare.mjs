@@ -91,15 +91,36 @@ export function stressReport(data) {
     assert.equal(s.row, i);
     assert.equal(bursts[i].events, 120 * (i + 1));
   }
+  // A long sleep can add many minutes of wall time to just one cycle.
+  // Preserve all raw samples. Only use equal-duration pairs for activity ratios.
+  const interrupted = new Set();
+  let cycle = 0;
+  for (const row of data) {
+    if (row.metric === 'suspend' || row.metric === 'resume') interrupted.add(cycle);
+    if (row.metric === 'steady') cycle++;
+  }
   let last = base;
   const points = steady.map((s) => {
     const duration = s.seconds - (last.seconds ?? 0);
     assert(duration > 0);
-    const cpu = rounded(((s.cumulative - last.cumulative) * 100) / duration);
+    const secondsCPU = s.cumulative - last.cumulative;
+    const cpu = rounded((secondsCPU * 100) / duration);
+    const wall = s.wall - (last.wall ?? 0);
     const delta = s.requests - last.requests;
     last = s;
     return {
       seconds: s.seconds,
+      ...(s.mode === 'soak'
+        ? {
+            duration: rounded(duration),
+            wall: rounded(wall),
+            secondsCPU,
+            gap:
+              interrupted.has(s.row) ||
+              ![duration, wall].every((t) => t >= 59 && t <= 75) ||
+              Math.abs(wall - duration) > 5,
+          }
+        : {}),
       cpu,
       rss: s.rss,
       heap: s.heap,
@@ -129,6 +150,28 @@ export function stressReport(data) {
     tabSwitch: numbers(pick('tabSwitch')),
     closed: closed.map(({ children, terminals, previews }) => ({ children, terminals, previews })),
     points,
+  };
+}
+
+export function compareCycles(reports) {
+  assert.equal(reports.length, 2);
+  const cycles = Math.min(...reports.map((r) => r.points.length));
+  const rows = Array.from({ length: cycles }, (_, i) => i);
+  const paired = rows.filter((i) => reports.every((r) => r.points[i].gap === false));
+  const comparable = new Set(paired);
+  return {
+    cycles,
+    matched: paired.length,
+    excluded: rows.filter((i) => !comparable.has(i)).map((i) => i + 1),
+    versions: reports.map((r) => {
+      if (!paired.length) return {};
+      const sum = (key) => paired.reduce((n, i) => n + r.points[i][key], 0);
+      return {
+        cpu: rounded((sum('secondsCPU') * 100) / sum('duration')),
+        ipc: sum('ipc'),
+        memory: distribution(paired.map((i) => r.points[i].rss)),
+      };
+    }),
   };
 }
 
@@ -219,11 +262,13 @@ export function collect(root, label, build, soakLabel = 'soak') {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [dir, label = 'round1', soak = 'soak'] = process.argv.slice(2);
   assert(dir, 'Usage: node benchmarks/workspace918/compare.mjs RESULTS_DIR [PREFIX] [SOAK_PREFIX]');
-  console.log(
-    JSON.stringify(
-      [917, 918].map((build) => collect(dir, label, build, soak)),
-      null,
-      2,
-    ),
-  );
+  const profiles = [917, 918].map((build) => collect(dir, label, build, soak));
+  if (profiles.every((p) => p.soak)) {
+    const comparison = compareCycles(profiles.map((p) => p.soak));
+    profiles.forEach((p, i) => {
+      const { versions, ...stats } = comparison;
+      p.soak.comparable = { ...stats, ...versions[i] };
+    });
+  }
+  console.log(JSON.stringify(profiles, null, 2));
 }

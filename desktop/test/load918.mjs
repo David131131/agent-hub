@@ -2,7 +2,7 @@
 // with physical fixture files, synthetic work events and no model connection.
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
-import { statSync, realpathSync, writeFileSync, copyFileSync, constants, mkdirSync } from 'node:fs';
+import { readdirSync, statSync, realpathSync, writeFileSync, copyFileSync, constants, mkdirSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { spawn } from 'node:child_process';
 const now = () => performance.now();
@@ -235,6 +235,33 @@ async function stress({ api, win, wc, lag, write, call, wait, input, stats, plac
   };
   await send("printf 'connected 918\\n'\r");
   await until(`document.querySelector('[data-pty="2"] .xterm-rows')?.innerText.includes("connected 918")`);
+  if (mode === 'teardown') {
+    // These PIDs belong to this fixture's two real PTYs. Observe only.
+    const shells = () =>
+      readdirSync(dir).flatMap((name) => {
+        const match = name.match(/^test-terminal-(\d+)\.pid$/);
+        return match && Number(match[1]) > 1 ? [Number(match[1])] : [];
+      });
+    await send('printf ready > test-terminal-$$.pid\r');
+    await waitFor(() => shells().length === 2, 'shells started');
+    const pids = shells();
+    win.destroy();
+    await waitFor(() => wc.isDestroyed(), 'web contents released');
+    await waitFor(
+      () =>
+        pids.every((pid) => {
+          try {
+            process.kill(pid, 0);
+            return false;
+          } catch (e) {
+            return e.code === 'ESRCH';
+          }
+        }),
+      'both PTYs released after destruction',
+    );
+    write({ metric: 'destroyed', terminals: pids.length });
+    return;
+  }
   await tool('run');
   const entry = '[data-ade-run] select';
   await until(get(entry) + '?.querySelector("option[value=\\"html:index.html\\"]")');
@@ -275,6 +302,7 @@ async function stress({ api, win, wc, lag, write, call, wait, input, stats, plac
     return { info, proc, count: 0, closed: new Promise((res) => proc.once('exit', res)) };
   });
   const progress = () =>
+    !wc.isDestroyed() &&
     wc.send('hub:workChanged', dir, { ...streams[0].info, others: streams.slice(1).map((s) => s.info) });
   for (const item of streams)
     item.proc.stdout.on('data', (data) => {
@@ -361,7 +389,7 @@ async function stress({ api, win, wc, lag, write, call, wait, input, stats, plac
     for (const item of streams) item.proc.stdin.end();
     const exits = await Promise.all(streams.map((s) => s.closed));
     assert.deepEqual(exits, [0, 0, 0]);
-    wc.send('hub:workChanged', dir);
+    if (!wc.isDestroyed()) wc.send('hub:workChanged', dir);
   }
   await button('停止运行');
   await waitFor(() => !locate(), 'release preview');

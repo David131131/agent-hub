@@ -1,6 +1,6 @@
 // Same hidden Electron harness for the reference and candidate builds. No global
 // shortcuts, no clipboard, no real user data or model credentials.
-import { app, dialog, ipcMain } from 'electron';
+import { app, dialog, ipcMain, powerMonitor } from 'electron';
 import { isolatedDesktop } from './isolatedDesktop.mjs';
 import { editorActions } from './editorActions.mjs';
 import { sizes, uniqueText, sourcePath, anchors, location } from '../../benchmarks/workspace918/fixtures.mjs';
@@ -20,7 +20,12 @@ const version = JSON.parse(readFileSync(join(build, 'desktop/package.json'))).ve
 const ref = join(build, 'desktop/dist-electron/main.mjs');
 assert(['0.9.17', '0.9.18'].includes(version));
 assert(existsSync(ref) && file);
+let guard;
 const write = (obj) => {
+  if (mode === 'soak' && ['startup', 'burst', 'steady'].includes(obj.metric)) {
+    if (guard) guard.refresh();
+    else guard = setTimeout(failStalled, 10 * 60e3);
+  }
   const line = JSON.stringify({ version, mode, ...obj });
   appendFileSync(file, line + '\n');
   console.log(line.slice(0, 340));
@@ -57,7 +62,7 @@ ipcMain.handle = (channel, handler) =>
 process.argv.push('--background');
 const { agents, data, projectsDir } = isolatedDesktop({ language: 'zh-CN' });
 const config = join(data, 'config.json');
-const profile = ['history', 'soak', 'activity', 'idle', 'transcript'].includes(mode);
+const profile = ['history', 'soak', 'activity', 'idle', 'transcript', 'teardown'].includes(mode);
 const corpus = profile ? projectsDir : base;
 if (!profile) for (const n of sizes) assert.equal(JSON.parse(readFileSync(join(base, 'project-' + n + '.json'))).n, n);
 writeFileSync(
@@ -99,13 +104,34 @@ dialog.showErrorBox = (_title, content) => {
   console.error('Unexpected desktop error', String(content).slice(0, 260));
   app.exit(1);
 };
-const guard = setTimeout(
-  () => {
-    console.error('Timeout');
-    app.exit(1);
-  },
-  mode === 'soak' ? Number(param) * 1000 + 600000 : 15 * 60e3,
-);
+// Count completed rounds, not time spent while the machine was asleep.
+function failStalled() {
+  console.error('Timeout: no benchmark progress');
+  app.exit(1);
+}
+guard = setTimeout(failStalled, (mode === 'soak' ? 10 : 15) * 60e3);
+if (mode === 'soak') {
+  assert(Number.isFinite(Number(param)) && Number(param) > 0);
+  setTimeout(
+    () => {
+      console.error('Timeout: overall soak guard');
+      app.exit(1);
+    },
+    Number(param) * 1000 + 12 * 3600e3,
+  ).unref();
+  app.whenReady().then(() => {
+    powerMonitor.on('suspend', () => {
+      clearTimeout(guard);
+      guard = undefined;
+      write({ metric: 'suspend', wallTime: Date.now() });
+    });
+    powerMonitor.on('resume', () => {
+      clearTimeout(guard);
+      guard = setTimeout(failStalled, 10 * 60e3);
+      write({ metric: 'resume', wallTime: Date.now() });
+    });
+  });
+}
 const metrics = () =>
   app.getAppMetrics().reduce(
     (m, item) => {
@@ -296,7 +322,7 @@ app.once('browser-window-created', (_, win) => {
       app.exit(0);
     } catch (e) {
       console.error('BENCH FAILED', String(e?.stack || e).slice(0, 550));
-      win.hide();
+      if (!win.isDestroyed()) win.hide();
       await wait(100);
       app.exit(1);
     }

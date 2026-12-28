@@ -7,13 +7,16 @@ reference="/absolute/path/to/v0.9.17"
 lab="$(mktemp -d)"
 node benchmarks/workspace918/run.mjs "$reference" "$lab" paired > "$lab/summary.json"
 node benchmarks/workspace918/run.mjs "$reference" "$lab" retention
+node benchmarks/workspace918/run.mjs "$reference" "$lab" teardown
 node benchmarks/workspace918/run.mjs "$reference" "$lab" soak
 node benchmarks/workspace918/compare.mjs "$lab/results" > "$lab/combined.json"
 ```
 
 - `paired` 按轮交换先后顺序。每次拉起新 Electron 进程时使用独立临时账户目录、离线 CLI 替身和隐藏的 1440 × 870 窗口。窗口模拟可见以保留绘制负载。脚本不测实际模型、联网、系统通知或真实开机后的首次磁盘读取。每轮都有 16 毫秒的主进程心跳，最大间隔包含这 16 毫秒。
 - `retention` 只在新版本运行，检查三种模式的全文命中率、空闲释放、索引重开和清理。累计需约 8 分钟。`volatileBytes` 是缓存内部的文本容量记账，进程实际内存另计。
-- `soak` 默认串行，两个版本各 4 小时。请保持电脑唤醒并查看 `wall`。异步工作默认都在本机测试进程执行。进程中断时保留采样，`closed` 和 `complete` 同时出现才算该轮完成。各模式单独运行，已有同名结果时拒绝覆盖。
+- `teardown` 在新版启用两个真实终端后销毁独立的测试窗口，逐一确认两个外壳进程消失。仅观察测试进程的存活状态。
+- `soak` 默认串行，每个版本 240 轮，计划每轮 60 秒。进程中断时保留采样。要求 28,800 条进度、2,400 次输入、完整的 `closed` 数量和 `complete`。每次采集到有效进展会重新开始 10 分钟超时计时，系统挂起时暂停，唤醒时恢复。总时间另有 12 小时余量。各模式单独运行，已有同名结果时拒绝覆盖。
+- 两版都有长期记录时，`compare.mjs` 在 `soak.comparable` 中给出可逐轮对照的 CPU、主进程调用次数和工作集。任一版本收到睡眠或唤醒事件、任一计时的轮长落在 59～75 秒之外、两个计时相差超过 5 秒，都双向排除该轮。排除序号从 1 开始。完整统计仍保留所有轮次及间隔，以便检查休眠、停顿和异常。
 - 以 JSONL 为原始数据，配对汇总中的 `median` 为中位数，`p95` 采用最近秩。小样本的尾值只用来定位波动。两版命中数或覆盖范围不同的搜索，不计算加速倍数。重复查询分开统计首轮和后续轮次。
 
 ## 如何读数据
