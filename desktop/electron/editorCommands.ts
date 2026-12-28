@@ -73,21 +73,30 @@ export async function editorCommand(
     await checkCandidate(record);
     return realpath(record.target);
   }
-  let base;
-  try { base = await resolve(); } catch { return stale; }
-  let value: EditorResult;
+  const pending = index && (command.type === 'search' || command.type === 'list')
+    ? index.prepare(command) : undefined;
+  const cancelled = () => pending && !pending.current();
   try {
-    if(index && (command.type==='search'||command.type==='list')){
-      const ticket=command.type==='search'?command.query.ticket:undefined;
-      value=await index.lookup(base,command,content=>{
-        if(!ticket||candidate||!progress)return;
-        try{if(project()===base)progress({ticket,content})}catch{/* closed or replaced */}
-      });
-    }else value = command.type === 'search'
-      ? {ok:true,content:await searchContent(base,command.query)}
-      : command.type === 'list'
-      ? {ok:true,listing:await listEditorFiles(base,command.query)}
-      : {ok:true,file:await readEditorFile(base,command.path)};
-  } catch(e) { return {ok:false,error:editorFailure(e)}; }
-  try { return await resolve() === base ? value : stale; } catch { return stale; }
+    let base;
+    try { base = await resolve(); } catch { return stale; }
+    if (cancelled()) return stale;
+    let value: EditorResult;
+    try {
+      if (index && (command.type === 'search' || command.type === 'list')) {
+        const ticket = command.type === 'search' ? command.query.ticket : undefined;
+        value = await index.lookup(base, command, content => {
+          if (!ticket || candidate || !progress || cancelled()) return;
+          try { if (project() === base) progress({ticket,content}); } catch { /* closed or replaced */ }
+        });
+      } else value = command.type === 'search'
+        ? {ok:true,content:await searchContent(base,command.query)}
+        : command.type === 'list'
+        ? {ok:true,listing:await listEditorFiles(base,command.query)}
+        : {ok:true,file:await readEditorFile(base,command.path)};
+    } catch(e) { return {ok:false,error:editorFailure(e)}; }
+    if (cancelled()) return stale;
+    try { return await resolve() === base && !cancelled() ? value : stale; } catch { return stale; }
+  } finally {
+    pending?.finish();
+  }
 }

@@ -61,7 +61,15 @@ export default function Workspace({book,request,projectName,client,hide,leadDraf
   const sourceId = pin && JSON.stringify([identity,pin.runId,pin.head]);
   const source = sourceId && tree === sourceId ? 'candidate' : 'project';
   const treePin = source === 'candidate' ? pin : undefined;
-  const list = useCallback((q:EditorQuery)=>book.list(q,treePin),[book,treePin?.runId,treePin?.head]);
+  const list = useCallback(async (query:EditorQuery, signal?:AbortSignal)=>{
+    if (!signal || !client.cancelEditorSearch) return book.list(query,treePin);
+    const ticket=crypto.randomUUID();
+    const stop=()=>void client.cancelEditorSearch?.(ticket).catch(()=>{});
+    signal.throwIfAborted();
+    signal.addEventListener('abort',stop,{once:true});
+    try {return await book.list({...query,ticket},treePin);}
+    finally {signal.removeEventListener('abort',stop);}
+  },[book,client,treePin?.runId,treePin?.head]);
   const [expanded,enlarge] = useState(false);
   const [neighbor,keep]=useState<PinnedPane>();
   const [cursor,move] = useState<Cursor>();

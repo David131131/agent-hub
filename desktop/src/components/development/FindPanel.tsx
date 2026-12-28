@@ -28,6 +28,7 @@ export function FindPanel({
   const [result, setResult] = useState<ContentResults>();
   const [error, fail] = useState('');
   const [pending, setPending] = useState(false);
+  const [composing, setComposing] = useState(false);
   const [reload, increment] = useState(0);
   const manual = useRef(false);
   const input = useRef<HTMLInputElement>(null);
@@ -46,6 +47,7 @@ export function FindPanel({
     setResult(undefined);
     select(0);
     fail('');
+    if (composing) return;
     if (outline) {
       if (tab) {
         const matches = fileSymbols(tab.path, tab.text, term);
@@ -93,6 +95,7 @@ export function FindPanel({
   }, [
     book,
     client,
+    composing,
     term,
     mode,
     source?.runId,
@@ -157,7 +160,10 @@ export function FindPanel({
         <input
           className="ade-input flex-1"
           ref={input}
+          type="search"
           maxLength={160}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)}
           value={term}
           aria-label={outline ? tr('筛选符号') : tr('搜索文件内容')}
           onKeyDown={key}

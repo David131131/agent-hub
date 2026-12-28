@@ -10,6 +10,7 @@ export type LiveFileTarget = { sessionId: string; runId: string };
 export interface EditorQuery {
   folder?: string;
   search?: string;
+  ticket?: string;
   offset?: number;
   refresh?: boolean;
 }
@@ -99,7 +100,7 @@ export interface EditorWorkspaceProps {
   candidateLabel?: string;
   source: 'project' | 'candidate';
   onSource(value: 'project' | 'candidate'): void;
-  list(query: EditorQuery): Promise<EditorListing>;
+  list(query: EditorQuery, signal?: AbortSignal): Promise<EditorListing>;
   onOpen(path: string): void;
   /** Collect and pass a relative path; creation on disk waits until Save. */
   onNew(path: string): Promise<void>;

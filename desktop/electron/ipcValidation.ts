@@ -67,7 +67,7 @@ const editorCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('list'), source: editorSource,
     query: z.object({
       folder: z.union([editorPath, z.literal('')]).optional(),
-      refresh:z.boolean().optional(), search: z.string().max(1024).optional(), offset: z.number().int().min(0).max(1_000_000).optional(),
+      ticket:z.string().uuid().optional(), refresh:z.boolean().optional(), search: z.string().max(1024).optional(), offset: z.number().int().min(0).max(1_000_000).optional(),
     }).strict(),
   }).strict(),
   z.object({ type: z.literal('read'), source: editorSource, path: editorPath }).strict(),

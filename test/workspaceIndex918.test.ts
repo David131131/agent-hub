@@ -288,3 +288,82 @@ it('bounds query ids to opaque tickets and rejects unrecognized fields on the IP
   expect(() => validateIpc('hub:cancelEditorSearch', ['../../'])).toThrow();
   expect(() => validateIpc('hub:editor', [{ ...valid, query: { ...valid.query, root: '/tmp' } }])).toThrow();
 });
+
+it('manual refresh bypasses stale in-memory and on-disk name hints even if their stamp still matches', async () => {
+  add('visible.ts');
+  await files().list({ search: 'visible' }, signal());
+  const rows = JSON.parse(readFileSync(cachePath(), 'utf8').slice(65));
+  rows[0][1].files = [];
+  const payload = JSON.stringify(rows);
+  writeFileSync(cachePath(), createHash('sha256').update(payload).digest('hex') + '\n' + payload);
+  const app = files();
+  expect((await app.list({ search: 'visible' }, signal())).entries).toEqual([]);
+  expect((await app.search({ ...query, refresh: true }, signal())).matches).toMatchObject([{ path: 'visible.ts' }]);
+  expect((await files().list({ search: 'visible' }, signal())).entries).toHaveLength(1);
+});
+
+it('reconciles file replacement, add/remove, directory moves and new ignore rules without leaking stale hits', async () => {
+  folder('source');
+  folder('side');
+  add('source/same.ts', 'blue');
+  add('side/check.ts', 'other');
+  const app = files(true);
+  const hits = async () => (await app.search(query, signal())).matches.map((m) => m.path);
+  expect(await hits()).toEqual(['source/same.ts']);
+  add('source/same.ts', 'orange');
+  add('source/extra.ts', 'blue');
+  app.changed('source/same.ts');
+  app.changed('source/extra.ts');
+  expect(await hits()).toEqual(['source/extra.ts']);
+  unlinkSync(join(root, 'source', 'extra.ts'));
+  app.changed('source/extra.ts');
+  expect(await hits()).toEqual([]);
+  renameSync(join(root, 'source'), join(root, 'moved'));
+  app.changed('moved');
+  app.changed('source');
+  add('moved/same.ts', 'blue');
+  expect(await hits()).toEqual(['moved/same.ts']);
+  add('moved/.gitignore', '*.ts');
+  app.changed('moved/.gitignore');
+  expect(await hits()).toEqual([]);
+});
+
+it('can update a newly added folder while the last known tree is still fresh', async () => {
+  folder('one');
+  add('one/a.ts');
+  const app = files(true);
+  await app.search(query, signal());
+  folder('one/sub');
+  add('one/sub/b.ts');
+  app.changed('one/sub');
+  const hit = await app.list({ search: 'b.ts' }, signal());
+  expect(hit.entries.map((e) => e.path)).toEqual(['one/sub/b.ts']);
+});
+
+it('tracks in-flight validation before a worker starts, without cancelling another source, search or directory', async () => {
+  const { index, slots } = pool();
+  const command = () => ({ type: 'list' as const, source, query: { search: 'new', ticket: randomUUID() } });
+  const a = command(),
+    b = command(),
+    c = command();
+  const first = index.prepare(a)!;
+  const other = index.prepare({ ...c, source: { ...source, candidate: { head: '1'.repeat(40), runId: 'other' } } })!;
+  const text = index.prepare({ type: 'search', source, query: { ...query, ticket: randomUUID() } })!;
+  const second = index.prepare(b)!;
+  expect(first.current()).toBe(false);
+  first.finish();
+  expect([other.current(), text.current(), second.current()]).toEqual([true, true, true]);
+  index.cancel(c.query.ticket);
+  expect(other.current()).toBe(false);
+  expect(slots).toHaveLength(0);
+  const job = index.lookup(root, b);
+  expect(slots.length).toBe(1);
+  index.cancel(b.query.ticket);
+  expect(await job).toMatchObject({ ok: false, error: 'stale' });
+  expect(slots[0].messages.at(-1)).toMatchObject({ type: 'cancel', id: 1 });
+  expect(second.current()).toBe(false);
+  const dirs = [command(), command()].map((q) => index.prepare({ ...q, query: { ticket: q.query.ticket } })!);
+  expect(dirs.every((g) => g.current())).toBe(true);
+  index.dispose();
+  expect([...dirs, text].every((g) => !g.current())).toBe(true);
+});

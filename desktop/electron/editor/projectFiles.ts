@@ -22,12 +22,15 @@ import {
 interface Plan {
   folder: string;
   key: string;
+  rules: string;
   files: { path: string; folded: string }[];
 }
 interface Index {
   groups: Plan[];
   limited: boolean;
   at: number;
+  entries: number;
+  chars: number;
 }
 const fold = (s: string) => s.normalize('NFC').toLowerCase();
 const budget = { economy: 16, auto: 64, performance: 112 };
@@ -45,6 +48,8 @@ export class ProjectFiles {
   private top: string;
   private rows?: Map<string, NameRow>;
   private tree?: Index;
+  private dirtyFolders = new Set<string>();
+  private expires = 0;
   private texts = new Map<string, { text: string; size: number; cost: number }>();
   private used = 0;
   private generation = 0;
@@ -69,7 +74,13 @@ export class ProjectFiles {
           this.changed(path, event === 'change');
         }));
         watcher.on('error', () => {
-          this.dispose();
+          // A platform may return a watcher and deny the subscription on the
+          // next tick. A scan that has never used a cache is still complete.
+          if (this.tree || this.used) this.dispose();
+          else {
+            watcher.close();
+            this.watcher = undefined;
+          }
         });
       } catch {
         this.watcher = undefined;
@@ -94,6 +105,7 @@ export class ProjectFiles {
   changed(path?: string, contentOnly = false) {
     this.generation++;
     if (!path || path.endsWith('.gitignore') || !path.split('/').every(legalPart)) {
+      this.dirtyFolders.clear();
       this.tree = undefined;
       this.texts.clear();
       this.used = 0;
@@ -103,10 +115,22 @@ export class ProjectFiles {
     // directory moves also invalidate the corresponding name rows via stamp.
     const existed = this.forget(path);
     if (contentOnly && existed) return;
-    this.tree = undefined;
+    const parent = path.slice(0, Math.max(0, path.lastIndexOf('/')));
     if (this.rows?.has(path)) {
+      // Moving a whole folder can replace any of its descendants.
       for (const file of this.texts.keys()) if (file.startsWith(path + '/')) this.forget(file);
     }
+    if (this.tree && this.rows?.has(parent) && this.dirtyFolders.size < 32 && !this.rows.has(path)) {
+      this.dirtyFolders.add(parent);
+    } else {
+      this.tree = undefined;
+      this.dirtyFolders.clear();
+    }
+  }
+  private refresh() {
+    this.changed();
+    // An explicit refresh must also repair a validly encoded but stale disk index.
+    this.rows = new Map();
   }
   private forget(path: string) {
     const entry = this.texts.get(path);
@@ -141,19 +165,83 @@ export class ProjectFiles {
     if (folder) directory(this.root, path);
     else return target(this.root, path);
   }
-  private async *walk(signal: AbortSignal, state: { limited: boolean }): AsyncGenerator<Plan> {
-    this.check(signal);
-    if (this.tree && this.watcher && performance.now() - this.tree.at < 30_000) {
-      state.limited = this.tree.limited;
-      yield* this.tree.groups;
+  // A local save often emits several rename/change events. Rescan just the
+  // affected directories once, never a partial tree. Directory topology, rule
+  // or identity changes require the regular bounded walk. Send no data from
+  // an old snapshot while applying an update to it.
+  private async reconcile(tree: Index, signal: AbortSignal) {
+    if (tree.limited || !this.rows) return;
+    const generation = this.generation;
+    const groups = tree.groups.slice();
+    const updates = new Map<string, NameRow>();
+    let { entries, chars } = tree;
+    try {
+      for (const folder of this.dirtyFolders) {
+        guard(signal);
+        const at = groups.findIndex((g) => g.folder === folder);
+        const old = groups[at];
+        const before = this.rows.get(folder);
+        if (!old || !before) return;
+        const dir = directory(this.root, folder);
+        const rules = localRules(inheritedRules(this.root, folder), dir, folder);
+        if (old.key !== dir.key || old.rules !== rules.id) return;
+        const { row, limited } = await scanNames(
+          this.root,
+          folder,
+          dir,
+          rules,
+          limits.entries - entries + before.count,
+          signal,
+        );
+        if (
+          limited ||
+          generation !== this.generation ||
+          before.dirs.length !== row.dirs.length ||
+          row.dirs.some((name, i) => name !== before.dirs[i])
+        )
+          return;
+        entries += row.count - before.count;
+        for (const entry of old.files) chars -= entry.path.length;
+        const files: Plan['files'] = [];
+        for (const name of row.files) {
+          const path = relative(folder, name);
+          if ((chars += path.length) > limits.pathChars) return;
+          files.push({ path, folded: fold(path) });
+        }
+        groups[at] = { ...old, files };
+        updates.set(folder, row);
+      }
+    } catch {
+      guard(signal);
       return;
     }
-    // Periodically reconcile even healthy watchers, including any coalesced
-    // or dropped events. A cached snapshot never outlives its directory stamp.
-    if (this.tree) {
+    guard(signal);
+    if (generation !== this.generation || this.tree !== tree) return;
+    // The disk hints still carry the old directory stamps and are validated
+    // on the next launch. Avoid rewriting a large index after every edit.
+    for (const [folder, row] of updates) this.rows.set(folder, row);
+    this.refreshed = this.rows.size - updates.size;
+    this.dirtyFolders.clear();
+    return (this.tree = { ...tree, groups, entries, chars });
+  }
+  private async *walk(signal: AbortSignal, state: { limited: boolean }): AsyncGenerator<Plan> {
+    this.check(signal);
+    const now = performance.now();
+    if (this.used && now >= this.expires) {
       this.texts.clear();
       this.used = 0;
     }
+    if (!this.used) this.expires = now + 30_000;
+    if (this.tree && this.watcher && now - this.tree.at < 30_000) {
+      const index = this.dirtyFolders.size ? await this.reconcile(this.tree, signal) : this.tree;
+      if (index && this.tree === index && !this.dirtyFolders.size) {
+        state.limited = index.limited;
+        yield* index.groups;
+        return;
+      }
+    }
+    // Even if the platform coalesced notifications, revalidate directory
+    // stamps periodically. A stream of new saves cannot extend this deadline.
     const generation = this.generation;
     const old = this.rows ?? (this.cache ? readNames(this.cache) : undefined);
     const rows = new Map<string, NameRow>();
@@ -206,7 +294,7 @@ export class ProjectFiles {
         }
         files.push({ path, folded: fold(path) });
       }
-      const group = { folder, key: dir.key, files };
+      const group = { folder, key: dir.key, rules: rules.id, files };
       groups.push(group);
       yield group;
     }
@@ -215,7 +303,8 @@ export class ProjectFiles {
       state.limited = true;
       return;
     }
-    this.tree = { groups, limited: state.limited, at: performance.now() };
+    this.dirtyFolders.clear();
+    this.tree = { groups, limited: state.limited, at: performance.now(), entries: limits.entries - remaining, chars };
     this.refreshed = reused;
     this.rows = rows;
     if (this.cache && !state.limited && (reused !== rows.size || old?.size !== rows.size)) writeNames(this.cache, rows);
@@ -239,7 +328,7 @@ export class ProjectFiles {
         errorFor(e);
       }
     };
-    if (query.refresh) this.changed();
+    if (query.refresh) this.refresh();
     if (!search) {
       const rules = localRules(inheritedRules(this.root, folder), start, folder);
       const { row, limited } = await scanNames(this.root, folder, start, rules, limits.entries, signal);
@@ -297,7 +386,7 @@ export class ProjectFiles {
   ): Promise<ContentResults> {
     const re = textPattern(query),
       state = empty();
-    if (query.refresh) this.changed();
+    if (query.refresh) this.refresh();
     const generation = this.generation;
     const result: ContentResults = { files: 0, matches: [], truncated: false };
     let tick = performance.now(),

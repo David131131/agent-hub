@@ -24,25 +24,27 @@ function Branch({folder,search,depth,refresh,...props}:BranchProps) {
   const latest=useRef(props.list);
   const epoch=useRef(0);
   const lock=useRef(false);
+  const active=useRef<AbortController | undefined>(undefined);
   useLayoutEffect(()=>{latest.current=props.list;});
   async function load(offset=0) {
     if (lock.current) return;
     const token=++epoch.current;
+    const request=active.current=new AbortController();
     lock.current=true;
     loading(true);
     fail('');
     try {
-      const data=await latest.current({...(folder?{folder}:{}),...(search?{search}:{}),...(offset?{offset}:refresh?{refresh:true}:{})});
+      const data=await latest.current({...(folder?{folder}:{}),...(search?{search}:{}),...(offset?{offset}:refresh?{refresh:true}:{})},request.signal);
       if (token===epoch.current) setPage(previous=>mergePage(previous,data,offset));
     } catch(e) {
       if (token===epoch.current) fail(failure(e));
     } finally {
-      if (token===epoch.current) {lock.current=false; loading(false);}
+      if (token===epoch.current) {active.current=undefined;lock.current=false; loading(false);}
     }
   }
   useLayoutEffect(()=>{
     const timer=window.setTimeout(()=>void load(),search?70:0);
-    return ()=>{clearTimeout(timer);epoch.current++;lock.current=false;};
+    return ()=>{clearTimeout(timer);epoch.current++;lock.current=false;active.current?.abort();};
   },[]);
   return <div data-editor-branch="" aria-busy={busy}>
     {page.entries.map(entry=>entry.kind==='folder' ?
@@ -187,7 +189,7 @@ export function FileTree({visible,command,list,selected,onOpen,onNew,close}:Brow
   const callbacks=useRef({list,onOpen});
   useLayoutEffect(()=>{callbacks.current={list,onOpen};});
   const handlers=useMemo<BrowserProps>(()=>({
-    list:q=>callbacks.current.list(q), onOpen:path=>callbacks.current.onOpen(path),
+    list:(q,signal)=>callbacks.current.list(q,signal), onOpen:path=>callbacks.current.onOpen(path),
   }),[]);
   useLayoutEffect(()=>{if (visible) visit(true);},[visible]);
   useLayoutEffect(()=>{

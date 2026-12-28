@@ -197,7 +197,10 @@ app.once('browser-window-created', (_, win) => {
           }));
       const env = { api, win, wc, processes, metrics, lag, write, call, wait, all };
       if (profile) await scenario.run(env);
-      else {
+      else if (mode === 'interaction') {
+        const { interact } = await import('./interaction918.mjs');
+        await interact({ ...env, base, version });
+      } else {
         assert.equal(mode, 'files');
         const list = await call('projectIndex');
         const reps = Number(param) || 7;

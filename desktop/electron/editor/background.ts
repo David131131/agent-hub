@@ -85,6 +85,7 @@ export class EditorIndex {
   private serial = 0;
   private ending = new Set<Promise<unknown>>();
   private clearing = false;
+  private pending = new Map<string, { ticket: string }>();
   constructor(
     private home: string,
     private mode: PerformanceMode = 'auto',
@@ -102,6 +103,7 @@ export class EditorIndex {
     this.dispose();
   }
   dispose() {
+    this.pending.clear();
     for (const slot of this.active.values()) slot.stop(stale);
   }
   async clearCache<T>(remove: () => T) {
@@ -115,7 +117,28 @@ export class EditorIndex {
       this.clearing = false;
     }
   }
+  // Register before the asynchronous Git checks of a pending candidate.
+  // A delayed validation can finish after the user cancelled or typed again.
+  prepare(command: Lookup) {
+    const ticket = command.query.ticket;
+    if (!ticket) return;
+    const { projectKey, candidate } = command.source;
+    const group = command.type === 'search' ? 'text' : command.query.search ? 'name' : ticket;
+    const identity = JSON.stringify([projectKey, candidate?.runId, candidate?.head, group]);
+    const prior = this.pending.get(identity);
+    if (prior) this.cancel(prior.ticket);
+    const guard = { ticket };
+    this.pending.set(identity, guard);
+    const current = () => !this.clearing && this.pending.get(identity) === guard;
+    return {
+      current,
+      finish: () => {
+        if (this.pending.get(identity) === guard) this.pending.delete(identity);
+      },
+    };
+  }
   cancel(ticket: string) {
+    for (const [key, item] of this.pending) if (item.ticket === ticket) this.pending.delete(key);
     for (const slot of this.active.values())
       for (const [id, job] of slot.jobs) {
         if (job.ticket === ticket) slot.end(id, stale, true);
@@ -169,7 +192,7 @@ export class EditorIndex {
         alarm,
         group,
         progress,
-        ticket: command.type === 'search' ? command.query.ticket : undefined,
+        ticket: command.query.ticket,
       });
       index.post({ id, type: command.type, command });
     });
