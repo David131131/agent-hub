@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import { type KeyboardEvent } from 'react';
+import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { tr } from '../../i18n/index.js';
 import { agentMeta, type AgentId, type AgentSnapshot } from '../../shared/types.js';
 import { connectionState } from '../accountControls/model';
@@ -40,6 +40,14 @@ interface Choices {
 export function AgentChoices({ agents, selected, statuses, locked, choose }: Choices) {
   const mascots = shouldShowMascot(useMascotMode(), false);
   const columns = Math.min(5, agents.length);
+  const group = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // If the first scan changes the default, keep the keyboard cursor aligned
+    // with it without pulling focus back from the language or sample controls.
+    if (group.current?.contains(document.activeElement)) {
+      group.current.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
+    }
+  }, [selected]);
   const move = (event: KeyboardEvent<HTMLButtonElement>, i: number) => {
     if (locked || event.metaKey || event.altKey || event.ctrlKey || event.nativeEvent.isComposing) return;
     const last = agents.length - 1;
@@ -55,7 +63,7 @@ export function AgentChoices({ agents, selected, statuses, locked, choose }: Cho
     choose(agents[next]);
   };
   return (
-    <div role="group" aria-label={tr("选择成员")} className="grid max-h-48 gap-2 overflow-y-auto p-0.5 -m-0.5"
+    <div ref={group} role="group" aria-label={tr("选择成员")} className="grid max-h-48 gap-2 overflow-y-auto"
       style={{ gridTemplateColumns: 'repeat(' + columns + ', minmax(0, 1fr))' }}>
       {agents.map((id, i) => {
         const active = id === selected;
@@ -66,7 +74,7 @@ export function AgentChoices({ agents, selected, statuses, locked, choose }: Cho
           <button key={id} type="button" disabled={locked} aria-pressed={active} data-onboarding-agent={id}
             tabIndex={active ? 0 : -1} onClick={() => choose(id)} onKeyDown={e => move(e, i)}
             title={info.name}
-            className="min-w-0 relative rounded-xl py-2 px-1 border border-line cursor-pointer hover:bg-hover disabled:cursor-default focus-visible:outline-offset-0 flex flex-col gap-0.5 items-center"
+            className="min-w-0 relative rounded-xl py-1.5 px-1 border border-line cursor-pointer hover:bg-hover disabled:cursor-default focus-visible:outline-offset-0 flex flex-col gap-0.5 items-center"
             style={active ? { borderColor: color, backgroundColor: 'var(--agent-' + info.color + '-soft)' } : undefined}>
             {active && <Check aria-hidden="true" size={13} strokeWidth={2.5} color={color} className="absolute right-2 top-2"/>}
             {mascots && <span aria-hidden="true" className="flex">
