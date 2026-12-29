@@ -255,7 +255,8 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
   const latestHandoff = slots.find((s) => s.status === 'running' && s.lastHandoff)?.lastHandoff;
   const headerSummary = team
     ? [team.length === 1 ? tr("1 位成员") : tr("{0} 位成员", team.length), activeWorkersCount && activeWorkersCount + tr(" 位工作中"),
-       team.some(s => s.status === 'queued' || s.activities?.some(row=>row.waiting)) && tr("有成员等待中")].filter(Boolean).join(' · ')
+       team.some(s => s.status === 'queued' || s.activities?.some(row=>row.waiting)) && tr("有成员等待中"),
+       team.some(s => s.status === 'interrupted' || s.request?.phase==='interrupted') && tr("已中断")].filter(Boolean).join(' · ')
     : activeWorkersCount
     ? tr("{0} 位正在工位工作", activeWorkersCount)
     : doneWorkersCount === slots.length
@@ -277,11 +278,11 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
           <ChevronDown size={14} className={`text-ink-muted transition-transform ${collapsed ? '-rotate-90' : ''}`} />
           <Sparkles className="w-3.5 h-3.5 text-ink-muted" />
           <span className="whitespace-nowrap">{tr("像素工位")}</span>
-          {collapsed && team && <span className="flex items-center gap-1" aria-hidden="true">
+          {collapsed && team && <span className="hidden @[350px]:flex items-center gap-1" aria-hidden="true">
             {team.slice(0, compact ? 3 : 6).map(s => <AgentSprite key={s.agent} agent={s.agent} state={s.visualState} size={22}/>)}
           </span>}
         </button>
-        <span className="text-ink-muted truncate" title={headerSummary}>{attention ? [attention, activeWorkersCount ? headerSummary : ''].filter(Boolean).join(' · ') : headerSummary}</span>
+        <span className="text-ink-muted truncate min-w-0" title={headerSummary}>{attention ? [attention, activeWorkersCount ? headerSummary : ''].filter(Boolean).join(' · ') : headerSummary}</span>
         {latestHandoff && !collapsed ? (
           <div className="ml-2 hidden sm:flex items-center">
             <PixelHandoffCue fromAgent={latestHandoff.fromAgent} toAgent={latestHandoff.toAgent} size={24} />
@@ -307,7 +308,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
             const bubble = bubbles[slot.agent];
             return (
               <PixelDesk
-                key={slot.agent}
+                key={slot.task ? JSON.stringify([slot.agent,slot.task.task.id,slot.request?.id]) : slot.destination ?? slot.agent}
                 slot={slot}
                 bubble={bubble && bubble.status === slot.status && bubble.locale === language() ? bubble.text : undefined}
                 bubbleAlign={align}
@@ -315,7 +316,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
                 pokeKind={activePoke?.kind}
                 pokeNonce={activePoke?.nonce ?? 0}
                 now={now}
-                onPoke={() => !slot.task && slot.status==='queued' ? slot.open() : slot.task && (slot.request || slot.waitLabel)
+                onPoke={() => !slot.task && (slot.status==='queued' || slot.status==='interrupted') ? slot.open() : slot.task && (slot.request || slot.waitLabel)
                   ? onSelectTask?.(slot.task.task.id) : handlePoke(slot.agent, slot.status)}
                 onOpenTask={() => slot.task ? onSelectTask?.(slot.task.task.id) : slot.open()}
               />

@@ -25,7 +25,7 @@ type Props = {
   children:ReactNode;
   globalSearch?:GlobalSearch;
   editor?:import('../code/useFilePanel').FileControls;
-  onStudioTask?:(target:{dir:string;runId?:string;taskId?:string;requestId?:string})=>void;
+  onStudioTask?:(target:{dir:string} & import('../pixel/teamDesks').StudioDestination)=>void;
   config?:HubConfig;
   leadReady?:boolean;
   dir?:string;

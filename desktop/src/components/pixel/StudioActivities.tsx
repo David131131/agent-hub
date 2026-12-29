@@ -20,16 +20,19 @@ export function StudioActivities({team}:{team: MemberDesk[]}) {
     {visible && <Panel title={tr("团队动态")} close={()=>show(false)}>
       <div className="max-h-[65vh] overflow-y-auto space-y-1">
         {!rows.length && <p role="status" className="text-ink-muted">{tr("当前没有进行中的任务或讨论")}</p>}
-        {rows.map(({agent,item})=><button type="button" key={agent+':'+item.id}
+        {rows.map(({agent,item})=><button type="button" key={JSON.stringify([agent,item.id,item.runId,item.requestId])}
           className="flex items-center gap-2 w-full rounded-xl px-3 py-2.5 text-left hover:bg-hover cursor-pointer"
           onClick={()=>{show(false);item.open();}}>
           <span className="min-w-0 flex-1 space-y-1">
             <span className="flex gap-2 items-center text-xs">
               <span className="font-medium truncate">{agentMeta(agent).name}</span>
               <span className="text-ink-muted shrink-0">{source[item.source]}</span>
-              <span className={'ml-auto shrink-0 '+(item.waiting?'text-warn':'text-ink-secondary')}>{item.label}</span>
+              <span className={'ml-auto shrink-0 '+(item.interrupted?'text-err':item.waiting?'text-warn':'text-ink-secondary')}>{item.label}</span>
             </span>
-            <span className="block truncate text-ink" title={item.title}>{item.title}</span>
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-ink" title={item.title}>{item.title}</span>
+              {item.runId && <code className="shrink-0 text-[10px] text-ink-muted" title={item.runId}>{item.runId.slice(-8)}</code>}
+            </span>
             {item.detail && item.detail!==item.title &&
               <span className="block truncate text-xs text-ink-muted" title={item.detail}>{item.detail}</span>}
             {item.round && <span className="block text-xs"><ActivityClock round={item.round}/></span>}
