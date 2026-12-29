@@ -1,10 +1,9 @@
-import { assertRunProject } from '../../src/core/projectIdentity.js';
+import { assertProject } from '../../src/core/projectIdentity.js';
 import { invalidWindowsName } from '../../src/core/windowsPaths.js';
-import { checkCandidate, reviewRecord } from '../../src/core/review.js';
-import { lstat, open, readFile, realpath } from 'node:fs/promises';
+import { checkCandidate, deliveryRecord, reviewRecord } from '../../src/core/review.js';
+import { lstat, open, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
-import { hubHome } from '../../src/core/config.js';
+import { dirname, relative, resolve, sep } from 'node:path';
 import { previewType, type ProjectPreview } from '../src/shared/previews.js';
 
 export function assertPreviewName(name: string) {
@@ -54,34 +53,46 @@ export async function bounded(root: string, name: string, limit: number, allowPa
   }
 }
 
-export async function deliveryFile(runId: string, name: string) {
-  if (!/^\d{8}-\d{6}-[a-f0-9]+$/.test(runId)) throw new Error('无效运行编号');
-  const dir = join(hubHome(), 'runs', runId);
-  const planFile = join(dir, 'plan.json');
-  const { cwd, projectKey } = JSON.parse(await readFile(planFile, 'utf8'));
-  assertRunProject(cwd, planFile, projectKey);
-  const run = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'));
-  const files = run.delivery?.verification?.files;
-  const pending = run.delivery?.outcome === 'pending';
-  if (run.runId !== runId || (!run.delivery?.published && !pending) || !Array.isArray(files) || !files.includes(name))
+// Old report and gallery buttons must use the same versioned files as the
+// deliverables view. A published manifest alone cannot identify today's bytes.
+async function deliveryEntry(runId: string, name: string) {
+  assertPreviewName(name);
+  const { cwd, identity, d } = deliveryRecord(runId);
+  const files = d.verification?.files;
+  const pending = d.outcome === 'pending';
+  if ((!d.published && !pending) || !Array.isArray(files) || !files.includes(name))
     throw new Error('只能查看本次已交付的成果。');
-  let source = cwd;
-  if (pending) {
-    const record = reviewRecord(runId);
-    if (record.d.outcome !== 'pending') throw new Error('候选状态已改变。');
-    await checkCandidate(record);
-    source = record.target;
+  // The artifact service also uses staticPreview below to resolve dependencies.
+  const { artifacts } = await import('./artifacts/index.js');
+  const index = await artifacts.list({ dir: cwd, runId });
+  const source = pending ? 'candidate' : 'snapshot';
+  const item = index.items.find(i => i.name === name && i.source === source && i.runId === runId);
+  if (!item || item.availability !== 'available')
+    throw new Error(item?.reason ?? '未保存可核实的历史版本。请从当前项目查看现有文件。');
+  return { artifacts, item, cwd, identity, files, pending };
+}
+
+export async function deliveryFile(runId: string, name: string) {
+  const { artifacts, item, cwd, identity, files, pending } = await deliveryEntry(runId, name);
+  const expected = await artifacts.bytes(item);
+  // Edit/reveal need an actual working path. Never open the private snapshot
+  // store in an editor and never point an old result at a newer local file.
+  const candidate = pending ? reviewRecord(runId) : undefined;
+  if (candidate) {
+    if (candidate.d.outcome !== 'pending') throw new Error('候选状态已改变。');
+    await checkCandidate(candidate);
   }
-  const root = await realpath(source);
-  return { root, files: new Set<string>(files), ...(await safeFile(root, name)) };
+  const root = await realpath(candidate?.target ?? cwd);
+  const file = await safeFile(root, name);
+  if (file.st.size !== expected.byteLength || !(await bounded(root, name, expected.byteLength)).bytes.equals(expected))
+    throw new Error('本地文件与交付版本不同，请从当前项目查看现有文件。');
+  assertProject(cwd, identity);
+  return { root, files: new Set(files), ...file };
 }
 
 export async function previewFile(runId: string, name: string): Promise<ProjectPreview> {
-  const { root, files } = await deliveryFile(runId, name);
-  return staticPreview(name, (local, limit, partial) => {
-    if (!files.has(local)) throw new Error('不属于本次交付。');
-    return bounded(root, local, limit, partial);
-  });
+  const { artifacts, item } = await deliveryEntry(runId, name);
+  return artifacts.read(item);
 }
 
 // Resolve HTML dependencies against the exact same version as the selected page.
