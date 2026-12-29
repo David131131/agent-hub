@@ -78,6 +78,15 @@ export function assertLatestWorkCandidate(record: ReviewRecord, owner: string, c
     throw changed();
 }
 
+// Revalidation creates a second review of the same commit. Only the newest
+// receipt can release the native checkout, even when an old report is discarded.
+export function ownsWorkCheckout(record: ReviewRecord, owner: string, checkout: { runId: string; key: string }) {
+  const row = readMember(record.identity, owner);
+  const last = row.session.rounds?.at(-1);
+  return row.session.candidateId === record.run.runId && last?.id === record.run.runId && !!last.ended &&
+    row.checkout?.runId === checkout.runId && row.checkout.key === checkout.key && row.checkout.head === record.range.head;
+}
+
 // Review may be invoked via history or after a restart. A newer combination,
 // a disbanded pair or a newer member version invalidates earlier approvals.
 export async function validateCombination(record: ReviewRecord, groupId: string, raw: unknown) {

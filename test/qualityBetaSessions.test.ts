@@ -124,3 +124,39 @@ it.each(['passed', 'unverified'] as const)('does not accept %s over a failed che
   expect(reviewRecord(first.id).d.outcome).toBe('pending');
   await projects.decide(dir, first.id, first.head!, 'discard');
 }, 60000);
+
+it('retains the active worktree when discarding an earlier failed report for the same commit', async () => {
+  const flag = join(home, 'ready');
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node check.cjs' } }));
+  writeFileSync(join(dir, 'check.cjs'), "process.exit(require('node:fs').existsSync(" + JSON.stringify(flag) + ") ? 0 : 1)");
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-m', 'offline readiness check');
+  const failed = await phase('Add a theme');
+  expect(failed.verification).toBe('failed');
+  writeFileSync(flag, 'ready');
+  await work.request(dir, { type: 'revalidate', projectKey, id, candidateId: failed.id, head: failed.head! });
+  const verified = session().rounds.at(-1)!;
+  expect(verified).toMatchObject({ revalidatedFrom: failed.id, head: failed.head, verification: 'passed', calls: 0 });
+  const checkout = codex.calls[0].opts.cwd;
+  await reopen();
+  await projects.decide(dir, failed.id, failed.head!, 'discard');
+  expect(existsSync(reviewRecord(failed.id).target)).toBe(false);
+  expect(existsSync(checkout)).toBe(true);
+  expect(codex.calls).toHaveLength(1);
+  const next = await phase('Also support a narrow screen');
+  expect(next).toMatchObject({ from: verified.head, continuity: 'verified' });
+  expect(codex.calls[1].opts.cwd).toEqual(checkout);
+  expect(read(dir)).toBe('# test\n');
+}, 90000);
+
+it('preserves an unreviewed local edit in the separate native checkout during cleanup', async () => {
+  const first = await phase('Add a theme');
+  const checkout = codex.calls[0].opts.cwd;
+  git(checkout, 'update-index', '--assume-unchanged', 'README.md');
+  writeFileSync(join(checkout, 'README.md'), 'private notes\n');
+  expect(git(checkout, 'status', '--porcelain')).toBe('');
+  const result = await projects.decide(dir, first.id, first.head!, 'accept');
+  expect(read(dir)).toBe('theme\n');
+  expect(result.cleanupWarning).toContain('保留');
+  expect(read(checkout)).toBe('private notes\n');
+}, 60000);
