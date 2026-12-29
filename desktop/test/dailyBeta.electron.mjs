@@ -305,9 +305,11 @@ app.once('browser-window-created',(_,win)=>{
         assert.equal(git('rev-parse','HEAD'),before);
         await decide(second,'accept');
         await waitFor(q('[data-follow-up]'));
+        assert(!await js('[...document.querySelectorAll("button")].some(b=>b.offsetWidth&&b.innerText.trim()==="邀请协作")'));
         assert.equal(git('rev-parse','HEAD'),second.head);
         assert.match(readFileSync(join(root,'styles.css'),'utf8'),/min-height:48px/);
         await edit(memo);
+        await js('document.querySelector(\'textarea[aria-label=工作草稿]\').dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",metaKey:true,bubbles:true}))');
         await waitFor(list+'.then(s=>s.sessions[0].draft==='+JSON.stringify(memo)+')');
         writeFileSync(path,JSON.stringify({id:one.session.id,head:second.head}));
         await shot('06-accepted');

@@ -9,6 +9,7 @@ import type { Drafts } from './useWorkDrafts';
 import type { Channel } from './useWorkState';
 import { badge, byId, groupOf, otherId, unavailable } from './groups';
 import { Phase } from './RoundView';
+import { closedCandidate } from './model';
 import { Invite } from './Invite';
 import { useGroupAction } from './useGroupAction';
 import { GroupSurface } from './GroupSurface';
@@ -33,6 +34,7 @@ export function GroupBar(props:GroupProps) {
   const close = () => { open(undefined); received(''); };
   if (!group) {
     const current = state.groups?.[0]?.ids.find(id=>byId(state,id));
+    if (!current && closedCandidate(session)) return null;
     const reason = unavailable(state,session);
     return <div className="px-4 pt-2 flex items-center gap-2 shrink-0">
       {current ? <Button size="sm" onClick={()=>go(current)}><Users size={13}/>{tr("查看项目协作")}</Button> :

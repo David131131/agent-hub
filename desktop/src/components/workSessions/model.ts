@@ -30,8 +30,14 @@ export function currentCandidate(session: WorkSession) {
   return session.candidateId ? session.rounds.find(r => r.id === session.candidateId) : undefined;
 }
 
+export function closedCandidate(session: WorkSession) {
+  const phase = currentCandidate(session)?.phase;
+  return phase === 'published' || phase === 'reverted' || phase === 'discarded';
+}
+
 export function blockReason(state: WorkState, session: WorkSession) {
   if (session.blocked) return session.blocked;
+  if (closedCandidate(session)) return tr("备注仅保存在本机，不会发送给成员");
   const current = state.members.find(m => m.id === session.member.id);
   if (!current) return state.warning ? tr("暂时无法确认执行成员，请刷新。") : tr("原成员已不可用，可以查看历史记录。");
   if (current.fingerprint !== session.member.fingerprint) return tr("成员配置已变更。请另建工作会话，旧会话不会改派。");
@@ -53,8 +59,10 @@ export function runCommand(state: WorkState, session: WorkSession, text: string)
 
 // Never reinterpret a click against a different member, newer round or replacement candidate.
 export function sameTarget(a: WorkSession, b: WorkSession) {
+  const before = currentCandidate(a), now = currentCandidate(b);
   return a.id === b.id && a.member.id === b.member.id && a.member.fingerprint === b.member.fingerprint &&
-    a.candidateId === b.candidateId && a.rounds.at(-1)?.id === b.rounds.at(-1)?.id;
+    a.candidateId === b.candidateId && before?.head === now?.head && before?.phase === now?.phase &&
+    a.rounds.at(-1)?.id === b.rounds.at(-1)?.id;
 }
 
 export function findWork(sessions: WorkSession[], id: string) {

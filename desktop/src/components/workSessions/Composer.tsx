@@ -11,7 +11,7 @@ import { guidanceProblem, liveRound, maxEntries, maxGuidance, receipts, steerCom
 import { EvidenceChip } from './EvidenceChip';
 import { groupOf, evidenceIssue, readEvidence, type Evidence } from './groups';
 import { Button } from '../ui/Button';
-import { active, blockReason, currentCandidate, maxPrompt, runCommand, sameTarget } from './model';
+import { active, blockReason, closedCandidate, currentCandidate, maxPrompt, runCommand, sameTarget } from './model';
 import type { Channel } from './useWorkState';
 import type { Drafts } from './useWorkDrafts';
 import { agentMeta } from '../../shared/routing';
@@ -159,9 +159,10 @@ export function Composer({ followUp, go, headerStop, fork, session, state, chann
   }
 
   const source = candidate?.head || candidateId;
-  const closed = !!candidate && ['published','reverted','discarded'].includes(candidate.phase);
-  const [copiedNote, copyNote] = useState<{id: string; text:string}>();
-  const withNote = copiedNote?.id === id && copiedNote.text === text && !!text.trim();
+  const closed = closedCandidate(session);
+  const [copiedNote, copyNote] = useState<{source:string; text:string}>();
+  const noteSource = JSON.stringify([state.projectKey, id, candidateId, candidate?.head, candidate?.phase]);
+  const withNote = copiedNote?.source === noteSource && copiedNote.text === text && !!text.trim();
   const fresh = closed && followUp ? nextWork(state, session, withNote ? text : undefined) : undefined;
   const next = fresh && state.sessions.find(s => sameFollowUp(s.followUpOf, fresh.source) &&
     s.member.id === session.member.id && s.member.fingerprint === fresh.fingerprint &&
@@ -188,7 +189,7 @@ export function Composer({ followUp, go, headerStop, fork, session, state, chann
         </span>
         {!next && !!text.trim() && <label className="flex items-center gap-1.5 cursor-pointer">
           <input type="checkbox" disabled={locked} checked={withNote}
-            onChange={e=>copyNote(e.target.checked?{id,text}:undefined)}/>{tr("一并复制这条备注")}
+            onChange={e=>copyNote(e.target.checked ? {source:noteSource, text} : undefined)}/>{tr("一并复制这条备注")}
         </label>}
         <Button size="sm" disabled={locked || !channel.ready} onClick={()=>next && go ? go(next.id) : followUp?.(fresh)}>
           {next ? tr("打开后续会话") : tr("基于当前项目继续")}

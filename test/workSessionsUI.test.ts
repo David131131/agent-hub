@@ -29,6 +29,17 @@ describe('work sessions UI', () => {
     expect(runCommand(state,{...later,candidateId:undefined},'再改')).not.toHaveProperty('candidateId');
   });
 
+  it('keeps notes local when a retained candidate closes, including before a shortcut dispatch', () => {
+    for (const phase of ['published','discarded','reverted'] as const) {
+      const closed = {...later, rounds:[{...round, phase}, later.rounds[1]]};
+      expect(sameTarget(later, closed)).toBe(false);
+      expect(blockReason(state, closed)).toBeTruthy();
+      expect(() => runCommand(state, closed, 'local note')).toThrow();
+    }
+    const changed = {...later, rounds:[{...round,head:'another-head'}, later.rounds[1]]};
+    expect(sameTarget(later,changed)).toBe(false);
+  });
+
   it('rejects stale member, version, request and session even when their labels match', () => {
     for (const changed of [
       {...later,id:'replacement'}, {...later,candidateId:'other'}, {...later,rounds:[round]},
