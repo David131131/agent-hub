@@ -10,10 +10,10 @@ type Options = {
   busy: () => boolean;
   info: () => CommunityInfo;
 };
-type Preview = { token: string; plan: Manifest; created: number };
-const valid = ({ created }: Preview) => {
+type Preview = { token: string; plan: Manifest; created: number; started: number };
+const valid = ({ created, started }: Preview) => {
   const age = Date.now() - created;
-  return age >= 0 && age < 120_000;
+  return age >= 0 && age < 120_000 && performance.now() - started < 120_000;
 };
 
 export function createCommunity({ userData, index, busy, info }: Options) {
@@ -33,7 +33,7 @@ export function createCommunity({ userData, index, busy, info }: Options) {
     const report: CommunityStorage = { groups: [], busy: cleaning || active(), incomplete: false };
     let plan: Manifest | undefined;
     try {
-      plan = await inspectIndex(userData, report);
+      plan = await inspectIndex(userData, report, () => request === generation && !cleaning);
     } catch {
       report.incomplete = true;
     }
@@ -48,7 +48,7 @@ export function createCommunity({ userData, index, busy, info }: Options) {
     if (plan && group && !report.busy && request === generation) {
       if (!unchanged(userData, plan)) report.incomplete = true;
       else {
-        preview = { token: randomUUID(), created: Date.now(), plan };
+        preview = { token: randomUUID(), created: Date.now(), started: performance.now(), plan };
         group.token = preview.token;
         group.removableBytes = plan.bytes;
         group.removableCount = plan.files.length;
@@ -58,7 +58,8 @@ export function createCommunity({ userData, index, busy, info }: Options) {
   }
   async function clean(token: string, confirm: (bytes: number, count: number) => Promise<boolean>): Promise<CommunityStorage> {
     const current = preview;
-    if (cleaning || !current || token !== current.token || !valid(current))
+    if (current && !valid(current)) preview = undefined;
+    if (cleaning || !current || !preview || token !== current.token)
       throw Error('存储内容已变化，请刷新后重新选择。');
     // Consume once, including on cancellation, before entering a native dialog.
     preview = undefined;
@@ -90,7 +91,11 @@ export function createCommunity({ userData, index, busy, info }: Options) {
     storage,
     clean,
     diagnostics(): CommunityInfo {
-      return diagnostics(info());
+      try {
+        return diagnostics(info());
+      } catch {
+        throw Error('无法生成本机诊断。');
+      }
     },
   };
 }

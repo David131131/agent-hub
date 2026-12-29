@@ -9,10 +9,12 @@ import type { CommunityStorage } from '../../src/shared/community.js';
 import { nameCache, readNames } from '../editor/cache.js';
 import { child, identity, legalPart, maxPath, stamp, writable } from '../editor/paths.js';
 import { PrivateStore } from '../editor/privateStore.js';
+import { limits } from '../editor/rules.js';
 
 type Group = CommunityStorage['groups'][number];
 type Entry = { name: string; revision: string; bytes: number };
-export type Manifest = { dir: string; parent: string; revision: string; files: Entry[]; bytes: number };
+type Verified = Entry & { header: string };
+export type Manifest = { dir: string; parent: string; revision: string; files: Verified[]; bytes: number };
 const cacheName = /^[0-9a-f]{64}\.names-v1\.json$/;
 const fileLimit = 16 * 1024 * 1024;
 const privateToUser = (s: BigIntStats) =>
@@ -33,7 +35,7 @@ function base(home: string) {
   }
   const s = lstatSync(home, { bigint: true });
   if (!s.isDirectory() || canonicalPath(home) !== home ||
-      (process.platform !== 'win32' && s.uid !== BigInt(process.getuid!()))) throw Error();
+      (process.platform !== 'win32' && (s.uid !== BigInt(process.getuid!()) || (s.mode & 0o022n) !== 0n))) throw Error();
   return s;
 }
 
@@ -57,29 +59,61 @@ function regular(dir: string, name: string, dev: bigint) {
 // For deletion also require that *every byte* matches the writer's projection.
 // A valid-looking filename or a file containing additional private fields is
 // never sufficient. The header is read through the same verified file identity.
-function proven(home: string, file: Entry) {
+async function prove(home: string, file: Entry, current: () => boolean): Promise<Verified | undefined> {
   const location = nameCache(home, file.name.slice(0, 64));
   const rows = readNames(location);
-  if (!rows.has('')) return false;
+  if (!rows.has('') || rows.size > limits.directories) return;
   const folders = [''];
   const records = [];
+  let seen = 0, count = 0, tick = performance.now();
   for (const [folder, row] of rows) {
-    if (folder !== folders[records.length] || folder.length > maxPath || !/^[a-f0-9]{64}$/.test(row.stamp) ||
-        !row.dirs.every(legalPart) || !row.files.every(legalPart)) return false;
+    count += row.count;
+    if (count > limits.entries || folder !== folders[records.length] || folder.length > maxPath ||
+        !/^[a-f0-9]{64}$/.test(row.stamp) || folders.length + row.dirs.length > rows.size) return;
+    // A single flat folder can contain the entire index. Yield within it too.
+    for (const names of [row.dirs, row.files]) {
+      for (const name of names) {
+        if (name.length > 255 || !legalPart(name)) return;
+        if ((++seen & 511) === 0 && performance.now() - tick > 6) {
+          await setImmediate();
+          if (!current()) return;
+          tick = performance.now();
+        }
+      }
+    }
     for (const dir of row.dirs) folders.push(folder ? folder + '/' + dir : dir);
     records.push([folder, { stamp: row.stamp, count: row.count, dirs: row.dirs, files: row.files }]);
   }
-  if (folders.length !== rows.size) return false;
+  if (folders.length !== rows.size) return;
   const payload = JSON.stringify(records);
-  if (Buffer.byteLength(payload) + 65 !== file.bytes) return false;
-  const expected = createHash('sha256').update(payload).digest('hex') + '\n';
-  const fd = openSync(join(location.dir, file.name), constants.O_RDONLY |
+  if (Buffer.byteLength(payload) + 65 !== file.bytes) return;
+  const verified = { ...file, header: createHash('sha256').update(payload).digest('hex') + '\n' };
+  const parent = folder(home, location.dir);
+  if (parent && stamp(regular(location.dir, file.name, parent.dev)) === file.revision &&
+      matches(location.dir, verified, false)) return verified;
+}
+
+// Re-read the complete payload inside the removal lock. Size and file times
+// alone cannot distinguish same-size writes on a coarse-timestamp filesystem.
+function matches(dir: string, file: Verified, verifyPayload: boolean) {
+  const fd = openSync(join(dir, file.name), constants.O_RDONLY |
     (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const prefix = Buffer.alloc(65);
-    return stamp(fstatSync(fd, { bigint: true })) === file.revision &&
-      readSync(fd, prefix, 0, prefix.length, 0) === prefix.length && prefix.toString() === expected &&
-      stamp(fstatSync(fd, { bigint: true })) === file.revision;
+    if (stamp(fstatSync(fd, { bigint: true })) !== file.revision ||
+        readSync(fd, prefix, 0, 65, null) !== 65 || prefix.toString() !== file.header) return false;
+    if (verifyPayload) {
+      const digest = createHash('sha256');
+      const chunk = Buffer.alloc(Math.min(file.bytes - 65, 65536));
+      for (let remaining = file.bytes - 65; remaining > 0;) {
+        const n = readSync(fd, chunk, 0, Math.min(chunk.length, remaining), null);
+        if (!n) return false;
+        digest.update(chunk.subarray(0, n));
+        remaining -= n;
+      }
+      if (digest.digest('hex') + '\n' !== file.header) return false;
+    }
+    return stamp(fstatSync(fd, { bigint: true })) === file.revision;
   } finally {
     closeSync(fd);
   }
@@ -93,7 +127,11 @@ export function recoveryGroup(home: string): Group | undefined {
   if (saved.length) return { group: 'recovery', count: saved.length, bytes: saved.reduce((n, f) => n + f.size, 0) };
 }
 
-export async function inspectIndex(home: string, report: CommunityStorage): Promise<Manifest | undefined> {
+export async function inspectIndex(
+  home: string,
+  report: CommunityStorage,
+  current: () => boolean,
+): Promise<Manifest | undefined> {
   const dir = nameCache(home, '').dir;
   const initial = folder(home, dir);
   if (!initial) return;
@@ -124,14 +162,16 @@ export async function inspectIndex(home: string, report: CommunityStorage): Prom
   if (group.count) report.groups.push(group);
   if (!entries.length || !writable(dir, initial.current)) return;
   if (entries.length > 12 || group.bytes > 4 * fileLimit) throw Error();
-  const files: Entry[] = [];
+  const files: Verified[] = [];
   let bytes = 0;
   for (const entry of entries) {
     await setImmediate();
+    if (!current()) return;
     if (folder(home, dir)?.revision !== initial.revision ||
         stamp(regular(dir, entry.name, initial.dev)) !== entry.revision) throw Error();
-    if (!proven(home, entry)) continue;
-    files.push(entry);
+    const verified = await prove(home, entry, current);
+    if (!verified) continue;
+    files.push(verified);
     bytes += entry.bytes;
   }
   if (files.length) return { dir, parent: initial.parent, revision: initial.revision, files, bytes };
@@ -150,7 +190,7 @@ export function unchanged(home: string, plan: Manifest) {
 }
 
 export function removeIndex(home: string, plan: Manifest, result: NonNullable<CommunityStorage['result']>) {
-  if (!unchanged(home, plan)) return;
+  if (!unchanged(home, plan) || !plan.files.every((file) => matches(plan.dir, file, true))) return;
   for (const file of plan.files) {
     try {
       const current = folder(home, plan.dir);
