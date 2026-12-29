@@ -11,10 +11,11 @@ export function diagnostics(input: CommunityInfo): CommunityInfo {
   const events: Event[] = [];
   if (Array.isArray(input.diagnostics)) {
     for (const row of input.diagnostics.slice(-12)) {
-      if (!row || !issues.includes(row.issue)) continue;
-      const { active, phase, code, uptimeMinutes } = row;
+      if (!row) continue;
+      const { issue, active, phase, code, uptimeMinutes } = row;
+      if (!issues.includes(issue)) continue;
       const safe: Event = {
-        issue: row.issue,
+        issue,
         active: Number.isSafeInteger(active) && active >= 0 ? Math.min(active, 999) : 0,
       };
       if (phase && phases.includes(phase)) safe.phase = phase;
