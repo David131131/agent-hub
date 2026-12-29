@@ -12,9 +12,12 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-![Pine Radio in the pixel studio. Claude and Gemini finished layout and search. Codex and DSH are working on playback and keyboard tests.](docs/images/showcase/studio-en.png)
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/showcase/studio-en.gif">
+  <img src="docs/images/showcase/studio-en.png" width="980" alt="Pine Radio in the pixel studio. Claude and Gemini finished layout and search. Codex and DSH are working on playback and keyboard tests.">
+</picture>
 
-*An offline demo in the development build. The tasks and files are fictional.*
+*Offline demo with fictional tasks and files in the development build.* [Static preview](docs/images/showcase/studio-en.png)
 
 **One account is enough.** Work directly with one agent or ask the **Lead** to propose a plan. Review the assignments, permissions and write location. In the **pixel studio**, select a member’s name to see the task, inspect activity or respond to a request. You can even [give one provider two roles](docs/GUIDE.md#在一个项目里设置多个成员) that share an account’s quota.
 
@@ -43,6 +46,16 @@ Check the package name, signature notes and checksum on the same release. If the
 
 [First run](docs/FIRST_RUN.md) · [Resume tomorrow](docs/BETA_1.md#everyday-development) · [Review and rollback](docs/GUIDE.md#审阅改动与回滚)
 
+<details>
+<summary>See the setup guide and the offline project</summary>
+
+The guide uses a simulated connection. The second view is the running Focus Garden sample without an account or Git.
+
+![Guide with a choice of official agents, opening a project or creating a sample](docs/images/showcase/guide-en.png)
+![Focus Garden timer and task list in an interactive preview](docs/images/showcase/garden-en.png)
+
+</details>
+
 ## Connect your agents
 
 | Connection | What it can do |
@@ -65,7 +78,7 @@ Check the package name, signature notes and checksum on the same release. If the
 
 ## Help and privacy
 
-In builds with **Settings → Help & feedback**, preview and edit a local summary. Copy it or save a text file only if useful. Opening GitHub leaves the summary on your device. Paste only what you intend to make public. **Privacy & data** shows local storage and which items are eligible for cleanup.
+In builds with **Settings → Routing & settings → Help & feedback**, preview and edit a local summary. Copy it or save a text file only if useful. Opening GitHub leaves the summary on your device. Paste only what you intend to make public. **Privacy & data** shows local storage and which items are eligible for cleanup.
 
 [Report a bug](https://github.com/David131131/agent-hub/issues/new?template=bug_report.yml) · [Suggest a feature](https://github.com/David131131/agent-hub/issues/new?template=feature_request.yml) · [Report security issues privately](SECURITY.md) · [Privacy](PRIVACY.md)
 
@@ -87,6 +100,6 @@ Most technical guides are in Simplified Chinese.
 
 - [User guide](docs/GUIDE.md) · [Lead coordination](docs/GUIDE.md#交给-lead-协调) · [Usage and budgets](docs/USAGE.md) · [Permissions](docs/GUIDE.md#在左下角选择-agent-权限)
 - [File editor](docs/WORKSPACE.md) · [Media](docs/MULTIMODAL_WORKSPACE.md) · [Checks](docs/VALIDATION.md) · [Preview](docs/GUIDE.md#成果中心与试运行) · [Memory](docs/MEMORY.md)
-- [CLI](docs/GUIDE.md#命令行版) · [Custom tools](docs/GUIDE.md#接入自研工具) · [Project plans](docs/PLAN.md)
+- [CLI](docs/GUIDE.md#命令行版) · [Custom tools](docs/GUIDE.md#接入自研工具) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Technical plans](docs/PLAN.md)
 
 [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [MIT license](LICENSE) · [Third-party notices](docs/THIRD_PARTY_NOTICES.md)

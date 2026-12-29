@@ -12,9 +12,12 @@
   <a href="CONTRIBUTING.md">参与贡献</a>
 </p>
 
-![松间电台的像素工作室，Claude 和 Gemini 完成了布局与搜索，Codex 和 DSH 正在接入播放控制和测试快捷键。](docs/images/showcase/studio-zh.png)
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="docs/images/showcase/studio-zh.gif">
+  <img src="docs/images/showcase/studio-zh.png" width="980" alt="松间电台的像素工作室，Claude 和 Gemini 完成了布局与搜索，Codex 和 DSH 正在接入播放控制和测试快捷键。">
+</picture>
 
-*截图来自开发版的离线演示，项目、任务和文件均为虚构。*
+*动图来自开发版的离线演示，项目、任务和文件均为虚构。* [查看静态图](docs/images/showcase/studio-zh.png)
 
 **一个账号就能开始。** 直接选一位成员做事，或让**负责人**先出计划，核对分工、权限和写入位置。在**像素工作室**点成员名字，查看任务、跟踪进度或处理协助请求。也可以给同一家的 Agent [设置两个角色](docs/GUIDE.md#在一个项目里设置多个成员)，分别写功能和测试，共用账号额度。
 
@@ -43,6 +46,16 @@
 
 [首次使用指南](docs/FIRST_RUN.md) · [第二天继续工作](docs/BETA_1.md#第二天接着做) · [审阅与回滚](docs/GUIDE.md#审阅改动与回滚)
 
+<details>
+<summary>查看连接向导和离线项目</summary>
+
+向导使用模拟连接状态。第二张图是无账号、无 Git 环境下实际运行的专注花园。
+
+![首次使用可选择官方成员、打开项目或创建示例](docs/images/showcase/guide-zh.png)
+![专注花园的交互预览，含计时器和任务列表](docs/images/showcase/garden-zh.png)
+
+</details>
+
 ## 接入自己的 Agent
 
 | 连接方式 | 能做什么 |
@@ -65,7 +78,7 @@
 
 ## 帮助与隐私
 
-在提供「设置 → 帮助与反馈」的版本中，可以在本机预览和编辑反馈摘要，按需复制或另存文本。打开 GitHub 不会附带摘要，请只粘贴你愿意公开的内容。在「隐私与数据」里可以查看本机存储和允许清理的范围。
+在提供「设置 → 路由与配置 → 帮助与反馈」的版本中，可以在本机预览和编辑反馈摘要，按需复制或另存文本。打开 GitHub 不会附带摘要，请只粘贴你愿意公开的内容。在「隐私与数据」里可以查看本机存储和允许清理的范围。
 
 [报告故障](https://github.com/David131131/agent-hub/issues/new?template=bug_report.yml) · [建议新功能](https://github.com/David131131/agent-hub/issues/new?template=feature_request.yml) · [私下报告安全问题](SECURITY.md) · [隐私说明](PRIVACY.md)
 
@@ -85,6 +98,6 @@ npm run desktop:web
 
 - [使用指南](docs/GUIDE.md) · [交给负责人协调](docs/GUIDE.md#交给-lead-协调) · [用量与预算](docs/USAGE.md) · [权限](docs/GUIDE.md#在左下角选择-agent-权限)
 - [多文件编辑器](docs/WORKSPACE.md) · [多媒体](docs/MULTIMODAL_WORKSPACE.md) · [验收](docs/VALIDATION.md) · [预览](docs/GUIDE.md#成果中心与试运行) · [项目记忆](docs/MEMORY.md)
-- [命令行](docs/GUIDE.md#命令行版) · [接入自研工具](docs/GUIDE.md#接入自研工具) · [开发计划](docs/PLAN.md)
+- [命令行](docs/GUIDE.md#命令行版) · [接入自研工具](docs/GUIDE.md#接入自研工具) · [路线图](ROADMAP.md) · [版本记录](CHANGELOG.md) · [开发计划](docs/PLAN.md)
 
 [参与贡献](CONTRIBUTING.md) · [社区行为规范](CODE_OF_CONDUCT.md) · [MIT 许可证](LICENSE) · [第三方声明](docs/THIRD_PARTY_NOTICES.md)

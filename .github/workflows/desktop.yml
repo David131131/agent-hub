@@ -61,6 +61,7 @@ jobs:
         with:
           node-version: 24
       - run: test "$(node -p process.arch)" = arm64
+      - run: node scripts/check-community.mjs
       - run: npm ci
       - run: npm ci --prefix desktop
       - run: npm run typecheck && npm run build

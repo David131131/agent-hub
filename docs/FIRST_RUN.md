@@ -1,8 +1,8 @@
-# Agent Hub 0.9.19 · First run / 首次使用
+# Agent Hub · First run / 首次使用
 
 [中文说明](#首次使用) · [邀请测试记录](#邀请测试记录)
 
-These instructions cover 0.9.19 builds. Check your installed version before testing. Earlier public builds may have different controls.
+The guide shipped in 0.9.19. In the [Beta 2 source build](BETA_2.md) you can also choose **Open existing project** directly in the guide. Canceling the folder picker keeps the guide open. Downloaded builds may have different controls.
 
 ## Install
 
@@ -26,7 +26,7 @@ Save edits, stop tasks and quit before replacing the app. To uninstall, disable 
 
 ## 首次使用
 
-本文对应 0.9.19，公开下载的旧版本可能没有这些入口。下载后先核对版本、来源和对应的校验值，校验不符请停止安装。
+引导从 0.9.19 开始提供。[Beta 2 源码版](BETA_2.md)还可在引导中直接选择「打开已有项目」，取消选择会留在引导页。公开下载的旧版本可能没有这些入口。下载后先核对版本、来源和对应的校验值，校验不符请停止安装。
 
 - **Apple 芯片 Mac**。打开 DMG，把 Agent Hub 拖到「应用程序」。使用 ZIP 时先解压。推出磁盘映像后，再从「应用程序」启动。本地构建使用临时签名，遇到系统拦截请先确认来源。
 - **Windows 11 x64**。使用当前用户安装程序，或将便携包完整解压到独立的本机可写目录。测试包可能提示发布者未知。项目放在应用目录之外。详见 [Windows 指南](WINDOWS.md)。
