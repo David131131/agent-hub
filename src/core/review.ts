@@ -174,9 +174,17 @@ export async function decideReview(cwd: string, id: string, head: string, action
     const cleanup = d.outcome === 'pending' ? { ...record, d: { ...d } } : undefined;
     if (!undo && inspection.state !== 'applied') await checkCandidate(record);
     if (action === 'accept' && inspection.state !== 'applied') {
+      // A stale aggregate must never authorize a failed or incomplete check.
+      // Baseline failures and earlier repair attempts are not final checks.
+      const { checks, status } = d.verification;
+      if (checks?.some(c => c.state === 'failed' || (status === 'passed' && c.state !== 'passed')))
+        throw Error('验收明细与汇总不符，请核对失败或未完成的检查后再采纳。');
       if (workInputs !== undefined) {
         const { validateCombination } = await import('./workSessions/combination.js');
         await validateCombination(record, workSessionId, workInputs);
+      } else if (workSessionId) {
+        const { assertLatestWorkCandidate } = await import('./workSessions/combination.js');
+        assertLatestWorkCandidate(record, workSessionId, workCandidateKey);
       }
       // A new repair can be based on a still-pending candidate. Re-check it
       // even when acceptance comes from history instead of the repair panel.
