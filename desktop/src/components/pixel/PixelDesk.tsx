@@ -114,6 +114,8 @@ export function PixelDesk({
         ? 'var(--status-err)'
         : 'var(--text-muted)';
 
+  const step=task?.steps?.at(-1)?.label;
+  const lastAction=step ? tr(step) : undefined;
   const tooltip = [
     `${name} · ${persona}`,
     task && `${task.task.id} · ${task.task.title}`,
@@ -285,11 +287,11 @@ export function PixelDesk({
         <span title={statusTag} className={'text-[10px] text-ink-muted tabular-nums shrink-0 truncate ' +
           (task ? 'font-mono' : 'max-w-[70px]')}>{badge}</span>
       </button>
-      <div title={waitingText ?? task?.steps?.at(-1)?.label} className="text-[10px] text-ink-muted truncate max-w-[126px] leading-tight">
+      <div title={waitingText ?? lastAction} className="text-[10px] text-ink-muted truncate max-w-[126px] leading-tight">
         {!task ? <>{agent!==providerId(agent) && <span className="font-medium text-ink-secondary">{agentMeta(providerId(agent)).shortName} · </span>}{waitingText || persona}</> : waitingText
           ? waitingText
           : isRunning
-            ? isQuiet ? Math.floor(quietSeconds! / 60) + tr(" 分钟无输出") : task.steps?.at(-1)?.label || task.task.id
+            ? isQuiet ? Math.floor(quietSeconds! / 60) + tr(" 分钟无输出") : lastAction || task.task.id
             : totalTasks > 1
               ? tr("{0}/{1} 完成", doneCount, totalTasks)
               : task.task.id}

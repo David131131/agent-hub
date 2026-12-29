@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security reports · 安全问题
+    url: https://github.com/David131131/agent-hub/blob/main/SECURITY.md
+    about: Follow the private reporting instructions · 请按说明私下报告
+  - name: Known issues · 已知问题
+    url: https://github.com/David131131/agent-hub/blob/main/docs/BETA_2.md
+    about: Check test build notes and limitations · 查阅测试版说明和限制

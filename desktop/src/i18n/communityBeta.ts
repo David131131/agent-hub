@@ -60,5 +60,11 @@ export const communityBeta: Readonly<Record<string, string>> = {
   "继续清理…": "Continue cleanup…",
   "无法打开项目，请检查文件夹和访问权限后重试。": "Couldn’t open the project. Check the folder and its permissions, then try again.",
   "无需账号或模型调用。只在所选位置新建示例文件夹，有 Git 时尝试创建初始提交。": "No account or model calls. Creates a new folder where you choose and attempts an initial commit if Git is available.",
-  "打开已有项目": "Open existing project"
+  "打开已有项目": "Open existing project",
+  "1 项任务": "1 task",
+  "{0} 项已结束，{1} 项完成": "{0} finished, {1} completed",
+  "已自动重试 1 次": "Retried automatically once",
+  "近期工具记录 1 条": "1 tool event",
+  "近期工具记录 {0} 条": "{0} tool events",
+  "文件发生变化": "Files changed"
 };
