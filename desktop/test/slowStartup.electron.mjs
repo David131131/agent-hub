@@ -3,7 +3,7 @@ import { app, dialog, ipcMain } from 'electron';
 import assert from 'node:assert/strict';
 import child from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { isolatedDesktop } from './isolatedDesktop.mjs';
@@ -50,6 +50,21 @@ child.spawn=(cmd,args,options)=>{
 };
 syncBuiltinESMExports();
 const timer = setTimeout(()=>app.exit(2),22000);
+function finish() {
+  clearTimeout(timer);
+  // Exercise the real shutdown path. A forced exit can orphan the installer
+  // while the harness is removing the disposable profile.
+  const runtime = join(app.getPath('userData'), 'runtime');
+  const closing = setTimeout(() => app.exit(2), 120000);
+  app.once('will-quit', () => {
+    clearTimeout(closing);
+    if (existsSync(runtime) && readdirSync(runtime).some(name => name.startsWith('.install-'))) {
+      console.error('Runtime extraction was still staged during quit');
+      process.exit(1);
+    }
+  });
+  app.quit();
+}
 app.once('browser-window-created',(_,win)=>{
   win.hide();
   if (slowMember) {
@@ -166,8 +181,7 @@ app.once('browser-window-created',(_,win)=>{
         assert.equal(await js('localStorage.getItem("agent-hub-last-project")'), folders[0]);
         assert(await js('!!document.querySelector("[data-project-list]")'));
         console.log('PASS late open did not replace an explicit navigation');
-        clearTimeout(timer);
-        app.exit(0);
+        finish();
         return;
       }
       await until('localStorage.getItem("agent-hub-last-project")==='+JSON.stringify(folders[1]));
@@ -182,8 +196,7 @@ app.once('browser-window-created',(_,win)=>{
       assert.equal(calls.filter(c=>c[0]==='A-Slow').length,(process.argv.includes('--retry')||confirmed)?2:1);
       assert.equal(calls.filter(c=>c[0]==='B-Fast').length,1);
       console.log('PASS selected project only, no duplicate probes or stale switch');
-      clearTimeout(timer);
-      app.exit(0);
+      finish();
     }catch(e){console.error(e,calls,await js('document.body.innerText.slice(0,350)').catch(()=>'')); app.exit(1);}
   });
 });
