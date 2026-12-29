@@ -1,10 +1,11 @@
 import { tr } from '../../i18n/index.js';
 import { quietAfterMs } from '../taskProgress';
 import { requestStatus, statusColor, toneClass } from '../assistance/displayState';
+import { providerId } from '../../shared/types';
 import { formatDuration, agentMeta } from '../../shared/routing';
 import { AgentSprite } from './AgentSprite';
 import { getMascotProfile, type MascotVisualState } from './registry';
-import type { DeskSlot } from './studioState';
+import { deskRequestLabel, type DeskSlot } from './studioState';
 
 interface PixelDeskProps {
   slot: DeskSlot;
@@ -32,12 +33,13 @@ export function PixelDesk({
   const { agent, task, seated, status, activeCount, totalTasks, doneCount, waitingText, quietSeconds } = slot;
   const help = slot.request && requestStatus(slot.request);
   const profile = getMascotProfile(agent);
-  const name = agentMeta(agent).shortName;
+  const { name, shortName } = agentMeta(agent);
   const persona = profile?.persona ?? name;
 
   const isRunning = status === 'running';
   const isDone = status === 'done';
-  const isError = status === 'failed' || status === 'held' || status === 'merge-failed';
+  const interrupted = status === 'interrupted';
+  const isError = interrupted || status === 'failed' || status === 'held' || status === 'merge-failed';
   const isMerging = status === 'merging';
   const isQuiet = isRunning && quietSeconds !== undefined && quietSeconds * 1000 >= quietAfterMs;
 
@@ -116,18 +118,18 @@ export function PixelDesk({
     `${name} · ${persona}`,
     task && `${task.task.id} · ${task.task.title}`,
     waitingText || (isQuiet ? tr("{0} 分钟无输出", Math.floor((quietSeconds ?? 0) / 60)) : statusTag),
-    !task && slot.status==='queued' ? tr("定位 {0} 的等待事项",name) : !task ? tr("点击名字打开会话") : help ? tr("点击查看协助请求") : slot.waitLabel ? tr("点击查看日志") : tr("点击角色互动，点击下方标签看日志"),
+    interrupted ? tr("查看 {0} 的中断记录", name) : !task && slot.status==='queued' ? tr("定位 {0} 的等待事项",name) : !task ? tr("点击名字打开会话") : help ? tr("点击查看协助请求") : slot.waitLabel ? tr("点击查看日志") : tr("点击角色互动，点击下方标签看日志"),
   ]
     .filter(Boolean)
     .join('\n');
 
   return (
-    <div className="relative flex flex-col items-center w-[144px] shrink-0 select-none">
+    <div data-desk-agent={agent} className="relative flex flex-col items-center w-[144px] shrink-0 select-none">
       {/* Stage scene */}
       <div className="relative w-[138px] h-[98px] flex items-end justify-center">
         {/* Speech bubble */}
-        {help ? <button type="button" onClick={onOpenTask} className={'absolute -top-2 z-50 rounded-full text-[11px] font-medium py-1 px-2.5 cursor-pointer '+toneClass[help.tone]}>
-            {help.label} →
+        {help && slot.request ? <button type="button" onClick={onOpenTask} className={'absolute -top-2 z-50 rounded-full text-[11px] font-medium py-1 px-2.5 cursor-pointer '+toneClass[help.tone]}>
+            {deskRequestLabel(slot.request)} →
           </button> : !slot.waitLabel && bubble ? (
           <div
             role="status"
@@ -166,7 +168,7 @@ export function PixelDesk({
           type="button"
           onClick={onPoke}
           title={tooltip}
-          aria-label={!task && slot.status==='queued' ? tr("定位 {0} 的等待事项", name) : help ? tr("处理 ")+name+tr(" 的协助请求") : slot.waitLabel ? tr("查看 ") + name + tr(" 的任务日志") : tr("与 {0}（{1}）互动", name, persona)}
+          aria-label={interrupted ? tr("查看 {0} 的中断记录", name) : !task && slot.status==='queued' ? tr("定位 {0} 的等待事项", name) : help ? tr("处理 ")+name+tr(" 的协助请求") : slot.waitLabel ? tr("查看 ") + name + tr(" 的任务日志") : tr("与 {0}（{1}）互动", name, persona)}
           className={`studio-character absolute bottom-[6px] left-1/2 -ml-[32px] cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-line-strong ${
             seated ? 'z-10' : 'z-30'
           }`}
@@ -279,12 +281,12 @@ export function PixelDesk({
                   : 'var(--text-muted)',
           }}
         />
-        <span className="font-medium text-ink truncate">{name}</span>
+        <span className="font-medium text-ink truncate">{shortName}</span>
         <span title={statusTag} className={'text-[10px] text-ink-muted tabular-nums shrink-0 truncate ' +
           (task ? 'font-mono' : 'max-w-[70px]')}>{badge}</span>
       </button>
       <div title={waitingText ?? task?.steps?.at(-1)?.label} className="text-[10px] text-ink-muted truncate max-w-[126px] leading-tight">
-        {!task ? waitingText || persona : waitingText
+        {!task ? <>{agent!==providerId(agent) && <span className="font-medium text-ink-secondary">{agentMeta(providerId(agent)).shortName} · </span>}{waitingText || persona}</> : waitingText
           ? waitingText
           : isRunning
             ? isQuiet ? Math.floor(quietSeconds! / 60) + tr(" 分钟无输出") : task.steps?.at(-1)?.label || task.task.id

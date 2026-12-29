@@ -23,6 +23,7 @@ const TAB_TITLES: Record<NavTab, string> = {
 
 interface TitleBarProps {
   team?: React.ReactNode;
+  hasResult?: boolean;
   onPreview?: () => void;
   activeTab: NavTab;
   project: ProjectEntry | null;
@@ -38,6 +39,7 @@ interface TitleBarProps {
 
 export function TitleBar({
   team,
+  hasResult,
   onPreview,
   activeTab,
   project,
@@ -52,6 +54,12 @@ export function TitleBar({
 }: TitleBarProps) {
   const shell=useWorkbench();
   const unified=shell && project && activeTab==='chat';
+  const target = unified ? shell.target : null;
+  const live = target?.live || (target?.kind==='lead' && projectActivity!=='idle');
+  const result = target?.kind==='work' ? !!target.runId : target?.kind==='lead' && (hasResult ?? true);
+  // Leave the inspector accessible without suggesting a result for an empty
+  // conversation, a read-only discussion, or a session that hasn't run.
+  const action = live ? tr("看进度") : result ? tr("看结果") : '';
   const gitState = project?.gitState;
   const detail = gitState==='unchecked' ? tr("尚未检查 Git 状态")
     : gitState==='checking' ? tr("正在检查 Git 状态")
@@ -63,7 +71,7 @@ export function TitleBar({
       : tr("有未提交改动，执行前会请求确认");
   const ProjectIcon = gitState ? FolderOpen : !project?.isGit ? ListOrdered : project.isClean ? GitBranch : GitPullRequest;
   return (
-    <header className="app-drag h-11 shrink-0 bg-canvas px-4 flex items-center gap-2 select-none">
+    <header className="app-drag h-11 shrink-0 bg-canvas px-2 min-[1100px]:px-4 flex items-center gap-1 min-[1100px]:gap-2 select-none">
       {shell && unified ? <>
         <div ref={shell.setHead} data-session-title="" className="app-no-drag min-w-0 flex flex-1 gap-1.5 items-center text-xs"/>
         <div ref={shell.setPicker} className="app-no-drag shrink-0 empty:hidden"/>
@@ -128,9 +136,12 @@ export function TitleBar({
           <Files size={14}/><span className="hidden min-[1100px]:inline">{tr("文件")}</span>
           {shell.editor.dirty && <span aria-label={tr("有文件尚未保存")} className="absolute size-1.5 rounded-full bg-activity top-1 right-0"/>}
         </Button>}
-        {shell && unified && shell.onInspect && shell.target && <Button size="sm" variant="ghost"
-          aria-label={tr("检查")} aria-expanded={!!shell.inspectOpen} onClick={()=>shell.onInspect?.(shell.target!)}>
-          <PanelRight size={14}/>{shell.target.live || (shell.target.kind==='lead' && projectActivity!=='idle') ? tr("看进度") : tr("看结果")}</Button>}
+        {target && shell?.onInspect && <Button size="sm" variant="ghost"
+          key={JSON.stringify([target.dir,target.kind,target.id,target.runId,target.head])}
+          aria-label={tr("检查")} title={shell.inspectOpen ? tr("收起检查栏") : action || tr("检查")}
+          className={shell.inspectOpen ? 'bg-active' : action ? 'text-activity' : undefined}
+          aria-expanded={!!shell.inspectOpen} onClick={()=>shell.onInspect?.(target)}>
+          <PanelRight size={14}/>{action}</Button>}
         {onPreview && (!unified || !shell?.onInspect || !shell.target) && (
           <Button
             variant="ghost"

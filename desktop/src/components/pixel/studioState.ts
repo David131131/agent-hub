@@ -5,6 +5,16 @@ import { preferred, requestStatus, type Card } from '../assistance/displayState.
 import { controlWait, isWaiting, pendingRetry, silentFor, taskControl } from '../taskProgress.js';
 import type { MascotVisualState } from './registry.js';
 
+// A restored request may have lost its authorization. Only opening the
+// original request can establish whether it is eligible for recovery.
+export function deskRequestLabel(request: Card) {
+  const status=requestStatus(request);
+  if (request.phase==='interrupted') return tr("已中断");
+  if (request.query.kind==='permission' && request.phase==='waiting' && status.tone==='warn')
+    return tr("待授权");
+  return status.label;
+}
+
 export interface StudioSlot {
   agent: AgentId;
   /** Primary representative task for clicking the desk label / tooltip. */
@@ -40,6 +50,9 @@ export interface DeskActivity {
   label: string;
   detail?: string;
   round?: WorkRound;
+  runId?: string;
+  requestId?: string;
+  interrupted?: boolean;
   waiting: boolean;
   open: () => void;
 }
@@ -47,7 +60,8 @@ export interface DeskActivity {
 export type MemberDesk = Omit<StudioSlot, 'task' | 'status'> & {
   task?: undefined;
   activities?: DeskActivity[];
-  status: 'idle' | 'running' | 'queued';
+  destination?: string;
+  status: 'idle' | 'running' | 'queued' | 'interrupted';
   label: string;
   open: () => void;
 };

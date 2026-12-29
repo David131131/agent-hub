@@ -14,7 +14,7 @@ export function TeamStudio({compact, ...context}: DeskContext & {compact?: boole
       context.onOpen(target);
     },
   });
-  if (!team.length || !shouldShowMascot(mode, team.some(s => s.status !== 'idle'))) return null;
+  if (!team.length || !shouldShowMascot(mode, team.some(s => s.status === 'running' || s.status === 'queued'))) return null;
   return <div className="app-no-drag shrink-0 min-w-0 mx-4 mt-2 mb-1">
     <PixelBoardStudio key={shell.dir} team={team} compact={compact}/>
   </div>;

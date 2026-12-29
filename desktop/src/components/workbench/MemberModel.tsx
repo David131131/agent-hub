@@ -1,4 +1,4 @@
-import { tr } from '../../i18n/index.js';
+import { language, tr } from '../../i18n/index.js';
 import { agentMeta } from '../../shared/routing';
 import { DSH_MODELS, EFFORT_LABELS, modelSettings, providerId, type AgentId, type HubConfig } from '../../shared/types';
 import { useWorkbench } from './index';
@@ -13,7 +13,7 @@ export function modelLabel(config: HubConfig | undefined, agent: AgentId) {
   const strength = meta.efforts.find(key => key===effort);
   if (suffix && strength) model = model?.slice(0, suffix.index);
   if (providerId(agent)==='dsh') model=DSH_MODELS.find(option=>option.id===model)?.label ?? model;
-  return [model, strength && EFFORT_LABELS[strength]].filter(Boolean).join(' · ');
+  return [model, strength && (language()==='en' ? strength : EFFORT_LABELS[strength])].filter(Boolean).join(' · ');
 }
 
 export function MemberModel({agent}:{agent:AgentId}) {
