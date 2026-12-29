@@ -280,8 +280,9 @@ app.once('browser-window-created', (_, win) => {
       const preview="[...document.querySelectorAll('[data-inspector] button')].find(b=>b.innerText.trim()==='打开项目预览')";
       await until(preview);
       await run(preview + '.click()');
-      await until("document.querySelector('button[title^=截图附到]')");
-      await run("document.querySelector('button[title^=截图附到]').click()");
+      const attachShot = "document.querySelector('button[title=\"截图将加入 负责人 的草稿\"]')";
+      await until(attachShot + "?.innerText.trim()==='附到聊天' && !" + attachShot + ".disabled");
+      await run(attachShot + '.click()');
       await until("!document.querySelector('dialog[open]') && document.querySelector('button[title^=移除][title$=png]')");
       const afterShot = (await open()).workspace;
       assert.equal(afterShot.conversationId, prior.conversationId);

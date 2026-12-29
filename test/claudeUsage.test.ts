@@ -30,6 +30,16 @@ it.each([true,false,undefined,'true'])('ignores legacy subscription grants (%s) 
   expect(new DesktopStore(dir).claude).toBe(false);
 });
 
+it('keeps the browser demo consistent with desktop when subscription data is unsupported', async () => {
+  const {createMockClient} = await import('../desktop/src/services/mockClient.js');
+  const client = createMockClient();
+  const all = await client.getQuotas();
+  expect(all.find(q => q.id === 'claude')).toMatchObject({ supported: false, available: false, buckets: [] });
+  const routing = await client.getRouting('/demo');
+  expect(routing.remaining).not.toHaveProperty('claude');
+  expect(routing.remaining).toMatchObject({ codex: 43 });
+});
+
 it('never reads a login file, calls the keychain or fetches subscription windows, even on forced refresh', async () => {
   const fs = await import('node:fs');
   const exec = await import('../src/core/exec.js');

@@ -150,11 +150,6 @@ function recover(legacy = false) {
 }
 const api: HubClient = {
   ...client,
-  async getQuotas(force,dir) {
-    const quotas=await client.getQuotas(force,dir);
-    return quotas.map(q=>q.id==='claude'&&!status.claude
-      ? {...q,supported:false,available:false,buckets:[],note:'请在 Claude Code 中查看订阅额度'} : q);
-  },
   async desktop(command){
     if(command==='launchOn'||command==='launchOff')publish({launch:command==='launchOn'});
     if(command==='acknowledge')publish({problem:undefined});

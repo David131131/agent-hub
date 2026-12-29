@@ -120,7 +120,7 @@ async function nativeChecks(tmp, wait) {
     else process.env.AGENT_HUB_HOME = previousHome;
   }
   assert.equal(JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'desktop-health.json'))).open, false);
-  console.log('PASS native tray, bounds, quota prompt, progress IPC, graceful close');
+  console.log('PASS native tray, bounds, retired quota command, progress IPC, graceful close');
 }
 
 // Run in the offline renderer after loading the same 3,000-message conversation.
@@ -264,7 +264,7 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   console.log('PASS restore last project without dispatch');
   const strip = 'button[aria-label^="团队状态和剩余额度"]';
   const summary = `document.querySelector('${strip}').ariaLabel`;
-  await check(`${summary}.includes('Claude') && ${summary}.includes('Codex') && !${summary}.includes('Gemini')`);
+  await check(`!${summary}.includes('Claude') && ${summary}.includes('Codex') && !${summary}.includes('Gemini')`);
   // Both CLIs are already logged in. Only Codex is explicitly bound by the guide.
   await step("localStorage.setItem('agent-hub-setup','pending');localStorage.setItem('agent-hub-last-project',demo.home)");
   await win.loadFile(path.join(tmp, 'index.html'), { search: '?setup=1' });
@@ -299,7 +299,8 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   await button('确认关闭', 550);
   await check("document.querySelector('#connection-claude [role=switch]').ariaChecked==='false'");
   await step("document.querySelector('#connection-claude [role=switch]').click()", 550);
-  await check(`${summary}.includes('Claude') && ${summary}.includes('Codex') && !${summary}.includes('Gemini')`);
+  await check(`!${summary}.includes('Claude') && ${summary}.includes('Codex') && !${summary}.includes('Gemini')`);
+  await check("document.querySelector('#connection-claude [role=switch]').ariaChecked==='true'");
   console.log('PASS sidebar quota bindings, setup, reload, logout and reconnect');
   await step("localStorage.setItem('agent-hub-setup','pending')");
   await win.loadFile(path.join(tmp,'index.html'), { search:'?setup=1' });

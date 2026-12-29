@@ -688,32 +688,15 @@ export function createMockClient(): HubClient {
         }
       }
       const quotas = await this.getQuotas();
-      return {active, remaining: Object.fromEntries(quotas.map(q => [q.id, Math.min(...q.buckets.map(b => b.remainingFraction * 100))]))};
+      const known = quotas.filter(q => q.supported && q.available && q.buckets.length > 0);
+      return { active, remaining: Object.fromEntries(known.map(q => [
+        q.id, Math.min(...q.buckets.map(b => b.remainingFraction * 100)),
+      ])) };
     },
 
     async getQuotas(): Promise<AgentQuota[]> {
       return [
-        {
-          id: 'claude',
-          supported: true,
-          available: true,
-          buckets: [
-            {
-              id: 'claude-5h',
-              label: '5h',
-              window: '5h',
-              remainingFraction: 0.58,
-              resetTime: new Date(Date.now() + 1000 * 60 * 60 * 2.2).toISOString(),
-            },
-            {
-              id: 'claude-weekly',
-              label: '周',
-              window: 'weekly',
-              remainingFraction: 0.81,
-              resetTime: new Date(Date.now() + 1000 * 60 * 60 * 24 * 3).toISOString(),
-            },
-          ],
-        },
+        { id: 'claude', supported: false, available: false, buckets: [], note: '请在 Claude Code 中查看订阅额度' },
         {
           id: 'codex',
           supported: true,
