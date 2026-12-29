@@ -1,3 +1,4 @@
+import { rememberCandidateState } from './candidateState.js';
 import { lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { atomicJson, hubHome } from './configFiles.js';
@@ -223,6 +224,7 @@ export async function makeRepairCandidate(options: RepairOptions) {
     signal.throwIfAborted();
     await checkTree(head);
     assertProject(logDir, logKey);
+    await rememberCandidateState(target, logDir, head, all);
     await G.rememberCandidateIgnored(target, logDir, head);
     if (!(await G.isClean(target))) throw changed();
     await validate();

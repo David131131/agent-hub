@@ -1,3 +1,4 @@
+import { checkCandidateState, checkWorkCheckout } from './candidateState.js';
 import { assertProject, assertRunProject, projectKey } from './projectIdentity.js';
 import { canonicalPath } from './windowsPaths.js';
 import { unlink } from 'node:fs/promises';
@@ -70,7 +71,7 @@ function assertPrivatePath(path: string) {
     throw new Error('候选版本路径已改变，停止处理。');
 }
 
-export async function checkCandidate(record: ReviewRecord) {
+export async function checkCandidate(record: ReviewRecord, decision = false) {
   const { cwd, d, target, repo, branch, range } = record;
   assertPrivatePath(target);
   if (repo !== cwd) assertPrivatePath(repo);
@@ -83,6 +84,7 @@ export async function checkCandidate(record: ReviewRecord) {
     (repo !== cwd && (await G.headSha(repo)) !== range.base)
   )
     throw new Error('候选目录有改动或版本不符，已保留现场。请先检查候选目录。');
+  await checkCandidateState(target, record.run.logDir, range.head, range.base, d.verification.files, decision);
 }
 
 export async function reviewRecovery(id: string): Promise<ReviewRecovery | undefined> {
@@ -97,15 +99,19 @@ export async function reviewRecovery(id: string): Promise<ReviewRecovery | undef
 
 // Only the last round still owns the live branch. Older rounds are independent
 // review copies. Never clean a checkout with new work or ignored local files.
-async function releaseWorkCheckout(record: ReviewRecord, checkout: { runId: string; key: string }) {
+async function releaseWorkCheckout(record: ReviewRecord, owner: string, checkout: { runId: string; key: string }) {
   const { cwd, range, identity, run } = record;
   if (!/^\d{8}-\d{6}-[a-f0-9]{4}$/.test(checkout.runId) || !checkout.key) return;
   const path = join(workRoot(cwd, checkout.runId), 'work');
   if (!existsSync(path) || projectKey(path) !== checkout.key || await G.headSha(path) !== range.head) return;
+  const { ownsWorkCheckout } = await import('./workSessions/combination.js');
+  if (!ownsWorkCheckout(record, owner, checkout)) return;
   const { checkedTaskTree } = await import('./recovery.js');
   const { branch } = await checkedTaskTree(cwd, 'work', checkout.runId, range.head, cwd);
   if (!(await G.isClean(path))) throw Error('工作目录存在额外修改。');
+  await checkWorkCheckout(path, run.logDir);
   await G.checkCandidateCleanup(path, run.logDir, range.head);
+  if (!ownsWorkCheckout(record, owner, checkout)) return;
   assertProject(cwd, identity);
   assertProject(path, checkout.key);
   await G.removeCandidate(cwd, path, branch, range.head);
@@ -172,7 +178,7 @@ export async function decideReview(cwd: string, id: string, head: string, action
     if (undo && !d.published && !inspection.recovery)
       throw new Error('此记录已处理或不允许该操作，请刷新。');
     const cleanup = d.outcome === 'pending' ? { ...record, d: { ...d } } : undefined;
-    if (!undo && inspection.state !== 'applied') await checkCandidate(record);
+    if (!undo && inspection.state !== 'applied') await checkCandidate(record, true);
     if (action === 'accept' && inspection.state !== 'applied') {
       // A stale aggregate must never authorize a failed or incomplete check.
       // Baseline failures and earlier repair attempts are not final checks.
@@ -244,7 +250,7 @@ export async function decideReview(cwd: string, id: string, head: string, action
       await finishDecision(record, intent);
       if (cleanup) {
         // Recheck the checkout after persistence, including files Git would silently delete.
-        await checkCandidate(cleanup);
+        await checkCandidate(cleanup, true);
         await G.checkCandidateCleanup(target, run.logDir, head);
         assertProject(cwd, record.identity);
         if (run.mode === 'snapshot' && action !== 'discard') await G.removeWorktree(repo, target);
@@ -252,7 +258,7 @@ export async function decideReview(cwd: string, id: string, head: string, action
           await G.removeCandidate(repo, target, branch, head);
           if (run.mode === 'snapshot' && run.results.every((r) => r.ok)) await dropSnapshot(repo, range.base);
           if (workSessionId && workCheckout && run.mode === 'worktree')
-            await releaseWorkCheckout(record, workCheckout);
+            await releaseWorkCheckout(record, workSessionId, workCheckout);
         }
       }
     } catch (error) {
