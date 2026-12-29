@@ -6,7 +6,13 @@ $base = "Agent-Hub-$version-win-x64"
 $zip = (Resolve-Path "dist/$base.zip").Path
 $exe = (Resolve-Path "dist/$base-Setup.exe").Path
 $dir = Join-Path $env:RUNNER_TEMP 'Agent Hub 测试'
-$env:AGENT_HUB_HOME = Join-Path $env:RUNNER_TEMP 'isolated-hub'
+$env:AGENT_HUB_HOME = Join-Path $env:RUNNER_TEMP 'isolated-hub 用户'
+$null = New-Item $env:AGENT_HUB_HOME -ItemType Directory
+$sentinel = Join-Path $env:AGENT_HUB_HOME '保留 数据.txt'
+Set-Content -LiteralPath $sentinel -NoNewline -Value 'keep'
+function Assert-HubData {
+    if ((Get-Content -LiteralPath $sentinel -Raw) -ne 'keep') { throw 'User data changed' }
+}
 
 function Wait-HubWindow($app) {
     for ($i = 0; $i -lt 80; $i++) {
@@ -25,6 +31,13 @@ function Start-HubWindow([string]$folder) {
     if (!(Test-Path $binary)) { throw "Missing launcher $binary" }
     $icon = Join-Path $folder 'resources\tray.png'
     if ((Get-FileHash $icon).Hash -ne (Get-FileHash 'desktop/public/icon.png').Hash) { throw 'Missing or invalid tray icon' }
+    $modules = Join-Path $folder 'resources\app.asar.unpacked\dist-electron'
+    foreach ($file in @('workspace-index.cjs', 'pty\lib\index.js')) {
+        if (!(Test-Path -LiteralPath (Join-Path $modules $file) -PathType Leaf)) { throw "Missing $file" }
+    }
+    if (!(Get-ChildItem -LiteralPath (Join-Path $modules 'pty') -Recurse -File -Filter 'conpty.node')) {
+        throw 'Missing Windows terminal binding'
+    }
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($binary)
     Write-Host "Launching $binary, $($info.ProductVersion)"
     if ($info.ProductVersion -ne $numericVersion -and $info.ProductVersion -ne "$numericVersion.0") { throw 'Version mismatch' }
@@ -36,9 +49,16 @@ function Close-HubWindow($app) {
     $null = $app.CloseMainWindow()
     if (!$app.WaitForExit(10000)) { $app.Kill(); throw 'App failed to exit' }
 }
-$portable = Join-Path $env:RUNNER_TEMP 'Portable'
+$portable = Join-Path $env:RUNNER_TEMP 'Agent Hub 便携版'
 Expand-Archive -Path $zip -DestinationPath $portable
+$portableFile = Join-Path $portable '保留 笔记.txt'
+Set-Content -LiteralPath $portableFile -NoNewline -Value 'user note'
 $stage = Join-Path $portable '.agent-hub-update-test'
+function Assert-HubCleanup {
+    if (Get-ChildItem -LiteralPath $stage -Directory -Force) { throw 'Unexpected extraction or rollback directory' }
+    if ((Get-Content -LiteralPath $portableFile -Raw) -ne 'user note') { throw 'Portable files changed' }
+    Assert-HubData
+}
 $null = New-Item $stage -ItemType Directory
 Copy-Item $zip (Join-Path $stage 'update.zip')
 $helper = Join-Path $stage 'AgentHubUpdate.exe'
@@ -49,6 +69,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Windows update verification failed' }
 & $helper verify $stage $numericVersion ('0' * 64)
 if ($LASTEXITCODE -eq 0) { throw 'Invalid digest accepted' }
 $global:LASTEXITCODE = 0
+Assert-HubCleanup
 Write-Host 'Corrupted update was rejected.'
 
 # Exercise the real updater. A held file simulates another process preventing replacement.
@@ -81,6 +102,7 @@ function Test-HubSwap([bool]$locked) {
     if (!$restarted) { throw 'Application was not relaunched' }
     Wait-HubWindow $restarted
     Close-HubWindow $restarted
+    Assert-HubCleanup
     Write-Host "Update and relaunch verified. Rollback = $locked"
 }
 Test-HubSwap $true
@@ -93,4 +115,5 @@ $proc = Start-Process -PassThru -Wait -FilePath $uninstall -ArgumentList '/S'
 if ($proc.ExitCode -ne 0) { throw 'Uninstall failed' }
 for ($i = 0; $i -lt 30 -and (Test-Path (Join-Path $dir 'Agent Hub.exe')); $i++) { Start-Sleep -Seconds 1 }
 if (Test-Path (Join-Path $dir 'Agent Hub.exe')) { throw 'Launcher still present after uninstall' }
+Assert-HubData
 Write-Host 'Windows installer and portable smoke checks completed.'

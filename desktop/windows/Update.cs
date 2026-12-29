@@ -19,8 +19,6 @@ internal static class Update {
     static List<string> Extract(string stage, string destination, string version, string digest) {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var files = new List<string>();
-        Require(!Directory.Exists(destination));
-        Directory.CreateDirectory(destination);
         using (var input = File.OpenRead(Path.Combine(stage, "update.zip"))) {
             using (var sha = SHA256.Create()) {
                 Require(BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "").ToLowerInvariant() == digest);
@@ -124,8 +122,8 @@ internal static class Update {
                 Move(Path.Combine(backup, name), Path.Combine(root, name));
             }
             Launch(root, true);
-            // No live files remain in the backup after a completed rollback.
-            Directory.Delete(backup, true);
+            // A failure on the first file may precede creation of the backup folder.
+            if (Directory.Exists(backup)) Directory.Delete(backup, true);
             Directory.Delete(candidate, true);
             throw;
         }
@@ -133,6 +131,7 @@ internal static class Update {
     }
 
     static int Main(string[] args) {
+        string unpacking = null;
         try {
             Require(args.Length == 4 && Regex.IsMatch(args[2], @"^\d+\.\d+\.\d+$"));
             var stage = Path.GetFullPath(args[1]);
@@ -140,17 +139,19 @@ internal static class Update {
             Require(Path.GetFileName(stage).StartsWith(".agent-hub-update-") &&
                 !File.GetAttributes(stage).HasFlag(FileAttributes.ReparsePoint));
             var candidate = Path.Combine(stage, Guid.NewGuid().ToString("N"));
+            Require(!Directory.Exists(candidate));
+            Directory.CreateDirectory(candidate);
+            unpacking = candidate;
             var files = Extract(stage, candidate, args[2], args[3]);
-            if (args[0] == "verify") {
-                Directory.Delete(candidate, true);
-                return 0;
-            }
+            if (args[0] == "verify") return 0;
             using (var parent = Process.GetProcessById(int.Parse(args[0]))) {
                 Require(String.Equals(parent.MainModule.FileName, Path.Combine(root, Exe), StringComparison.OrdinalIgnoreCase));
                 Console.WriteLine("ready");
                 Console.Out.Flush();
                 if (!parent.WaitForExit(60000)) return 1;
             }
+            // Swap owns recovery from here. If it cannot restore the original, keep both copies.
+            unpacking = null;
             Swap(root, stage, candidate, files);
             File.Delete(Path.Combine(stage, "update.zip"));
             Directory.Delete(candidate, true);
@@ -158,6 +159,15 @@ internal static class Update {
         } catch (Exception e) {
             Console.Error.WriteLine(e.Message);
             return 1;
+        } finally {
+            // No live files have moved during validation or while waiting for the parent.
+            if (unpacking != null) {
+                try {
+                    if (!File.GetAttributes(unpacking).HasFlag(FileAttributes.ReparsePoint))
+                        Directory.Delete(unpacking, true);
+                } catch (IOException) { /* In use. Keep the installer error. */ }
+                  catch (UnauthorizedAccessException) { /* No permission to clean up. */ }
+            }
         }
     }
 }
