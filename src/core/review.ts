@@ -77,13 +77,13 @@ export async function checkCandidate(record: ReviewRecord, decision = false) {
   if (repo !== cwd) assertPrivatePath(repo);
   if (d.candidateDir !== target || d.candidate !== branch) throw new Error('候选目录或分支不符。');
   const revision = await G.rootRevision(target);
-  if (
-    !revision || revision.ref !== 'refs/heads/' + branch || revision.head !== range.head ||
-    !(await G.isClean(target)) ||
-    !(await G.isAncestor(repo, range.base, range.head)) ||
-    (repo !== cwd && (await G.headSha(repo)) !== range.base)
-  )
-    throw new Error('候选目录有改动或版本不符，已保留现场。请先检查候选目录。');
+  const changed = () => new Error('候选目录有改动或版本不符，已保留现场。请先检查候选目录。');
+  if (!revision || revision.ref !== 'refs/heads/' + branch || revision.head !== range.head) throw changed();
+  const [clean, descendant] = await Promise.all([
+    G.isClean(target),
+    G.isAncestor(repo, range.base, range.head),
+  ]);
+  if (!clean || !descendant || (repo !== cwd && (await G.headSha(repo)) !== range.base)) throw changed();
   await checkCandidateState(target, record.run.logDir, range.head, range.base, d.verification.files, decision);
 }
 

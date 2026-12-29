@@ -181,8 +181,12 @@ async function performRound(input: Input, progress: ReturnType<typeof workProgre
       throw stale();
   };
   const validate = async () => {
-    checkSource(await inspectRepairSource(dir, source.runId, owner));
-    await G.assertPublishable(dir, source.base, source.ref);
+    const current = await inspectRepairSource(dir, source.runId, owner);
+    checkSource(current);
+    if (current.base !== source.base || current.ref !== source.ref) throw stale();
+    // For a fresh task inspectRepairSource just verified the original branch,
+    // HEAD and clean state. Recheck after any asynchronous candidate inspection.
+    if (source.runId) await G.assertPublishable(dir, source.base, source.ref);
     checkMember();
   };
   const { step, stage } = progress;

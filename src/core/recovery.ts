@@ -89,14 +89,13 @@ export async function checkedTaskTree(cwd: string, taskId: string, source: strin
   const dir = join(workRoot(cwd, source), taskId);
   const branch = 'agent-hub/' + source + '/' + taskId;
   const home = hubHome();
-  if (
-    canonicalPath(dir) !== join(canonicalPath(home), relative(home, dir)) ||
-    !(await G.atRepoRoot(dir)) ||
-    (await G.branchRef(dir)) !== 'refs/heads/' + branch ||
-    (await G.headSha(dir)) !== head ||
-    !(await G.hasBranchAt(repository, branch, head))
-  )
-    throw new Error('暂停任务的工作目录或分支发生变化，请先检查现场。');
+  const changed = () => new Error('暂停任务的工作目录或分支发生变化，请先检查现场。');
+  if (canonicalPath(dir) !== join(canonicalPath(home), relative(home, dir))) throw changed();
+  // Read root, branch and commit together, then independently check the
+  // owning repository. Never reuse this result across a user decision.
+  const revision = await G.rootRevision(dir);
+  if (!revision || revision.ref !== 'refs/heads/' + branch || revision.head !== head ||
+      !(await G.hasBranchAt(repository, branch, head))) throw changed();
   return { dir, branch };
 }
 

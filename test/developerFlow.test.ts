@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigSchema } from '../src/core/config.js';
+import { checkedTaskTree } from '../src/core/recovery.js';
+import { workRoot } from '../src/core/review.js';
 import { rootRevision, assertPublishable } from '../src/core/git.js';
 import { meterTurn, onUsageChanged, usageFolder, usageReport } from '../src/core/usageStore.js';
 import { verify, type CheckProgress } from '../src/core/verification.js';
@@ -92,6 +94,22 @@ it('reads a complete root and ref in one operation, preserving all publication g
   const empty=tempDir();
   git(empty,'init','-b','main');
   expect(await rootRevision(empty)).toBeUndefined();
+});
+it('checks the actual checkout and its owner again on each handoff', async () => {
+  const dir = makeRepo(), owner = makeRepo(), source = '20261229-021503-f402';
+  const branch = 'agent-hub/' + source + '/work';
+  const head = git(dir, 'rev-parse', 'HEAD');
+  const tree = join(workRoot(dir, source), 'work');
+  git(dir, 'worktree', 'add', '-b', branch, tree, head);
+  const check = (repo = dir) => checkedTaskTree(dir, 'work', source, head, repo);
+  expect(await check()).toMatchObject({ dir: tree, branch });
+  await expect(check(owner)).rejects.toThrow();
+  git(tree, 'checkout', '-q', '--detach');
+  await expect(check()).rejects.toThrow();
+  git(tree, 'checkout', '-q', branch);
+  expect(await check()).toMatchObject({ dir: tree, branch });
+  git(tree, 'commit', '--allow-empty', '-m', 'new change');
+  await expect(check()).rejects.toThrow();
 });
 it('emits bounded command progress without output and never treats output as a passed check',async()=>{
   const dir=tempDir(), events:(CheckProgress|undefined)[]=[];
