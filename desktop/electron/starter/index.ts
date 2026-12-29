@@ -133,7 +133,7 @@ export async function createStarter(parent: string, language: 'en' | 'zh', gitEn
     try {
       // Reuse the editor's exclusive, flushed publication. The entry page goes last.
       for (const [path, text] of Object.entries(files)) {
-        const file = await saveEditorFile(dir, { path, text, revision: null }, async () => guard());
+        const file = await saveEditorFile(dir, { path, text, revision: null }, async () => guard(), 'starter');
         revisions.set(path, file.revision);
       }
     } catch (error) {

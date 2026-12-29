@@ -8,6 +8,7 @@ import { devNull } from 'node:os';
 import { git, tempDir } from './helpers.js';
 import * as commands from '../src/core/exec.js';
 import * as editor from '../desktop/electron/editor/index.js';
+import { checkCheckout } from '../src/core/checkoutGuard.js';
 import { projectKey } from '../src/core/projectIdentity.js';
 import { createStarter, StarterError } from '../desktop/electron/starter/index.js';
 import { pageResources, pageUrl, projectPreviews } from '../desktop/electron/projectPreview.js';
@@ -86,6 +87,23 @@ it('makes a clean, portable initial commit with no global config, author or sign
   expect(git(moved, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n')).toEqual(expected);
   expect(git(moved, 'remote')).toBe('');
 });
+
+it('can apply and undo a first change without broadening private user files', async () => {
+  const { dir } = await createStarter(parent, 'zh');
+  const base=git(dir,'rev-parse','HEAD');
+  const copy=join(parent,'worker');
+  git(dir,'worktree','add','--detach',copy,base);
+  for(const path of expected) writeFileSync(join(copy,path), get(copy,path)+'\n');
+  git(copy,'commit','-am','first task');
+  const head=git(copy,'rev-parse','HEAD');
+  if (process.platform!=='win32') expect(lstatSync(dir).mode & 0o077).toBe(0);
+  await checkCheckout(dir,base,head);
+  const personal=await editor.saveEditorFile(dir,{path:'notes.md',revision:null,text:'note'},async()=>{});
+  if (process.platform!=='win32') expect(lstatSync(join(dir,personal.path)).mode & 0o077).toBe(0);
+  git(dir,'merge','--ff-only',head);
+  await checkCheckout(dir,head,base);
+  expect(get(dir,'notes.md')).toBe('note');
+},20000);
 
 it('preserves the same four usable files when Git is missing', async () => {
   vi.stubEnv('PATH', '');

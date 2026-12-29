@@ -50,14 +50,20 @@ function recheck(root: string, file: Target) {
 
 // No await between the last identity checks and publication. Existing documents use
 // same-directory replacement. A new name must be claimed without replacing anything.
-function publish(root: string, file: Target, revision: string | null, bytes: Buffer) {
+function publish(root: string, file: Target, revision: string | null, bytes: Buffer, starter: boolean) {
   recheck(root, file);
   const tmp = join(file.parent.full, '.agent-hub-' + randomUUID() + '.tmp');
   let owned: string | undefined;
   try {
-    const fd = openSync(tmp, 'wx', 0o600);
+    // Only the bundled example in its new private directory should use Git's
+    // ordinary checkout permissions. The OS still applies the caller's umask.
+    const mode = starter && revision === null ? 0o666 : 0o600;
+    const fd = openSync(tmp, 'wx', mode);
+    let expectedMode: bigint;
     try {
-      owned = identity(fstatSync(fd, { bigint: true }));
+      const created = fstatSync(fd, { bigint: true });
+      owned = identity(created);
+      expectedMode = file.stats?.mode ?? created.mode;
       writeFileSync(fd, bytes);
       if (file.stats && process.platform !== 'win32') fchmodSync(fd, Number(file.stats.mode & 0o777n));
       fsyncSync(fd);
@@ -74,7 +80,7 @@ function publish(root: string, file: Target, revision: string | null, bytes: Buf
       identity(staged) !== owned ||
       staged.nlink !== 1n ||
       staged.size !== BigInt(bytes.length) ||
-      (file.stats && process.platform !== 'win32' && staged.mode !== file.stats.mode) ||
+      (process.platform !== 'win32' && staged.mode !== expectedMode) ||
       !bytesFor({ full: tmp, stats: staged }).equals(bytes)
     )
       fail('conflict');
@@ -100,6 +106,7 @@ export async function saveEditorFile(
   root: string,
   input: EditorWrite,
   revalidate: () => Promise<void>,
+  template?: 'starter',
 ): Promise<EditorFile> {
   const { path, revision, text } = input;
   const file = target(root, path);
@@ -113,7 +120,7 @@ export async function saveEditorFile(
     } catch {
       fail('stale');
     }
-    return publish(root, file, revision, bytes);
+    return publish(root, file, revision, bytes, template === 'starter');
   } finally {
     saving.delete(key);
   }

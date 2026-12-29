@@ -24,7 +24,14 @@ const connectFirst = viaProjects || process.argv.includes('--connect-first');
 // Optional, test-only. CI has already verified the extracted app's signature.
 // Load its unmodified entry points and runtime archive in our hidden test shell.
 const resources = process.argv.find(arg=>arg.startsWith('--resources='))?.slice('--resources='.length);
-if (resources) assert(withoutGit && noAccount && process.platform==='darwin');
+if (resources) {
+  assert.equal(process.platform,'darwin');
+  const pkg=JSON.parse(readFileSync(join(resources,'app/package.json'),'utf8'));
+  assert.equal(pkg.version,JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version);
+  Object.defineProperty(process,'resourcesPath',{value:resources});
+  Object.defineProperty(app,'isPackaged',{value:true});
+  app.getVersion=()=>pkg.version;
+}
 assert(!withoutGit || noAccount);
 assert(!(connectFirst && noAccount));
 const {agents,data} = isolatedDesktop({profile:process.env.AGENT_HUB_BRIDGE_PROFILE,review:false,language:zh?'zh-CN':null});
@@ -35,11 +42,6 @@ if(withoutGit) {
   // Use only the two system folders and the packaged Node cache.
   process.env.PATH='/usr/bin:/bin';
   if (resources) {
-    const pkg=JSON.parse(readFileSync(join(resources,'app/package.json'),'utf8'));
-    assert.equal(pkg.version,JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version);
-    Object.defineProperty(process,'resourcesPath',{value:resources});
-    Object.defineProperty(app,'isPackaged',{value:true});
-    app.getVersion=()=>pkg.version;
     // Hide the host's Node installation from the first version probe. The
     // real private runtime must then pass its own version checks.
     const bin=join(temp,'empty-machine');
@@ -198,7 +200,7 @@ app.once('browser-window-created',(_,win)=>{
       assert(!JSON.stringify(environment).includes(temp));
       const again=button(zh?'重新检测':'Check again',guide);
       await until('('+again+') && !('+again+').disabled');
-      if (resources) {
+      if (resources && withoutGit) {
         const runtime=await js('agentHub.getMeta().then(r=>r.nodeRuntime)');
         assert.equal(runtime.source,'managed',JSON.stringify(runtime));
         assert.match(runtime.npm,/^\d+\.\d+\.\d+$/);
