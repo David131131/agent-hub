@@ -1,9 +1,30 @@
-import { tr } from '../../i18n/index.js';
+import { language, tr } from '../../i18n/index.js';
+import { checkTitle } from '../../i18n/checks914.js';
 import type { ChatMessage, Check, Delivery } from '../../shared/types.js';
 import type { WorkRound } from '../../shared/workSessions.js';
 import { caution, checkCounts, code, continues, excerpt } from './model.js';
 
 export type Inspect = (tab: 'changes' | 'checks' | 'preview') => void;
+
+// An unknown delivery is unsafe to repeat, even after a different reply succeeded.
+export function guidanceIssue(items: WorkRound['guidance']) {
+  return items?.find(item => item.status === 'unknown')
+    ?? items?.find(item => item.status === 'sending')
+    ?? items?.find(item => item.status === 'rejected');
+}
+
+// Only named host checks provide evidence about a particular interaction.
+// A passing build, file scan or viewport check says nothing about clicks.
+const interaction = /^页面验收 · (?:播放|频道|曲目|音量|静音|搜索|筛选|标签页|收藏|主题|键盘)$/;
+function verificationScope(checks: Check[]) {
+  const passed = new Set(checks.filter(c => c.state === 'passed').map(c => c.name));
+  for (const check of checks) if (check.state !== 'passed') passed.delete(check.name);
+  const steps = [...passed].filter(name => interaction.test(name)).map(name => checkTitle(name).split(' · ').at(-1));
+  if (steps.length) return tr("交互已验证 · {0}",steps.join(language() === 'en' ? ', ' : '、'));
+  if (passed.has('页面验收 · 布局')) return tr("已检查页面布局，交互仍需核对。");
+  if (passed.has('静态入口与本地资源')) return tr("静态资源检查通过，页面交互仍需核对。");
+  if (passed.has('文件完整性') && passed.size === 1) return tr("仅文件完整性检查通过，功能仍需核对。");
+}
 
 // A saved aggregate cannot turn a missing, skipped or failed check into a pass.
 export function checkEvidence(checks: Check[], status?: WorkRound['verification']) {
@@ -20,7 +41,7 @@ export function checkEvidence(checks: Check[], status?: WorkRound['verification'
         : passed
           ? tr("检查通过")
           : tr("未完整验证");
-  return { count, failed, passed, problem, label };
+  return { count, failed, passed, problem, label, scope: verificationScope(checks) };
 }
 
 export function deliveryImpact(d: Delivery, uncertain: boolean) {

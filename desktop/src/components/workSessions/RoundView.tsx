@@ -8,8 +8,8 @@ import type { WorkMember, WorkRound } from '../../shared/workSessions';
 import { receipts } from './guidance';
 import { Button } from '../ui/Button';
 import { WorkPrompt } from '../briefs/Brief';
-import { CheckSummary, ResultReply } from '../briefs/Report';
-import { checkEvidence, type Inspect } from '../briefs/result';
+import { CheckSummary, ResultReply, VersionStamp } from '../briefs/Report';
+import { checkEvidence, guidanceIssue, type Inspect } from '../briefs/result';
 import { active, checkName, continuityName, usage } from './model';
 import { activityLabel, extraActivity, observedFiles, progressMessage } from './progress';
 import { ActivityClock, CheckActivity, Phase, RoundUsage } from './ProgressLine';
@@ -55,8 +55,8 @@ export function RoundView({
     current && candidate && !!round.head && round.canReview && ['pending', 'failed', 'published'].includes(phase);
   const published = phase === 'published';
   const pending = phase === 'pending';
-  const needsReview = current && pending && candidate && !!round.head && !evidence.failed;
-  const receipt = round.guidance?.find((item) => item.status !== 'received');
+  const needsReview = pending && showPreview && !evidence.failed;
+  const receipt = guidanceIssue(round.guidance);
   const checkSummary = (!inProgress || evidence.failed) && (
     <CheckSummary
       evidence={evidence}
@@ -77,6 +77,7 @@ export function RoundView({
       <div className="flex items-center gap-2 flex-wrap">
         <strong>{tr("第 {0} 轮",index)}</strong>
         <span role={current ? 'status' : undefined}><Phase round={round} /></span>
+        {!inProgress && (round.head || published || pending) && <VersionStamp head={round.head} />}
         {round.revalidatedFrom && <span className="text-ink-secondary">{tr("本机复验")}</span>}
         {!current && <span className="text-ink-muted">{tr("仅对应当时的版本")}</span>}
         {current && pending && (
@@ -100,7 +101,9 @@ export function RoundView({
         <details className="rounded-xl bg-hover px-3 py-2">
           <summary className="cursor-pointer">
             {tr("本轮补充 · ")}{round.guidance.length}{tr(" 条")}
-            {receipt && <span className="ml-2 text-warn">{receipts[receipt.status]}</span>}
+            {receipt && <span className="ml-2 text-warn">{receipts[receipt.status]}
+              {receipt.status === 'unknown' && ' · ' + tr("请核对送达记录，不会自动重发。")}
+            </span>}
           </summary>
           <ol className="mt-2 space-y-2">
             {round.guidance.map((item) => (
@@ -155,7 +158,8 @@ export function RoundView({
               onClick={() => (inspect ? inspect('changes') : review(round.id))}
             >
               <FileDiff size={14} />
-              {published ? tr("查看已采纳改动") : inspect ? tr("审阅改动") : tr("查看差异与审阅")}
+              {published ? tr("查看已采纳改动") : !current || !candidate || !round.head
+                ? tr("查看改动") : inspect ? tr("审阅改动") : tr("查看差异与审阅")}
             </Button>
           )}
           {inspect && showPreview && preview && (
@@ -244,7 +248,7 @@ export function RoundView({
       </div>
       {showPreview && (
         <div data-inline-candidate={published ? undefined : round.id} className="empty:hidden">
-          <InlineResults key={round.phase} runId={round.id} onReady={setPreview} />
+          <InlineResults key={JSON.stringify([round.id, round.head, round.phase])} runId={round.id} onReady={setPreview} />
         </div>
       )}
       {inProgress && <p className="text-ink-muted text-[11px]">{usage(round)}</p>}

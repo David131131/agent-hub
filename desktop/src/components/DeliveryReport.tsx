@@ -1,6 +1,6 @@
 import { tr } from '../i18n/index.js';
 import { checkDetail, checkTitle } from '../i18n/checks914.js';
-import { CheckSummary, ResultReply } from './briefs/Report';
+import { CheckSummary, ResultReply, VersionStamp } from './briefs/Report';
 import { checkEvidence, deliveryImpact, pairedReview, type Inspect } from './briefs/result';
 import { agentShortName } from '../shared/routing';
 import { useReviewRecovery } from './useReviewRecovery';
@@ -103,7 +103,8 @@ export function DeliveryReport({
   const Icon = ok ? CheckCircle2 : AlertCircle;
   const inspect = runId ? onInspect : undefined;
   const preview = !recovery && (pending || applied || d.outcome === 'partial') && (hasPreview || !!v.files.length);
-  const priority = !!recovery || failed || !!d.reviewTaskIds?.length || (pending && d.published);
+  const disputed = pending && (d.published || !d.comparison?.head);
+  const priority = !!recovery || failed || !!d.reviewTaskIds?.length || disputed;
   const checkSummary = <CheckSummary evidence={evidence} historical={d.outcome === 'reverted' || d.outcome === 'discarded'} />;
   const reviewAction =
     d.comparison && runId && d.outcome !== 'discarded' && (inspect || window.agentHub?.changeList) ? (
@@ -118,7 +119,7 @@ export function DeliveryReport({
         }}
       >
         <FileDiff size={14} />
-        {pending ? tr("审阅改动") : tr("查看改动")}
+        {pending && !disputed ? tr("审阅改动") : tr("查看改动")}
       </Button>
     ) : null;
   const checksAction =
@@ -141,6 +142,7 @@ export function DeliveryReport({
                 ? tr("部分完成")
                 : outcome[d.outcome]}
         </b>
+        {(d.comparison || pending || d.published) && <VersionStamp head={d.comparison?.head} />}
         <span className="text-ink-secondary">{deliveryImpact(d, !!recovery)}</span>
       </div>
       {recovery && (
@@ -202,7 +204,7 @@ export function DeliveryReport({
         )}
         {!pending && reviewAction}
         {!evidence.failed && checksAction}
-        {(canUndo || pending) &&
+        {(canUndo || (pending && (!d.published || restore))) &&
           (!recovery || restore || recovery.actions.includes('discard')) &&
           runId &&
           undoKey &&
