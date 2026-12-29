@@ -13,7 +13,9 @@ static BOOL bundle(NSString *path, NSString *version) {
            [info[@"CFBundleShortVersionString"] isEqual:version];
 }
 
-static BOOL launch(NSString *app, BOOL failed) {
+typedef enum { LaunchFailed, LaunchStarted, LaunchUnknown } LaunchResult;
+
+static LaunchResult launch(NSString *app, BOOL failed) {
     NSWorkspaceOpenConfiguration *opts = [NSWorkspaceOpenConfiguration configuration];
     opts.createsNewApplicationInstance = YES;
     opts.promptsUserIfNeeded = NO;
@@ -21,7 +23,7 @@ static BOOL launch(NSString *app, BOOL failed) {
     __block BOOL done = NO;
     __block NSRunningApplication *running;
     [[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:app]
-        configuration:opts completionHandler:^(NSRunningApplication *result, NSError *error) {
+        configuration:opts completionHandler:^(NSRunningApplication *result, NSError *__unused error) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 running = result;
                 done = YES;
@@ -30,15 +32,46 @@ static BOOL launch(NSString *app, BOOL failed) {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:30];
     while (!done && deadline.timeIntervalSinceNow > 0)
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
-    // Never replace a possibly running app on an ambiguous LaunchServices timeout.
-    if (!done) return YES;
-    if (!running) return NO;
+    if (!done) return LaunchUnknown;
+    if (!running) return LaunchFailed;
     for (int i = 0; i < 50; i++) {
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
-        if (running.terminated) return NO;
-        if (running.finishedLaunching && i >= 15) return YES;
+        if (running.terminated) return LaunchFailed;
+        if (running.finishedLaunching && i >= 15) return LaunchStarted;
     }
-    return YES;
+    return LaunchUnknown;
+}
+
+static BOOL sameDirectory(NSString *path, struct stat expected) {
+    struct stat current;
+    return !lstat(path.fileSystemRepresentation, &current) && S_ISDIR(current.st_mode) &&
+           current.st_ino == expected.st_ino && current.st_dev == expected.st_dev;
+}
+
+// LaunchServices can take seconds to reply. Keep both copies when the launch
+// result is ambiguous or another process changed one of these directories.
+static int applyUpdate(NSString *app, NSString *folder, NSString *version,
+                       struct stat installed, struct stat pending, struct stat directory,
+                       LaunchResult (*start)(NSString *, BOOL)) {
+    NSString *staged = [folder stringByAppendingPathComponent:@"Agent Hub.app"];
+    if (!sameDirectory(app, installed)) return 1;
+    if (!sameDirectory(folder, directory) || !sameDirectory(staged, pending) || !bundle(staged, version) ||
+        renamex_np(app.fileSystemRepresentation, staged.fileSystemRepresentation, RENAME_SWAP)) {
+        if (sameDirectory(app, installed)) start(app, YES);
+        return 1;
+    }
+    if (!sameDirectory(app, pending)) return 1;
+    LaunchResult result = start(app, NO);
+    if (result == LaunchUnknown || !sameDirectory(app, pending) ||
+        !sameDirectory(folder, directory) || !sameDirectory(staged, installed)) return 1;
+    if (result == LaunchFailed) {
+        if (renamex_np(app.fileSystemRepresentation, staged.fileSystemRepresentation, RENAME_SWAP) ||
+            !sameDirectory(app, installed) || start(app, YES) != LaunchStarted ||
+            !sameDirectory(app, installed) || !sameDirectory(folder, directory) || !sameDirectory(staged, pending)) return 1;
+    }
+    [NSFileManager.defaultManager removeItemAtPath:staged error:nil];
+    rmdir(folder.fileSystemRepresentation);
+    return 0;
 }
 
 int main(int argc, char **argv) {
@@ -69,20 +102,6 @@ int main(int argc, char **argv) {
         for (int n=0; n<600 && kill(parent,0)==0; n++) usleep(100000);
         if (kill(parent,0)==0 || errno != ESRCH) return 1;
 
-        struct stat prev, next;
-        if (lstat(app.fileSystemRepresentation,&prev) || prev.st_ino!=a.st_ino ||
-            lstat(staged.fileSystemRepresentation,&next) || next.st_ino!=b.st_ino ||
-            renamex_np(app.fileSystemRepresentation,staged.fileSystemRepresentation,RENAME_SWAP)) {
-            launch(app, YES);
-            return 1;
-        }
-        if (!launch(app, NO)) {
-            if (renamex_np(app.fileSystemRepresentation,staged.fileSystemRepresentation,RENAME_SWAP))
-                return 1; // Keep the old bundle available for recovery.
-            launch(app, YES);
-        }
-        [NSFileManager.defaultManager removeItemAtPath:staged error:nil];
-        rmdir(folder.fileSystemRepresentation);
+        return applyUpdate(app, folder, version, a, b, dir, launch);
     }
-    return 0;
 }
