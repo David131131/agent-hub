@@ -82,7 +82,8 @@ function Assert-HubPackage([string]$folder) {
     $versionFile = Join-Path $resources 'agent-hub-version.txt'
     $declared = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($versionFile))
     if ($declared -cne $version) { throw 'Wrong packaged version or prerelease number' }
-    foreach ($part in @('app.asar', 'AgentHubUpdate.exe')) {
+    foreach ($part in @('app.asar', 'AgentHubUpdate.exe', 'notices\LICENSE.txt', 'notices\THIRD_PARTY_NOTICES.txt',
+                        'notices\Electron.txt', 'notices\LICENSES.chromium.html', 'notices\Node.txt')) {
         if ((Get-Item -LiteralPath (Join-Path $resources $part)).Length -le 0) { throw "Missing or empty $part" }
     }
     if ((Get-FileHash -LiteralPath (Join-Path $resources 'node-runtime.zip') -Algorithm SHA256).Hash -ne $runtimeHash) {
