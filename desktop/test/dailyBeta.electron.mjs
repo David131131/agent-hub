@@ -27,11 +27,24 @@ const memo='下次在手机上检查任务列表';
 const follow='记住主题选择，再次打开沿用上次的主题。';
 const firstTask='为专注花园增加深浅主题切换，保留倒计时和任务列表。';
 const prompt='保留按钮和计时器，在手机宽度下加大按钮的点击区域。';
+// Use the same two edits for the simulated CLI and the optional real client.
+const commands=[`sed 's/<div class="controls">/<div class="controls"><button type="button" data-theme-switch>主题<\\/button>/' index.html > index.tmp
+  mv index.tmp index.html
+  cat >> app.js <<'END_JS'
+
+document.querySelector('[data-theme-switch]').onclick=()=>document.body.classList.toggle('night');
+END_JS
+  echo 'body.night { background:#21273b; color:#f6f1e0 } body.night section {background:#303849; color:inherit}' >> styles.css`,`printf '\\n@media(max-width:480px){[data-theme-switch]{padding:16px; min-height:48px}}\\n' >> styles.css`];
+let checkLoopback;
 if(!restarted){
   mkdirSync(parent);
   const settings=join(data,'config.json');
   writeFileSync(settings,JSON.stringify({...JSON.parse(readFileSync(settings,'utf8')),lead:'codex',reviewer:'codex',enabledAgents:['codex']}));
-  writeFileSync(agents.codex.bin,`#!/bin/sh
+  if (process.argv.includes('--codex-loopback')) {
+    const { prepareCodex } = await import('./dailyBetaCodex.mjs');
+    checkLoopback = await prepareCodex(agents.codex.bin, profile, commands, [firstTask, prompt]);
+    app.on('before-quit', checkLoopback.close);
+  } else writeFileSync(agents.codex.bin,`#!/bin/sh
 set -eu
 case "$1" in
  --version) echo 'codex-cli 0.179.0'; exit 0;;
@@ -50,18 +63,12 @@ if grep -q 'data-theme-switch' index.html; then
   case " $* " in *" resume ${native} "*) ;; *) exit 3;; esac
   case " $* " in *" --image "*|*" -i "*) ;; *) exit 4;; esac
   echo with-image >> "$AGENT_HUB_HOME/fake-worker.log"
-  printf '\\n@media(max-width:480px){[data-theme-switch]{padding:16px; min-height:48px}}\\n' >> styles.css
+  ${commands[1]}
   summary='已扩大手机上的点击区域。'
 else
   case " $* " in *" resume "*|*" --image "*) exit 5;; esac
   echo first >> "$AGENT_HUB_HOME/fake-worker.log"
-  sed 's/<div class="controls">/<div class="controls"><button type="button" data-theme-switch>主题<\\/button>/' index.html > index.tmp
-  mv index.tmp index.html
-  cat >> app.js <<'END_JS'
-
-document.querySelector('[data-theme-switch]').onclick=()=>document.body.classList.toggle('night');
-END_JS
-  echo 'body.night { background:#21273b; color:#f6f1e0 } body.night section {background:#303849; color:inherit}' >> styles.css
+  ${commands[0]}
   summary='已添加主题按钮，保留倒计时和任务列表。'
 fi
 while [ "$#" -gt 1 ] && [ "$1" != "-o" ]; do shift; done
@@ -124,7 +131,9 @@ app.once('browser-window-created',(_,win)=>{
   };
   const shot=async(name,contents=wc)=>{
     assert(!visible()&&!focused());
-    if(!shots)return;
+    // Hidden Chromium views defer device resizes until a frame is requested.
+    // Capture the preview even when the test does not write PNGs.
+    if(!shots && contents===wc)return;
     await wait(260);
     let image;
     for(let i=0;i<10;i++){
@@ -133,7 +142,7 @@ app.once('browser-window-created',(_,win)=>{
       await wait(85);
     }
     assert(!image.isEmpty(),'No compositor frame for '+name);
-    writeFileSync(join(shots,name+'.png'),image.toPNG());
+    if(shots)writeFileSync(join(shots,name+'.png'),image.toPNG());
   };
   const report=msg=>console.log('PASS',msg,'clicks',clicks,'calls',log().join(','));
   const list='agentHub.workSessions('+JSON.stringify(root)+',{type:"list"})';
@@ -144,6 +153,7 @@ app.once('browser-window-created',(_,win)=>{
     const session=s.sessions[0], round=session.rounds.at(-1);
     assert.equal(round.phase,'pending',round.message);
     assert.equal(round.calls,1);
+    checkLoopback?.verify(n, round);
     assert.equal(round.canReview,true);
     assert.equal(git('status','--porcelain'),'');
     return {session,round};
