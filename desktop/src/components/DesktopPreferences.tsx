@@ -27,18 +27,15 @@ export function DesktopProvider({
   client,
   initial,
   children,
-  quotaChanged,
 }: {
   client: HubClient;
   initial?: DesktopStatus;
   children: ReactNode;
-  quotaChanged: () => void;
 }) {
   const [status, setStatus] = useState<DesktopStatus | undefined>(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const lock = useRef(false);
-  const prior = useRef<boolean | undefined>(undefined);
   useEffect(() => {
     if (!client.desktop) return;
     let alive = true,
@@ -61,12 +58,6 @@ export function DesktopProvider({
   useEffect(() => {
     if (status?.language) setLanguage(status.language);
   }, [status?.language]);
-  useEffect(() => {
-    if (!status) return;
-    const before = prior.current;
-    prior.current = status.claude;
-    if (before !== undefined && before !== status.claude) quotaChanged();
-  }, [status, quotaChanged]);
   async function change(action: DesktopCommand) {
     if (lock.current || !client.desktop) return false;
     lock.current = true;
@@ -187,7 +178,7 @@ export function DesktopPreferences({ accountOnly = false }: { accountOnly?: bool
   return (
     <section
       className="surface-card rounded-2xl px-5 divide-y divide-line"
-      aria-label={accountOnly ? tr("额度查询授权") : tr("桌面偏好")}
+      aria-label={accountOnly ? tr("Claude Code 用量") : tr("桌面偏好")}
     >
       {!accountOnly && (
         <div className="flex items-center gap-3 py-4">
@@ -211,19 +202,11 @@ export function DesktopPreferences({ accountOnly = false }: { accountOnly?: bool
       <div className="flex items-center gap-3 py-4">
         <KeyRound size={17} className="text-ink-secondary shrink-0" />
         <div className="flex-1">
-          <h3 className="text-[13px] font-semibold">{tr("查询 Claude 订阅额度")}</h3>
+          <h3 className="text-[13px] font-semibold">{tr("Claude Code 用量")}</h3>
           <p className="text-xs leading-5 text-ink-muted mt-1">
-            {status.claude
-              ? tr("已授权在本机读取 Claude Code 登录凭证，向 Anthropic 查询剩余额度。关闭后立即停止查询。")
-              : tr("默认关闭。授权后才会读取本机 Claude Code 登录凭证并向 Anthropic 查询额度。关闭不影响对话。")}
+            {tr("Agent Hub 记录原生客户端报告的任务用量。剩余订阅额度请在 Claude Code 中查看。")}
           </p>
         </div>
-        <Toggle
-          label={tr("查询 Claude 订阅额度")}
-          enabled={status.claude}
-          disabled={saving}
-          click={() => change(status.claude ? 'disableClaude' : 'enableClaude')}
-        />
       </div>
       {!accountOnly && (
         <details className="group py-3.5 text-xs text-ink-secondary">

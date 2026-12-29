@@ -62,7 +62,17 @@ internal static class Update {
             files.Contains("resources/tray.png"));
         var binary = Path.Combine(destination, Exe);
         var info = FileVersionInfo.GetVersionInfo(binary);
-        Require(info.ProductName == "Agent Hub" && (info.ProductVersion == version || info.ProductVersion == version + ".0"));
+        // PE resources may expose only the numeric part. The full channel and
+        // ordinal are pinned separately inside the same digest-checked ZIP.
+        string numeric = version.Split('-')[0];
+        const string marker = "resources/agent-hub-version.txt";
+        var versionPath = Path.Combine(destination, marker);
+        if (numeric != version || File.Exists(versionPath)) {
+            Require(files.Contains(marker) && new FileInfo(versionPath).Length <= 64 &&
+                File.ReadAllText(versionPath) == version);
+        }
+        Require(info.ProductName == "Agent Hub" && (info.ProductVersion == version ||
+            info.ProductVersion == numeric || info.ProductVersion == numeric + ".0"));
         using (var reader = new BinaryReader(File.OpenRead(binary))) {
             reader.BaseStream.Position = 60;
             reader.BaseStream.Position = reader.ReadUInt32();
@@ -133,7 +143,7 @@ internal static class Update {
     static int Main(string[] args) {
         string unpacking = null;
         try {
-            Require(args.Length == 4 && Regex.IsMatch(args[2], @"^\d+\.\d+\.\d+$"));
+            Require(args.Length == 4 && Regex.IsMatch(args[2], @"\A(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}(-(beta|rc)\.[1-9][0-9]{0,8})?\z"));
             var stage = Path.GetFullPath(args[1]);
             var root = Path.GetDirectoryName(stage);
             Require(Path.GetFileName(stage).StartsWith(".agent-hub-update-") &&

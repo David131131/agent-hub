@@ -154,26 +154,17 @@ it('summarizes the most restrictive known quota without mistaking missing data f
   expect(lowestQuota()).toBeUndefined();
 });
 
-it('invalidates Claude data on 401 and prevents repeated reads during cooldown', async () => {
-  vi.useFakeTimers();
-  const dir = tempDir();
-  vi.stubEnv('CLAUDE_CONFIG_DIR', dir);
-  writeFileSync(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'local-fixture' } }));
-  const api = vi
-    .fn()
-    .mockResolvedValueOnce(Response.json({ five_hour: { utilization: 20 } }))
-    .mockResolvedValueOnce(new Response(null, { status: 401 }))
-    .mockRejectedValueOnce(new Error('offline'));
+it('treats an unavailable Claude subscription as unknown even on a forced refresh', async () => {
+  vi.stubEnv('AGENT_HUB_HOME', tempDir());
+  const api = vi.fn();
   vi.stubGlobal('fetch', api);
-  const { fetchClaudeQuota, setClaudeQuotaConsent } = await import('../desktop/electron/claudeUsage.js');
-  setClaudeQuotaConsent(true);
-  expect((await fetchClaudeQuota()).available).toBe(true);
-  expect((await fetchClaudeQuota(true)).available).toBe(false);
-  await fetchClaudeQuota(true);
-  expect(api).toHaveBeenCalledTimes(2);
-  vi.advanceTimersByTime(61000);
-  expect((await fetchClaudeQuota()).buckets).toEqual([]);
-  expect(api).toHaveBeenCalledTimes(3);
+  const { fetchAllQuotas } = await import('../desktop/electron/quota.js');
+  for (const force of [true, false, true]) {
+    const [result] = await fetchAllQuotas(undefined, force, ['claude']);
+    expect(lowestQuota(result)).toBeUndefined();
+    expect(result?.buckets).toEqual([]);
+  }
+  expect(api).not.toHaveBeenCalled();
 });
 it('coalesces simultaneous Gemini model and quota probes and ignores non-finite samples', async () => {
   const exec = await import('../src/core/exec.js');

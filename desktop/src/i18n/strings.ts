@@ -1,3 +1,5 @@
+import { publicBeta } from './publicBeta.js';
+import { communityBeta } from './communityBeta.js';
 import { flowBeta } from './flowBeta.js';
 import { studioBeta } from './studioBeta.js';
 import { dailyBeta } from './dailyBeta.js';
@@ -29,6 +31,8 @@ import { efficiency96 } from './efficiency96.js';
 import { workspace95 } from './workspace95.js';
 // English UI copy, keyed by the original Simplified Chinese message.
 export const english: Readonly<Record<string, string>> = {
+  ...communityBeta,
+  ...publicBeta,
   ...dailyBeta,
   ...studioBeta,
   ...flowBeta,
@@ -1044,8 +1048,6 @@ export const english: Readonly<Record<string, string>> = {
   "允许截取本次应用窗口。截图可能包含私人内容，保留在本次会话内，反馈前需另行选附。": "Allow screenshots of this window. They may include personal information. They stay in this session unless explicitly attached to feedback.",
   "允许本次截取窗口图像": "Allow window screenshots for this check",
   "允许本阶段的这些检查？": "Allow these checks for this stage?",
-  "允许查询": "Allow checks",
-  "允许查询 Claude 订阅额度？": "Allow Claude subscription quota checks?",
   "允许该成员下一次调用完全访问本机？": "Grant this member full access for the next call?",
   "允许这一次": "Allow once",
   "允许验收本次试运行的应用窗口？": "Allow checks in this trial window?",
@@ -1871,7 +1873,6 @@ export const english: Readonly<Record<string, string>> = {
   "已拒绝": "Declined",
   "已拒绝转交。": "Handoff declined.",
   "已授权": "Authorized",
-  "已授权在本机读取 Claude Code 登录凭证，向 Anthropic 查询剩余额度。关闭后立即停止查询。": "Authorized to read local Claude Code credentials to check quota with Anthropic. Turn off to stop checks immediately.",
   "已接手": "Accepted",
   "已撤销": "Undone",
   "已撤销 · 此处展示当时的改动。": "Reverted · Showing the original changes.",
@@ -1966,7 +1967,6 @@ export const english: Readonly<Record<string, string>> = {
   "开发预览": "Dev preview",
   "开发预览？": "dev preview?",
   "开启交互": "Enable interaction",
-  "开启后，Agent Hub 会读取本机 Claude Code 凭证文件或 macOS 钥匙串中的登录令牌，仅向 api.anthropic.com 查询额度。窗口可见时会定期刷新。令牌不会写入应用设置，可随时在账号或全局配置中关闭。": "Read the Claude Code login token from local credentials or macOS Keychain only to check quota at api.anthropic.com. Refreshes periodically while visible. The token is not stored in app settings. Disable in Accounts or Global settings at any time.",
   "开启完全访问权限": "Enable full access",
   "开始": "Start",
   "开始　": "Start　",
@@ -2861,7 +2861,6 @@ export const english: Readonly<Record<string, string>> = {
   "查看采纳记录": "View acceptance history",
   "查看项目协作": "Project collaboration",
   "查看项目文件，引用源码": "View files and quote code",
-  "查询 Claude 订阅额度": "Check Claude subscription quota",
   "标准运行文件，以及已核对的": "runtime and",
   "标题": "Title",
   "校验中": "Verifying",
@@ -3658,7 +3657,6 @@ export const english: Readonly<Record<string, string>> = {
   "请切到试运行窗口，逐项核对后勾选。记录仅在此页临时保留，不会上传，也不计入自动通过。": "Check each item in the trial window. Selections stay on this page only. They are never uploaded or counted as automatic passes.",
   "请到原会话核对已送达的任务和工作版本。不会自动重做。": "Check the original session for delivered tasks and versions. Nothing will rerun automatically.",
   "请刷新重试": "Refresh and try again",
-  "请在主窗口确认额度查询。": "Confirm quota access in the main window.",
   "请在官方授权页面登录。登录后，Agent Hub 将使用这台电脑上的官方账号。": "Sign in on the official website. Agent Hub will use the account on this computer.",
   "请在官方登录流程中操作。登录仅验证身份，不会增加推送授权。": "Use the official sign-in flow. Signing in verifies identity without granting extra push permissions.",
   "请在官方页面完成授权，返回后会自动更新。": "Authorize on the provider’s website. Status will refresh when you return.",
@@ -4308,7 +4306,6 @@ export const english: Readonly<Record<string, string>> = {
   "默认 3；并行越费额度，按需调节。": "Default 3. More concurrent tasks can use more quota.",
   "默认不附截图。": "Screenshot excluded by default.",
   "默认仅发文字和步骤，可另选一张已预览的截图。": "Only text and steps are sent by default. Optionally include one reviewed screenshot.",
-  "默认关闭。授权后才会读取本机 Claude Code 登录凭证并向 Anthropic 查询额度。关闭不影响对话。": "Off by default. Requires permission to read local Claude Code credentials and check quota with Anthropic. Chat works without this.",
   "默认启用动态计划调整": "Enable dynamic planning by default",
   "默认存入下一轮 · 补充需确认，可能额外计量": "Saved for next round by default · Live guidance requires approval and may use additional quota",
   "默认新建项目目录": "Default projects folder",

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { sizes, anchors } from './fixtures.mjs';
 
 export const buildVersions = new Map([
-  [917, '0.9.17'], [918, '0.9.18'], [919, '0.9.19'], ['beta1', '1.0.0-beta.1'],
+  [917, '0.9.17'], [918, '0.9.18'], [919, '0.9.19'], ['beta1', '1.0.0-beta.1'], ['beta2', '1.0.0-beta.2'],
 ]);
 
 export function distribution(values) {
@@ -266,7 +266,7 @@ export function collect(root, label, build, soakLabel = 'soak') {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [dir, label = 'round1', soak = 'soak'] = process.argv.slice(2);
   assert(dir, 'Usage: node benchmarks/workspace918/compare.mjs RESULTS_DIR [PREFIX] [SOAK_PREFIX]');
-  const pair = existsSync(join(dir,label+'-beta1-cold.jsonl')) ? [919, 'beta1'] : [917, 918];
+  const pair = existsSync(join(dir,label+'-beta2-cold.jsonl')) ? ['beta1','beta2'] : existsSync(join(dir,label+'-beta1-cold.jsonl')) ? [919, 'beta1'] : [917, 918];
   const profiles = pair.map((build) => collect(dir, label, build, soak));
   if (profiles.every((p) => p.soak)) {
     const comparison = compareCycles(profiles.map((p) => p.soak));

@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSy
 import { join } from 'node:path';
 import { languageOf, type Language } from '../src/i18n/index.js';
 import { atomicJson as write } from '../../src/core/configFiles.js';
+import type { UpdateChannel } from '../src/shared/updates.js';
 import type { DesktopIssue, Diagnostic, DiagnosticPhase } from '../src/shared/desktop.js';
 
 export interface Rect {
@@ -92,7 +93,9 @@ export class DesktopStore {
   placement?: WindowPlacement;
   problem?: Diagnostic;
   diagnostics: Diagnostic[] = [];
-  claude = false;
+  // Old clients showed this flag. The private subscription reader has been retired.
+  readonly claude = false;
+  channel: UpdateChannel;
   private active = -1;
   private phase?: DiagnosticPhase;
   private readonly started = Date.now();
@@ -108,7 +111,7 @@ export class DesktopStore {
     this.journal = join(folder, 'desktop-health.json');
     const data = read(this.prefs);
     this.language = languageOf(data.language);
-    this.claude = data.claudeQuotaConsent === true;
+    this.channel = data.updateChannel === 'beta' ? 'beta' : 'stable';
     if (valid(data.bounds)) {
       const { x, y, width, height } = data.bounds;
       this.placement = {
@@ -128,34 +131,26 @@ export class DesktopStore {
     this.running(0);
   }
 
-  private savePreferences(language: Language, claudeQuotaConsent: boolean) {
-    write(this.prefs, { ...this.placement, language, claudeQuotaConsent });
+  private savePreferences(language: Language, updateChannel: UpdateChannel) {
+    write(this.prefs, { ...this.placement, language, updateChannel });
   }
 
   setLanguage(language: Language) {
-    this.savePreferences(language, this.claude);
+    this.savePreferences(language, this.channel);
     this.language = language;
   }
 
-  setConsent(enabled: boolean) {
-    try {
-      this.savePreferences(this.language, enabled);
-      this.claude = enabled;
-    } catch {
-      // A previously granted preference must not silently be restored on next launch.
-      if (!enabled) {
-        this.claude = false;
-        throw new Error('本次查询已停止，但未能保存。重启前请检查用户目录权限，否则重启后可能重新开启查询。');
-      }
-      throw new Error('无法保存额度设置，请检查用户目录权限后重试。');
-    }
+  setChannel(channel: UpdateChannel) {
+    if (channel !== 'stable' && channel !== 'beta') throw Error('无法识别更新渠道。');
+    this.savePreferences(this.language, channel);
+    this.channel = channel;
   }
 
   remember(value: WindowPlacement) {
     if (!valid(value.bounds)) return;
     this.placement = value;
     try {
-      this.savePreferences(this.language, this.claude);
+      this.savePreferences(this.language, this.channel);
     } catch {
       /* do not interrupt the worker */
     }

@@ -57,24 +57,15 @@ async function nativeChecks(tmp, wait) {
     assert.equal((await shell.command('languageZh')).language, 'zh-CN');
     await assert.rejects(shell.command('launchOn'), /安装版/);
     assert.equal((await shell.command('status')).claude, false);
-    await assert.rejects(shell.command('enableClaude'), /主窗口/);
-    // Stub just the OS confirmation. No launch item is registered, no quota is fetched.
-    dialog.showMessageBox = async () => ({ response: 0 });
+    // Force the legacy command past the type boundary. Even a stale client can no
+    // longer ask for permission or turn on a subscription endpoint.
+    let prompts = 0;
+    dialog.showMessageBox = async () => { prompts++; return { response: 1 }; };
+    assert.equal((await shell.command('enableClaude')).claude, false);
     test.showInactive();
     await wait(150);
     assert.equal((await shell.command('enableClaude')).claude, false);
-    dialog.showMessageBox = async () => ({ response: 1 });
-    assert.equal((await shell.command('enableClaude')).claude, true);
-    assert.equal((await shell.command('disableClaude')).claude, false);
-    let finishPrompt;
-    dialog.showMessageBox = () =>
-      new Promise((resolve) => {
-        finishPrompt = resolve;
-      });
-    const pending = shell.command('enableClaude');
-    await shell.command('disableClaude');
-    finishPrompt({ response: 1 });
-    assert.equal((await pending).claude, false, 'revocation wins over a late native prompt');
+    assert.equal(prompts, 0);
     const sent = [];
     const view = { send: (kind, payload) => sent.push({ kind, payload }) };
     shell.send(view, { state: ws, reason: 'change' });
@@ -192,20 +183,20 @@ module.exports = async ({ win, tmp, step, wait, button, check, click, capture, l
   await button('路由与配置');
   await layout();
   await check("document.querySelector('[aria-label=桌面偏好]')");
-  await check("el('[aria-label=桌面偏好] button[aria-label^=查询]').getAttribute('aria-checked')==='false'");
+  await check("document.querySelector('[aria-label=桌面偏好]').innerText.includes('Claude Code 用量')");
   await check("!document.body.innerText.includes('58%')");
   await capture('preferences-light');
   await click('[aria-label="登录电脑时启动 Agent Hub"]');
-  await click('[aria-label="查询 Claude 订阅额度"]');
+  await check("!document.querySelector('[aria-label=\"查询 Claude 订阅额度\"]')");
   await step('theme(true)');
   await check(
-    "Array.from(document.querySelectorAll('[aria-label=桌面偏好] [role=switch]')).filter(x=>x.getAttribute('aria-checked')==='true').length===2",
+    "Array.from(document.querySelectorAll('[aria-label=桌面偏好] [role=switch]')).filter(x=>x.getAttribute('aria-checked')==='true').length===1",
   );
-  await check("document.body.innerText.includes('58%')");
+  await check("!document.body.innerText.includes('58%')");
   await capture('preferences-dark');
   await click('button[aria-label=设置]');
   await button('账号与工具');
-  await click('[aria-label="查询 Claude 订阅额度"]');
+  await check("!document.querySelector('[aria-label=\"查询 Claude 订阅额度\"]')");
   await check("demo.status().claude===false && !document.body.innerText.includes('58%')");
   await step('demo.problem()');
   await check("document.body.innerText.includes('上次没有正常退出')");

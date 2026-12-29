@@ -1,7 +1,9 @@
 import { tr } from '../i18n/index.js';
-export type UpdateAction = 'status' | 'check' | 'download' | 'cancel' | 'install' | 'releases';
+export type UpdateChannel = 'stable' | 'beta';
+export type UpdateAction = 'useStable' | 'useBeta' | 'status' | 'check' | 'download' | 'cancel' | 'install' | 'releases';
 export interface UpdateState {
   current: string;
+  channel?: UpdateChannel;
   phase:
     'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'verifying' | 'ready' | 'installing' | 'failed';
   latest?: string;

@@ -3,6 +3,9 @@ import { gitHelpURL, passiveGit, setupInspector } from './setupCheck.js';
 import { createStarter, StarterError } from './starter/index.js';
 import type { StarterReply } from '../src/shared/gettingStarted.js';
 import { hasNewReply } from '../src/shared/workspace.js';
+import { createCommunity } from './community/index.js';
+import { communityURL, saveFeedback } from './communityActions.js';
+import type { CommunityLink, CommunityStorageAction } from '../src/shared/community.js';
 import { createGoalInbox } from './goalNotifications/index.js';
 import type { GoalInboxAction } from '../src/shared/goals.js';
 import { LeadCoordinator } from './coordination.js';
@@ -553,6 +556,11 @@ const terminals = new ProjectTerminals({
 let pendingWrites = 0;
 let editorDirty = false;
 let savingFiles = 0;
+let communityDialog = false;
+function protectedWork() {
+  return !!(pendingWrites || sessions.busy || sessions.applyingReview || pendingReviews.size ||
+    repairs.busy || trials.busy || terminals.busy || savingFiles || editorDirty);
+}
 function discardEditorChanges() {
   return dialog.showMessageBoxSync({
     type: 'warning',
@@ -562,7 +570,9 @@ function discardEditorChanges() {
   }) === 1;
 }
 const updates = new AppUpdates({
-  version: app.isPackaged ? app.getVersion() : desktopPackage.version,
+  version: desktopPackage.version,
+  readChannel: () => desktop!.store.channel,
+  saveChannel: channel => desktop!.store.setChannel(channel),
   packaged: app.isPackaged,
   rollback: process.argv.includes('--hub-update-failed'),
   publish: (state) => {
@@ -572,7 +582,7 @@ const updates = new AppUpdates({
     if (quitting || !mainWindow || mainWindow.isDestroyed()) throw new Error('请先打开 Agent Hub。');
     if (terminals.busy) throw Error(tr("请先关闭工作区终端。"));
     if (editorDirty || savingFiles) throw Error(tr("请先保存或关闭编辑器中未保存的文件。"));
-    if (pendingWrites || sessions.busy || sessions.applyingReview || pendingReviews.size)
+    if (communityDialog || protectedWork())
       throw new Error('有项目正在运行或保存改动，请完成后再安装。');
   },
   confirm: (version) =>
@@ -770,6 +780,7 @@ function registerIpc() {
       // Probes, login and workers all need the same PATH, including during first launch.
       if (!runtime.current && !['hub:appUpdate', 'hub:desktop', 'hub:projectIndex', 'hub:getConfig',
         'hub:getOpenWorkspaces', 'hub:workspaceSearch', 'hub:projectOverview', 'hub:editorDirty',
+        'hub:communityInfo', 'hub:communityStorage', 'hub:communityOpen', 'hub:communityExport',
         'hub:editorRecovery','hub:performanceSettings','hub:createStarter','hub:gitInstructions','hub:setupCheck'].includes(channel)) {
         await runtime.ensure();
         checkSender();
@@ -872,6 +883,62 @@ function registerIpc() {
     fileIndex.dispose();
   });
   setTimeout(()=>continuity.trim(),8000).unref();
+  const community = createCommunity({
+    userData: app.getPath('userData'),
+    index: fileIndex,
+    busy: () => quitting || updates.installing || protectedWork(),
+    info: () => ({
+      version: desktopPackage.version,
+      platform: process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux'
+        ? process.platform : 'other',
+      arch: process.arch === 'arm64' || process.arch === 'x64' ? process.arch : 'other',
+      channel: updates.channel, language: desktop!.store.language, diagnostics: desktop!.store.diagnostics,
+    }),
+  });
+  // The sender was validated at IPC entry. A reload, quit or window switch
+  // while a native dialog is open must also invalidate the user's choice.
+  function feedbackOwner(event: Electron.IpcMainInvokeEvent) {
+    const owner = attachedWindow(), frame = event.senderFrame;
+    const current = () => !!owner && !quitting && !updates.installing &&
+      owner === attachedWindow() && owner.isVisible() && !owner.isMinimized() &&
+      event.sender === activeView() && !!frame && frame === event.sender.mainFrame;
+    if (!owner || communityDialog || !current()) throw Error(tr("请在主窗口中重试。"));
+    return {owner, current};
+  }
+  handle('hub:communityInfo', () => community.diagnostics());
+  handle('hub:communityOpen', async (event, link: CommunityLink) => {
+    feedbackOwner(event);
+    await shell.openExternal(communityURL(link));
+  });
+  handle('hub:communityExport', async (event, text: string) => {
+    const {owner, current} = feedbackOwner(event);
+    communityDialog = true;
+    try {
+      return await saveFeedback(text, async () => {
+        const target = await dialog.showSaveDialog(owner, {
+          title: tr("另存为新的文本文件"), defaultPath: 'Agent-Hub-feedback.txt',
+          filters: [{ name: tr("纯文本"), extensions: ['txt'] }],
+        });
+        return target.canceled ? undefined : target.filePath;
+      }, current);
+    } finally { communityDialog = false; }
+  });
+  handle('hub:communityStorage', async (event, action: CommunityStorageAction) => {
+    if (action.type === 'inspect') return community.storage();
+    const {owner, current} = feedbackOwner(event);
+    communityDialog = true;
+    try {
+      return await community.clean(action.token, async (bytes, count) => {
+        if (!current()) return false;
+        const response = await dialog.showMessageBox(owner, {
+          type: 'warning', message: tr("清理本机文件名索引？"),
+          detail: tr("将移除 {0} 份索引，约 {1}。搜索时将重新生成。项目、草稿和历史记录会保留。", count, fileSize(bytes)),
+          buttons: [tr("取消"), tr("清理索引")], defaultId: 0, cancelId: 0,
+        });
+        return response.response === 1 && current();
+      });
+    } finally { communityDialog = false; }
+  });
   handle('hub:performanceSettings', async (_e, command)=>{
     try{return await continuity.handle(command);}
     catch{throw Error(tr("无法访问本机工作区存储，请检查目录权限后重试。"));}

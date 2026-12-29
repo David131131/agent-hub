@@ -153,10 +153,9 @@ const api: HubClient = {
   async getQuotas(force,dir) {
     const quotas=await client.getQuotas(force,dir);
     return quotas.map(q=>q.id==='claude'&&!status.claude
-      ? {...q,available:false,buckets:[],note:'查询已关闭 · 在账号页开启'} : q);
+      ? {...q,supported:false,available:false,buckets:[],note:'请在 Claude Code 中查看订阅额度'} : q);
   },
   async desktop(command){
-    if(command==='enableClaude'||command==='disableClaude')publish({claude:command==='enableClaude'});
     if(command==='launchOn'||command==='launchOff')publish({launch:command==='launchOn'});
     if(command==='acknowledge')publish({problem:undefined});
     return status;

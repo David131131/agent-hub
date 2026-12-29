@@ -185,6 +185,10 @@ const api: HubClient = {
     return ()=>ipcRenderer.removeListener('hub:editorProgress', listener);
   },
   editorRecovery: input => ipcRenderer.invoke('hub:editorRecovery',input),
+  communityInfo: () => ipcRenderer.invoke('hub:communityInfo'),
+  communityStorage: input => ipcRenderer.invoke('hub:communityStorage', input),
+  communityOpen: link => ipcRenderer.invoke('hub:communityOpen', link),
+  communityExport: text => ipcRenderer.invoke('hub:communityExport', text),
   performanceSettings: input => ipcRenderer.invoke('hub:performanceSettings',input),
   editorDirty: dirty => ipcRenderer.invoke('hub:editorDirty', dirty),
   workspaceSearch: query => ipcRenderer.invoke('hub:workspaceSearch', query),

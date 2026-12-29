@@ -24,7 +24,8 @@ export function AppUpdate({ blocker }: { blocker: string }) {
   const progress = phase === 'downloading' ? Math.floor((100 * (received || 0)) / (size || 1)) : 0;
   const act = (action: UpdateAction) => {
     setError('');
-    void api?.appUpdate?.(action).catch(() => setError(tr("无法连接更新服务，请稍后再试。")));
+    void api?.appUpdate?.(action).catch(() => setError(action === 'useBeta' || action === 'useStable'
+      ? tr("无法保存更新渠道，请检查本机存储权限。") : tr("无法连接更新服务，请稍后再试。")));
   };
   useEffect(() => {
     if (!api?.appUpdate) return;
@@ -195,15 +196,17 @@ export function AppUpdate({ blocker }: { blocker: string }) {
               )}
               {(error || state.error) && (
                 <div role="alert" className="text-err bg-err-soft rounded-lg p-3">
-                  {error || state.error}
+                  {error || (state.error?.match(/^GitHub .+\(HTTP \d{3}\)/)
+                    ? tr("GitHub 请求失败 (HTTP {0})。", state.error.match(/HTTP (\d{3})/)?.[1]) : tr(state.error ?? ''))}
                 </div>
               )}
               {phase === 'ready' && (
                 <p className="text-xs text-ink-secondary">
-                  {blocker || tr("已验证 SHA-256 和应用签名。安装后会重新打开 Agent Hub。")}
+                  {blocker || (isWindows ? tr("安装包摘要和版本已核对。安装后会重新打开 Agent Hub。")
+                    : tr("已验证 SHA-256 和应用签名。安装后会重新打开 Agent Hub。"))}
                 </p>
               )}
-              {manual && <p className="text-xs text-ink-secondary">{manual}</p>}
+              {manual && <p className="text-xs text-ink-secondary">{tr(manual)}</p>}
               <details data-install-help="" className="text-xs text-ink-secondary leading-5">
                 <summary className="cursor-pointer text-ink font-medium">{tr("安装、更新与卸载")}</summary>
                 <div className="mt-2 grid gap-2 select-text">
@@ -218,6 +221,21 @@ export function AppUpdate({ blocker }: { blocker: string }) {
                 </div>
               </details>
               <div className="pt-3 border-t border-line flex flex-col gap-2">
+                <label className="flex items-center justify-between gap-3 text-[13px]">
+                  {tr("更新渠道")}
+                  <select data-update-channel="" className="bg-canvas border border-line rounded-lg px-2 py-1.5 text-xs"
+                    value={state.channel ?? 'stable'} disabled={['downloading','verifying','installing'].includes(phase)}
+                    onChange={e=>act(e.currentTarget.value === 'beta' ? 'useBeta' : 'useStable')}>
+                    <option value="stable">{tr("正式版（Stable）")}</option>
+                    <option value="beta">{tr("测试版（Beta）")}</option>
+                  </select>
+                </label>
+                <p className="text-xs text-ink-muted leading-5">
+                  {state.channel === 'beta'
+                    ? tr("接收 Beta、RC 和正式版。测试版可能不稳定，切回正式渠道不会降级。")
+                    : tr("仅接收正式版。切换渠道不会自动安装或降级。")}
+                  {phase === 'ready' && tr("切换渠道会移除已下载的安装包。")}
+                </p>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"

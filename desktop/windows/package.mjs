@@ -20,11 +20,13 @@ try {
   mkdirSync(app);
   writeFileSync(
     join(app, 'package.json'),
-    JSON.stringify({ name, productName: 'Agent Hub', version, description, author: 'Agent Hub', main, type: 'module' }),
+    JSON.stringify({ name, productName: 'Agent Hub', version, description, license: 'MIT', author: 'Agent Hub', main, type: 'module' }),
   );
   for (const path of ['dist', 'dist-electron/main.mjs', 'dist-electron/preload.cjs', 'dist-electron/workspace-index.cjs', 'dist-electron/pty']) {
     cpSync(join(desktop, path), join(app, path), { recursive: true });
   }
+  const versionFile = join(stage, 'agent-hub-version.txt');
+  writeFileSync(versionFile, version, 'utf8');
   const helper = join(stage, 'AgentHubUpdate.exe');
   const compiler = join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
   execFileSync(
@@ -54,6 +56,7 @@ try {
       asarUnpack: ['dist-electron/pty/**', 'dist-electron/workspace-index.cjs'],
       directories: { output },
       extraResources: [
+        { from: versionFile, to: 'agent-hub-version.txt' },
         { from: runtimeArchive(), to: 'node-runtime.zip' },
         { from: helper, to: 'AgentHubUpdate.exe' },
         { from: join(desktop, 'public/icon.png'), to: 'tray.png' },

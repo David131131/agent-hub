@@ -18,7 +18,7 @@ if (!baseline || !run || process.argv.length > 5 || !['paired', 'retention', 'so
 assert.equal(process.platform, 'darwin', 'This runner requires hidden background windows on macOS.');
 const root = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), '../..'));
 const version = JSON.parse(readFileSync(join(root, 'desktop/package.json'), 'utf8')).version;
-const [reference, candidate] = version === '1.0.0-beta.1' ? [919, 'beta1'] : [917, 918];
+const [reference, candidate] = version === '1.0.0-beta.2' ? ['beta1', 'beta2'] : version === '1.0.0-beta.1' ? [919, 'beta1'] : [917, 918];
 const builds = { [reference]: realpathSync(baseline), [candidate]: root };
 const electron = join(root, 'desktop/node_modules/.bin/electron');
 const main = join(root, 'desktop/test/performance918.electron.mjs');

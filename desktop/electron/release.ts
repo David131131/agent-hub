@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { z } from 'zod';
+import type { UpdateChannel } from '../src/shared/updates.js';
 
 const repository = 'David131131/agent-hub';
 export const releases = 'https://github.com/' + repository + '/releases';
-const endpoint = 'https://api.github.com/repos/' + repository + '/releases/latest';
+const feed = 'https://api.github.com/repos/' + repository + '/releases';
 const cdn = new Set([
   'release-assets.githubusercontent.com',
   'objects.githubusercontent.com',
@@ -14,7 +15,7 @@ const maxZip = 512 * 1024 * 1024;
 const payload = z.object({
   tag_name: z.string(),
   draft: z.literal(false),
-  prerelease: z.literal(false),
+  prerelease: z.boolean(),
   body: z.string().nullish(),
   assets: z.array(
     z.object({
@@ -32,25 +33,28 @@ export interface Release {
   notes: string;
   asset?: { url: string; size: number; sha256: string };
 }
-function tuple(v: string) {
-  if (!/^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(v)) throw new Error('无法识别稳定版版本号。');
-  return v.split('.').map(Number);
+// Limit the updater to a closed set of canonical tags. Compare numbers, never
+// strings or release dates. A final release ranks above its RC and beta builds.
+function tuple(v: string, previews = false) {
+  const match = /^((?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2})(?:-(beta|rc)\.([1-9]\d{0,8}))?$/.exec(v);
+  if (!match || (match[2] && !previews)) throw new Error('无法识别更新版本号。');
+  return [...match[1].split('.').map(Number), match[2] === 'beta' ? 0 : match[2] === 'rc' ? 1 : 2, Number(match[3] ?? 0)];
 }
-export function newer(latest: string, current: string) {
-  // A beta can move to the stable release of the same version. Remote betas stay excluded.
-  const base = current.replace(/-beta\.[1-9]\d*$/, '');
-  const a = tuple(latest),
-    b = tuple(base);
-  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
-  return base !== current;
+export function newer(latest: string, current: string, channel: UpdateChannel = 'stable') {
+  const a = tuple(latest, channel === 'beta'), b = tuple(current, true);
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
 }
-export function parseRelease(data: unknown, arch: string, platform: NodeJS.Platform = process.platform): Release {
+export function parseRelease(
+  data: unknown, arch: string, platform: NodeJS.Platform = process.platform, channel: UpdateChannel = 'stable',
+): Release {
   const parsed = payload.safeParse(data);
-  if (!parsed.success) throw new Error('未获取到有效的正式版信息。');
+  if (!parsed.success) throw new Error('未获取到有效的版本信息。');
   const r = parsed.data;
   if (!r.tag_name.startsWith('v')) throw new Error('无法识别 GitHub 版本。');
   const version = r.tag_name.slice(1);
-  tuple(version);
+  tuple(version, channel === 'beta');
+  if (r.prerelease !== version.includes('-')) throw new Error('版本号与发布类型不一致。');
   const notes = (r.body ?? '')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/^[# ]+|\*\*/gm, '')
@@ -118,13 +122,34 @@ async function readChunks(res: Response, limit: number, consume: (b: Uint8Array,
     await reader.cancel().catch(() => {});
   }
 }
-export async function latestRelease(arch: string, signal: AbortSignal, fetcher: typeof fetch = fetch) {
-  const res = await request(endpoint, signal, false, fetcher);
+// Only the opt-in channel consults the list. Ignore drafts, custom tags and
+// mislabelled builds. Never downgrade to an earlier asset if the newest lacks a digest.
+export function selectRelease(list: unknown, arch: string, platform: NodeJS.Platform = process.platform): Release {
+  if (!Array.isArray(list) || list.length > 30) throw new Error('未获取到有效的版本信息。');
+  let selected: Release | undefined;
+  for (const item of list) {
+    let release: Release;
+    try { release = parseRelease(item, arch, platform, 'beta'); }
+    catch { continue; }
+    if (!selected || newer(release.version, selected.version, 'beta')) selected = release;
+    else if (release.version === selected.version) selected = {version: selected.version, notes: ''};
+  }
+  if (!selected) throw new Error('未获取到有效的版本信息。');
+  return selected;
+}
+export async function latestRelease(
+  arch: string, signal: AbortSignal, fetcher: typeof fetch = fetch, channel: UpdateChannel = 'stable',
+) {
+  const beta = channel === 'beta';
+  const res = await request(feed + (beta ? '?per_page=30' : '/latest'), signal, false, fetcher);
   const parts: Uint8Array[] = [];
-  await readChunks(res, 1024 * 1024, async (b) => {
+  await readChunks(res, (beta ? 4 : 1) * 1024 * 1024, async (b) => {
+    signal.throwIfAborted();
     parts.push(b);
   });
-  return parseRelease(JSON.parse(Buffer.concat(parts).toString('utf8')), arch);
+  signal.throwIfAborted();
+  const data: unknown = JSON.parse(Buffer.concat(parts).toString('utf8'));
+  return beta ? selectRelease(data, arch) : parseRelease(data, arch);
 }
 export async function downloadRelease(
   asset: NonNullable<Release['asset']>,

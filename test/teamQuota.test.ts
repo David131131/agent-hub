@@ -10,8 +10,7 @@ import { MockAdapter, tempDir } from './helpers.js';
 const team = { lead: 'codex', reviewer: 'codex', enabledAgents: ['codex'] };
 beforeEach(() => {
   vi.stubEnv('AGENT_HUB_HOME', tempDir());
-  vi.spyOn(claude, 'claudeQuotaGrant').mockReturnValue(new AbortController().signal);
-  vi.spyOn(claude, 'fetchClaudeQuota').mockResolvedValue(claude.disabledClaudeQuota());
+  vi.spyOn(claude, 'claudeQuotaStatus');
   vi.spyOn(codex, 'fetchCodexQuota').mockResolvedValue({ id: 'codex', supported: true, available: false, buckets: [] });
 });
 afterEach(() => {
@@ -25,8 +24,7 @@ it('never queries disabled providers, even when the previous team requested them
   const quotas = await fetchAllQuotas(dir, true, ['codex', 'claude', 'gemini']);
   expect(quotas.map(q => q.id)).toEqual(['codex']);
   expect(codex.fetchCodexQuota).toHaveBeenCalledTimes(1);
-  expect(claude.claudeQuotaGrant).not.toHaveBeenCalled();
-  expect(claude.fetchClaudeQuota).not.toHaveBeenCalled();
+  expect(claude.claudeQuotaStatus).not.toHaveBeenCalled();
 });
 
 it('queries a shared account once and skips unbound accounts and empty selections', async () => {
@@ -34,7 +32,7 @@ it('queries a shared account once and skips unbound accounts and empty selection
   saveTeam(dir, { ...team, enabledAgents: ['codex', 'claude@a', 'claude@b'] });
   expect(await fetchAllQuotas(dir, false, [])).toEqual([]);
   expect(await fetchAllQuotas(dir, true, ['claude'])).toMatchObject([{ id: 'claude' }]);
-  expect(claude.fetchClaudeQuota).toHaveBeenCalledTimes(1);
+  expect(claude.claudeQuotaStatus).toHaveBeenCalledTimes(1);
   expect(codex.fetchCodexQuota).not.toHaveBeenCalled();
   expect(() => validateIpc('hub:getQuotas', [false, dir, ['claude']])).not.toThrow();
   expect(() => validateIpc('hub:getQuotas', [false, dir, ['claude@a']])).toThrow();

@@ -3,6 +3,7 @@ import { preferencesSchema } from '../../src/core/leadSkills/index.js';
 import { changeSchema as caseChangeSchema } from './desktopChecks/cases.js';
 import { desktopPlan } from './desktopChecks/schema.js';
 import { apiChange, localProvider, localSelection } from '../../src/core/connections.js';
+import { communityLinks } from '../src/shared/community.js';
 import { desktopCommands } from '../src/shared/desktop.js';
 import { taskCommandSchema } from '../../src/core/taskControl.js';
 import {responseSchema} from '../../src/core/assistance.js';
@@ -147,7 +148,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   desktop: [z.enum(desktopCommands)],
   windowsGit: [z.enum(['status', 'install'])],
   retryNode: [],
-  appUpdate: [z.enum(['status', 'check', 'download', 'cancel', 'install', 'releases'])],
+  appUpdate: [z.enum(['useBeta', 'useStable', 'status', 'check', 'download', 'cancel', 'install', 'releases'])],
   listProjects: [],
   openingDraft: [path, id],
   projectIndex: [],
@@ -175,6 +176,13 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   editor: [editorCommand],
   editorDirty: [z.boolean()],
   editorRecovery: [recoveryCommand],
+  communityInfo: [],
+  communityOpen: [z.enum(communityLinks)],
+  communityExport: [z.string().min(1).max(16000).refine(text => !text.includes('\0') && !!text.trim())],
+  communityStorage: [z.discriminatedUnion('type', [
+    z.object({ type: z.literal('inspect') }).strict(),
+    z.object({ type: z.literal('clean'), token: z.string().uuid() }).strict(),
+  ])],
   performanceSettings: [performanceCommand],
   cancelEditorSearch: [z.string().uuid()],
   workspaceSearch: [z.object({

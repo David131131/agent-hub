@@ -9,8 +9,19 @@
 static BOOL bundle(NSString *path, NSString *version) {
     NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
         [path stringByAppendingPathComponent:@"Contents/Info.plist"]];
-    return [info[@"CFBundleIdentifier"] isEqual:@"com.agenthub.desktop"] &&
-           [info[@"CFBundleShortVersionString"] isEqual:version];
+    if (![info[@"CFBundleIdentifier"] isEqual:@"com.agenthub.desktop"]) return NO;
+    NSString *shortVersion = info[@"CFBundleShortVersionString"];
+    NSString *build = info[@"CFBundleVersion"];
+    if ([version rangeOfString:@"^1\\.0\\.0-(beta|rc)\\.[1-9][0-9]{0,8}\\z"
+                       options:NSRegularExpressionSearch].location != NSNotFound) {
+        NSString *number = [version componentsSeparatedByString:@"."].lastObject;
+        NSString *prefix = [version hasPrefix:@"1.0.0-beta."] ? @"0.98." : @"0.99.";
+        return [info[@"AgentHubVersion"] isEqual:version] && [shortVersion isEqual:@"1.0.0"] &&
+               [build isEqual:[prefix stringByAppendingString:number]];
+    }
+    return !info[@"AgentHubVersion"] && [shortVersion isEqual:version] && [build isEqual:version] &&
+           [version rangeOfString:@"^(0|[1-9][0-9]{0,8})(\\.(0|[1-9][0-9]{0,8})){2}\\z"
+                         options:NSRegularExpressionSearch].location != NSNotFound;
 }
 
 typedef enum { LaunchFailed, LaunchStarted, LaunchUnknown } LaunchResult;

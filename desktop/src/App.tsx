@@ -165,6 +165,8 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
   const [initialized,setInitialized]=useState(false);
   const [connectionTab, setConnectionTab] = useState<ConnectionTab>('cli');
   const [guide,setGuide]=useState(false);
+  const guideVisible = useRef(guide);
+  guideVisible.current = guide;
   const [setupRequired,setSetupRequired]=useState(false);
   const [verifiedAgent, setVerifiedAgent] = useState<AgentId>();
   const detection = useRef(0);
@@ -526,11 +528,6 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
     },
     [client, reportError, path, quotaScope],
   );
-
-  const quotaChanged = useCallback(() => {
-    setQuotas(current => current.filter(q => q.id !== 'claude'));
-    void refreshQuotas();
-  }, [refreshQuotas]);
 
   useEffect(() => client.onConnectionChange?.((id, disabled) => {
     // Do not let a slow refresh repopulate the sidebar or verify a previous login.
@@ -1454,7 +1451,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
   );
 
   return (
-    <DesktopProvider client={client} quotaChanged={quotaChanged} initial={desktopStatus}>
+    <DesktopProvider client={client} initial={desktopStatus}>
     <MascotModeContext.Provider value={mascotMode}>
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">
       <SourceDraftProvider>
@@ -1941,6 +1938,15 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
         initialAgent={setupRequired ? intro.selection : undefined}
         onSelectAgent={id=>{if(setupRequired && isProvider(id)) saveIntro({...intro,selection:id});}}
         onSample={!path && client.createStarter ? openSample : undefined}
+        onOpenExisting={setupRequired && !path ? async () => {
+          const request = openSequence.current;
+          const dir = await client.pickFolder();
+          if (!dir || !guideVisible.current || currentPath.current || request !== openSequence.current) return;
+          const opened = await openProjectDir(dir, 'chat');
+          if (!guideVisible.current || request + 1 !== openSequence.current) return;
+          if (!opened) throw new Error('open');
+          if (opened.path === currentPath.current) deferSetup();
+        } : undefined}
         connections={(tab) => {
           deferSetup();
           setConnectionTab(tab);

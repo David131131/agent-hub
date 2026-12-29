@@ -9,7 +9,6 @@ import { DesktopStore } from './desktopStore.js';
 import { setLanguage } from '../src/i18n/index.js';
 import { trackWindow } from './windowPlacement.js';
 import { destination, menuProjects, SilenceTracker } from './background.js';
-import { setClaudeQuotaConsent } from './claudeUsage.js';
 
 export type DesktopTarget = NotificationTarget | { action: 'new-task' };
 
@@ -43,7 +42,6 @@ export class DesktopShell {
   private sent = new TranscriptRelay();
   private saveWindow?: () => void;
   private launch = false;
-  private authorizing?: symbol;
   private readonly resumed = () => {
     this.silence.reset();
     this.refresh();
@@ -62,7 +60,6 @@ export class DesktopShell {
     private navigate: (target: DesktopTarget) => void,
   ) {
     setLanguage(this.store.language);
-    setClaudeQuotaConsent(this.store.claude);
     if (canLaunch()) {
       try {
         this.launch = app.getLoginItemSettings().openAtLogin;
@@ -182,39 +179,6 @@ export class DesktopShell {
       this.launch = app.getLoginItemSettings().openAtLogin;
       if (this.launch !== openAtLogin) throw Error(tr("未能更改登录启动，请检查系统登录项设置。"));
     }
-    if (action === 'enableClaude' && !this.store.claude) {
-      const win = this.window();
-      if (this.authorizing || !win || !win.isVisible()) throw Error(tr("请在主窗口确认额度查询。"));
-      const request = Symbol();
-      this.authorizing = request;
-      try {
-        const answer = await dialog.showMessageBox(win, {
-          type: 'question',
-          message: tr("允许查询 Claude 订阅额度？"),
-          detail:
-            tr("开启后，Agent Hub 会读取本机 Claude Code 凭证文件或 macOS 钥匙串中的登录令牌，仅向 api.anthropic.com 查询额度。窗口可见时会定期刷新。令牌不会写入应用设置，可随时在账号或全局配置中关闭。"),
-          buttons: [tr("取消"), tr("允许查询")],
-          defaultId: 0,
-          cancelId: 0,
-        });
-        if (answer.response === 1 && !win.isDestroyed() && this.authorizing === request) {
-          this.store.setConsent(true);
-          setClaudeQuotaConsent(true);
-        }
-      } finally {
-        if (this.authorizing === request) this.authorizing = undefined;
-      }
-    }
-    if (action === 'disableClaude') {
-      this.authorizing = undefined;
-      setClaudeQuotaConsent(false);
-      try {
-        this.store.setConsent(false);
-      } finally {
-        this.publish();
-      }
-      return this.status();
-    }
     this.publish();
     return this.status();
   }
@@ -306,7 +270,5 @@ export class DesktopShell {
     this.store.close();
     this.tray?.destroy();
     for (const n of this.quietAlerts.values()) n.close();
-    setClaudeQuotaConsent(false);
-    this.authorizing = undefined;
   }
 }

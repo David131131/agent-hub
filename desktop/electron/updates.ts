@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { downloadRelease, latestRelease, newer, type Release } from './release.js';
 import { createStage, installedPath, manualReason, startInstaller, unpackUpdate, verifyBundle } from './macUpdate.js';
-import type { UpdateAction, UpdateState } from '../src/shared/updates.js';
+import type { UpdateAction, UpdateChannel, UpdateState } from '../src/shared/updates.js';
 
 import { windowsManualReason, windowsStage, verifyWindows, startWindowsInstaller } from './windowsUpdate.js';
 
@@ -13,6 +13,8 @@ interface Options {
   version: string;
   packaged: boolean;
   rollback: boolean;
+  readChannel?: () => UpdateChannel;
+  saveChannel?: (channel: UpdateChannel) => void;
   publish: (s: UpdateState) => void;
   confirm: (version: string) => boolean;
   assertIdle: () => void;
@@ -52,11 +54,32 @@ export class AppUpdates {
     this.state = { ...this.state, error: undefined, rollback: false, ...patch };
     this.options.publish(this.state);
   }
+  get channel(): UpdateChannel {
+    return this.state.channel ??= this.options.readChannel?.() === 'beta' ? 'beta' : 'stable';
+  }
+  private async choose(channel: UpdateChannel) {
+    // Never strand a worker in an installation or race a staged archive.
+    if (this.channel === channel || this.installing ||
+        (this.operation && this.state.phase !== 'checking')) return this.state;
+    this.options.saveChannel?.(channel);
+    const staged = this.dir;
+    this.dir = undefined;
+    this.operation?.abort();
+    this.operation = undefined;
+    this.release = undefined;
+    this.update({channel, phase: 'idle', latest: undefined, checkedAt: undefined,
+      size: undefined, received: undefined, notes: undefined, manual: this.manual});
+    if (staged) await rm(staged, {recursive: true, force: true}).catch(() => {});
+    return this.state;
+  }
   get installing() {
     return this.state.phase === 'installing';
   }
   async run(action: Exclude<UpdateAction, 'releases'>) {
+    const channel = this.channel;
     if (action === 'status') return this.state;
+    if (action === 'useStable' || action === 'useBeta')
+      return this.choose(action === 'useBeta' ? 'beta' : 'stable');
     if (action === 'cancel') {
       if (this.state.phase === 'downloading') this.operation?.abort();
       else if (this.state.phase === 'ready' && this.dir && !this.operation) {
@@ -85,9 +108,11 @@ export class AppUpdates {
         const release = await latestRelease(
           process.arch,
           AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
+          fetch, channel,
         );
+        if (this.operation !== controller) return this.state;
         const checkedAt = Date.now();
-        if (!newer(release.version, this.options.version)) {
+        if (!newer(release.version, this.options.version, channel)) {
           this.update({ phase: 'current', latest: release.version, checkedAt });
         } else {
           this.release = release;
@@ -142,6 +167,7 @@ export class AppUpdates {
         this.options.quit();
       }
     } catch (e) {
+      if (this.operation !== controller) return this.state;
       if (this.dir) await rm(this.dir, { recursive: true, force: true }).catch(() => {});
       this.dir = undefined;
       this.update(
@@ -150,7 +176,7 @@ export class AppUpdates {
           : { phase: 'failed', checkedAt: Date.now(), error: friendly(e) },
       );
     } finally {
-      this.operation = undefined;
+      if (this.operation === controller) this.operation = undefined;
     }
     return this.state;
   }

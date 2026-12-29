@@ -4,7 +4,7 @@ import { providerPaused } from '../../src/core/providerAccess.js';
 import { extractJson } from '../../src/core/json.js';
 import type { AgentQuota, QuotaBucket } from '../src/shared/types.js';
 import { fetchCodexQuota, stopQuotaServers } from './codexUsage.js';
-import { claudeQuotaGrant, disabledClaudeQuota, fetchClaudeQuota, invalidateClaudeQuota } from './claudeUsage.js';
+import { claudeQuotaStatus } from './claudeUsage.js';
 
 interface AgyUsageBucket {
   id?: string;
@@ -49,8 +49,6 @@ export function resetProviderQuota(id: ProviderId) {
     pendingGemini.clear();
     geminiCache = undefined;
   }
-  // Invalidate in-flight reads without granting consent or changing saved preferences.
-  if (id === 'claude') invalidateClaudeQuota();
 }
 export function fetchGeminiQuota(bin: string, force = false): Promise<AgentQuota> {
   const existing = pendingGemini.get(bin);
@@ -124,10 +122,9 @@ export async function fetchAllQuotas(projectDir?: string, force = false, provide
   // The renderer can narrow the request. The saved team remains authoritative.
   const team = projectDir ? new Set(cfg.enabledAgents.map(providerId)) : undefined;
   const selected = AGENT_IDS.filter(id => !providerPaused(id) && (!team || team.has(id)) && (!providers || providers.includes(id)));
-  const consent = selected.includes('claude') ? claudeQuotaGrant() : undefined;
   const at = Date.now();
   const readers: Partial<Record<ProviderId, () => Promise<AgentQuota>>> = {
-    claude: () => consent ? fetchClaudeQuota(force) : Promise.resolve(disabledClaudeQuota()),
+    claude: async () => claudeQuotaStatus(),
     codex: () => fetchCodexQuota(cfg.agents.codex.bin, force),
     gemini: () => fetchGeminiQuota(cfg.agents.gemini.bin, force),
   };
@@ -142,11 +139,6 @@ export async function fetchAllQuotas(projectDir?: string, force = false, provide
       }
     }),
   );
-  // Another provider can be slow enough for permission to change mid-refresh.
-  if (consent?.aborted) {
-    const index = quotas.findIndex((q) => q.id === 'claude');
-    if (index >= 0) quotas[index] = disabledClaudeQuota();
-  }
   const current = quotas.filter(q => !providerPaused(q.id) &&
     revisions.get(providerId(q.id)) === generation.get(providerId(q.id)));
   if (current.some(q => q.supported)) saveQuotaSnapshot(cfg, current, at);

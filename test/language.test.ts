@@ -16,19 +16,20 @@ afterEach(() => {
 });
 
 describe('Desktop language', () => {
-  it('uses English for new, legacy and unrecognized preferences without changing consent', () => {
+  it('uses English for new, legacy and unrecognized preferences without reactivating legacy consent', () => {
     const dir = mkdtempSync(join(tmpdir(), 'hub-language-'));
     temp.push(dir);
     expect(new DesktopStore(dir).language).toBe('en');
     writeFileSync(join(dir,'desktop-settings.json'), JSON.stringify({claudeQuotaConsent:true}));
     const store = new DesktopStore(dir);
     expect(store.language).toBe('en');
-    expect(store.claude).toBe(true);
+    expect(store.claude).toBe(false);
+    store.setChannel('beta');
     store.setLanguage('zh-CN');
     const window = { bounds:{x:10,y:30,width:1300,height:800}, maximized:false, fullscreen:true };
     store.remember(window);
-    expect(new DesktopStore(dir)).toMatchObject({language:'zh-CN',placement:window,claude:true});
-    store.setConsent(false);
+    expect(new DesktopStore(dir)).toMatchObject({language:'zh-CN',placement:window,claude:false,channel:'beta'});
+    store.setChannel('stable');
     expect(new DesktopStore(dir).language).toBe('zh-CN');
     store.setLanguage('en');
     expect(new DesktopStore(dir)).toMatchObject({language:'en',placement:window,claude:false});

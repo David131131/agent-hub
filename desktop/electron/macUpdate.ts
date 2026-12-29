@@ -40,6 +40,18 @@ export function checkEntries(list: string) {
   )
     throw new Error('压缩包目录不符合 Agent Hub 发布格式。');
 }
+// Plist build numbers must be numeric. The display version alone cannot
+// distinguish a beta, an RC and the final release of the same version.
+export function matchesMacVersion(info: Record<string,unknown>, version: string) {
+  const preview = /^1\.0\.0-(beta|rc)\.([1-9]\d{0,8})$/.exec(version);
+  if (preview) {
+    return info.AgentHubVersion === version && info.CFBundleShortVersionString === '1.0.0' &&
+      info.CFBundleVersion === '0.' + (preview[1] === 'beta' ? '98' : '99') + '.' + preview[2];
+  }
+  return /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(version) &&
+    info.AgentHubVersion === undefined && info.CFBundleShortVersionString === version && info.CFBundleVersion === version;
+}
+
 export async function verifyBundle(candidate: string, version: string, arch: string, signal: AbortSignal) {
   const opts = { env, signal, timeout: 90000 };
   const info = join(candidate, 'Contents/Info.plist');
@@ -59,8 +71,7 @@ export async function verifyBundle(candidate: string, version: string, arch: str
   const pkg = JSON.parse(await readFile(manifest, 'utf8'));
   if (
     plist.CFBundleIdentifier !== 'com.agenthub.desktop' ||
-    plist.CFBundleShortVersionString !== version ||
-    plist.CFBundleVersion !== version ||
+    !matchesMacVersion(plist, version) ||
     plist.CFBundleExecutable !== 'Agent Hub' ||
     pkg.name !== 'agent-hub-desktop' ||
     pkg.version !== version ||

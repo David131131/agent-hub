@@ -4,8 +4,6 @@ export const desktopCommands = [
   'status',
   'languageEn',
   'languageZh',
-  'enableClaude',
-  'disableClaude',
   'launchOn',
   'launchOff',
   'acknowledge',

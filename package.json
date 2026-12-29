@@ -1,6 +1,6 @@
 {
   "name": "agent-hub",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.2",
   "description": "Coordinate Claude Code, Codex, Gemini and DeepSeek Harness in local project teams.",
   "private": true,
   "type": "module",
@@ -23,7 +23,7 @@
     "desktop:package:win": "npm run desktop:build && node desktop/windows/package.mjs",
     "desktop:install-app": "npm --prefix desktop run install:mac"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "dependencies": {
     "commander": "^12.1.0",
     "picocolors": "^1.1.1",

@@ -18,7 +18,7 @@ const start = Number(process.env.AH_START_MS) || Date.now() - process.uptime() *
 const base = realpathSync(baseInput);
 const version = JSON.parse(readFileSync(join(build, 'desktop/package.json'))).version;
 const ref = join(build, 'desktop/dist-electron/main.mjs');
-assert(['0.9.17', '0.9.18', '0.9.19', '1.0.0-beta.1'].includes(version));
+assert(['0.9.17', '0.9.18', '0.9.19', '1.0.0-beta.1', '1.0.0-beta.2'].includes(version));
 assert(existsSync(ref) && file);
 let guard;
 const write = (obj) => {

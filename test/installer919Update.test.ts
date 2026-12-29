@@ -33,7 +33,9 @@ int main(int argc, char **argv) {
         if (lstat(app.fileSystemRepresentation, &installed) || lstat(staged.fileSystemRepresentation, &pending)
             || lstat(folder.fileSystemRepresentation, &directory)) return 2;
         if ([mode isEqual:@"changed"]) substitute(app);
-        return applyUpdate(app, folder, @"2.0.0", installed, pending, directory, respond);
+        NSString *version = [mode hasPrefix:@"beta"] ? @"1.0.0-beta.2" :
+            [mode isEqual:@"rc"] ? @"1.0.0-rc.1" : @"2.0.0";
+        return applyUpdate(app, folder, version, installed, pending, directory, respond);
     }
 }
 `;
@@ -52,6 +54,11 @@ describe.runIf(process.platform === 'darwin' && spawnSync('/usr/bin/xcode-select
 
     it.each([
       ['success', 0, 'new', 'new', 'absent'],
+      ['beta', 0, 'new', 'new', 'absent'],
+      ['rc', 0, 'new', 'new', 'absent'],
+      ['betaWrongOrdinal', 1, 'previous', 'previous', 'new'],
+      ['betaNoMarker', 1, 'previous', 'previous', 'new'],
+      ['betaWrongBuild', 1, 'previous', 'previous', 'new'],
       ['failed', 0, 'new previous', 'previous', 'absent'],
       ['unknown', 1, 'new', 'new', 'previous'],
       ['bothFailed', 1, 'new previous', 'previous', 'new'],
@@ -66,9 +73,17 @@ describe.runIf(process.platform === 'darwin' && spawnSync('/usr/bin/xcode-select
       for (const path of [live, staged]) {
         mkdirSync(join(path, 'Contents'), { recursive: true });
         writeFileSync(join(path, 'version'), path === live ? 'previous' : 'new');
+        if (path === staged && (mode.startsWith('beta') || mode === 'rc')) {
+          const build = mode === 'rc' ? '0.99.1' : mode === 'betaWrongBuild' ? '0.99.2' : '0.98.2';
+          const suffix = mode === 'rc' ? 'rc.1' : mode === 'betaWrongOrdinal' ? 'beta.1' : 'beta.2';
+          const extra = mode === 'betaNoMarker' ? '' : 'AgentHubVersion = "1.0.0-' + suffix + '";';
+          writeFileSync(join(path, 'Contents/Info.plist'),
+            '{ CFBundleIdentifier = "com.agenthub.desktop"; CFBundleShortVersionString = "1.0.0"; CFBundleVersion = "' + build + '"; ' + extra + ' }');
+          continue;
+        }
         const version = path === staged && mode !== 'wrongVersion' ? '2.0.0' : '1.0.0';
         writeFileSync(join(path, 'Contents/Info.plist'),
-          '{ CFBundleIdentifier = "com.agenthub.desktop"; CFBundleShortVersionString = "' + version + '"; }');
+          '{ CFBundleIdentifier = "com.agenthub.desktop"; CFBundleShortVersionString = "' + version + '"; CFBundleVersion = "' + version + '"; }');
       }
       const result = spawnSync(join(base, 'simulate'), [live, folder, mode], { encoding: 'utf8' });
       expect(result.status, result.stderr).toBe(code);
