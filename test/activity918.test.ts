@@ -86,6 +86,40 @@ it('drives only visible idle avatars with one shared timer, including hide, mode
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('keeps visible task clocks live but switches sprite motion immediately with the system preference', () => {
+  const doc = Object.assign(new EventTarget(), { hidden: false });
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('document', doc);
+  vi.stubGlobal('matchMedia', () => media);
+  const element = { dataset: {}, toggleAttribute: vi.fn(), removeAttribute: vi.fn() } as unknown as HTMLElement;
+  const update = vi.fn();
+  const dispose = observeScene(element, true, update);
+  try {
+    expect(update).toHaveBeenLastCalledWith(true, true);
+    media.matches = true;
+    media.dispatchEvent(new Event('change'));
+    expect(update).toHaveBeenLastCalledWith(true, false);
+    expect(vi.getTimerCount()).toBe(0);
+    doc.hidden = true;
+    doc.dispatchEvent(new Event('visibilitychange'));
+    media.matches = false;
+    media.dispatchEvent(new Event('change'));
+    expect(update).toHaveBeenLastCalledWith(false, false);
+    expect(vi.getTimerCount()).toBe(0);
+    doc.hidden = false;
+    doc.dispatchEvent(new Event('visibilitychange'));
+    expect(update).toHaveBeenLastCalledWith(true, true);
+    expect(vi.getTimerCount()).toBe(1);
+  } finally {
+    dispose();
+  }
+  update.mockClear();
+  media.dispatchEvent(new Event('change'));
+  expect(update).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it('keeps order and backpressure, flushes the terminal tail before exit and ignores late data', async () => {
   const dir = realpathSync(tempDir());
   try {

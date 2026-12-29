@@ -85,6 +85,34 @@ app.whenReady().then(async () => {
     if (en) await check('!/[一-龥]/.test(document.body.innerText.replace("简体中文",""))');
     await shot(en?'guide-en':'guide-zh');
   }
+  // Change the OS media preference in this one renderer while a desk is typing.
+  // The task and status stay visible. Only the animation should pause.
+  wc.debugger.attach('1.3');
+  try {
+    const motion = value => wc.debugger.sendCommand('Emulation.setEmulatedMedia', {
+      features: [{ name:'prefers-reduced-motion', value }],
+    });
+    const pose = n => 'el(\'img[src$="codex-typing' + n + '.png"]\')';
+    await motion('no-preference');
+    await mount({studio:true,en:true,pair:true});
+    await until(pose(2));
+    await motion('reduce');
+    await until('matchMedia("(prefers-reduced-motion:reduce)").matches && ' + pose(1));
+    const changes = await js(`new Promise(resolve=>{
+      const img=${pose(1)};
+      let count=0;
+      const observer=new MutationObserver(rows=>{count+=rows.length});
+      observer.observe(img,{attributes:true,attributeFilter:["src"]});
+      setTimeout(()=>{observer.disconnect();resolve(img.isConnected?count:-1)},1750);
+    })`);
+    assert.equal(changes,0,'an active sprite must stop switching frames when reduced motion is enabled');
+    await check('document.querySelectorAll("[data-studio-task]").length===4');
+    await motion('no-preference');
+    await until(pose(2));
+    console.log('PASS live motion preference stops and resumes a typing desk without removing its task');
+  } finally {
+    if (wc.debugger.isAttached()) wc.debugger.detach();
+  }
   await mount({studio:true,en:true,single:true});
   await shot('single');
   await check('has("1 task") && has("1 file") && has("Retried automatically once") && !/\\b1 (files|entries|tasks|members|times)\\b/.test(document.body.innerText)');

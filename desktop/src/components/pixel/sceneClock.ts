@@ -4,7 +4,7 @@ import { watchMode, workspaceMode } from '../../workspaceMode.js';
 // One clock for the whole visible scene. The idle motion is two physical
 // pixel steps every 1.3s, so it needs neither per-image timers nor 60fps
 // compositor animations for dozens of earlier messages.
-type Participant = { visible: boolean; idle: boolean; onShow?: (v: boolean) => void };
+type Participant = { visible: boolean; idle: boolean; onShow?: (visible: boolean, motion: boolean) => void };
 const scene = new Map<HTMLElement, Participant>();
 const idle = new Set<HTMLElement>();
 let observer: IntersectionObserver | undefined;
@@ -29,8 +29,10 @@ function animate() {
 function sync(el: HTMLElement, item: Participant) {
   const live = item.visible && !document.hidden;
   el.toggleAttribute('data-offscreen', !live);
-  item.onShow?.(live);
-  if (item.idle && live && !media?.matches && workspaceMode() === 'auto') {
+  // A visible task must keep updating even when decorative frames are off.
+  const motion = live && !media?.matches;
+  item.onShow?.(live, motion);
+  if (item.idle && motion && workspaceMode() === 'auto') {
     idle.add(el);
     el.dataset.bob = steps[frame % steps.length]!;
   } else {
@@ -42,7 +44,7 @@ function refresh() {
   for (const [el, item] of scene) sync(el, item);
   animate();
 }
-export function observeScene(el: HTMLElement, idlePose: boolean, onShow?: (visible: boolean) => void) {
+export function observeScene(el: HTMLElement, idlePose: boolean, onShow?: Participant['onShow']) {
   if (!scene.size) {
     if (typeof IntersectionObserver !== 'undefined') {
       observer = new IntersectionObserver(
@@ -89,9 +91,13 @@ export function observeScene(el: HTMLElement, idlePose: boolean, onShow?: (visib
 }
 
 export function useVisibleScene(el: RefObject<HTMLElement | null>) {
-  const [visible, show] = useState(true);
+  const [visible, show] = useState(false);
+  const [motion, setMotion] = useState(false);
   useEffect(() => {
-    if (el.current) return observeScene(el.current, false, show);
+    if (el.current) return observeScene(el.current, false, (live, animate) => {
+      show(live);
+      setMotion(animate);
+    });
   }, [el]);
-  return visible;
+  return { visible, motion };
 }

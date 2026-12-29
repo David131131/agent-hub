@@ -71,7 +71,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
   const lastPokeAtRef = useRef<Map<AgentId, number>>(new Map());
   const mutterCursorRef = useRef(0);
   const frame=useRef<HTMLElement>(null);
-  const visible=useVisibleScene(frame);
+  const { visible, motion } = useVisibleScene(frame);
   const slotsRef = useRef<DeskSlot[]>([]);
   const bubblesRef = useRef<Record<string, BubbleEntry>>({});
 
@@ -118,7 +118,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
     const ts = Date.now();
     const prev = prevStatusesRef.current;
     prevStatusesRef.current = new Map(slots.map((s) => [s.agent, s.status]));
-    if (collapsed || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (collapsed || !motion) return;
     const newlyCompleted = findNewlyCompletedAgents(prev, slots);
     const newlyStarted = findNewlyStartedAgents(prev, slots);
 
@@ -140,11 +140,11 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
         pushBubble(id, line, 4500, ts + 1, 2);
       }
     }
-  }, [slots, collapsed]);
+  }, [slots, collapsed, motion]);
 
   // Slow, cozy ambient muttering loop ("碎碎念"), priority 0 so pokes/done/start always win.
   useEffect(() => {
-    if (!visible || collapsed || !slots.length || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (!motion || collapsed || !slots.length) return;
     let cancelled = false;
     let timer: number | undefined;
     let first = true;
@@ -195,7 +195,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [collapsed, slots.length > 0,visible]);
+  }, [collapsed, slots.length > 0, motion]);
 
   // Prune expired bubbles, celebration states, and poke hops.
   useEffect(() => {

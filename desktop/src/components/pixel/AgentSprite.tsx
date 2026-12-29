@@ -46,18 +46,15 @@ export function AgentSprite({
   const useTyping = !!profile && seatedTyping && (state === 'working' || state === 'thinking');
 
   const image=useRef<HTMLImageElement>(null);
-  const [visible,show]=useState(true);
+  const [motion, setMotion] = useState(false);
   const idlePose=useTyping?slowTyping:state==='idle';
   useEffect(()=>{
-    if(image.current)return observeScene(image.current,idlePose,useTyping?show:undefined);
+    if (image.current) return observeScene(image.current, idlePose,
+      useTyping ? (_live, animate) => setMotion(animate) : undefined);
   },[idlePose,useTyping,profile]);
 
   useEffect(() => {
-    if (!useTyping || !visible) {
-      setFrame(0);
-      return;
-    }
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (!useTyping || !motion) {
       setFrame(0);
       return;
     }
@@ -93,7 +90,7 @@ export function AgentSprite({
       cancelled = true;
       if (timer) window.clearTimeout(timer);
     };
-  }, [useTyping, slowTyping, agent, visible]);
+  }, [useTyping, slowTyping, agent, motion]);
 
   // No licensed official Doubao artwork is bundled. Keep its identity text-only.
   if (!profile && providerId(agent) !== 'doubao') {
