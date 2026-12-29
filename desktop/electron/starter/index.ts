@@ -3,10 +3,11 @@ import { devNull } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { projectKey } from '../../../src/core/projectIdentity.js';
 import { runCommand } from '../../../src/core/exec.js';
+import { metadata } from '../../../src/core/hubTools/git.js';
 import { executable } from '../../../src/core/hubTools/process.js';
 import { saveEditorFile } from '../editor/index.js';
 import { snapshot } from '../editor/content.js';
-import { directory, target } from '../editor/paths.js';
+import { directory, identity, stamp, target } from '../editor/paths.js';
 import { garden } from './template.js';
 
 export class StarterError extends Error {
@@ -48,7 +49,7 @@ function claim(parent: string) {
 
 // Prepare the initial commit privately. Missing or broken Git leaves a working
 // HTML project, never a half-initialized .git picked up by the project switcher.
-async function baseline(dir: string, names: string[], guard: () => void) {
+async function baseline(dir: string, names: string[], guard: (extra?: string) => void) {
   let exe: string;
   try {
     exe = executable(dirname(dir), 'git');
@@ -61,16 +62,31 @@ async function baseline(dir: string, names: string[], guard: () => void) {
     if (check.exitCode !== 0 || check.timedOut) return false;
   }
   guard();
+  const dirKey = directory(dir, '').key;
   const temp = mkdtempSync(join(dir, '.starter-'));
   const key = directory(temp, '').key;
-  const check = () => {
-    guard();
-    if (directory(temp, '').key !== key || present(join(dir, '.git'))) throw new StarterError('create');
+  const marker = join(temp, '.git');
+  mkdirSync(marker, { mode: 0o700 });
+  const repoId = identity(directory(marker, '').stats);
+  const ownsRepo = () => identity(directory(marker, '').stats) === repoId;
+  let config: string | undefined;
+  const check = (init = false) => {
+    guard(basename(temp));
+    if (directory(temp, '').key !== key || !ownsRepo() || readdirSync(temp).length !== 1)
+      throw new StarterError('create');
+    if (init) {
+      if (readdirSync(marker).length) throw new StarterError('create');
+      return;
+    }
+    if (metadata(temp) !== marker) throw new StarterError('create');
+    const current = stamp(lstatSync(join(marker, 'config'), { bigint: true }));
+    if (config && config !== current) throw new StarterError('create');
+    config = current;
   };
   const git = async (args: string[], init = false) => {
-    check();
+    check(init);
     const result = await runCommand(exe, [
-      '--git-dir=' + (init ? '.git' : join(temp, '.git')), '--work-tree=.',
+      '--git-dir=' + (init ? '.git' : marker), '--work-tree=.',
       '-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false',
       '-c', 'user.name=Agent Hub', '-c', 'user.email=agent-hub@localhost', ...args,
     ], {
@@ -86,16 +102,15 @@ async function baseline(dir: string, names: string[], guard: () => void) {
   try {
     if (!await git(['init', '--template=', '-q', '-b', 'main'], true) ||
         !await git(['add', '--', ...names]) ||
-        !await git(['commit', '--no-gpg-sign', '-qm', 'Start Focus Garden'])) return false;
+        !await git(['commit', '--no-gpg-sign', '-qm', 'Start Focus Garden', '--only', '--', ...names])) return false;
     check();
-    const metadata = join(temp, '.git');
-    if (!lstatSync(metadata, { throwIfNoEntry: false })?.isDirectory() || !present(join(metadata, 'refs/heads/main'))) return false;
-    renameSync(metadata, join(dir, '.git'));
-    return true;
+    if (!present(join(marker, 'refs/heads/main'))) return false;
+    renameSync(marker, join(dir, '.git'));
+    return repoId;
   } finally {
     // Never remove an unrelated file or a replacement scratch directory.
-    guard();
-    if (directory(temp, '').key === key && readdirSync(temp).every(name => name === '.git')) {
+    if (present(dir) && directory(dir, '').key === dirKey && present(temp) && directory(temp, '').key === key &&
+        readdirSync(temp).every(name => name === '.git' && ownsRepo())) {
       rmSync(temp, { recursive: true, force: true });
     }
   }
@@ -112,8 +127,9 @@ export async function createStarter(parent: string, language: 'en' | 'zh', gitEn
     const guard = () => {
       if (directory(parent, '').key !== root.key || directory(dir, '').key !== key) throw new StarterError('location');
     };
-    const validate = () => {
+    const validate = (extra?: string) => {
       guard();
+      if (readdirSync(dir).some(name => name !== extra && !revisions.has(name))) throw new StarterError('create');
       for (const [path, revision] of revisions) {
         if (snapshot(dir, target(dir, path)).revision !== revision) throw new StarterError('create');
       }
@@ -132,11 +148,11 @@ export async function createStarter(parent: string, language: 'en' | 'zh', gitEn
       if (!readdirSync(dir).length) rmdirSync(dir);
       throw error;
     }
-    const isGit = gitEnabled === true && await baseline(dir, Object.keys(files), validate);
-    validate();
-    if (location(parent).key !== root.key || present(join(dir, '.git')) !== isGit || projectKey(dir) !== id)
-      throw new StarterError('location');
-    return { dir, isGit, projectKey: id };
+    const repoId = gitEnabled === true && await baseline(dir, Object.keys(files), validate);
+    validate(repoId ? '.git' : undefined);
+    if (location(parent).key !== root.key || projectKey(dir) !== id ||
+      (repoId && identity(directory(join(dir, '.git'), '').stats) !== repoId)) throw new StarterError('location');
+    return { dir, isGit: !!repoId, projectKey: id };
   } catch (error) {
     if (error instanceof StarterError) throw error;
     throw new StarterError('create');
