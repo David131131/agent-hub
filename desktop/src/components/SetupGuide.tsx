@@ -26,6 +26,7 @@ interface Props {
   dismiss: () => void;
   finish: (agent: AgentId) => void;
   firstRun?: boolean;
+  onOpenExisting?: () => Promise<void>;
   onSample?: (verified?: AgentId) => Promise<void>;
   environment?: ReactNode;
   initialAgent?: AgentId;
@@ -36,7 +37,7 @@ interface Props {
 
 export function SetupGuide({
   client, dir, enabled, preferred, statuses, meta, refresh, connections, dismiss, finish,
-  firstRun, onSample, environment, initialAgent, onSelectAgent, localOnly = false, config, scanning = false,
+  firstRun, onSample, onOpenExisting, environment, initialAgent, onSelectAgent, localOnly = false, config, scanning = false,
 }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const [choice, setChoice] = useState<AgentId | undefined>(
@@ -44,7 +45,7 @@ export function SetupGuide({
   );
   const selected = choice && enabled.includes(choice) ? choice : initialSelection(enabled, statuses, preferred);
   const [busyAgent, setBusyAgent] = useState<AgentId>();
-  const [pending, setPending] = useState<'check' | 'sample'>();
+  const [pending, setPending] = useState<'check' | 'sample' | 'existing'>();
   const [error, setError] = useState<string>();
   const lock = useRef(false);
   const busy = !!pending || (!!busyAgent && busyAgent === selected);
@@ -80,19 +81,21 @@ export function SetupGuide({
     onSelectAgent?.(id);
   }
 
-  async function act(action: 'sample' | 'check') {
+  async function act(action: 'sample' | 'check' | 'existing') {
     if (busy || lock.current) return;
     lock.current = true;
     setPending(action);
     setError(undefined);
     try {
-      if (action === 'sample') await onSample?.(ready ? selected : undefined);
+      if (action === 'existing') await onOpenExisting?.();
+      else if (action === 'sample') await onSample?.(ready ? selected : undefined);
       else {
         setProbe(undefined);
         await refresh(false);
       }
     } catch (reason) {
       setError(action === 'check' ? tr("检测失败，请稍后重试。")
+        : action === 'existing' ? tr("无法打开项目，请检查文件夹和访问权限后重试。")
         : reason instanceof Error && reason.name === 'StarterError' ? reason.message
           : tr("未能创建示例，请检查所选文件夹后重试。"));
     } finally {
@@ -105,15 +108,17 @@ export function SetupGuide({
     <dialog ref={ref} aria-labelledby="setup-title" data-onboarding-guide=""
       onCancel={event => { event.preventDefault(); if (!busy && !lock.current) dismiss(); }}
       onKeyDown={event => event.stopPropagation()}
+      aria-busy={!!pending}
+      onClickCapture={event=>{ if(lock.current) {event.preventDefault();event.stopPropagation();} }}
       className="app-no-drag fixed m-auto w-[654px] max-w-[94vw] max-h-[94vh] overflow-hidden p-0 bg-surface text-ink border border-line rounded-2xl shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm open:flex open:flex-col">
       <header className="shrink-0 flex items-center gap-2.5 px-6 pt-4 pb-3">
         <HubLogo className="size-8 shrink-0" />
         <h2 id="setup-title" className="flex-1 font-semibold text-lg tracking-tight">
           {dir ? tr("连接项目成员") : tr("连接你的第一个 Agent")}
         </h2>
-        <LanguagePicker />
+        <div inert={pending==='existing'}><LanguagePicker /></div>
       </header>
-      <div className="min-h-0 overflow-y-auto overscroll-contain px-6 pb-3.5 pt-0.5 space-y-3">
+      <div inert={pending==='existing'} className="min-h-0 overflow-y-auto overscroll-contain px-6 pb-3.5 pt-0.5 space-y-3">
         {selected ? <>
           <GuideProgress step={guideStep(selected, rows, !!ready)}/>
           <AgentChoices agents={enabled} selected={selected} statuses={shown} locked={busy} choose={choose}/>
@@ -142,21 +147,26 @@ export function SetupGuide({
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => connections('api')}>{tr("自定义 API")}</Button>
         </div>
         {environment ?? <WindowsGit />}
-        {offerSample && <div data-onboarding-example="" className="flex gap-3 items-center rounded-xl bg-hover p-3">
+        {offerSample && <div data-onboarding-example="" className="flex flex-wrap gap-2.5 items-center rounded-xl bg-hover p-3">
           <FolderOpen size={19} aria-hidden="true" className="shrink-0 text-ink-secondary"/>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 basis-48">
             <strong className="block text-[13px] font-semibold">{tr("专注花园 · 离线示例")}</strong>
-            <p className="text-xs text-ink-secondary mt-1">{tr("在所选位置新建文件夹，不改已有项目。有 Git 时会创建初始提交。无需账号，不调用模型或安装工具。")}</p>
+            <p className="text-xs text-ink-secondary mt-1">{tr("无需账号或模型调用。只在所选位置新建示例文件夹，有 Git 时尝试创建初始提交。")}</p>
           </div>
-          <Button size="sm" className="shrink-0" disabled={busy} data-start-sample="" data-onboarding-sample="" onClick={() => void act('sample')}>
+          <Button size="sm" className="shrink-0 ml-auto" disabled={busy} data-start-sample="" data-onboarding-sample="" onClick={() => void act('sample')}>
             {pending === 'sample' ? <><Loader2 aria-hidden="true" size={14} className="animate-spin"/>{tr("等待选择…")}</> : tr("创建示例项目")}
           </Button>
         </div>}
       </div>
       <footer className="shrink-0 border-t border-line px-5 py-3">
         {error && <p role="alert" className="text-xs mb-2 text-err">{error}</p>}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button variant="ghost" disabled={busy} onClick={dismiss}>{tr("稍后设置")}</Button>
+          {firstRun && !dir && onOpenExisting && <Button type="button" data-open-existing="" disabled={busy}
+            onClick={()=>void act('existing')}>
+            <FolderOpen size={14} aria-hidden="true"/>
+            {pending==='existing' ? tr("正在打开…") : tr("打开已有项目")}
+          </Button>}
           <span className="flex-1"/>
           <Button disabled={busy || scanning} onClick={() => void act('check')}>
             <RefreshCw aria-hidden="true" size={14} className={pending === 'check' ? 'animate-spin' : ''}/>{tr("重新检测")}

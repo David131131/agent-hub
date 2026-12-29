@@ -73,7 +73,7 @@ export function AgentChoices({ agents, selected, statuses, locked, choose }: Cho
         return (
           <button key={id} type="button" disabled={locked} aria-pressed={active} data-onboarding-agent={id}
             tabIndex={active ? 0 : -1} onClick={() => choose(id)} onKeyDown={e => move(e, i)}
-            title={info.name}
+            title={info.name+' · '+tr(label)}
             className="min-w-0 relative rounded-xl py-1.5 px-1 border border-line cursor-pointer hover:bg-hover disabled:cursor-default focus-visible:outline-offset-0 flex flex-col gap-0.5 items-center"
             style={active ? { borderColor: color, backgroundColor: 'var(--agent-' + info.color + '-soft)' } : undefined}>
             {active && <Check aria-hidden="true" size={13} strokeWidth={2.5} color={color} className="absolute right-2 top-2"/>}
@@ -81,7 +81,7 @@ export function AgentChoices({ agents, selected, statuses, locked, choose }: Cho
               <AgentSprite agent={id} size={36} state={label === '测试通过' ? 'done' : 'idle'}/>
             </span>}
             <span className="max-w-full truncate font-semibold text-[13px]">{info.shortName}</span>
-            <span className="max-w-full truncate text-ink-secondary text-[11px]">{tr(label)}</span>
+            <span className="max-w-full text-ink-secondary text-[11px] leading-tight [overflow-wrap:anywhere]">{tr(label)}</span>
           </button>
         );
       })}

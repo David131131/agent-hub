@@ -257,7 +257,7 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
   const waiting = team?.filter(s => s.activities?.some(row => row.waiting && !row.interrupted)).length;
   const interrupted = team?.filter(s => s.activities?.some(row => row.interrupted)).length;
   const headerSummary = team
-    ? [activeWorkersCount && activeWorkersCount + tr(" 位工作中"), waiting && tr("{0} 位等待中",waiting),
+    ? [activeWorkersCount && (activeWorkersCount===1 ? tr("1 位正在工位工作") : tr("{0} 位正在工位工作",activeWorkersCount)), waiting && tr("{0} 位等待中",waiting),
         interrupted && tr("{0} 位有中断记录",interrupted)].filter(Boolean).join(' · ') ||
       (team.length === 1 ? tr("1 位成员") : tr("{0} 位成员", team.length))
     : activeWorkersCount
@@ -266,12 +266,14 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
       ? tr("全员已完成")
       : tr("{0}/{1} 位已完成", doneWorkersCount, slots.length);
 
+  const summary = attention ? [attention,activeWorkersCount ? headerSummary : ''].filter(Boolean).join(' · ') : headerSummary;
+
   return (
     <section ref={frame}
       aria-label={tr("像素工位")}
       className="@container rounded-2xl bg-surface/70 border border-line overflow-hidden"
     >
-      <div className="px-4 py-2 flex items-center gap-2 text-[11.5px]">
+      <div className="px-3 @[500px]:px-4 py-2 flex items-center flex-wrap gap-x-2 gap-y-1 text-[11.5px]">
         <button
           type="button"
           onClick={toggle}
@@ -281,17 +283,17 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
           <ChevronDown size={14} className={`text-ink-muted transition-transform ${collapsed ? '-rotate-90' : ''}`} />
           <Sparkles className="w-3.5 h-3.5 text-ink-muted" />
           <span className="whitespace-nowrap">{tr("像素工位")}</span>
-          {collapsed && team && <span className="hidden @[350px]:flex items-center gap-1" aria-hidden="true">
+          {collapsed && team && <span className="hidden @[490px]:flex items-center gap-1" aria-hidden="true">
             {team.slice(0, compact ? 3 : 6).map(s => <AgentSprite key={s.agent} agent={s.agent} state={s.visualState} size={22}/>)}
           </span>}
         </button>
-        <span className="text-ink-muted truncate min-w-0" title={headerSummary}>{attention ? [attention, activeWorkersCount ? headerSummary : ''].filter(Boolean).join(' · ') : headerSummary}</span>
+        <span className="text-ink-secondary min-w-0 order-last basis-full @[480px]:order-none @[480px]:basis-auto @[480px]:flex-1 [overflow-wrap:anywhere]" title={summary}>{summary}</span>
         {latestHandoff && !collapsed ? (
-          <div className="ml-2 hidden sm:flex items-center">
+          <div className="ml-2 hidden @[560px]:flex items-center">
             <PixelHandoffCue fromAgent={latestHandoff.fromAgent} toAgent={latestHandoff.toAgent} size={24} />
           </div>
         ) : null}
-        {!collapsed && !compact && <span className={'ml-auto text-[10.5px] text-ink-muted truncate hidden '+(team?'@[820px]:inline':'sm:inline')}>
+        {!collapsed && !compact && <span className={'ml-auto text-[10.5px] text-ink-muted truncate hidden '+(team?'@[820px]:inline':'@[560px]:inline')}>
           {team ? tr("点击成员名称定位，空闲时可新建会话") : tr("点击角色互动")}
         </span>}
         {team && <StudioActivities team={team}/>}

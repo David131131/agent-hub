@@ -24,10 +24,10 @@ export function StudioActivities({team}:{team: MemberDesk[]}) {
           className="flex items-center gap-2 w-full rounded-xl px-3 py-2.5 text-left hover:bg-hover cursor-pointer"
           onClick={()=>{show(false);item.open();}}>
           <span className="min-w-0 flex-1 space-y-1">
-            <span className="flex gap-2 items-center text-xs">
-              <span className="font-medium truncate">{agentMeta(agent).name}</span>
+            <span className="flex flex-wrap gap-x-2 gap-y-0.5 items-center text-xs">
+              <span className="font-medium truncate" title={agentMeta(agent).name}>{agentMeta(agent).name}</span>
               <span className="text-ink-muted shrink-0">{source[item.source]}</span>
-              <span className={'ml-auto shrink-0 '+(item.interrupted?'text-err':item.waiting?'text-warn':'text-ink-secondary')}>{item.label}</span>
+              <span className={'ml-auto min-w-0 [overflow-wrap:anywhere] '+(item.interrupted?'text-err':item.waiting?'text-warn':'text-ink-secondary')}>{item.label}</span>
             </span>
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate text-ink" title={item.title}>{item.title}</span>
