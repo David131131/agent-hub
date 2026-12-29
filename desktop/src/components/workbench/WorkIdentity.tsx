@@ -26,11 +26,11 @@ export function WorkIdentity({session,currentMember}:{session:WorkSession;curren
       <AgentDot agent={member.id} size="xs"/>
       <strong className="truncate font-medium">{name}</strong>
       {alias && <span className="shrink-0 text-[10.5px] text-ink-secondary">{agentDisplay(provider).shortName}</span>}
-      <span className="hidden min-[1150px]:inline text-[10.5px] text-ink-secondary shrink-0">{member.engine==='native' ? tr("原生") : 'Hub'}</span>
       {currentModel && <span className="min-w-0 truncate text-ink-secondary text-[10.5px]">{currentModel}</span>}
       <span className="shrink-0 text-[10.5px]">{tr("修改副本")}</span>
     </div>
     <div className="flex gap-1.5 text-[10.5px] min-w-0">
+      <span className="shrink-0 text-ink-secondary">{member.engine==='native' ? tr("原生") : 'Hub'}</span>
       <span className={'truncate font-medium '+color}>{state}</span>
       {source && state !== source && <span className="truncate text-ink-secondary tabular-nums">{source}</span>}
     </div>

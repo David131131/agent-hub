@@ -100,7 +100,7 @@ export function RoundView({
       {!!round.guidance?.length && (
         <details className="rounded-xl bg-hover px-3 py-2">
           <summary className="cursor-pointer">
-            {tr("本轮补充 · ")}{round.guidance.length}{tr(" 条")}
+            {tr("本轮补充 · ")}{round.guidance.length === 1 ? tr("1 条") : round.guidance.length + tr(" 条")}
             {receipt && <span className="ml-2 text-warn">{receipts[receipt.status]}
               {receipt.status === 'unknown' && ' · ' + tr("请核对送达记录，不会自动重发。")}
             </span>}
@@ -122,7 +122,7 @@ export function RoundView({
             <p>
               {tr("成员已结束，应用检查中。")}
               {round.checkProgress?.candidateFiles !== undefined && (
-                <>{tr("候选涉及 ")}{round.checkProgress.candidateFiles}{tr(" 个文件。")}</>
+                <>{tr("候选涉及 ")}{round.checkProgress.candidateFiles === 1 ? tr("1 个文件。") : round.checkProgress.candidateFiles + tr(" 个文件。")}</>
               )}
             </p>
             {round.checkProgress && <CheckActivity progress={round.checkProgress} />}
@@ -186,9 +186,9 @@ export function RoundView({
         >
           <summary className="flex items-center gap-1 cursor-pointer hover:text-ink">
             <ChevronRight size={13} className="group-open:rotate-90 shrink-0" />
-            {inProgress ? <span>{tr("查看详情 · 本轮记录")}{files.length ? ' · ' + tr("已观察到 {0} 个文件有活动",files.length)
+            {inProgress ? <span>{tr("查看详情 · 本轮记录")}{files.length ? ' · ' + (files.length === 1 ? tr("已观察到 1 个文件有活动") : tr("已观察到 {0} 个文件有活动",files.length))
                 : observedFiles(round) && ' · ' + tr("工作目录有文件活动")}</span> :
-              <span>{tr("查看详情 · 版本与检查记录 · ")}{files.length}{tr(" 个变更文件")}</span>}
+              <span>{tr("查看详情 · 版本与检查记录 · ")}{files.length === 1 ? tr("1 个变更文件") : tr("{0} 个变更文件", files.length)}</span>}
           </summary>
           <div className="mt-2 pt-2 border-t border-line space-y-2 select-text">
             {!current && <p>{tr("以下检查记录仅对应第 ")}{index}{tr(" 轮。")}</p>}

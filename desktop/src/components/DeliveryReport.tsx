@@ -161,8 +161,8 @@ export function DeliveryReport({
       {d.recovery && (
         <details className="text-ink-secondary break-all">
           <summary className="cursor-pointer">
-            {tr("中断前记录了 ")}{d.recovery.beforeFiles.length}{tr(" 个文件，")}{d.recovery.incomplete && tr("旧记录不完整，请手动复核。")}
-            {partialUndo ? tr("仅可撤销恢复后的 ") + d.recovery.undoFiles.length + tr(" 个文件。") : tr("请核对中断前后的改动。")}
+            {tr("中断前记录了 ")}{d.recovery.beforeFiles.length === 1 ? tr("1 个文件，") : d.recovery.beforeFiles.length + tr(" 个文件，")}{d.recovery.incomplete && tr("旧记录不完整，请手动复核。")}
+            {partialUndo ? tr("仅可撤销恢复后的 ") + (d.recovery.undoFiles.length === 1 ? tr("1 个文件。") : d.recovery.undoFiles.length + tr(" 个文件。")) : tr("请核对中断前后的改动。")}
           </summary>
           <p>{tr("中断前 · ")}{d.recovery.beforeFiles.join('、') || tr("无记录")}</p>
           <p>{tr("恢复后 · ")}{d.recovery.undoFiles.join('、') || tr("无记录")}</p>
@@ -251,7 +251,8 @@ export function DeliveryReport({
 
       <details className="text-ink-secondary">
         <summary className="cursor-pointer hover:text-ink">
-          {tr("查看详情 · ")}{v.files.length ? v.files.length + tr(" 个文件") : tr("未记录文件改动")}{tr(" · 检查记录 ")}{v.checks.length}{tr(" 项")}
+          {tr("查看详情 · ")}{v.files.length === 1 ? tr("1 个文件") : v.files.length ? v.files.length + tr(" 个文件") : tr("未记录文件改动")}
+          {tr(" · 检查记录 ")}{v.checks.length === 1 ? tr("1 项") : v.checks.length + tr(" 项")}
         </summary>
         <div className="mt-2 space-y-2 border-t border-line pt-2 select-text">
           {runId && <p>{tr("运行号　")}{runId}</p>}
