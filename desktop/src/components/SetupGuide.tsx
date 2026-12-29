@@ -1,14 +1,15 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { CircleCheck, FolderOpen, Loader2, RefreshCw } from 'lucide-react';
 import { tr } from '../i18n/index.js';
+import type { AgentId, AgentSnapshot, DesktopMeta, HubConfig } from '../shared/types';
+import { agentMeta } from '../shared/routing';
+import type { HubClient } from '../shared/client';
 import { WindowsGit } from './WindowsGit';
 import { LanguagePicker } from './DesktopPreferences';
-import { useEffect, useRef, useState } from 'react';
 import { ConnectionRow } from './accountControls/ConnectionRow';
-import { connectionState, paused } from './accountControls/model';
-import { RefreshCw } from 'lucide-react';
-import { setupAgent } from '../shared/setup';
-import { agentMeta } from '../shared/routing';
-import { providerId, type AgentId, type AgentSnapshot, type DesktopMeta } from '../shared/types';
-import type { HubClient } from '../shared/client';
+import { connectionState, passed } from './accountControls/model';
+import { AgentChoices, GuideProgress } from './onboarding/AgentChoices';
+import { guideConfig, guideHint, guideStep, initialSelection } from './onboarding/guide';
 import { Button } from './ui/Button';
 import { HubLogo } from './ui/Icons';
 
@@ -18,87 +19,153 @@ interface Props {
   enabled: AgentId[];
   preferred: AgentId;
   statuses: AgentSnapshot[];
-  meta: DesktopMeta;
+  meta?: DesktopMeta;
+  scanning?: boolean;
   refresh: (ping: boolean, id?: AgentId) => Promise<void>;
   connections: (tab: 'local' | 'cloud' | 'api') => void;
   dismiss: () => void;
   finish: (agent: AgentId) => void;
+  firstRun?: boolean;
+  onSample?: () => Promise<void>;
+  environment?: ReactNode;
+  initialAgent?: AgentId;
+  onSelectAgent?: (id: AgentId) => void;
+  localOnly?: boolean;
+  config?: HubConfig;
 }
-export function SetupGuide({ client, dir, enabled, preferred, statuses, meta, refresh, connections: openConnections, dismiss, finish }: Props) {
+
+export function SetupGuide({
+  client, dir, enabled, preferred, statuses, meta, refresh, connections, dismiss, finish,
+  firstRun, onSample, environment, initialAgent, onSelectAgent, localOnly = false, config, scanning = false,
+}: Props) {
   const ref = useRef<HTMLDialogElement>(null);
-  const candidates = enabled.filter(id => !paused(providerId(id), statuses));
-  const [choice, select] = useState(() => setupAgent(candidates.length ? candidates : enabled, statuses, preferred));
-  const selected = choice && enabled.includes(choice) ? choice : enabled[0];
-  const [busy, wait] = useState(false);
-  const [error, fail] = useState('');
-  const [probe, setProbe] = useState<AgentSnapshot>();
-  const passed = !!selected && probe?.id === selected && !paused(providerId(selected), statuses);
-  const reset = () => { setProbe(undefined); fail(''); };
-  useEffect(reset, [statuses, selected]);
+  const [choice, setChoice] = useState<AgentId | undefined>(
+    () => initialAgent && enabled.includes(initialAgent) ? initialAgent : undefined,
+  );
+  const selected = choice && enabled.includes(choice) ? choice : initialSelection(enabled, statuses, preferred);
+  const [busyAgent, setBusyAgent] = useState<AgentId>();
+  const [pending, setPending] = useState<'check' | 'sample'>();
+  const [error, setError] = useState<string>();
+  const lock = useRef(false);
+  const busy = !!pending || (!!busyAgent && busyAgent === selected);
+  const offerSample = !!onSample && (!dir || firstRun);
+  const selectedConfig = useMemo(() => guideConfig(config, selected), [config, selected]);
+  // Only a new, successful test in this guide can unlock the last step. A
+  // refresh can replace an account while an older test is still in flight.
+  const current = selected && connectionState(selected, statuses);
+  const scope = useMemo(() => ({}), [client, dir, selected, selectedConfig, current?.state, current?.disabled, localOnly, scanning]);
+  const [probe, setProbe] = useState<{ scope: object; value: AgentSnapshot }>();
+  const ready = !!selected && !scanning && !localOnly && current?.active && probe?.scope === scope &&
+    passed(probe.value, selected, config);
+  const stale = !localOnly && current?.active && probe?.value.id === selected && probe?.scope !== scope;
+  const rows = useMemo(() => statuses.map(s => s.pingPassed ? { ...s, pingPassed: false } : s), [statuses]);
+  const shown = ready && probe ? [probe.value, ...rows] : rows;
+  const reset = () => { setProbe(undefined); setError(undefined); };
+
   useEffect(() => {
     const el = ref.current!;
     el.showModal();
-    el.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
+    el.querySelector<HTMLButtonElement>('[data-onboarding-agent][aria-pressed="true"]')?.focus();
     return () => el.close();
   }, []);
-  const check = async () => {
+  useEffect(() => { setBusyAgent(undefined); }, [client, dir, selected]);
+  useEffect(() => {
+    if (!scanning && selected && (!choice || !enabled.includes(choice))) setChoice(selected);
+  }, [scanning, choice, enabled, selected]);
+
+  function choose(id: AgentId) {
+    if (busy || lock.current || choice === id) return;
     reset();
-    wait(true);
-    try { await refresh(false); }
-    catch { fail(tr("检测失败，请稍后重试。")); }
-    finally { wait(false); }
-  };
+    setChoice(id);
+    onSelectAgent?.(id);
+  }
+
+  async function act(action: 'sample' | 'check') {
+    if (busy || lock.current) return;
+    lock.current = true;
+    setPending(action);
+    setError(undefined);
+    try {
+      if (action === 'sample') await onSample?.();
+      else {
+        setProbe(undefined);
+        await refresh(false);
+      }
+    } catch (reason) {
+      setError(action === 'check' ? tr("检测失败，请稍后重试。")
+        : reason instanceof Error && reason.name === 'StarterError' ? reason.message
+          : tr("未能创建示例，请检查所选文件夹后重试。"));
+    } finally {
+      lock.current = false;
+      setPending(undefined);
+    }
+  }
+
   return (
-    <dialog ref={ref} aria-labelledby="setup-title"
-      onCancel={e => { e.preventDefault(); if (!busy) dismiss(); }} onKeyDown={e => e.stopPropagation()}
-      className="app-no-drag fixed m-auto w-[590px] max-w-[94vw] max-h-[92vh] overflow-auto p-0 bg-surface text-ink border border-line rounded-2xl shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm">
-      <div className="p-6 space-y-5">
-        <header className="flex items-center gap-3">
-          <HubLogo className="size-11" />
-          <div>
-            <h2 id="setup-title" className="font-semibold text-lg">{dir ? tr("连接项目成员") : tr("连接你的第一个 Agent")}</h2>
-            <p className="text-[13px] text-ink-secondary mt-1">{tr("选择一名成员，连接后单独测试。之后可在「账号」里添加其他成员。")}</p>
-          </div>
-        </header>
+    <dialog ref={ref} aria-labelledby="setup-title" data-onboarding-guide=""
+      onCancel={event => { event.preventDefault(); if (!busy && !lock.current) dismiss(); }}
+      onKeyDown={event => event.stopPropagation()}
+      className="app-no-drag fixed m-auto w-[654px] max-w-[94vw] max-h-[94vh] overflow-hidden p-0 bg-surface text-ink border border-line rounded-2xl shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm open:flex open:flex-col">
+      <header className="shrink-0 flex items-center gap-2.5 px-6 pt-5 pb-4">
+        <HubLogo className="size-8 shrink-0" />
+        <h2 id="setup-title" className="flex-1 font-semibold text-lg tracking-tight">
+          {dir ? tr("连接项目成员") : tr("连接你的第一个 Agent")}
+        </h2>
         <LanguagePicker />
-        <WindowsGit />
-        <div className={'grid gap-2 ' + (enabled.length > 5 ? 'grid-cols-3' : 'grid-flow-col auto-cols-fr')}>
-          {enabled.map(id => (
-            <button key={id} disabled={busy} aria-pressed={selected === id} onClick={() => select(id)}
-              className="cursor-pointer min-w-[90px] max-w-full flex-1 border rounded-xl py-2 px-2 space-y-1 transition-colors hover:bg-hover"
-              style={{ borderColor: selected === id ? 'var(--agent-' + agentMeta(id).color + ')' : 'var(--border-subtle)',
-                background: selected === id ? 'var(--agent-' + agentMeta(id).color + '-soft)' : undefined }}>
-              <div className="text-[13px] font-semibold break-all">{agentMeta(id).shortName}</div>
-              <div className="text-[11px] text-ink-secondary">
-                {passed && selected === id ? tr("测试通过") : tr(connectionState(id, statuses).label)}
-              </div>
-            </button>
-          ))}
+      </header>
+      <div className="min-h-0 overflow-y-auto overscroll-contain px-6 pb-4 pt-0.5 space-y-3.5">
+        {selected ? <>
+          <GuideProgress step={guideStep(selected, rows, !!ready)}/>
+          <AgentChoices agents={enabled} selected={selected} statuses={shown} locked={busy} choose={choose}/>
+          <div className="rounded-xl border border-line">
+            <ConnectionRow key={selected} id={selected} statuses={shown} dir={dir} client={client}
+              config={selectedConfig} localOnly={localOnly} locked={busy || scanning}
+              onBusy={waiting => setBusyAgent(waiting ? selected : undefined)}
+              refresh={id => refresh(false, id)}
+              verify={(id, value) => { if (id === selected) setProbe({scope, value}); }}
+              invalidate={reset}/>
+            <p className={'px-4 pb-2.5 text-xs leading-5 flex items-center gap-2 ' +
+              (ready ? 'text-ok' : 'text-ink-secondary')} role="status">
+              {scanning ? <><Loader2 aria-hidden="true" size={14} className="animate-spin"/>{tr("正在检测本机工具和登录状态，不会发送消息。")}</> :
+                ready ? <><CircleCheck aria-hidden="true" size={15}/>{tr("连接测试通过，可以开始使用。")}</> :
+                stale ? tr("连接信息已更新，请重新测试所选成员。") : guideHint(selected, rows, localOnly)}
+              {!environment && agentMeta(selected).needsNode && meta?.nodeRuntime?.source === 'unavailable' &&
+                tr(" 运行环境未就绪，请在账号页重试。")}
+            </p>
+          </div>
+          <p className="text-xs text-ink-muted">{tr("开关对本机所有项目生效。关闭后保留登录与团队设置。")}</p>
+        </> : <p className="text-sm text-ink-secondary">{tr("当前团队没有官方成员，请选择其他连接方式。")}</p>}
+        <div className="flex flex-wrap items-center gap-1 text-xs text-ink-secondary">
+          <span className="mr-1">{tr("其他连接方式")}</span>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => connections('cloud')}>{tr("云端 API")}</Button>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => connections('local')}>{tr("本地模型")}</Button>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => connections('api')}>{tr("自定义 API")}</Button>
         </div>
-        {selected ? <div className="rounded-xl border border-line">
-          <ConnectionRow key={selected} id={selected} statuses={passed && probe ? [probe, ...statuses] : statuses}
-            dir={dir} client={client} locked={busy} onBusy={wait} refresh={id => refresh(false, id)}
-            verify={(_, value) => setProbe(value)} invalidate={reset}/>
-        </div> : <p className="text-sm text-ink-secondary">{tr("当前团队没有官方成员，请选择其他连接方式。")}</p>}
-        <p className="text-xs leading-5 text-ink-secondary" role="status">
-          {error || (passed ? tr("连接测试通过，可以开始使用。") : tr("开关对这台电脑上的所有项目生效。关闭会停止新调用和额度刷新，保留官方账号与团队设置。"))}
-          {selected && agentMeta(selected).needsNode && meta.nodeRuntime?.source === 'unavailable' && tr(" 运行环境未就绪，请在账号页重试。")}
-        </p>
-        <div className="flex flex-wrap items-center gap-1 text-xs text-ink-muted">
-          {tr("其他连接方式")}
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => openConnections('cloud')}>{tr("云端 API")}</Button>
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => openConnections('local')}>{tr("本地模型")}</Button>
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => openConnections('api')}>{tr("自定义 API")}</Button>
-        </div>
-        <footer className="flex items-center gap-2">
+        {environment ?? <WindowsGit />}
+        {offerSample && <div data-onboarding-example="" className="flex gap-3 items-center rounded-xl bg-hover p-3">
+          <FolderOpen size={19} aria-hidden="true" className="shrink-0 text-ink-secondary"/>
+          <div className="min-w-0 flex-1">
+            <strong className="block text-[13px] font-semibold">{tr("专注花园 · 离线示例")}</strong>
+            <p className="text-xs text-ink-secondary mt-1">{tr("在所选位置新建文件夹，不改已有项目。有 Git 时会创建初始提交。无需账号，不调用模型或安装工具。")}</p>
+          </div>
+          <Button size="sm" className="shrink-0" disabled={busy} data-onboarding-sample="" onClick={() => void act('sample')}>
+            {pending === 'sample' ? <><Loader2 aria-hidden="true" size={14} className="animate-spin"/>{tr("等待选择…")}</> : tr("创建示例项目")}
+          </Button>
+        </div>}
+      </div>
+      <footer className="shrink-0 border-t border-line px-5 py-3.5">
+        {error && <p role="alert" className="text-xs mb-2 text-err">{error}</p>}
+        <div className="flex items-center gap-2">
           <Button variant="ghost" disabled={busy} onClick={dismiss}>{tr("稍后设置")}</Button>
           <span className="flex-1"/>
-          <Button disabled={busy} onClick={() => void check()}><RefreshCw size={14} className={busy ? 'animate-spin' : ''}/>{tr("重新检测")}</Button>
-          <Button variant="primary" disabled={!passed || busy} onClick={() => selected && finish(selected)}>
+          <Button disabled={busy || scanning} onClick={() => void act('check')}>
+            <RefreshCw aria-hidden="true" size={14} className={pending === 'check' ? 'animate-spin' : ''}/>{tr("重新检测")}
+          </Button>
+          <Button variant="primary" disabled={!ready || busy} onClick={() => selected && finish(selected)}>
             {dir ? tr("进入对话") : tr("开始使用")}
           </Button>
-        </footer>
-      </div>
+        </div>
+      </footer>
     </dialog>
   );
 }
