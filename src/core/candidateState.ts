@@ -126,8 +126,11 @@ export async function checkCandidateState(
 // Never remove it if any tracked file changed after verification, even when
 // normalization or an index flag makes Git report a clean working directory.
 export async function checkWorkCheckout(path: string, logDir: string) {
-  const saved = lstatSync(join(logDir, stateName), { bigint: true, throwIfNoEntry: false });
-  if (!saved?.isFile() || saved.birthtimeNs <= 0n || saved.nlink !== 1)
+  // Before candidate-state.json, the work checkout pin was recorded in
+  // plan.json immediately after the worker finished and before verification.
+  const saved = lstatSync(join(logDir, stateName), { bigint: true, throwIfNoEntry: false }) ??
+    lstatSync(join(logDir, 'plan.json'), { bigint: true, throwIfNoEntry: false });
+  if (!saved?.isFile() || saved.birthtimeNs <= 0n || saved.nlink !== 1n)
     throw Error('缺少工作目录的验收时间，请手动核对。');
   await otherFiles(path, [], saved.birthtimeNs);
 }

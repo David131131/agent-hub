@@ -80,7 +80,9 @@ it('keeps old patches and drafts but only accepts the current session version af
   expect(read(dir)).toBe('manual\n');
   expect(read(reviewRecord(second.id).target)).toBe('theme and mobile\n');
   writeFileSync(join(dir, 'README.md'), '# test\n');
-  await projects.decide(dir, second.id, second.head!, 'accept');
+  const accepted = await projects.decide(dir, second.id, second.head!, 'accept');
+  expect(accepted.cleanupWarning).toBeUndefined();
+  expect(existsSync(codex.calls[0].opts.cwd)).toBe(false);
   await reopen();
   expect(session().rounds.at(-1)).toMatchObject({ phase: 'published', id: second.id });
   expect(read(dir)).toBe('theme and mobile\n');
@@ -157,6 +159,6 @@ it('preserves an unreviewed local edit in the separate native checkout during cl
   expect(git(checkout, 'status', '--porcelain')).toBe('');
   const result = await projects.decide(dir, first.id, first.head!, 'accept');
   expect(read(dir)).toBe('theme\n');
-  expect(result.cleanupWarning).toContain('保留');
+  expect(result.cleanupWarning).toContain('索引标记');
   expect(read(checkout)).toBe('private notes\n');
 }, 60000);
