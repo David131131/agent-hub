@@ -11,7 +11,7 @@ import electron from 'electron';
 // the app can race Chromium's final Session Storage write.
 const once = process.argv[2] === '--single';
 const name = once ? process.argv[3] : 'startup';
-if (!['startup', 'projectOverview', 'teamQuota', 'firstRun919', 'slowStartup'].includes(name))
+if (!['startup', 'projectOverview', 'teamQuota', 'firstRun919', 'publicBeta', 'slowStartup'].includes(name))
   throw Error('Expected a supported desktop fixture');
 const test = fileURLToPath(new URL('./' + name + '.electron.mjs', import.meta.url));
 const profile = mkdtempSync(join(tmpdir(), 'hub-restart-'));

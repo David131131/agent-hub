@@ -1,3 +1,4 @@
+import { stageNotices } from './notices.mjs';
 import { runtimeArchive } from './node-runtime.mjs';
 import { execFileSync } from 'node:child_process';
 import {
@@ -55,10 +56,11 @@ function assemble(app, nodeArchive) {
   rmSync(join(resources, 'default_app.asar'), { force: true });
   cpSync(iconIcns, join(resources, 'icon.icns'));
   cpSync(nodeArchive, join(resources, 'node-runtime.tar.gz'), { dereference: true });
+  stageNotices(join(resources,'notices'), nodeArchive);
   mkdirSync(appDir, { recursive: true });
   writeFileSync(join(appDir, 'package.json'), JSON.stringify({
     name: pkg.name, productName: appName, version: pkg.version, description: pkg.description,
-    type: 'module', main: 'dist-electron/main.mjs',
+    type: 'module', license: 'MIT', main: 'dist-electron/main.mjs',
   }, null, 2) + '\n');
   cpSync(distRenderer, join(appDir, 'dist'), { recursive: true });
   for (const file of ['main.mjs', 'preload.cjs', 'workspace-index.cjs', 'pty']) {

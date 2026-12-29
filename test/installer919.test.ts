@@ -31,8 +31,11 @@ describe.runIf(process.platform === 'darwin' && spawnSync('/usr/bin/xcode-select
       base = mkdtempSync(join(tmpdir(), 'Agent Hub 测试 '));
       electron = join(base, 'node_modules/electron/dist/Electron.app/Contents');
       cpSync(join(process.cwd(), 'desktop/scripts'), join(base, 'scripts'), { recursive: true });
-      const archive = 'offline-node-fixture';
-      writeFileSync(join(base, 'node.tar.gz'), archive);
+      const nodeRoot = 'node-v0.0.1-darwin-' + process.arch;
+      mkdirSync(join(base, nodeRoot));
+      writeFileSync(join(base,nodeRoot,'LICENSE'), 'Node license fixture');
+      execFileSync('/usr/bin/tar',['-czf',join(base,'node.tar.gz'),'-C',base,nodeRoot]);
+      const archive = readFileSync(join(base, 'node.tar.gz'));
       writeFileSync(join(base, 'node-runtime.json'), JSON.stringify({
         version: '0.0.1', sha256: { [process.arch]: createHash('sha256').update(archive).digest('hex') },
       }));
@@ -45,6 +48,9 @@ describe.runIf(process.platform === 'darwin' && spawnSync('/usr/bin/xcode-select
         writeFileSync(join(base, file), 'fixture', { mode: 0o755 });
       mkdirSync(join(electron, 'MacOS'), { recursive: true });
       mkdirSync(join(electron, 'Resources'));
+      for (const path of ['node_modules/electron/dist/LICENSE','node_modules/electron/dist/LICENSES.chromium.html',
+        'dist-electron/LICENSE.txt','dist-electron/THIRD_PARTY_NOTICES.txt'])
+        writeFileSync(join(base,path),'offline notice fixture');
       writeFileSync(join(electron, 'Info.plist'), '{CFBundlePackageType = APPL;}');
       execFileSync('/usr/bin/xcrun', ['clang', '-x', 'c', '-', '-o', join(electron, 'MacOS/Electron')], {
         input: 'int main(void) {return 0;}', env: { HOME: base, TMPDIR: base, PATH: '/usr/bin:/bin' },
@@ -65,6 +71,7 @@ describe.runIf(process.platform === 'darwin' && spawnSync('/usr/bin/xcode-select
       expect(next.status, next.stderr).toBe(0);
       assertVersion('1.0.1');
       expect(readFileSync(join(base, 'Desktop/Agent Hub.app/keep'), 'utf8')).toBe('fixture');
+      expect(readFileSync(join(app, 'Contents/Resources/notices/Node.txt'),'utf8')).toBe('Node license fixture');
     });
     it('keeps the beta label without confusing it with a stable macOS update', () => {
       const read = () => JSON.parse(execFileSync('/usr/bin/plutil', [
@@ -90,6 +97,16 @@ describe.runIf(process.platform === 'darwin' && spawnSync('/usr/bin/xcode-select
         expect(result.status).not.toBe(0);
         assertVersion('1.0.0');
       } finally { renameSync(binary + '.missing', binary); }
+    });
+    it('refuses to replace an app if the package omits third-party notices', () => {
+      const file = join(base,'dist-electron/THIRD_PARTY_NOTICES.txt');
+      renameSync(file,file+'.missing');
+      try {
+        const result = build('1.0.2',app);
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain('THIRD_PARTY_NOTICES');
+        assertVersion('1.0.0');
+      } finally { renameSync(file+'.missing',file); }
     });
     it('rejects an incomplete desktop build without touching an installed app', () => {
       const worker = join(base, 'dist-electron/workspace-index.cjs');

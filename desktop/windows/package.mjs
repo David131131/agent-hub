@@ -2,6 +2,7 @@ import { build, Platform, Arch } from 'electron-builder';
 import { mkdirSync, mkdtempSync, readFileSync, cpSync, writeFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { stageNotices } from '../scripts/notices.mjs';
 import { runtimeArchive } from '../scripts/node-runtime.mjs';
 
 if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Build on Windows x64.');
@@ -25,6 +26,9 @@ try {
   for (const path of ['dist', 'dist-electron/main.mjs', 'dist-electron/preload.cjs', 'dist-electron/workspace-index.cjs', 'dist-electron/pty']) {
     cpSync(join(desktop, path), join(app, path), { recursive: true });
   }
+  const archive = runtimeArchive();
+  const notices = join(stage,'notices');
+  stageNotices(notices, archive);
   const versionFile = join(stage, 'agent-hub-version.txt');
   writeFileSync(versionFile, version, 'utf8');
   const helper = join(stage, 'AgentHubUpdate.exe');
@@ -57,7 +61,8 @@ try {
       directories: { output },
       extraResources: [
         { from: versionFile, to: 'agent-hub-version.txt' },
-        { from: runtimeArchive(), to: 'node-runtime.zip' },
+        { from: notices, to: 'notices' },
+        { from: archive, to: 'node-runtime.zip' },
         { from: helper, to: 'AgentHubUpdate.exe' },
         { from: join(desktop, 'public/icon.png'), to: 'tray.png' },
       ],

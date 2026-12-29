@@ -1,3 +1,4 @@
+import { prepareNotices } from './notices.mjs';
 import { build } from 'esbuild';
 import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -5,6 +6,7 @@ import { resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 const outDir = resolve(root, 'dist-electron');
 mkdirSync(outDir, { recursive: true });
+prepareNotices(outDir);
 
 const shared = {
   bundle: true,
