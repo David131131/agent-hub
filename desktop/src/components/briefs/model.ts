@@ -5,9 +5,9 @@ import type { WorkRound } from '../../shared/workSessions.js';
 const conditions =
   /条件|例外|前提|仅当|才(?:能|可|会|生效)|只在|只有|除非|依赖于|如果|否则|但|仍需|还需|必须|尚待|须先|\b(?:if|unless|except|however|but|only|without|required)\b/i;
 const hazards =
-  /删除|删掉|清空|覆盖|丢失|损失|不可逆|撤销|回退|回滚|恢复|泄露|敏感|私密|密钥|密码|隐私|上传|发送|外发|共享|转交|付费|收费|扣费|计费|费用|额度|预算|消耗|扣款|\b(?:delet\w*|overwrit\w*|irreversible|los[st]|undo|upload\w*|shar(?:e[ds]?|ing)|send\w*|sent|secrets?|private|credentials?|expos\w*|payment|pay|charg\w*|costs?|billing|budget)\b/i;
+  /删除|删掉|清空|清除|擦除|备份|覆盖|丢失|损失|不可逆|撤销|回退|回滚|恢复|泄露|敏感|私密|密钥|密码|隐私|上传|发送|外发|共享|转交|付费|收费|扣费|计费|费用|额度|预算|消耗|扣款|\b(?:delet\w*|eras(?:e|ed|ing)|backups?|back up|overwrit\w*|irreversible|los[st]|undo|upload\w*|shar(?:e[ds]?|ing)|send\w*|sent|secrets?|private|credentials?|expos\w*|payment|pay|charg\w*|costs?|billing|budget)\b/i;
 const problems =
-  /未|没有|不(?:能|可|会|支持|完整|确定|包括|符合|生效|成功|通过|足)|还没|仍有|还差|并没|待补|错误|失败|异常|没能|无法|跳过|限制|风险|警告|阻塞|中断|停止|取消|待办|冲突|登录|授权|权限|确认|批准|协助|需要你|请你|请先|请提供|请在|下一步|[?？]|\b(?:incomplete|no|never|didn['’]t|won['’]t|couldn['’]t|errors?|fail(?:ed|ure)?|unable|cannot|can't|blocked|permission|approval|confirm|question|please|warning|risk|skipped|not|unverified|pending|login|sign in|next steps?)\b/i;
+  /未|没有|不(?:能|可|会|支持|完整|确定|包括|符合|生效|成功|通过|足)|还没|仍有|还差|并没|待补|错误|失败|异常|没能|无法|跳过|限制|风险|警告|阻塞|中断|停止|取消|待办|冲突|登录|授权|权限|确认|批准|协助|需要你|请你|请先|请提供|请在|下一步|[?？]|\b(?:incomplete|no|never|didn['’]t|won['’]t|couldn['’]t|errors?|fail(?:ed|ure)?|unable|cannot|can't|blocked|denied|permissions?|approv(?:al|e|ed)|authori[sz](?:e|ed|ation)|consent|confirm(?:ation)?|question|please|warning|risk|skipped|not|unverified|pending|login|sign in|next steps?)\b/i;
 const milestone =
   /已加入|已完成|已实现|已增加|已修复|已支持|已添加|交付结果|最终|修复了|完成了|已更新|测试通过|检查通过|\b(?:implemented|completed|fixed|delivered|passed)\b/i;
 export const code =
