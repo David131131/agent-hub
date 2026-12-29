@@ -1,6 +1,7 @@
 import { tr } from '../../i18n/index.js';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { sameArtifact } from './highlights';
+import { sameArtifact, scopedArtifacts } from './highlights';
+import { checkEvidence } from '../briefs/result';
 import { Archive, Box, ChevronDown, Info, Braces, ChevronLeft, ChevronRight, Columns2, Download, File, FileText, Film,
   FolderOpen, Globe, Image, LayoutGrid, List, Maximize2, Minimize2, Monitor, Music, PencilLine,
   Play, RefreshCw, Search, Table2, Wrench } from 'lucide-react';
@@ -52,7 +53,9 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
   const [actionError, warn] = useState('');
   const delivery = collection?.delivery;
   const outcome = delivery?.outcome ?? run?.outcome;
-  const verification = delivery?.verification.status ?? run?.verification;
+  const evidence=delivery && checkEvidence(delivery.verification.checks ?? [],delivery.verification.status);
+  const verification = evidence ? evidence.failed ? 'failed' : evidence.passed ? 'passed' :
+    delivery?.verification.status==='cancelled' ? 'cancelled' : 'unverified' : run?.verification;
   const pending = outcome === 'pending';
   const warning = (outcome && outcome !== 'completed') || (verification && verification !== 'passed') ||
     delivery?.reviewTaskIds?.length || delivery?.comparison?.incomplete;
@@ -61,7 +64,10 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
     fail('');
     load(undefined);
     if (!client.listArtifacts) fail(tr("当前环境无法访问本地成果。"));
-    else void client.listArtifacts(query).then(result => { if (live) load(result); },
+    else void client.listArtifacts(query).then(result => { if (!live) return;
+      const items=scopedArtifacts(result,query);
+      load(items.length===result.items.length ? result : {...result,items,warnings:[...result.warnings,
+        tr("部分文件无法核实版本，已隐藏。请刷新后重新选择。")]}); },
       e => { if (live) fail(failureMessage(e)); });
     return () => { live = false; };
   }, [client, query, nonce]);
@@ -99,7 +105,7 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
     try {
       const result = await client.listArtifacts!({dir});
       if (seq !== compareSequence.current) return;
-      const file = result.items.find(f => f.name === item.name && f.source === 'current');
+      const file = scopedArtifacts(result,{dir}).find(f => f.name === item.name && f.source === 'current');
       if (file?.availability !== 'available') throw Error(file?.reason || tr("当前项目找不到可对照的同名文件。"));
       // A comparison never changes the item used for export or feedback.
       setCurrentFile(file);
@@ -139,11 +145,12 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
   });
   const counts = delivery?.verification;
   const details = collection ? [
+    delivery?.comparison?.head?.slice(0,10) ?? runId,
     collection.agents?.map(agentShortName).join(' / ') || tr("成员未记录"),
     collection.durationMs != null ? formatDuration(collection.durationMs) : tr("耗时未记录"),
     counts ? counts.files.length + tr(" 个文件") : tr("文件数未记录"),
     collection.tokens != null ? collection.tokens.toLocaleString() + ' Token' : tr("Token 未记录"),
-  ].join(' · ') : '';
+  ].filter(Boolean).join(' · ') : '';
   const warnings = [...collection?.warnings ?? []];
   if (collection?.limited) warnings.push(tr("仅展示部分成果。"));
   if (delivery?.reviewTaskIds?.length) warnings.unshift(tr("需人工核对任务 ") + delivery.reviewTaskIds.join('、'));
@@ -271,7 +278,7 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
               <span className="truncate font-mono" title={item.taskIds?.join('、')}>{item.taskIds?.join(' · ')}</span>
               <span className="ml-auto shrink-0">{item.change && changes[item.change]}</span>
             </div>}
-            <Reader key={group.key} client={client} item={item} other={other}/>
+            <Reader key={JSON.stringify([group.key,item.id,item.revision,other?.id,other?.revision])} client={client} item={item} other={other}/>
             <footer className="flex flex-wrap gap-1.5 items-center border-t border-line p-2">
               <span className="flex-1 truncate text-ink-muted" title={item.name}>{sizeLabel(item.size)}</span>
               {available && item.type === 'web' && ['candidate','current'].includes(item.source) &&
@@ -297,7 +304,7 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
     {panel === 'runtime' && <RuntimeConsole client={client} onFeedback={props.onFeedback}
       conversationId={query.conversationId} onRepair={id => { pickRepair(id); open('repairs'); }}
       source={{ dir, ...(pending && runId ? {runId} : {}) }} close={() => show(undefined)}/>}
-    {panel === 'edit' && item && <FeedbackPanel item={item} agents={props.agents} busy={busy} error={actionError}
+    {panel === 'edit' && item && <FeedbackPanel key={item.id} item={item} client={client} delivery={delivery} conversationId={query.conversationId} agents={props.agents} busy={busy} error={actionError}
       close={() => show(undefined)} submit={draft => actions(async () => { await props.onFeedback(draft); show(undefined); })}/>}
     {panel === 'export' && <ExportPanel item={available ? item : undefined}
       files={visible.map(g => g === group && item ? item : g.file)} runId={runId} busy={busy} error={actionError}
@@ -319,7 +326,7 @@ export function DeliverablesView(props: DeliverablesProps) {
     set({scope,id});
     props.onSelectRun?.(id);
   }
-  return <Center key={JSON.stringify(query)} props={{...props, runs}} query={query} selectRun={selectRun}
+  return <Center key={JSON.stringify([query,props.initialArtifact])} props={{...props, runs}} query={query} selectRun={selectRun}
     only={only} toggle={value => {
       limit(value ? JSON.stringify([dir,conversationId]) : '');
       if (value && runId) {

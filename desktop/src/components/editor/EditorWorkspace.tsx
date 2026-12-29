@@ -10,7 +10,7 @@ import { FileTree, type TreeCommand } from './FileTree';
 import { EditorTabs } from './EditorTabs';
 import { leaf } from './model';
 
-type Props = EditorWorkspaceProps & { tools?: ReactNode; activity?: ReactNode };
+type Props = EditorWorkspaceProps & { tools?: ReactNode; activity?: ReactNode; conflictAction?:ReactNode; referenceLabel?:string };
 
 function SourcePicker({projectName,source,candidateLabel,onSource}:Props) {
   const candidate = source==='candidate';
@@ -135,11 +135,12 @@ export function EditorWorkspace(props:Props) {
             {active.saving?tr("保存中"):tr("保存")}
           </button>}
         </div>}
-        {(active?.conflict || active?.readOnly) && <p role={active.conflict?'alert':'status'}
-          className={'px-3 py-1.5 max-h-20 overflow-auto whitespace-pre-wrap select-text shrink-0 '+
+        {(active?.conflict || active?.readOnly) && <div role={active.conflict?'alert':'status'}
+          className={'px-3 py-1.5 max-h-32 overflow-auto whitespace-pre-wrap select-text shrink-0 '+
             (active.conflict?'text-warn bg-warn-soft':'text-ink-secondary bg-canvas')}>
           {active.conflict || active.readOnly}
-        </p>}
+          {active.conflict && props.conflictAction}
+        </div>}
         {loading && <p className="flex gap-1.5 px-3 py-1 items-center text-ink-muted" role="status">
           <LoaderCircle size={12} className="motion-safe:animate-spin"/>{tr("正在加载…")}
         </p>}
@@ -155,8 +156,8 @@ export function EditorWorkspace(props:Props) {
           </div>}
         </div>
         {active && <footer className="shrink-0 min-w-0 flex gap-2 items-center h-9 px-2 bg-canvas text-ink-secondary text-[11px] tabular-nums">
-          <span className="min-w-0 truncate" title={leaf(active.path)}>
-            {[selection && tr("行 {0}，列 {1}",selection.line,selection.column),
+          <span className="min-w-0 truncate" title={[leaf(active.path),props.referenceLabel].filter(Boolean).join(' · ')}>
+            {[props.referenceLabel,selection && tr("行 {0}，列 {1}",selection.line,selection.column),
               selection?.length ? tr("已选 {0} 字符",selection.length):'',props.language,props.eol].filter(Boolean).join(' · ')}
           </span>
           <button type="button" disabled={!canQuote}

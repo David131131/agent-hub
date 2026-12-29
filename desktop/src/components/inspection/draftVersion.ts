@@ -9,7 +9,7 @@ import { eligibleForReview, sensitiveReviewText } from '../workSessions/recovery
 export const checkOutputLimit = 1600;
 export function checkExcerpt(detail?:string) {
   if (!detail?.trim() || sensitiveReviewText(detail)) return;
-  return detail.length <= checkOutputLimit ? detail : detail.slice(0, checkOutputLimit) + '\n' + tr("（仅附开头部分）");
+  return detail.length <= checkOutputLimit ? detail : detail.slice(0, checkOutputLimit).replace(/[\ud800-\udbff]$/, '') + '\n' + tr("（仅附开头部分）");
 }
 
 // The same commit can have several independent verification records. A

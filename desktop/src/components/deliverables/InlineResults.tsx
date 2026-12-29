@@ -15,7 +15,7 @@ import { FeedbackPanel } from './FeedbackPanel';
 import { Panel } from './Panel';
 import { Reader } from './Reader';
 import { failureMessage, sources, toRef, types } from './model';
-import { highlightFiles } from './highlights';
+import { highlightFiles, sameDelivery } from './highlights';
 
 // Typing into chat should not re-render a large preview.
 const InlineReader = memo(Reader);
@@ -90,7 +90,7 @@ function Mounted({
     const timer = setTimeout(() => {
       void client.listArtifacts!(query).then(
         (data) => {
-          if (active) setFiles(highlightFiles(data, query, pending));
+          if (active) setFiles(sameDelivery(data,delivery) ? highlightFiles(data, query, pending) : []);
         },
         () => {
           if (active) setFailed(true);
@@ -213,7 +213,7 @@ function Mounted({
       )}
       {panel === 'feedback' && (
         <FeedbackPanel
-          agents={env.agents}
+          agents={env.agents} client={client} conversationId={conversationId} delivery={delivery}
           item={item}
           busy={busy}
           error={error}

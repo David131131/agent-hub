@@ -3,11 +3,13 @@ import type { HubClient } from '../../shared/client';
 import type { Delivery, ProjectEntry } from '../../shared/types';
 import { tr } from '../../i18n';
 import { BufferRecovery } from './bufferRecovery';
-import { watchMode } from '../../workspaceMode';
+import { watchMode, workspacePreferences } from '../../workspaceMode';
+import { cleanupRecent } from './recentFile';
 import { type Candidate, FileBook } from './book';
 
 const Workspace = lazy(() => import('./Workspace'));
 export interface OpenFileRequest {
+  projectFiles?: boolean;
   candidate?: Candidate;
   path?: string;
   compare?: boolean;
@@ -40,9 +42,18 @@ type Settings = {
 export function useFilePanel(props: Settings) {
   const {client,project,chat,inspecting,closeInspector} = props;
   const books = useRef(new Map<string,FileBook>());
-  useEffect(()=>watchMode(()=>{
-    for(const book of books.current.values())book.recovery?.sync(book.tabs);
-  }),[]);
+  useEffect(()=>{
+    // The first preferences read can finish after mount. An unset preference
+    // must never cause an opt-in location to be loaded or removed prematurely.
+    let enabled=workspacePreferences().recovery;
+    if (enabled) cleanupRecent(true);
+    return watchMode(()=>{
+      const next=workspacePreferences().recovery;
+      if (enabled!==next) cleanupRecent(next);
+      enabled=next;
+      for(const book of books.current.values())book.recovery?.sync(book.tabs);
+    });
+  },[]);
   const callbacks = useRef(props);
   useLayoutEffect(() => { callbacks.current = props; });
   const dirty = useRef(false);

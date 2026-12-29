@@ -19,6 +19,7 @@ export function FileActivity({book,client,pin,live,at,open}:{
   const [error,warn] = useState(false);
   useEffect(() => {
     if (!live && (!expanded || !pin || !client.changeList)) return;
+    if (!live) { set(undefined); warn(false); }
     let current = true;
     let waiting = false;
     async function read() {
