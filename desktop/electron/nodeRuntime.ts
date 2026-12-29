@@ -155,7 +155,11 @@ async function install(archive: string, root: string, destination: string, arch:
 }
 
 // Installation is per user. The CLI prefix stays stable across Node upgrades.
-export async function prepareNode(opts: RuntimeOptions): Promise<Runtime> {
+export function prepareNode(opts: RuntimeOptions): Promise<Runtime> {
+  return resolveNode(opts, install);
+}
+
+async function resolveNode(opts: RuntimeOptions, installRuntime: typeof install): Promise<Runtime> {
   const tools = join(opts.userData, 'tools');
   const system = opts.path
     .split(delimiter)
@@ -174,7 +178,7 @@ export async function prepareNode(opts: RuntimeOptions): Promise<Runtime> {
     const root = join(opts.userData, 'runtime');
     const dir = join(root, 'node-v' + distribution.version + '-' + opts.arch);
     if ((await lstat(root).catch(() => undefined))?.isSymbolicLink()) throw new Error('invalid runtime root');
-    const managed = (await privateVersions(dir)) ?? (await install(opts.archive, root, dir, opts.arch));
+    const managed = (await privateVersions(dir)) ?? (await installRuntime(opts.archive, root, dir, opts.arch));
     const bin = windows ? dir : join(dir, 'bin');
     return { info: { source: 'managed', ...managed }, path: bin + delimiter + path, tools, bin };
   } catch (e) {
@@ -237,7 +241,21 @@ export function runtimeSetup(options: RuntimeOptions) {
   let dsh: Runtime | undefined;
   let pending: Promise<Runtime> | undefined;
   let active: Runtime | undefined;
+  let closing = false;
+  let installing: ReturnType<typeof install> | undefined;
+  const installRuntime: typeof install = async (...args) => {
+    if (closing) throw new Error('runtime closing');
+    // Both paths install the same pinned archive into the same user directory.
+    installing ??= install(...args).finally(() => { installing = undefined; });
+    return installing;
+  };
   return {
+    // Do not wait for a PATH probe on quit. Prevent a late probe from starting a
+    // new extraction, and let an existing extraction finish (including rollback).
+    close() {
+      closing = true;
+      return installing;
+    },
     get dsh() {
       return dsh ?? active;
     },
@@ -252,7 +270,7 @@ export function runtimeSetup(options: RuntimeOptions) {
         (install || current.path.split(delimiter).some((dir) =>
           ['dsh','kimi'].some(name => existsSync(join(dir, windows ? name + '.cmd' : name)))))
       ) {
-        dedicated ??= prepareNode({ ...options, path: '' });
+        dedicated ??= resolveNode({ ...options, path: '' }, installRuntime);
         const managed = await dedicated;
         if (managed.info.source === 'unavailable') {
           dedicated = undefined;
@@ -269,7 +287,7 @@ export function runtimeSetup(options: RuntimeOptions) {
     ensure(retry = false) {
       if (pending) return pending;
       if (active && (!retry || active.info.source !== 'unavailable')) return Promise.resolve(active);
-      pending = prepareNode(options)
+      pending = resolveNode(options, installRuntime)
         .then((result) => {
           active = result;
           process.env.PATH = result.path;

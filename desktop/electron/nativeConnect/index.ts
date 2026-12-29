@@ -11,7 +11,7 @@ export interface NativeSetupOptions {
   id: 'claude' | 'codex' | 'gemini' | 'dsh' | 'kimi';
   action: 'login' | 'install';
   bin: string;
-  runtime: ReturnType<typeof runtimeSetup>;
+  runtime: Omit<ReturnType<typeof runtimeSetup>, 'close'>;
   signal: AbortSignal;
   progress: (message: string, code?: string) => void;
 }

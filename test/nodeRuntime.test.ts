@@ -1,6 +1,6 @@
-import { it, expect, afterEach } from 'vitest';
+import { it, expect, afterEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync, rmSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync, rmSync, chmodSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import distribution from '../desktop/node-runtime.json' with { type: 'json' };
 import {
@@ -137,7 +137,39 @@ it('never accepts installer options or arbitrary URLs from the renderer', () => 
 });
 
 const archive = resolve('desktop/dist-runtime/node-v' + distribution.version + '-darwin-' + process.arch + '.tar.gz');
+it('prevents installation when a slow probe finishes after quit', async () => {
+  const { opts } = sandbox();
+  const setup = runtimeSetup(opts);
+  const current = setup.ensure();
+  // No extraction has started. Do not hold the window open for a version check.
+  expect(setup.close()).toBeUndefined();
+  expect((await current).info).toMatchObject({ source: 'unavailable', issue: 'setup' });
+  expect(existsSync(join(opts.userData, 'runtime'))).toBe(false);
+});
+
 // Packaging hosts have the pinned release archive. Other test hosts need no network.
+it.runIf(process.platform === 'darwin' && existsSync(archive))(
+  'finishes an active private Node installation before closing the profile',
+  async () => {
+    const { opts } = sandbox();
+    program(opts.path, 'node', 'v20.19.2');
+    program(opts.path, 'npm', '10.1.0');
+    const setup = runtimeSetup({ ...opts, archive, arch: process.arch });
+    expect((await setup.ensure()).info.source).toBe('system');
+    const root = join(opts.userData, 'runtime');
+    const request = setup.forDsh(true);
+    await vi.waitFor(() => expect(readdirSync(root).some(n => n.startsWith('.install-'))).toBe(true),
+      { timeout: 30000, interval: 10 });
+    const pending = setup.close();
+    expect(pending).toBeInstanceOf(Promise);
+    expect(setup.close()).toBe(pending);
+    await pending;
+    expect(readdirSync(root)).toEqual(['node-v' + distribution.version + '-' + process.arch]);
+    expect((await request).info.source).toBe('managed');
+    expect(setup.close()).toBeUndefined();
+  }, 60000,
+);
+
 it.runIf(process.platform === 'darwin' && existsSync(archive))(
   'installs the real offline archive and runs an npm-installed fixture with no system Node',
   async () => {

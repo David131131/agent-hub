@@ -1865,10 +1865,11 @@ else {
     }
     if (!sessions.busy) {
       quitting = true;
-      if (trials.busy) {
+      const installing = runtime.close();
+      if (trials.busy || installing) {
         event.preventDefault();
         cleaningTrials = true;
-        void trials.closeAll().finally(() => {
+        void Promise.allSettled([installing, trials.closeAll()]).then(() => {
           cleaningTrials = false;
           setImmediate(() => app.quit());
         });
