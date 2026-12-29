@@ -2,7 +2,7 @@ import { distributionFile, type Distribution } from './desktopChecks/distributio
 import { constants } from 'node:fs';
 import * as nativeFs from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { createTrialDirectory, type RecordTrialFailure } from './trialResidue.js';
 import { join } from 'node:path';
 import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
 
@@ -10,7 +10,7 @@ import { assertProject, projectKey } from '../../src/core/projectIdentity.js';
 const fs: typeof nativeFs = process.versions.electron
   ? createRequire(import.meta.url)('original-fs').promises
   : nativeFs;
-const { chmod, copyFile, lstat, mkdir, mkdtemp, opendir, realpath, rm } = fs;
+const { chmod, copyFile, lstat, mkdir, opendir, realpath } = fs;
 
 // Rebuild only the known relative links in a macOS Electron distribution.
 // Neither follow source links while copying nor trust an arbitrary link target.
@@ -73,12 +73,11 @@ export async function trialCopy(
   signal: AbortSignal,
   electron = false,
   replay?: { installation: Distribution; tracked: Set<string> },
+  onFailure?: RecordTrialFailure,
 ) {
   if (replay && (!electron || replay.installation.source !== source)) throw Error('复验副本来源不匹配。');
   const key = projectKey(source);
-  const folder = await mkdtemp(join(await realpath(tmpdir()), 'agent-hub-trial-'));
-  const target = join(folder, 'project');
-  const release = () => rm(folder, { recursive: true, force: true, maxRetries: 3 });
+  const { target, release } = await createTrialDirectory(onFailure);
   let bytes = replay?.installation.dependencies?.bytes ?? 0,
     count = replay?.installation.dependencies?.entries ?? 0;
   async function visit(src: string, dest: string, depth: number, prefix = '', dependency = false) {

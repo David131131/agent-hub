@@ -26,7 +26,7 @@ export function LocalData({client}:{client:CommunityClient}) {
     index:tr("搜索索引"),recovery:tr("未保存的编辑恢复副本"),
     trials:tr("临时试运行目录"),cache:tr("本机缓存"),
     history:tr("对话与项目历史"),media:tr("附件与生成素材"),
-    logs:tr("本机诊断记录"),workspaces:tr("工作副本与候选版本"),
+    logs:tr("任务日志与本机诊断"),workspaces:tr("工作副本与候选版本"),
   };
   const preview=data && selected && removable(data,selected);
   async function update(action:'inspect'|'clean') {
@@ -43,9 +43,13 @@ export function LocalData({client}:{client:CommunityClient}) {
       if(action==='inspect') {
         setData(await client.communityStorage({type:'inspect'}));
       } else if(preview && selected) {
-        const {result}=await client.communityStorage({type:'clean',token:preview.token});
+        const {result,cancelled}=await client.communityStorage({type:'clean',token:preview.token});
         if (result && result.group===selected.group) {
-          notify(tr("{0} · 移除 {1}，释放 {2}，跳过 {3}。", groups[result.group],items(result.removed),size(result.bytes),items(result.skipped)));
+          notify(result.group==='trials'
+            ? tr("已移至回收站 {0}，共 {1}，跳过 {2}。清空回收站后才会释放空间。", items(result.removed),size(result.bytes),items(result.skipped))
+            : tr("{0} · 移除 {1}，释放 {2}，跳过 {3}。", groups[result.group],items(result.removed),size(result.bytes),items(result.skipped)));
+        } else if (cancelled) {
+          notify(tr("已取消清理，没有移除任何文件。"));
         } else {
           notify(tr("未收到清理结果。可重新查看本机数据。"));
         }
@@ -97,7 +101,7 @@ export function LocalData({client}:{client:CommunityClient}) {
                 <p className="font-medium text-ink">{groups[row.group]} · {items(preview.count)} · {size(preview.bytes)}</p>
                 <p>{row.group==='index' ?
                   tr("只清理可重建的索引。下次搜索可能较慢，编辑恢复副本会保留。") :
-                  tr("只清理已结束且可移除的试运行目录。删除后无法找回其中的临时文件。")}</p>
+                  tr("仅将本次启动后自动清理失败的试运行副本移至回收站。变更过的副本会跳过。")}</p>
                 <p>{tr("下一步需在系统窗口确认。正在使用的文件会跳过。")}</p>
                 <div className="flex flex-wrap gap-2 justify-end">
                   <Button type="button" size="sm" onClick={()=>select(undefined)}>{tr("取消")}</Button>

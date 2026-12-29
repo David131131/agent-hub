@@ -12,6 +12,7 @@ import { electronProvider } from './runtime/electron/index.js';
 import type { RuntimeOptions } from './runtime/contract.js';
 import type { RuntimeRequest, RuntimeStatus } from '../src/shared/runtime.js';
 import type { DevPageRequest, PreviewBounds, PreviewSource } from '../src/shared/previews.js';
+import type { RecordTrialFailure } from './trialResidue.js';
 import { trialCopy } from './trialCopy.js';
 import { resolvePreviewRoot } from './projectPreview.js';
 import type { ProjectSessions } from './sessions.js';
@@ -54,6 +55,7 @@ export class TrialSessions {
       options,
     ) => dialog.showMessageBox(owner, options),
     private readonly origin?: (source: PreviewSource) => Promise<string | undefined>,
+    private readonly onTrialFailure?: RecordTrialFailure,
   ) {
     this.options = {
       providers: [webProvider, pythonProvider, electronProvider],
@@ -174,6 +176,7 @@ export class TrialSessions {
             tracked: await trackedPaths(src, replay.head, signal),
           }
         : undefined,
+      this.onTrialFailure,
     );
     if (signal.aborted) {
       await copy.release();

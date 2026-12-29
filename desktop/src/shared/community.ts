@@ -28,6 +28,7 @@ export interface CommunityStorage {
   }[];
   incomplete: boolean;
   busy: boolean;
+  cancelled?: boolean;
   result?: { group: CommunityGroup; removed: number; bytes: number; skipped: number };
 }
 export type CommunityStorageAction =

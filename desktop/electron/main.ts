@@ -3,6 +3,8 @@ import { gitHelpURL, passiveGit, setupInspector } from './setupCheck.js';
 import { createStarter, StarterError } from './starter/index.js';
 import type { StarterReply } from '../src/shared/gettingStarted.js';
 import { hasNewReply } from '../src/shared/workspace.js';
+import { inventory } from './communityInventory.js';
+import { trialResidue } from './trialResidue.js';
 import { createCommunity } from './community/index.js';
 import { communityURL, saveFeedback } from './communityActions.js';
 import type { CommunityLink, CommunityStorageAction } from '../src/shared/community.js';
@@ -526,8 +528,13 @@ sessions.consultations.onChange = (dir, topic) => {
 };
 
 const browserCenter = new BrowserCenter(sessions, pageView, () => quitting ? null : attachedWindow());
+const endedTrials = trialResidue({
+  busy: () => quitting || updates.installing || protectedWork() || fileIndex.size > 0,
+  projects: () => [...knownProjectPaths(), ...sessions.states.map(s => s.path)],
+  trash: folder => shell.trashItem(folder),
+});
 const trials:TrialSessions = new TrialSessions(sessions, pageView, () => (quitting ? null : attachedWindow()), undefined,
-  source=>repairs.origin(source));
+  source=>repairs.origin(source), endedTrials.remember);
 const desktopChecks = new DesktopCheckCenter(sessions, trials, () => quitting ? null : attachedWindow());
 const repairs:RepairCenter = new RepairCenter(sessions, trials, desktopChecks, () => quitting ? null : attachedWindow());
 const results = new ArtifactActions(sessions, () => {
@@ -923,12 +930,40 @@ function registerIpc() {
       }, current);
     } finally { communityDialog = false; }
   });
+  let inspection = 0;
   handle('hub:communityStorage', async (event, action: CommunityStorageAction) => {
-    if (action.type === 'inspect') return community.storage();
+    if (action.type === 'inspect') {
+      if (communityDialog) throw Error(tr("请在主窗口中重试。"));
+      const request = ++inspection;
+      const [report, totals] = await Promise.all([
+        community.storage(),
+        inventory(app.getPath('userData'), hubHome(), () => request === inspection && !quitting),
+      ]);
+      if (request !== inspection || communityDialog) throw Error(tr("存储内容已变化，请刷新后重新选择。"));
+      report.groups.push(...totals.groups);
+      report.incomplete ||= totals.incomplete;
+      await endedTrials.inspect(report);
+      report.busy ||= protectedWork() || fileIndex.size > 0 || updates.installing || quitting;
+      if (request !== inspection || communityDialog) throw Error(tr("存储内容已变化，请刷新后重新选择。"));
+      return report;
+    }
     const {owner, current} = feedbackOwner(event);
     communityDialog = true;
     try {
-      return await community.clean(action.token, async (bytes, count) => {
+      ++inspection;
+      if (endedTrials.accepts(action.token)) {
+        const result = await endedTrials.clean(action.token, async (bytes, count) => {
+          if (!current()) return false;
+          const response = await dialog.showMessageBox(owner, {
+            type: 'warning', message: tr("将已结束的试运行副本移至回收站？"),
+            detail: tr("共 {0} 份，约 {1}。仅处理本次启动后自动清理失败的临时副本。清空回收站后才会释放空间。", count, fileSize(bytes)),
+            buttons: [tr("取消"), tr("移至回收站")], defaultId: 0, cancelId: 0,
+          });
+          return response.response === 1 && current();
+        });
+        return {groups: [], incomplete: false, busy: protectedWork(), result, cancelled: !result};
+      }
+      const report = await community.clean(action.token, async (bytes, count) => {
         if (!current()) return false;
         const response = await dialog.showMessageBox(owner, {
           type: 'warning', message: tr("清理本机文件名索引？"),
@@ -937,6 +972,8 @@ function registerIpc() {
         });
         return response.response === 1 && current();
       });
+      if (!report.result) report.cancelled = true;
+      return report;
     } finally { communityDialog = false; }
   });
   handle('hub:performanceSettings', async (_e, command)=>{
