@@ -27,6 +27,7 @@ async function nativeChecks(tmp, wait) {
   const ws = {
     path: project,
     conversationId: 'demo',
+    revision: 2,
     jobId: 'job',
     activity: 'running',
     messages: [],
@@ -81,6 +82,9 @@ async function nativeChecks(tmp, wait) {
     assert.equal(sent[0].kind, 'hub:workspace');
     assert.equal(sent[1].kind, 'hub:progress');
     assert(!('messages' in sent[1].payload));
+    shell.send(view, { state: { ...ws, revision: 5 }, reason: 'change' });
+    assert.equal(sent[2].kind, 'hub:workspace', 'a missed revision requires a complete snapshot');
+    assert.deepEqual(sent[2].payload.state.messages, ws.messages);
     test.setBounds({ x: 40, y: 60, width: 1010, height: 650 });
     await wait(400);
     assert.deepEqual(shell.store.placement.bounds, test.getNormalBounds());

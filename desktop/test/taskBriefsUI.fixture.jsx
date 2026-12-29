@@ -33,7 +33,7 @@ const checks=[{name:'类型检查',state:'passed',durationMs:2200},{name:'筛选
   {name:'桌面端构建',state:'skipped',detail:'未获得本轮权限'}];
 const head='9a002f48db45ee1c4ac9';
 const longReport=['## 做了什么','项目列表已支持按名称和路径搜索，清空搜索会恢复全部项目。',
-  '## 分工与改动', ...Array.from({length:12},(_,i)=>'- 第 '+(i+1)+' 项实现记录，涉及项目列表、搜索栏、清除按钮和筛选用例。'),
+  '## 分工与改动', ...Array.from({length:12},(_,i)=>'- 第 '+(i+1)+' 项实现记录，涉及项目列表、搜索栏、排序按钮和筛选用例。'),
   '## 还没做什么 / 存在的问题','- 桌面端构建尚未执行。','## 建议下一步','- 在项目页试一下搜索和清除。'].join('\n');
 const delivery={outcome:'pending',comparison:{mode:'worktree',base:'19814a',head},published:false,
   verification:{status:'unverified',checks,files,baseline:[],repairs:[],added:48,removed:6}};

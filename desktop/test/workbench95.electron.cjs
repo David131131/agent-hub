@@ -143,9 +143,10 @@ app.whenReady().then(async()=>{
   await check("all('action').length===1 && all('action')[0].id==='newSession' && !el('dialog[open]')");
   await step("theme('dark');lang('en')");
   await wait("btn('Search all sessions') && btn('View team activity')");
-  await wait("has('Needs input') && btn('View team activity').textContent.includes('4')");
-  await check("Array.from(el('section[aria-label=\"Pixel studio\"]').querySelectorAll('button span')).filter(n=>['Codex','Needs input'].includes(n.textContent)).length===2");
-  await check("Array.from(el('section[aria-label=\"Pixel studio\"]').querySelectorAll('button span')).filter(n=>['Codex','Needs input'].includes(n.textContent)).every(n=>n.scrollWidth<=n.clientWidth+1)");
+  await wait("el('section[aria-label=\"Pixel studio\"] [data-desk-agent=codex]').textContent.includes('View request') && btn('View team activity').textContent.includes('4')");
+  await check("el('[data-desk-agent=codex]').textContent.includes('Awaiting your input')");
+  await check("Array.from(el('section[aria-label=\"Pixel studio\"]').querySelectorAll('button span')).filter(n=>['Codex','View request'].includes(n.textContent)).length===2");
+  await check("Array.from(el('section[aria-label=\"Pixel studio\"]').querySelectorAll('button span')).filter(n=>['Codex','View request'].includes(n.textContent)).every(n=>n.scrollWidth<=n.clientWidth+1)");
   await check("el('section[aria-label=\"Pixel studio\"] [title*=waiting]').scrollWidth<=el('section[aria-label=\"Pixel studio\"] [title*=waiting]').clientWidth+1");
   await shot('studio-dark');
   await click('Search all sessions');

@@ -59,7 +59,7 @@ app
     fs.copyFileSync(
       path.join(
         assets,
-        fs.readdirSync(assets).find((name) => name.endsWith('.css')),
+        require('./rendererStyle.cjs')(assets),
       ),
       path.join(tmp, 'theme.css'),
     );

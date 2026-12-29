@@ -84,7 +84,7 @@ window.render();
 
 app.whenReady().then(async () => {
   const assets = path.join(dist, 'assets');
-  fs.copyFileSync(path.join(assets, fs.readdirSync(assets).find(f => f.endsWith('.css'))), path.join(tmp, 'theme.css'));
+  fs.copyFileSync(path.join(assets, require('./rendererStyle.cjs')(assets)), path.join(tmp, 'theme.css'));
   fs.cpSync(path.join(dist, 'mascots'), path.join(tmp, 'mascots'), { recursive: true });
   await require('esbuild').build({
     stdin: { contents: fixture, resolveDir: __dirname, loader: 'jsx' },

@@ -18,7 +18,7 @@ app
   .whenReady()
   .then(async () => {
     fs.mkdirSync(output, { recursive: true });
-    const css = fs.readdirSync(path.join(dist, 'assets')).find((f) => f.endsWith('.css'));
+    const css = require('./rendererStyle.cjs')(path.join(dist, 'assets'));
     fs.copyFileSync(path.join(dist, 'assets', css), path.join(tmp, 'ui.css'));
     fs.cpSync(path.join(dist, 'mascots'), path.join(tmp, 'mascots'), { recursive: true });
     await require('esbuild').build({
@@ -310,13 +310,17 @@ app
     await step("agentHub.respond=oldRespond; delete agentHub.helpRecipient;demo.requests([])");
     console.log('PASS changed planning recipient waits for explicit confirmation without forwarding a draft');
     await step("demo.notify(demo.other,'archive','q2')", 360);
-    await check("demo.changes[0]==='archive' && el('article h3').innerText.includes('资料')");
+    await check("!demo.changes.length && demo.all[demo.other].conversationId==='notes' && document.body.innerText.includes('提醒对应的工作已变化')");
+    await button('关闭');
+    await step("demo.update({conversationId:'archive',runId:demo.state.runId,requests:[demo.cards[3],demo.cards[2]]},demo.other)");
+    await step("demo.notify(demo.other,'archive','q2')", 360);
+    await check("!demo.changes.length && el('article h3').innerText.includes('资料')");
     await step("demo.notify(demo.other,'archive','expired')", 180);
-    await check("document.body.innerText.includes('已处理或失效')");
+    await check("document.body.innerText.includes('提醒对应的工作已变化')");
     await button('关闭');
     await step('demo.update({...demo.state,requests:[demo.cards[2],demo.cards[0]]})');
     await step("demo.notify(demo.home,'portfolio','q0')", 320);
-    await check("el('article h3').innerText.includes('作品集') && !document.body.innerText.includes('已处理或失效')");
+    await check("el('article h3').innerText.includes('作品集') && !document.body.innerText.includes('提醒对应的工作已变化')");
     await step(
       "demo.update({...demo.state,requests:[{...demo.cards[0],query:{...demo.cards[0].query,question:'很长的问题'.repeat(130),options:['甲'.repeat(100),'乙'.repeat(100)]}},demo.cards[2]]})",
     );

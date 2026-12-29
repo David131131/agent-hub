@@ -2,7 +2,7 @@
 // desktop/node_modules/.bin/electron desktop/test/desktopCases.electron.cjs [screenshots]
 const { app, BrowserWindow } = require('electron');
 const { buildSync } = require('esbuild');
-const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { tmpdir } = require('node:os');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -25,7 +25,7 @@ app
     copyFileSync(
       path.join(
         assets,
-        readdirSync(assets).find((f) => f.endsWith('.css')),
+        require('./rendererStyle.cjs')(assets),
       ),
       path.join(temp, 'theme.css'),
     );

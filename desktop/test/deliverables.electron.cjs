@@ -14,7 +14,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
 
 app.whenReady().then(async()=>{
   const assets=path.resolve(__dirname,'../dist/assets');
-  const style=fs.readdirSync(assets).find(n=>n.endsWith('.css'));
+  const style=require('./rendererStyle.cjs')(assets);
   fs.copyFileSync(path.join(assets,style),path.join(tmp,'theme.css'));
   await require('esbuild').build({
     entryPoints:[path.join(__dirname,'deliverables.fixture.jsx')],bundle:true,jsx:'automatic',format:'esm',
@@ -161,7 +161,7 @@ app.whenReady().then(async()=>{
     await step("window.runningID=events.filter(e=>e[0]==='web').at(-1)[1];render('other',{dir:'/empty',initialRunId:undefined})");
     await check("all('stop').includes(window.runningID)");
 
-    await check("document.body.innerText.includes('还没有成果') && !file('index.html')");
+    await check("document.body.innerText.includes('暂无成果。任务完成后将在此显示。') && !file('index.html')");
     await step("render('bad',{dir:'/error'})");
     await check("document.body.innerText.includes('项目已移动')");
     await step("render('legacy',{legacy:true})");

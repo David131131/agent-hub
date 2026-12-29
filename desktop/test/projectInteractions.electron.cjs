@@ -12,7 +12,7 @@ app.on('quit', () => fs.rmSync(tmp, {recursive: true, force: true, maxRetries: 3
 const timer = setTimeout(() => app.exit(1), 60000);
 app.whenReady().then(async () => {
   const assets = path.resolve(__dirname, '../dist/assets');
-  fs.copyFileSync(path.join(assets, fs.readdirSync(assets).find(n => n.endsWith('.css'))), path.join(tmp,'theme.css'));
+  fs.copyFileSync(path.join(assets, require('./rendererStyle.cjs')(assets)), path.join(tmp,'theme.css'));
   await require('esbuild').build({
     entryPoints: [path.join(__dirname,'projectInteractions.fixture.jsx')], bundle: true, jsx: 'automatic',
     format: 'esm', outfile: path.join(tmp,'app.js'), define: {'process.env.NODE_ENV':'"production"'},

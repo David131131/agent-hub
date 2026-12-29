@@ -17,7 +17,7 @@ app.on('will-quit',()=>clearTimeout(timeout));
 
 app.whenReady().then(async()=>{
   const assets = path.resolve(__dirname,'../dist/assets');
-  fs.copyFileSync(path.join(assets,fs.readdirSync(assets).find(n=>n.endsWith('.css'))),path.join(tmp,'theme.css'));
+  fs.copyFileSync(path.join(assets,require('./rendererStyle.cjs')(assets)),path.join(tmp,'theme.css'));
   fs.cpSync(path.join(__dirname,'../public/mascots'),path.join(tmp,'mascots'),{recursive:true});
   await require('esbuild').build({
     // The group dictionary is merged by the app entry on the integration branch.

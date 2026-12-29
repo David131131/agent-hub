@@ -13,7 +13,7 @@ app.on('quit',()=>fs.rmSync(tmp,{recursive:true,force:true}));
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 app.whenReady().then(async()=>{
   const assets=path.resolve(__dirname,'../dist/assets');
-  fs.copyFileSync(path.join(assets,fs.readdirSync(assets).find(name=>name.endsWith('.css'))),path.join(tmp,'style.css'));
+  fs.copyFileSync(path.join(assets,require('./rendererStyle.cjs')(assets)),path.join(tmp,'style.css'));
   fs.cpSync(path.resolve(__dirname,'../public/mascots'),path.join(tmp,'mascots'),{recursive:true});
   const png=fs.readFileSync(path.join(tmp,'mascots/codex-working.png')).toString('base64');
   await require('esbuild').build({

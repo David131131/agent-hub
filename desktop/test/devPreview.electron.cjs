@@ -59,7 +59,7 @@ function fixture() {
   fs.copyFileSync(
     path.join(
       assets,
-      fs.readdirSync(assets).find((f) => f.endsWith('.css')),
+      require('./rendererStyle.cjs')(assets),
     ),
     path.join(tmp, 'app.css'),
   );
@@ -73,6 +73,7 @@ function fixture() {
     platform: 'node',
     format: 'cjs',
     external: ['electron'],
+    define: { 'import.meta.url': JSON.stringify(require('node:url').pathToFileURL(path.join(tmp, 'native.cjs')).href) },
     outfile: path.join(tmp, 'native.cjs'),
   });
   buildSync({
