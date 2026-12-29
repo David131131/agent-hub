@@ -1,0 +1,17 @@
+Agent Hub for Apple silicon · 安装 Agent Hub
+
+1. Check the source, release notes and SHA256SUMS for this exact build. If verification fails or macOS cannot verify the publisher, stop and check with the maintainer. Leave system protections on.
+2. Already installed? Save your edits and stop tasks. Quit Agent Hub. Keep a verified copy of your old app, projects and local data.
+3. Drag Agent Hub to Applications. Eject the disk image, then open Agent Hub from Applications.
+4. Choose Create sample project to try Focus Garden offline. You can open an existing folder or set up an agent later. A connection test may use quota.
+5. Stable is the default update channel. To opt in to test builds, open Updates in the lower-left corner and choose Beta.
+
+首次使用
+
+1. 核对来源、发布说明和当前版本的 SHA256SUMS。校验不一致或系统无法确认发布者时先停止安装，向维护者核实，保持系统防护开启。
+2. 升级前保存文件、停止任务并退出 Agent Hub，单独备份旧应用、项目和本机数据。
+3. 将 Agent Hub 拖到 Applications（应用程序），推出磁盘映像，从应用程序打开。
+4. 点击「创建示例项目」可离线体验专注花园。之后再打开已有目录或连接成员。测试连接可能消耗额度。
+5. 更新默认使用正式渠道。想接收测试版时，在左下角的更新窗口选择 Beta。
+
+https://github.com/David131131/agent-hub/releases

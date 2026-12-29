@@ -52,6 +52,17 @@ For the community settings, guide and studio, run the hidden Electron fixture af
 desktop/node_modules/.bin/electron desktop/test/communityBetaUI.electron.cjs
 ```
 
+### Upgrade and rollback on a Mac · 在 Mac 上验证升级与回退
+
+Use only two local builds you trust. Set `OLD` and `NEW` to their respective `.app/Contents/Resources` directories. Each command uses a separate temporary profile, a sample Git project and a simulated agent. The second launch must recover the adopted version, member and unsent draft without another dispatch. This exercises application resources with the local Electron runtime. Verify installation, signing and system prompts separately.
+
+只使用已核验的两个本地版本，将 `OLD` 和 `NEW` 分别设为它们的 `.app/Contents/Resources` 目录。每条命令都会新建独立临时资料、示例 Git 项目和模拟成员。第二次启动应恢复已采纳版本、成员和未发送的草稿，不得重复派发。此测试使用本地 Electron 加载应用资源，安装流程、签名和系统弹窗需单独核验。
+
+```sh
+node desktop/test/dailyBeta.mjs "--initial-resources=$OLD" "--resources=$NEW"
+node desktop/test/dailyBeta.mjs "--initial-resources=$NEW" "--resources=$OLD"
+```
+
 ## Open a pull request · 提交改动
 
 Keep one change per PR when practical. Explain the problem, how to reproduce it, the tests you ran and what remains unverified. Check UI in both languages and themes at 980 × 640. Include only anonymous screenshots. For new dependencies or artwork, identify the source and license. Respect the [code of conduct](CODE_OF_CONDUCT.md) and review the [MIT license](LICENSE) and [third-party notices](docs/THIRD_PARTY_NOTICES.md).

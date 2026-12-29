@@ -99,9 +99,17 @@ jobs:
           node desktop/test/restart.mjs --single publicBeta "--resources=$stage/Agent Hub.app/Contents/Resources"
           node desktop/test/restart.mjs --single firstRun919 --zh --no-account --without-git \
             "--resources=$stage/Agent Hub.app/Contents/Resources"
+          node desktop/test/dailyBeta.mjs "--resources=$stage/Agent Hub.app/Contents/Resources"
+          cp desktop/scripts/Install.txt "$stage/Install.txt"
           ln -s /Applications "$stage/Applications"
           hdiutil create -quiet -volname "Agent Hub" -srcfolder "$stage" -fs HFS+ -format UDZO "$base.dmg"
           hdiutil verify "$base.dmg"
+          mountpoint=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mountpoint" "$base.dmg"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          test "$(readlink "$mountpoint/Applications")" = /Applications
+          cmp desktop/scripts/Install.txt "$mountpoint/Install.txt"
+          node desktop/scripts/check-mac-bundle.mjs "$mountpoint/Agent Hub.app"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-arm64
