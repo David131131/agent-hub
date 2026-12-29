@@ -134,7 +134,10 @@ export class FileBook {
   private room() {
     if (this.tabs.length >= 20) throw Error(tr("已打开 20 个文件，请先关闭一个标签。"));
   }
-  async open(path: string, origin: Origin = {}): Promise<BufferTab | undefined> {
+  async open(path: string, origin: Origin = {},
+    resume?:{ revision:string; enabled:()=>boolean; forget?:()=>void }): Promise<BufferTab | undefined> {
+    // Restoring a location is lower priority than every manual action.
+    if (resume && (this.loading || this.tabs.length || !resume.enabled())) return;
     const id = bufferId(path,origin);
     const known = this.tabs.find(t => t.id === id);
     if (known) { this.choose(id); void this.check(known); return known; }
@@ -145,17 +148,45 @@ export class FileBook {
       this.room();
       const disk = await this.read(path,origin);
       if (op !== this.operation) return;
+      if (resume) {
+        if (!resume.enabled()) return;
+        if (disk.revision!==resume.revision) {
+          resume.forget?.();
+          this.notice=tr("上次查看的文件已变化。请从文件树选择当前版本。");
+          return;
+        }
+        this.notice=tr("已打开上次查看的文件 · {0}",path);
+      }
       const tab = {id,path,origin,disk,text:disk.text,saving:false,generation:++this.generation};
       this.tabs.push(tab);
       this.activeId = id;
       return tab;
     } catch(e) {
-      if (op === this.operation) this.error = detail(e);
+      if (op === this.operation && (!resume || resume.enabled())) {
+        if (e instanceof FileIssue && ['stale','missing','restricted'].includes(e.code)) resume?.forget?.();
+        this.error = detail(e);
+      }
     } finally {
       if (op === this.operation) { this.loading = false; this.publish(); }
     }
   }
-  async create(path: string) {
+  // Opening the tree for an explicit version must not leave a different,
+  // possibly writable, file selected behind it. Buffers stay open in tabs.
+  focusSource(candidate?: Candidate) {
+    const matches = (t:BufferTab)=>!t.origin.live &&
+      t.origin.candidate?.head===candidate?.head && t.origin.candidate?.runId===candidate?.runId;
+    if (this.active && matches(this.active)) return;
+    this.cancelRead();
+    this.activeId = this.tabs.find(matches)?.id;
+    this.message();
+  }
+  async create(path: string, copy?:BufferTab) {
+    const content=copy?.text ?? '';
+    const checkCopy=()=>{
+      if (copy && (this.active!==copy || locked(copy) || copy.saving || copy.text!==content || !copy.conflict))
+        throw new FileIssue('stale');
+    };
+    checkCopy();
     this.room();
     const id = bufferId(path,{});
     if (this.tabs.some(t => t.id === id)) throw new FileIssue('exists');
@@ -173,7 +204,8 @@ export class FileBook {
     const slash = path.lastIndexOf('/');
     if (slash > 0 && this.operation === op) await this.list({folder:path.slice(0,slash)});
     if (this.operation !== op) throw new FileIssue('stale');
-    const tab={id,path,origin:{},text:'',saving:false,generation:++this.generation};
+    checkCopy();
+    const tab={id,path,origin:{},text:content,saving:false,generation:++this.generation};
     this.tabs.push(tab);
     this.recovery?.changed(tab);
     this.activeId = id;

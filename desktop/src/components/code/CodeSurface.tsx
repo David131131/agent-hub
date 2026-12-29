@@ -9,8 +9,8 @@ import { language, tr } from '../../i18n';
 import { type BufferTab, type FileBook, locked } from './book';
 import { bindings, codeExtensions, decorations, loadSyntax } from './surface';
 
-export type Cursor = { line:number; column:number; length:number };
-export type Selected = Cursor & { text:string; fromLine:number; toLine:number; label?:string };
+export type Cursor = { line:number; column:number; length:number; label?:string };
+export type Selected = Cursor & { text:string; fromLine:number; toLine:number; side?:'left'|'right' };
 export interface SurfaceHandle {
   jump(line:number,column?:number,length?:number):void;
   word():string;
@@ -46,13 +46,13 @@ export function CodeSurface({tab,book,split,onCursor,handle,markers,active=true}
   active?:boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const focus = useRef<{view:EditorView; label?:string} | undefined>(undefined);
+  const focus = useRef<{view:EditorView; label?:string; side?:Selected['side']} | undefined>(undefined);
   const locale = language();
   const primary = useRef(active);
   const activeMarkers = useRef(markers);
   useLayoutEffect(()=>{
     primary.current=active;
-    if(active && focus.current)onCursor(coordinates(focus.current.view.state));
+    if(active && focus.current)onCursor({...coordinates(focus.current.view.state),label:focus.current.label});
   },[active,onCursor]);
   useLayoutEffect(()=>{activeMarkers.current=markers;});
   useImperativeHandle(handle, () => ({
@@ -74,7 +74,7 @@ export function CodeSurface({tab,book,split,onCursor,handle,markers,active=true}
     },
     goToLine(){if(focus.current)gotoLine(focus.current.view);},
     find() { if (focus.current) openSearchPanel(focus.current.view); },
-    selected() { return focus.current && selected(focus.current.view, focus.current.label); },
+    selected() { return focus.current && {...selected(focus.current.view, focus.current.label), side:focus.current.side}; },
     focus() { focus.current?.view.focus(); },
   }),[]);
   useLayoutEffect(() => {
@@ -82,8 +82,8 @@ export function CodeSurface({tab,book,split,onCursor,handle,markers,active=true}
     const label = (view: EditorView) => split && (view === merge?.b ? split.right.label : split.left.label);
     let merge: MergeView | undefined;
     const move = (view: EditorView) => {
-      focus.current = {view,label:label(view)};
-      if(primary.current)onCursor(coordinates(view.state));
+      focus.current = {view,label:label(view),side:split && (view === merge?.b ? 'right' : 'left')};
+      if(primary.current)onCursor({...coordinates(view.state),label:label(view)});
     };
     const dynamic = decorations(locale === 'zh-CN',[debugLines.of([]),EditorView.updateListener.of(u => {
       if (u.docChanged && !split) book.edit(tab,u.state.doc.toString());

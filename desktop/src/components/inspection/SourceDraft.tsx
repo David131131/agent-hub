@@ -26,9 +26,16 @@ export function SourceReceiver(props: Receiver) {
 export function useSourceQuote(target:Inspection, lead:(text:string)=>void, close:()=>void) {
   const shell=useWorkbench();
   const editor=useContext(Editor);
+  const live=useRef(shell?.target);
+  useLayoutEffect(()=>{
+    live.current=shell?.target;
+    return ()=>{live.current=null;};
+  });
   return (text:string) => {
     const changed=()=>Error(tr("当前会话已变化，请重新选择。"));
-    if(!shell?.target || !sameSession(target,shell.target))throw changed();
+    if(!live.current || !sameSession(target,live.current) || (target.kind==='work' &&
+      (target.runId!==live.current.runId || target.candidateId!==live.current.candidateId || target.head!==live.current.head)))
+      throw changed();
     if(target.kind==='lead')lead(text);
     else {
       const receiver=editor?.current;

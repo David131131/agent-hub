@@ -3,6 +3,7 @@ import { bufferId, FileBook, FileIssue, modified, type BufferTab, type Candidate
 
 export type Comparison = {
   tab: BufferTab;
+  candidate?: Candidate;
   left: { text:string; label:string };
   right: { text:string; label:string };
 };
@@ -27,9 +28,9 @@ export async function comparison(book: FileBook, tab: BufferTab, pin?:Candidate)
   const path = tab.path;
   const before = tab.text;
   if (tab.conflict && !tab.origin.candidate && !tab.origin.live) {
-    const disk = await book.read(path,{});
+    const disk = await side(async () => (await book.read(path,{})).text,tr("磁盘上的版本"));
     if (tab.text !== before) throw new FileIssue('conflict');
-    return {tab,left:{text:tab.text,label:tr("编辑器中的版本")},right:{text:disk.text,label:tr("磁盘上的版本")}};
+    return {tab,left:{text:tab.text,label:tr("编辑器中的版本")},right:disk};
   }
   const candidate = tab.origin.candidate ?? pin;
   if (!candidate) throw new FileIssue('stale');
@@ -41,5 +42,5 @@ export async function comparison(book: FileBook, tab: BufferTab, pin?:Candidate)
   ]);
   if (tab.text !== before || (local && modified(local) ? local.text : undefined) !== buf) throw new FileIssue('conflict');
   if (left.absent && right.absent) throw new FileIssue('missing');
-  return {tab,left,right};
+  return {tab,left,right,candidate};
 }

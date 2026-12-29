@@ -173,7 +173,7 @@ export function Inspector(props: InspectionProps) {
               type="button"
               aria-pressed={tab === key}
               onClick={() => {
-                if (key==='files' && files && (current || candidate)) return files.open({candidate});
+                if (key==='files' && files && (current || candidate)) return files.open({candidate,projectFiles:current});
                 if (key==='files' && files && isWork && target.live) return files.open();
                 if(key==='files')visitFiles(true);
                 choose(key);
