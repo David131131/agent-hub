@@ -40,10 +40,9 @@ beforeEach(async () => {
   home = tempDir();
   vi.stubEnv('AGENT_HUB_HOME', home);
   writeFileSync(join(home, 'config.json'), JSON.stringify({ enabledAgents: ['codex', 'claude'], lead: 'claude', review: false }));
-  const nativeId = randomUUID();
-  codex = new MockAdapter('codex', (_, { cwd }) => {
+  codex = new MockAdapter('codex', (_, { cwd, resumeId }) => {
     writeFileSync(join(cwd, 'README.md'), codex.calls.length === 1 ? 'theme\n' : 'theme and mobile\n');
-    return { text: 'done', sessionId: nativeId };
+    return { text: 'done', sessionId: resumeId ?? randomUUID() };
   });
   await reopen();
   const state = work.command(dir, { type: 'list' });
