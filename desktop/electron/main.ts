@@ -1821,6 +1821,8 @@ else {
     stopHubCommands();
   });
   app.whenReady().then(() => {
+    if (process.platform === 'darwin' && app.isPackaged && desktopPackage.version.includes('-'))
+      app.setAboutPanelOptions({ applicationVersion: desktopPackage.version, version: '' });
     void runtime.ensure();
     desktop = new DesktopShell(() => sessions.states, attachedWindow, focusWindow, openFromMenu);
     registerIpc();

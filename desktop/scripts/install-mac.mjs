@@ -72,8 +72,17 @@ function assemble(app, nodeArchive) {
   plistSet('CFBundleName', appName);
   plistSet('CFBundleDisplayName', appName);
   plistSet('CFBundleIdentifier', 'com.agenthub.desktop');
-  plistSet('CFBundleVersion', pkg.version);
-  plistSet('CFBundleShortVersionString', pkg.version);
+  // macOS uses numeric versions. Keep 0.9.x < 1.0 beta < 1.0 RC < stable
+  // without changing stable bundle checks or the SemVer seen by Electron.
+  const preview = /^1\.0\.0-(beta|rc)\.([1-9]\d*)$/.exec(pkg.version);
+  if (preview) {
+    plistSet('CFBundleShortVersionString', '1.0.0');
+    plistSet('CFBundleVersion', `0.${preview[1] === 'beta' ? 98 : 99}.${preview[2]}`);
+    plistSet('AgentHubVersion', pkg.version);
+  } else {
+    plistSet('CFBundleVersion', pkg.version);
+    plistSet('CFBundleShortVersionString', pkg.version);
+  }
   plistSet('CFBundleIconFile', 'icon.icns');
   plistSet('NSAppleEventsUsageDescription', '仅在你点击安装或登录时打开终端执行所选命令。');
   plistSet('LSApplicationCategoryType', 'public.app-category.developer-tools');

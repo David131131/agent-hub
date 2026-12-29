@@ -66,6 +66,22 @@ describe.runIf(process.platform === 'darwin' && spawnSync('/usr/bin/xcode-select
       assertVersion('1.0.1');
       expect(readFileSync(join(base, 'Desktop/Agent Hub.app/keep'), 'utf8')).toBe('fixture');
     });
+    it('keeps the beta label without confusing it with a stable macOS update', () => {
+      const read = () => JSON.parse(execFileSync('/usr/bin/plutil', [
+        '-convert', 'json', '-o', '-', join(app, 'Contents/Info.plist'),
+      ], { encoding: 'utf8' }));
+      const beta = build('1.0.0-beta.1', app);
+      expect(beta.status, beta.stderr).toBe(0);
+      assertVersion('1.0.0-beta.1');
+      expect(read()).toMatchObject({
+        CFBundleShortVersionString: '1.0.0', CFBundleVersion: '0.98.1', AgentHubVersion: '1.0.0-beta.1',
+      });
+      const stable = build('1.0.0', app);
+      expect(stable.status, stable.stderr).toBe(0);
+      assertVersion('1.0.0');
+      expect(read()).toMatchObject({CFBundleShortVersionString: '1.0.0', CFBundleVersion: '1.0.0'});
+      expect(read().AgentHubVersion).toBeUndefined();
+    }, 60_000);
     it('retains the previous version when assembling or signing the next one fails', () => {
       const binary = join(electron, 'MacOS/Electron');
       renameSync(binary, binary + '.missing');
