@@ -26,7 +26,7 @@ interface Props {
   dismiss: () => void;
   finish: (agent: AgentId) => void;
   firstRun?: boolean;
-  onSample?: () => Promise<void>;
+  onSample?: (verified?: AgentId) => Promise<void>;
   environment?: ReactNode;
   initialAgent?: AgentId;
   onSelectAgent?: (id: AgentId) => void;
@@ -86,7 +86,7 @@ export function SetupGuide({
     setPending(action);
     setError(undefined);
     try {
-      if (action === 'sample') await onSample?.();
+      if (action === 'sample') await onSample?.(ready ? selected : undefined);
       else {
         setProbe(undefined);
         await refresh(false);
@@ -106,25 +106,25 @@ export function SetupGuide({
       onCancel={event => { event.preventDefault(); if (!busy && !lock.current) dismiss(); }}
       onKeyDown={event => event.stopPropagation()}
       className="app-no-drag fixed m-auto w-[654px] max-w-[94vw] max-h-[94vh] overflow-hidden p-0 bg-surface text-ink border border-line rounded-2xl shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm open:flex open:flex-col">
-      <header className="shrink-0 flex items-center gap-2.5 px-6 pt-5 pb-4">
+      <header className="shrink-0 flex items-center gap-2.5 px-6 pt-4 pb-3">
         <HubLogo className="size-8 shrink-0" />
         <h2 id="setup-title" className="flex-1 font-semibold text-lg tracking-tight">
           {dir ? tr("连接项目成员") : tr("连接你的第一个 Agent")}
         </h2>
         <LanguagePicker />
       </header>
-      <div className="min-h-0 overflow-y-auto overscroll-contain px-6 pb-4 pt-0.5 space-y-3.5">
+      <div className="min-h-0 overflow-y-auto overscroll-contain px-6 pb-3.5 pt-0.5 space-y-3">
         {selected ? <>
           <GuideProgress step={guideStep(selected, rows, !!ready)}/>
           <AgentChoices agents={enabled} selected={selected} statuses={shown} locked={busy} choose={choose}/>
-          <div className="rounded-xl border border-line">
+          <div className="rounded-xl border border-line pb-2.5">
             <ConnectionRow key={selected} id={selected} statuses={shown} dir={dir} client={client}
               config={selectedConfig} localOnly={localOnly} locked={busy || scanning}
               onBusy={waiting => setBusyAgent(waiting ? selected : undefined)}
               refresh={id => refresh(false, id)}
               verify={(id, value) => { if (id === selected) setProbe({scope, value}); }}
               invalidate={reset}/>
-            <p className={'px-4 pb-2.5 text-xs leading-5 flex items-center gap-2 ' +
+            <p className={'px-4 text-xs leading-5 flex items-center gap-2 ' +
               (ready ? 'text-ok' : 'text-ink-secondary')} role="status">
               {scanning ? <><Loader2 aria-hidden="true" size={14} className="animate-spin"/>{tr("正在检测本机工具和登录状态，不会发送消息。")}</> :
                 ready ? <><CircleCheck aria-hidden="true" size={15}/>{tr("连接测试通过，可以开始使用。")}</> :
@@ -132,8 +132,8 @@ export function SetupGuide({
               {!environment && agentMeta(selected).needsNode && meta?.nodeRuntime?.source === 'unavailable' &&
                 tr(" 运行环境未就绪，请在账号页重试。")}
             </p>
+            <p className="px-4 mt-0.5 text-xs text-ink-muted">{tr("开关对本机所有项目生效。关闭后保留登录与团队设置。")}</p>
           </div>
-          <p className="text-xs text-ink-muted">{tr("开关对本机所有项目生效。关闭后保留登录与团队设置。")}</p>
         </> : <p className="text-sm text-ink-secondary">{tr("当前团队没有官方成员，请选择其他连接方式。")}</p>}
         <div className="flex flex-wrap items-center gap-1 text-xs text-ink-secondary">
           <span className="mr-1">{tr("其他连接方式")}</span>
@@ -148,12 +148,12 @@ export function SetupGuide({
             <strong className="block text-[13px] font-semibold">{tr("专注花园 · 离线示例")}</strong>
             <p className="text-xs text-ink-secondary mt-1">{tr("在所选位置新建文件夹，不改已有项目。有 Git 时会创建初始提交。无需账号，不调用模型或安装工具。")}</p>
           </div>
-          <Button size="sm" className="shrink-0" disabled={busy} data-onboarding-sample="" onClick={() => void act('sample')}>
+          <Button size="sm" className="shrink-0" disabled={busy} data-start-sample="" data-onboarding-sample="" onClick={() => void act('sample')}>
             {pending === 'sample' ? <><Loader2 aria-hidden="true" size={14} className="animate-spin"/>{tr("等待选择…")}</> : tr("创建示例项目")}
           </Button>
         </div>}
       </div>
-      <footer className="shrink-0 border-t border-line px-5 py-3.5">
+      <footer className="shrink-0 border-t border-line px-5 py-3">
         {error && <p role="alert" className="text-xs mb-2 text-err">{error}</p>}
         <div className="flex items-center gap-2">
           <Button variant="ghost" disabled={busy} onClick={dismiss}>{tr("稍后设置")}</Button>
