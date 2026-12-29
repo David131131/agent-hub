@@ -137,13 +137,14 @@ describe('desktop history and project lists', () => {
   });
 
   it('rereads only changed rows and keeps task bodies out of summaries and cached snapshots', () => {
-    const first = sample(1, 'private'.repeat(80_000));
+    // macOS may legitimately include /private/tmp in the project's path.
+    const first = sample(1, 'NO_BODY'.repeat(80_000));
     sample(2);
     const third = sample(3);
     const initial = listHistoricalRuns();
     initial[0].goal = 'changed in the renderer';
     resetReads();
-    expect(JSON.stringify(listHistoricalRuns())).not.toMatch(/private|changed in the renderer/);
+    expect(JSON.stringify(listHistoricalRuns())).not.toMatch(/NO_BODY|changed in the renderer/);
     expect(reads).toMatchObject({ plans: 0, results: 0 });
     const path = join(first.dir, 'plan.json');
     const text = readFileSync(path, 'utf8');

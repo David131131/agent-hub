@@ -18,7 +18,7 @@ const start = Number(process.env.AH_START_MS) || Date.now() - process.uptime() *
 const base = realpathSync(baseInput);
 const version = JSON.parse(readFileSync(join(build, 'desktop/package.json'))).version;
 const ref = join(build, 'desktop/dist-electron/main.mjs');
-assert(['0.9.17', '0.9.18'].includes(version));
+assert(['0.9.17', '0.9.18', '0.9.19', '1.0.0-beta.1'].includes(version));
 assert(existsSync(ref) && file);
 let guard;
 const write = (obj) => {
@@ -60,7 +60,7 @@ ipcMain.handle = (channel, handler) =>
     );
   });
 process.argv.push('--background');
-const { agents, data, projectsDir } = isolatedDesktop({ language: 'zh-CN' });
+const { agents, data, projectsDir } = isolatedDesktop({ profile: process.env.AGENT_HUB_BRIDGE_PROFILE, language: 'zh-CN' });
 const config = join(data, 'config.json');
 const profile = ['history', 'soak', 'activity', 'idle', 'transcript', 'teardown'].includes(mode);
 const corpus = profile ? projectsDir : base;
@@ -91,8 +91,13 @@ esac
   );
 let scenario;
 if (profile) {
-  const { setup } = await import('./load918.mjs');
-  scenario = await setup({ corpus, agents, data, mode, param, base, write });
+  try {
+    const { setup } = await import('./load918.mjs');
+    scenario = await setup({ corpus, agents, data, mode, param, base, write });
+  } catch (error) {
+    console.error('Could not prepare the disposable workload', error);
+    app.exit(1);
+  }
 }
 app.on('web-contents-created', (_, c) => c.setBackgroundThrottling(false));
 dialog.showMessageBox = async (...args) => ({
@@ -209,6 +214,7 @@ app.once('browser-window-created', (_, win) => {
       if (mode === 'cold' || timed || mode === 'warm') {
         await wait(900);
         if (existsSync(join(data, 'calls'))) throw Error(readFileSync(join(data, 'calls'), 'utf8').slice(0, 200));
+        write({ metric: 'complete', ...metrics() });
         clearTimeout(guard);
         app.exit(0);
         return;

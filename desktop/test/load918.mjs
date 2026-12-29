@@ -26,7 +26,7 @@ export async function setup({ corpus, data, mode, param, write, agents }) {
     miB = 0,
     origin;
   assert.equal(corpus, join(process.env.HOME, 'projects'));
-  assert.match(basename(process.env.HOME), /^hub-smoke-/);
+  assert.match(basename(process.env.HOME), /^hub-(?:smoke|restart)-[\w-]{6}$/);
   for (let i = 0; i < 100; i++) {
     const dir = folder(join(corpus, 'local-' + String(i).padStart(3, '0')));
     if (i === 0) {

@@ -5,6 +5,10 @@ import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { sizes, anchors } from './fixtures.mjs';
 
+export const buildVersions = new Map([
+  [917, '0.9.17'], [918, '0.9.18'], [919, '0.9.19'], ['beta1', '1.0.0-beta.1'],
+]);
+
 export function distribution(values) {
   const a = values.filter(Number.isFinite).sort((x, y) => x - y);
   const n = a.length;
@@ -30,7 +34,7 @@ function reader(root, build) {
     const lines = readFileSync(file, 'utf8').trim().split(/\r?\n/).filter(Boolean);
     const data = lines.map((s) => JSON.parse(s));
     assert(
-      data.every((r) => r.mode === mode && r.version === '0.9.' + String(build).slice(1)),
+      data.every((r) => r.mode === mode && r.version === buildVersions.get(build)),
       file,
     );
     return data;
@@ -247,7 +251,7 @@ export function collect(root, label, build, soakLabel = 'soak') {
     idle: cpu,
     soak: stressReport(get(soakLabel, 'soak', false)),
   };
-  if (build === 918) {
+  if (build !== 917) {
     for (const p of profile.projects) {
       assert(p.names.all > 0 && p.names.all === p.names.found && p.names.partial === 0);
       assert(p.cold.full > 0 && p.cold.full === p.cold.time.n && p.hot.full === p.hot.time.n);
@@ -262,7 +266,8 @@ export function collect(root, label, build, soakLabel = 'soak') {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [dir, label = 'round1', soak = 'soak'] = process.argv.slice(2);
   assert(dir, 'Usage: node benchmarks/workspace918/compare.mjs RESULTS_DIR [PREFIX] [SOAK_PREFIX]');
-  const profiles = [917, 918].map((build) => collect(dir, label, build, soak));
+  const pair = existsSync(join(dir,label+'-beta1-cold.jsonl')) ? [919, 'beta1'] : [917, 918];
+  const profiles = pair.map((build) => collect(dir, label, build, soak));
   if (profiles.every((p) => p.soak)) {
     const comparison = compareCycles(profiles.map((p) => p.soak));
     profiles.forEach((p, i) => {

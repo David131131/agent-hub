@@ -11,7 +11,7 @@ export async function interact({ api, lag, wait, write, base, version, metrics }
   const status = '[data-ade-search] [role="status"]';
   const marker = 'textarea[aria-label=消息]:not(:disabled)';
   const title = (n) => 'button[title="' + location(base, n) + '"]';
-  const current = version === '0.9.18';
+  const current = version !== '0.9.17';
   const pick = async (n) => {
     const start = performance.now();
     await click(title(n));
