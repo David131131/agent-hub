@@ -133,16 +133,15 @@ export function BoardView({
   const pct = Math.round(finished.length / tasks.length * 100);
 
   const maxWave = Math.max(...tasks.map((t) => t.waveIndex), 0);
-  const waveGroups = Array.from({ length: maxWave + 1 }, (_, idx) => ({
-    key: `wave-${idx}`,
-    label: tr("第 {0} 批", idx + 1),
-    sub: tr("{0} 项任务", tasks.filter((t) => t.waveIndex === idx).length),
-    items: tasks.filter((t) => t.waveIndex === idx),
-  }));
+  const taskCount = (n:number) => n===1 ? tr("1 项任务") : tr("{0} 项任务",n);
+  const waveGroups = Array.from({ length: maxWave + 1 }, (_, idx) => {
+    const items = tasks.filter(t=>t.waveIndex===idx);
+    return {key: `wave-${idx}`,label:tr("第 {0} 批",idx+1),sub:taskCount(items.length),items};
+  });
 
   const waiting = [...queued, ...running, ...merging].filter(isWaiting);
   const statusGroups = [
-    ...(help.length ? [{ key:'help', label:tr("协助请求"), sub:help.length+tr(" 项任务"),items:help }] : []),
+    ...(help.length ? [{ key:'help', label:tr("协助请求"), sub:taskCount(help.length),items:help }] : []),
     ...(waiting.length ? [{ key: 'paused', label: tr("暂停与等待"), sub: tr("暂停 / 受阻 / 重试"), items: waiting }] : []),
     { key: 'queued', label: tr("待执行"), sub: tr("排队或等待依赖"), items: queued.filter(t => !isWaiting(t)) },
     {
@@ -193,7 +192,7 @@ export function BoardView({
           aria-label={tr("任务进度")}
           aria-valuenow={finished.length}
           aria-valuemax={tasks.length}
-          aria-valuetext={finished.length + tr(" 项已结束，") + doneCount + tr(" 项完成")}
+          aria-valuetext={tr("{0} 项已结束，{1} 项完成", finished.length,doneCount)}
         >
           <div
             className={
@@ -375,7 +374,7 @@ export function BoardView({
                   <div className="flex items-center gap-2 min-w-0">
                     <Layers className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                     <h3 className="text-[12.5px] font-semibold text-ink truncate">{col.label}</h3>
-                    <span className="font-mono text-[11px] text-ink-muted tabular-nums">{col.items.length}</span>
+                    {groupMode!=='waves' && <span className="font-mono text-[11px] text-ink-muted tabular-nums">{col.items.length}</span>}
                   </div>
                   <span className="text-[11px] text-ink-muted truncate">{col.sub}</span>
                 </header>

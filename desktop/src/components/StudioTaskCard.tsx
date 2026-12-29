@@ -13,6 +13,11 @@ import { activityDetails, controlWait, diagnostic, pendingRetry, quietAfterMs, s
 
 export type RenderTaskControls = (taskId: string) => ReactNode;
 
+function retryLabel(times:number) {
+  if (!times) return tr("重试前已停止");
+  return times===1 ? tr("已自动重试 1 次") : tr("已自动重试 ") + times + tr(" 次");
+}
+
 interface Props {
   record: LiveTaskRecord;
   help?: Card;
@@ -33,11 +38,11 @@ function ActivityTrail({ details }: { details: ReturnType<typeof activityDetails
     <details onToggle={e => setOpen(e.currentTarget.open)} className="group/trail min-w-0 text-[11px] text-ink-secondary">
       <summary className="flex items-center gap-1.5 cursor-pointer hover:text-ink list-none" title={tr("展开最近活动和文件")}>
         <ChevronRight size={12} className="shrink-0 group-open/trail:rotate-90" />
-        <span className="shrink-0">{toolSteps.length ? tr("近期工具记录 ") + toolSteps.length + tr(" 条") : tr("最近活动")}</span>
+        <span className="shrink-0">{toolSteps.length ? (toolSteps.length===1 ? tr("近期工具记录 1 条") : tr("近期工具记录 {0} 条", toolSteps.length)) : tr("最近活动")}</span>
         {!!files.length && (
           <>
             <FileCode2 size={12} className="ml-1 shrink-0" />
-            <span className="shrink-0">{files.length}{tr(" 个文件")}</span>
+            <span className="shrink-0">{files.length===1 ? tr("1 个文件") : files.length + tr(" 个文件")}</span>
             <span className="truncate font-mono text-ink-muted" title={files[0]}>{files[0]}</span>
           </>
         )}
@@ -56,7 +61,7 @@ function ActivityTrail({ details }: { details: ReturnType<typeof activityDetails
                 <time className="text-ink-muted tabular-nums shrink-0">
                   {new Date(step.time).toLocaleTimeString(language(), { hour12: false })}
                 </time>
-                <span>{agentMeta(step.agent).shortName} · {step.label}</span>
+                <span>{agentMeta(step.agent).shortName} · {tr(step.label)}</span>
               </li>
             ))}
           </ol>
@@ -82,7 +87,7 @@ export function StudioTaskCard({ record: r, help, waiting, compact, now, onOpen,
   const action = help
     ? help.verification?.status === 'failed' ? help.verification.message : help.query.reason || help.query.question
     : phase ? control?.reason || problem
-    : waiting || problem || (r.status === 'merging' ? r.mergeDetail : details.latest?.label);
+    : waiting || problem || (r.status === 'merging' ? r.mergeDetail : details.latest && tr(details.latest.label));
   const controls = renderTaskControls?.(r.task.id);
   return (
     <div
@@ -136,7 +141,7 @@ export function StudioTaskCard({ record: r, help, waiting, compact, now, onOpen,
       </p>}
       {!retry && !!r.retries?.length && (
         <p className="text-[11px] text-ink-muted">
-          {r.retries.some(item => item.started) ? tr("已自动重试 ") + r.retries.filter(item => item.started).length + tr(" 次") : tr("重试前已停止")}
+          {retryLabel(r.retries.filter(item=>item.started).length)}
         </p>
       )}
       {handoff && <p className="text-[11px] text-warn">{tr("接力 · ")}{r.handoffHistory!.map(h => agentMeta(h.fromAgent).shortName + ' → ' + agentMeta(h.toAgent).shortName).join(' · ')}</p>}

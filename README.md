@@ -1,84 +1,92 @@
-# Agent Hub
+<h1 align="center">Agent Hub</h1>
 
-在一个桌面应用里使用 Codex、Claude Code、Gemini、DeepSeek、Kimi Code 和本地模型。你可以让本地模型先做分析，也可以确认计划后，交给执行成员改文件、跑测试。打开看板就能跟踪进度、查看成果。
+<p align="center">
+  <strong>One desktop workspace for your coding agents.</strong><br>
+  Keep native tools and permissions, follow the team in a pixel studio and review changes before accepting them.
+</p>
 
-**[下载最新桌面版](https://github.com/David131131/agent-hub/releases/latest)** · [接入自己的 Agent](#接入自己的-agent) · [第一次使用](#第一次使用) · [详细指南](docs/GUIDE.md)
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="https://github.com/David131131/agent-hub/releases/latest"><strong>Download stable</strong></a> ·
+  <a href="#first-project">Quick start</a> · <a href="#connect-your-agents">Connect an agent</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-**[v0.9.16 自测与验收](docs/VALIDATION.md)**　工作会话可查看输入变化和重复检查，保留各家 Agent 的原生工具、权限与推理设置。可选择在开发中对静态首页做一次本机集中抽查，默认关闭。支持从当前候选带摘要新开会话。此版本可从源码构建。
+![Pine Radio in the pixel studio. Claude and Gemini finished layout and search. Codex and DSH are working on playback and keyboard tests.](docs/images/showcase/studio-en.png)
 
-**[v0.9.14 自动交接和本机验收](docs/HANDOFF_VERIFICATION.md)**　让 Gemini 参考草图生成主视觉，再交给 Codex、Claude Code 或 Gemini 开发。符合条件时可以一次核对生图和开发分工。图片已保存时，恢复原计划无需重画。桌面端可离线抽查静态网页的七种尺寸、播放与频道切换。
+*An offline demo in the development build. The tasks and files are fictional.*
 
-**[v0.9.13 多模态开发工作区](docs/MULTIMODAL_WORKSPACE.md)**　在聊天里输入 @，从素材库选择图片、音乐、文档或视频。可以让 Gemini 参考草图生成主视觉，再让 Codex 把新图接到首页。先在对话里看图，核对执行成员和素材后再开始开发。当前功能可从源码构建体验。
+**One account is enough.** Work directly with one agent or ask the **Lead** to propose a plan. Review the assignments, permissions and write location. In the **pixel studio**, select a member’s name to see the task, inspect activity or respond to a request. You can even [give one provider two roles](docs/GUIDE.md#在一个项目里设置多个成员) that share an account’s quota.
 
-**[v0.9.12 多文件工作区](docs/WORKSPACE.md)**　从当前源码构建桌面端后，在聊天右上角点「文件」或按 ⌘P / Ctrl+P。可以一边看像素工作室，一边编辑项目文件、对照候选改动，或把选中的几行代码加入当前成员的草稿。下载版以发布页标注的版本为准。
+## Download
 
-**v0.9.1 用量与工作汇报**　聊天先展示改动、检查结果和需要你处理的事，原始汇报可以展开。[用量中心](docs/USAGE.md)可以查看每次调用的明细，并为一次委托设置 Token 提醒。项目列表现在支持按名称和路径搜索。
+[Download a stable desktop package](https://github.com/David131131/agent-hub/releases/latest) from **Assets**. The app includes its runtime. No clone, build or separate Node.js installation is needed for the packaged app.
 
-在主对话里给出目标，点[交给 Lead 协调](docs/GUIDE.md#交给-lead-协调)，核对分工后让一位或两位成员在独立工作会话中开发。你可以沿用原生会话，也可以带着候选版本摘要新开会话。确认采纳后才更新项目。
-
-在「账号 → 官方 Agent」可以管理连接开关。点击开关即可检查安装与登录状态，按提示在系统浏览器完成授权。只有点击「开始测试」才会发送测试消息。[了解各家连接方式](docs/GUIDE.md#账号与额度说明)。
-
-你还可以从一段[工作会话邀请另一位成员](docs/GUIDE.md#邀请另一位成员协作)。例如，让两个 Codex 会话分别写功能和测试，再把选中的差异交给 Gemini 独立评审。各家原生 Agent 使用自己的 CLI 和工具。两份改动可以先组合、检查与预览，确认采纳后才更新项目。
-
-## 下载与安装
-
-直接下载安装包即可，无需克隆仓库、编译源码或手动安装 Node.js。首次打开后，按向导连接自己的账号。
-
-| 你的电脑 | v0.9.1 直接下载 | 安装方法 |
-| --- | --- | --- |
-| Mac（Apple 芯片） | [下载 DMG](https://github.com/David131131/agent-hub/releases/download/v0.9.1/Agent-Hub-0.9.1-mac-arm64.dmg) | 打开 DMG，将 Agent Hub 拖到「应用程序」。 |
-| Windows 11 x64（测试版） | [下载安装程序](https://github.com/David131131/agent-hub/releases/download/v0.9.1/Agent-Hub-0.9.1-win-x64-Setup.exe) · [免安装 ZIP](https://github.com/David131131/agent-hub/releases/download/v0.9.1/Agent-Hub-0.9.1-win-x64.zip) | 运行安装程序，或完整解压 ZIP 后打开 `Agent Hub.exe`。 |
-
-在[发布页](https://github.com/David131131/agent-hub/releases/latest)下载时，请在 **Assets** 中选择对应的安装包。`Source code` 是源码。Mac 版尚未通过 Apple 公证，Windows 版尚未签名，请核对下载来源和同一版本的 `SHA256SUMS`。
-
-从 v0.8.2 升级后，你可以在 Lead 工作时单独咨询其他成员，把选中的回答带回主对话草稿，或为某个成员开一段独立的工作会话。桌面应用修复前会先检查复验环境，同一份候选改动可以再次复验。
-
-旧项目首次打开时，请核对资料导入提示，并在发消息前确认项目团队、预算和「仅本地」设置。
-
-## 接入自己的 Agent
-
-首次打开会出现连接向导。以后可以从左侧「账号」管理连接，或重新打开向导。下面是 v0.9.1 的步骤，旧版安装包的按钮可能不同。
-
-1. **选中一个 Agent 并打开开关**。已安装且登录的账号可以直接使用。
-2. **按提示连接**。安装官方工具需要你确认。需要登录时，在系统浏览器完成授权，再回到 Agent Hub 查看状态。Gemini 首次安装请按 Google 官方指南操作。
-3. **单独测试**。点击该成员的「测试连接」，核对目标后点「开始测试」。这条请求可能消耗额度。成功后点「开始使用」或「进入对话」。
-
-关闭开关会暂停这台电脑上所有项目对该服务的新调用和额度刷新。已发出的请求可能继续执行。账号登录、项目团队和已有会话都会保留。
-
-| 选择哪个 Agent | 如何连接 |
+| Platform | Package and setup |
 | --- | --- |
-| Codex | 选择「用 ChatGPT 登录」，使用自己的 ChatGPT 账号。 |
-| Claude Code | 在浏览器中完成 Claude 官方登录。 |
-| Gemini（Antigravity） | 按官方指南安装 Antigravity，再通过浏览器登录 Google 账号。 |
-| DeepSeek Harness（DSH） | 点「配置密钥」并确认将密钥明文保存到本机 DSH 用户目录。[查看详细步骤](docs/GUIDE.md#接入-deepseek) |
-| Kimi Code | 在向导中安装新版 Kimi Code，在官方网页授权。若显示一次性代码，请在授权页输入。 |
-| 千问、MiniMax、GLM、Grok、豆包 | 在「账号 → 云端 API」选择服务商和区域，填写模型 ID 和对应的标准 API 密钥，保存后单独测试。[连接说明](docs/MODELS.md#云端-api) |
-| Ollama / LM Studio | 在本机启动服务，进入「账号 → 本地模型」检测连接，选择并测试模型。 |
-| 自定义 API | 在「账号 → 自定义 API」填写兼容 Chat Completions 的 HTTPS 基础地址、模型 ID 和密钥。 |
+| Apple silicon Mac | Open `-mac-arm64.dmg`, drag **Agent Hub** to **Applications**, then launch it there. |
+| Windows 11 x64 · experimental | Run `-win-x64-Setup.exe` or fully extract `-win-x64.zip` before opening `Agent Hub.exe`. [Windows guide](docs/WINDOWS.md) |
 
-在「团队」中勾选成员并指定负责人。Codex、Claude Code、Gemini 和 DSH 继续使用各自的官方工具。Kimi Code 和内置云端 API 保留只读角色。通过 Ollama、LM Studio 或自定义 API 连接没有自家 Agent 的独立模型后，可以在桌面端项目团队里[验证并启用 Hub 工具](docs/MODELS.md#双引擎与项目授权)，让它在隔离副本中修改文件、运行检查，最后由你审阅。
+Check the package name, signature notes and checksum on the same release. If the checksum differs, stop. Availability and features depend on the release.
 
-测试模型会发送一次简短请求，可能消耗少量额度。DeepSeek API、云端 API 和自定义接口可能单独计费。请勿把密码、验证码或密钥发到聊天里。
+**Beta** · [Beta 2 notes and known issues](docs/BETA_2.md) describe work in progress. When a public test package is available, look for **Pre-release** on the [releases page](https://github.com/David131131/agent-hub/releases). Back up projects and settings before switching builds. [Run from source](#run-from-source) to try development changes.
 
-## 第一次使用
+## First project
 
-1. 在「新建 / 导入项目」中填写项目名。目录留空即可新建，也可以选择已有的本地文件夹。以后点左侧「我的项目」旁的 **＋** 就能添加项目。
-2. 打开右上角 **「团队」**，勾选刚连接的 Agent，把它设为「负责人 · Lead」。只用一个账号时，取消勾选其他成员，再点「保存团队」。
-3. 在对话里试试下面这条需求。
+1. **Explore offline.** In builds with the first-run guide, choose **Create sample project** and select a location outside an existing repository. Preview **Focus Garden**, enable interaction and start the timer. The sample works without a model or account. Or choose **Open existing project** for a folder you trust.
+2. **Connect a member.** In the guide or **Accounts**, enable Codex or Claude Code, follow the installation and sign-in prompts, then test the connection. Confirming a test sends one short request and may use quota. In **Team**, enable the connected member and save.
+3. **Change a copy.** Choose the member and **Edit a copy**. Try this request in Focus Garden.
 
-   > 帮我做一个个人主页，包含自我介绍、三个作品和联系方式。用一个可以直接打开的 HTML 文件实现，先给我看计划。
+   > Add a dark theme switch. Keep the timer running and the task list intact when I switch themes. Check the layout at phone width.
 
-4. 检查计划和分工，点 **「执行计划」**。在「看板」查看进度。遇到需要你选择或补充资料的地方，回到对话回答即可。
-5. 完成后点 **「查看成果」**。如果显示「等待你采纳」，点「审阅改动」，确认后再点「采纳全部改动」。原目录模式会直接修改文件。
+4. **Review the result.** Preview the candidate, toggle the theme twice and inspect the diff. Ask for revisions in the same session or accept the changes. In-place execution and manual saves to project files write directly to the original. Keep a backup.
 
-### 只有一个账号，也能分工吗？
+[First run](docs/FIRST_RUN.md) · [Resume tomorrow](docs/BETA_1.md#everyday-development) · [Review and rollback](docs/GUIDE.md#审阅改动与回滚)
 
-可以。在「团队 → 添加成员」中选择 Codex，分别添加「后端」和「测试」。展开「按任务类型指定优先成员」，指定各自的任务，再点「保存团队」。两个成员使用独立会话，共享账号额度。
+## Connect your agents
 
-如果你想接入列表之外的自研 Agent，目前需要编写适配器。详见[接入自研工具](docs/GUIDE.md#接入自研工具)。
+| Connection | What it can do |
+| --- | --- |
+| **Codex, Claude Code, Gemini (Antigravity), DeepSeek Harness (DSH)** | Plan, edit and test with each provider’s own CLI, tools and permissions. [Session resume and live input](docs/NATIVE_SESSIONS.md) depend on the CLI and version. |
+| **Kimi Code** | Read-only consultation and review through its official CLI. |
+| **Qwen, MiniMax, GLM, Grok, Doubao** | Chat, plan and review through the [built-in cloud API connections](docs/MODELS.md#云端-api). |
+| **Ollama, LM Studio, custom HTTPS API** | Read-only by default. Eligible standalone models can edit isolated copies after [tool verification and project approval](docs/MODELS.md#双引擎与项目授权). |
 
-## 更多帮助
+<details>
+<summary><strong>Sign-in, privacy and costs</strong></summary>
 
-- [Windows 安装与常见问题](docs/WINDOWS.md) · [账号与额度](docs/GUIDE.md#账号与额度说明) · [用量与预算](docs/USAGE.md) · [项目记忆与存储管理](docs/MEMORY.md) · [权限设置](docs/GUIDE.md#在左下角选择-agent-权限)
-- [团队与并行工作](docs/GUIDE.md#项目团队与并行工作) · [附件与媒体创作](docs/GUIDE.md#发送附件与创作媒体) · [审阅与回滚](docs/GUIDE.md#审阅改动与回滚) · [桌面验收与人工接管](docs/GUIDE.md#桌面验收与人工接管)
-- [命令行用法](docs/GUIDE.md#命令行版) · [配置文件](docs/GUIDE.md#配置) · [从源码运行](docs/GUIDE.md#从源码运行) · [开发计划](docs/PLAN.md)
+- Codex uses your ChatGPT account. Claude Code and Gemini use their providers’ sign-in flows. Follow Google’s installation instructions for Antigravity. Kimi Code may show a one-time code for its authorization page.
+- DSH uses a separately billed DeepSeek API key. Confirming setup stores the key **in plain text** in your local DSH configuration. [DSH setup](docs/GUIDE.md#接入-deepseek)
+- For local models, start your Ollama or LM Studio server and select a model under **Accounts**. A custom endpoint needs a Chat Completions-compatible HTTPS base URL, model ID and key.
+- Cloud features may send project content to the selected provider and incur charges. **Local only** restricts the project’s model requests to verified local models. **Prefer local** allows cloud fallback. Updates and connection checks can still use the network. [Model routing](docs/MODELS.md#按项目决定推理位置)
+- Keep credentials out of chat. Before opening an existing project, review its team, permissions, budget and imported context. Disabling a connection pauses new calls across projects on this machine. Requests already sent may finish.
+
+</details>
+
+## Help and privacy
+
+In builds with **Settings → Help & feedback**, preview and edit a local summary. Copy it or save a text file only if useful. Opening GitHub leaves the summary on your device. Paste only what you intend to make public. **Privacy & data** shows local storage and which items are eligible for cleanup.
+
+[Report a bug](https://github.com/David131131/agent-hub/issues/new?template=bug_report.yml) · [Suggest a feature](https://github.com/David131131/agent-hub/issues/new?template=feature_request.yml) · [Report security issues privately](SECURITY.md) · [Privacy](PRIVACY.md)
+
+## Run from source
+
+With Node.js 20 or newer and npm, run these commands from the repository root.
+
+```sh
+npm ci
+npm ci --prefix desktop
+npm run desktop:web
+```
+
+The browser demo uses sample data. For the Electron app with real local projects and your configured agents, replace the last command with `npm run desktop:dev`.
+
+## Explore further
+
+Most technical guides are in Simplified Chinese.
+
+- [User guide](docs/GUIDE.md) · [Lead coordination](docs/GUIDE.md#交给-lead-协调) · [Usage and budgets](docs/USAGE.md) · [Permissions](docs/GUIDE.md#在左下角选择-agent-权限)
+- [File editor](docs/WORKSPACE.md) · [Media](docs/MULTIMODAL_WORKSPACE.md) · [Checks](docs/VALIDATION.md) · [Preview](docs/GUIDE.md#成果中心与试运行) · [Memory](docs/MEMORY.md)
+- [CLI](docs/GUIDE.md#命令行版) · [Custom tools](docs/GUIDE.md#接入自研工具) · [Project plans](docs/PLAN.md)
+
+[Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [MIT license](LICENSE) · [Third-party notices](docs/THIRD_PARTY_NOTICES.md)

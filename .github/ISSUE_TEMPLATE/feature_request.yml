@@ -1,0 +1,27 @@
+name: Feature request · 功能建议
+description: Describe a workflow you want to improve · 描述你希望改进的使用流程
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing issues](https://github.com/David131131/agent-hub/issues) first. Use fictional examples. Keep secrets, paths and project content private. For security reports use [SECURITY.md](https://github.com/David131131/agent-hub/blob/main/SECURITY.md).
+        请先搜索已有反馈，使用虚构示例。不要公开凭证、路径或私有项目内容。安全问题请按安全说明私下反馈。
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do? · 你想完成什么？
+      description: Where do you get stuck today? 哪一步让你感到不便？
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a good outcome look like? · 预期体验是什么？
+      description: Give one concrete example, including what should still require confirmation. 请举例说明，并指出哪些操作仍应由用户确认。
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Alternatives or constraints · 替代方案或限制
+      description: Mention the platform or agent if relevant. 如有平台、成员或无障碍需求，请在这里说明。
