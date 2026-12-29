@@ -1,3 +1,4 @@
+import { useTransferBoundary } from './inspection/useTransferBoundary';
 import { tr } from '../i18n/index.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -29,6 +30,7 @@ type Props = {
   close: () => void;
   onFeedback?: DeliverablesProps['onFeedback'];
   allowChecks?: boolean;
+  screenshotTarget?:string;
   onAttach?: (file: File, stillCurrent: () => boolean) => void | Promise<void>;
   onPin: (file: Blob, name: string) => void;
 };
@@ -42,7 +44,7 @@ const sizes = [
 const message = (e: unknown) =>
   String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
-export function WebPreview({ source, name, dev, electron, close, onAttach, onPin, onFeedback, allowChecks = true }: Props) {
+export function WebPreview({ source, name, dev, electron, close, onAttach, screenshotTarget, onPin, onFeedback, allowChecks = true }: Props) {
   const api = window.agentHub! as NonNullable<typeof window.agentHub> & DevPreviewClient & CheckClient;
   const { dir, runId } = source;
   const area = useRef<HTMLDivElement>(null);
@@ -71,12 +73,13 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
   const busy = !waiting && !ready && !error;
   // A capture belongs to the exact mounted page and viewport. Even switching
   // back to the original device must not admit a late screenshot.
+  const committed=useTransferBoundary();
   const generation = useRef(0);
   const inFlight = useRef<symbol | undefined>(undefined);
   useLayoutEffect(() => {
     generation.current++;
     return () => { generation.current++; };
-  }, [dir, runId, name, ready, device, attempt, interactive, checking]);
+  }, [dir, runId, name, ready, device, attempt, interactive, checking, screenshotTarget, width, logs]);
 
   useEffect(() => {
     setReady('');
@@ -166,6 +169,7 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
         if (current()) setSaved(saved);
       } else {
         const bytes = await api.capturePage!(ready);
+        await committed();
         if (!current()) return;
         const file = new File([new Uint8Array(bytes)], 'Agent-Hub-' + Date.now() + '.png', { type: 'image/png' });
         if (action === 'pin') onPin(file, name + ' · ' + sizes[device].name);
@@ -270,13 +274,16 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
                   <Button
                     size="sm"
                     disabled={capturing}
-                    title={tr("截图附到当前对话草稿，不自动发送")}
+                    title={screenshotTarget || tr("截图附到当前对话草稿，不自动发送")}
                     onClick={() => void capture('attach')}
                   >
                     <MessageSquarePlus size={14} />
                     {tr("附到聊天")}
                   </Button>
                 )}
+                {onAttach && screenshotTarget && <span className="max-w-full truncate text-ink-secondary text-[11px]" title={screenshotTarget}>
+                  {screenshotTarget}
+                </span>}
               </>
             )}
           </>

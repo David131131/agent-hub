@@ -35,8 +35,9 @@ function Counts({ files }: { files: ChangeFile[] }) {
   );
 }
 
-export function FilePatchView({ id, file, task, client=window.agentHub, range }: {
+export function FilePatchView({ id, file, task, client=window.agentHub, range, onMismatch }: {
   id: string; file: ChangeFile; task?: string;
+  onMismatch?:()=>void;
   range?: Pick<ChangeList, 'base' | 'head'>;
   client?: Pick<import('../shared/client').HubClient, 'filePatch'>;
 }) {
@@ -49,8 +50,12 @@ export function FilePatchView({ id, file, task, client=window.agentHub, range }:
     let alive = true;
     void client!.filePatch!(id, file.name, task)
       .then((p) => {
-        if (alive) set(matchesPatch(range, p) ? { scope, patch: p } :
-          { scope, error: tr("版本已变化，请刷新后重新核对。") });
+        if (!alive) return;
+        if (matchesPatch(range, p)) set({ scope, patch:p });
+        else {
+          onMismatch?.();
+          set({ scope, error: tr("版本已变化，请刷新后重新核对。") });
+        }
       })
       .catch((e) => {
         if (alive) set({ scope, error: e.message });
@@ -83,7 +88,7 @@ export function FilePatchView({ id, file, task, client=window.agentHub, range }:
         </div>
       )}
       <div className="flex-1 overflow-auto select-text py-2" tabIndex={0} aria-label={tr("逐行差异")}>
-        <div className="w-full font-mono text-[12.5px] leading-[22px]">
+        <div data-file-material="" className="w-full font-mono text-[12.5px] leading-[22px]">
           {rows.map(({ line, before, after, kind }, i) => (
             <div
               key={i}
@@ -139,7 +144,8 @@ function ReviewContent({ id, delivery: d, initialTask, initialFile, close, onCha
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const pending = d.outcome === 'pending';
-  const checks = checkEvidence(d.verification.checks, d.verification.status);
+  const checks = checkEvidence(d.verification.checks ?? [], d.verification.status);
+  const [mismatch,markMismatch]=useState(false);
   const deciding = useRef(false);
   const { recovery, recheck } = useReviewRecovery(id, pending || d.published);
   const range = d.comparison!;
@@ -168,6 +174,7 @@ function ReviewContent({ id, delivery: d, initialTask, initialFile, close, onCha
   }, [task, id, range.head, range.base]);
   const files = list?.files.filter((f) => f.name.toLowerCase().includes(query.trim().toLowerCase())) ?? [];
   const missing = !!(selected && list && !list.files.some((f) => f.name === selected));
+  const blocked=checks.failed || mismatch || missing;
   const current = files.find((f) => f.name === selected) ?? (missing && !query ? undefined : files[0]);
   const position = current ? files.indexOf(current) : -1;
   const activeFile = useRef<HTMLButtonElement>(null);
@@ -183,7 +190,7 @@ function ReviewContent({ id, delivery: d, initialTask, initialFile, close, onCha
     setTask(value);
   };
   const decide = async (action: ReviewAction) => {
-    if (busy || deciding.current || (action==='accept' && checks.failed)) return;
+    if (busy || deciding.current || (action==='accept' && blocked)) return;
     deciding.current = true;
     setBusy(true);
     setError('');
@@ -340,7 +347,7 @@ function ReviewContent({ id, delivery: d, initialTask, initialFile, close, onCha
                     </Button>
                   </div>
                 </div>
-                <FilePatchView key={JSON.stringify([id, task, current.name])} id={id} file={current} task={task} range={list} />
+                <FilePatchView key={JSON.stringify([id, task, current.name])} id={id} file={current} task={task} range={list} onMismatch={()=>markMismatch(true)} />
               </>
             ) : (
               <div className="m-auto text-ink-muted">
@@ -368,6 +375,7 @@ function ReviewContent({ id, delivery: d, initialTask, initialFile, close, onCha
               <span className="text-warn">{recovery.reason}</span>
             ) : pending ? (
               <>
+                {mismatch && <strong className="text-err mr-2">{tr("版本已变化，请刷新后重新核对。")}</strong>}
                 {!checks.passed && <strong className={checks.failed ? 'text-err mr-2' : 'text-warn mr-2'}>{checks.label}</strong>}
                 {range.incomplete ? <strong className="text-warn mr-2">{tr("部分任务未完成")}</strong> : null}
                 {tr("原项目尚未更新。采纳会应用全部改动。")}
@@ -391,7 +399,7 @@ function ReviewContent({ id, delivery: d, initialTask, initialFile, close, onCha
                 <Button
                   key={action}
                   variant={action === 'accept' ? 'primary' : 'secondary'}
-                  disabled={busy || (action==='accept' && checks.failed)}
+                  disabled={busy || (action==='accept' && blocked)}
                   onClick={() => void decide(action)}
                 >
                   {action === 'accept'
@@ -410,7 +418,7 @@ function ReviewContent({ id, delivery: d, initialTask, initialFile, close, onCha
                 <Trash2 size={14} />
                 {tr("丢弃")}
               </Button>
-              <Button variant="primary" disabled={busy || !list?.files.length || checks.failed} onClick={() => void decide('accept')}>
+              <Button variant="primary" disabled={busy || !list?.files.length || blocked} onClick={() => void decide('accept')}>
                 <Check size={15} />
                 {busy ? tr("处理中…") : checks.failed ? tr("检查失败，需先修正") : tr("采纳全部改动")}
               </Button>
