@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { app, dialog } from 'electron';
 import { isolatedDesktop } from './isolatedDesktop.mjs';
 import { editorActions } from './editorActions.mjs';
+import { communityIndex } from './communityIndex.mjs';
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -84,6 +85,15 @@ app.once('browser-window-created', (_, win) => {
     writeFileSync(join(out, name + '.png'), (await wc.capturePage()).toPNG());
   };
   const storage = () => js('window.agentHub.performanceSettings({type:"storage"}).then(r=>r.storage)');
+  const cache = communityIndex(profile);
+  const inspect = async () => {
+    const report = await js('window.agentHub.communityStorage({type:"inspect"})');
+    const recovery = report.groups.find((g) => g.group === 'recovery');
+    assert.equal(recovery.count, 2);
+    assert(!recovery.token);
+    assert.doesNotMatch(JSON.stringify(report), /PRIVATE|rules\.ts|state\.ts/);
+    return { busy: report.busy, index: report.groups.find((g) => g.group === 'index') };
+  };
   const drafts = async (n) => {
     for (let i = 0; i < 90; i++) {
       if ((await storage()).drafts === n) return;
@@ -123,6 +133,11 @@ app.once('browser-window-created', (_, win) => {
         const result = await js('window.agentHub.performanceSettings({type:"clearIndex"})');
         assert.equal(result.storage.bytes, 0);
         assert.equal(result.storage.drafts, 2);
+        cache.seed();
+        const { busy, index } = await inspect();
+        assert(busy && index.count > 0 && !index.token);
+        assert(existsSync(cache.index));
+        console.log('PASS unsaved edits block the community cleaner before the interruption.');
         assert.equal(readFileSync(join(dir, 'state.ts'), 'utf8'), '\nexport const count = 1;\n');
         console.log('Off by default, local edit copies enabled, two buffers retained after clearing search cache.');
       } else {
@@ -131,6 +146,32 @@ app.once('browser-window-created', (_, win) => {
           recovery: true,
         });
         await drafts(2);
+        // No live buffer after a crash. Even a confirmed cleanup must preserve the two pending recoveries.
+        const { busy, index } = await inspect();
+        assert(!busy && index?.token && existsSync(cache.index));
+        const previous = dialog.showMessageBox;
+        let asked = 0;
+        try {
+          dialog.showMessageBox = async (...args) => {
+            const options = args.at(-1);
+            assert.match(options.message, /清理本机文件名索引/);
+            assert.equal(options.defaultId, 0);
+            assert.equal(options.cancelId, 0);
+            asked++;
+            return { response: 1 };
+          };
+          const command = JSON.stringify({ type: 'clean', token: index.token });
+          const { result } = await js('window.agentHub.communityStorage(' + command + ')');
+          assert.equal(asked, 1);
+          assert.equal(result.group, 'index');
+          assert(result.removed > 0 && !existsSync(cache.index));
+          assert.equal(readFileSync(cache.keep, 'utf8'), 'KEEP');
+          assert(!(await inspect()).index?.token);
+          await drafts(2);
+          console.log('PASS confirmed index cleanup after restart preserves both recovery copies.');
+        } finally {
+          dialog.showMessageBox = previous;
+        }
         await button('项目文件');
         await click('[data-recovery-shelf] button');
         await until(get('[data-recovery-shelf]') + '?.innerText.includes("rules.ts")');

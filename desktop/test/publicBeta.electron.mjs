@@ -2,7 +2,7 @@
 // never an account, model answer, IPC acknowledgement or storage change.
 import assert from 'node:assert/strict';
 import { app, dialog, shell } from 'electron';
-import { createHash } from 'node:crypto';
+import { communityIndex } from './communityIndex.mjs';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -31,13 +31,8 @@ writeFileSync(prefs,JSON.stringify({language:zh?'zh-CN':'en',claudeQuotaConsent:
 writeFileSync(join(root,'desktop-health.json'), JSON.stringify({events:[{
   issue:'utility',phase:'running',active:3,code:17,at:Date.now(),path:workspace,content:'PRIVATE request',
 }]}));
-const indexDir = join(root,'workspace-index');
-const index = join(indexDir,'b'.repeat(64)+'.names-v1.json');
-const keep = join(indexDir,'unrelated.notes');
-const payload = JSON.stringify([['',{stamp:'a'.repeat(64),count:1,dirs:[],files:['PRIVATE.ts']}]]);
-mkdirSync(indexDir, {mode:0o700});
-writeFileSync(index,createHash('sha256').update(payload).digest('hex')+'\n'+payload,{mode:0o600});
-writeFileSync(keep,'KEEP');
+const { index, keep, seed } = communityIndex(root);
+seed();
 const open=[], network=[], confirmations=[];
 let picked=0,saves=0;
 dialog.showOpenDialog=async()=> (++picked===1?{canceled:true,filePaths:[]}:{canceled:false,filePaths:[workspace]});
