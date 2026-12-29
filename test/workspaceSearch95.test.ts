@@ -4,6 +4,8 @@ import { join, dirname } from 'node:path';
 import { linkSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { projectKey } from '../src/core/projectIdentity.js';
 import { workspacePaths } from '../desktop/electron/workspaces.js';
+import { projectAttention } from '../desktop/src/components/projectAttention.js';
+import { emptyWorkspace } from '../desktop/src/shared/workspace.js';
 import { WorkspaceIndex } from '../desktop/electron/workspaceSearch.js';
 import type { ProjectEntry } from '../desktop/src/shared/types.js';
 import type { WorkRound } from '../desktop/src/shared/workSessions.js';
@@ -32,6 +34,34 @@ function chat(conversationId:string,content:string,index=1) {
   return {conversationId,conversationTitle:'Search sample '+index,liveTasks:[],runWarnings:[],messages:[
     {id:'anchor-'+index,role:'user',content,timestamp:new Date(index*1000).toISOString()}]};
 }
+
+it('offers one verified attention target per project without messages, drafts, running or queued requests',async()=>{
+  const first=project('one'),second={...project('two'),name:first.name}, third=project('three');
+  const entries=[first,second,third];
+  const ids=[randomUUID(),randomUUID(),randomUUID()];
+  for (const [i,p] of entries.entries()) {
+    const id=ids[i];
+    put(join(workspacePaths(p.path).workSessions,id+'.json'),{projectKey:p.projectKey,session:{id,
+      member:{id:'codex',engine:'native',resume:'native',label:'Codex',fingerprint:'f'.repeat(64)},
+      title:'Same task',draft:'DO-NOT-FORWARD-THIS-PRIVATE-TEXT',updated:6000+i,rounds:[]}});
+    put(workspacePaths(p.path).current,chat(randomUUID(),'DO-NOT-FORWARD-THIS-PRIVATE-TEXT',1));
+  }
+  const index=new WorkspaceIndex((_dir,item)=>item.kind==='work' ?
+    item.id===ids[0]?'queued':item.id===ids[1]?'waiting':'running':undefined,async()=>entries);
+  const rows=await index.search({query:'',attention:true});
+  expect(rows.total).toBe(1);
+  expect(rows.rows).toMatchObject([{dir:second.path,status:'waiting',id:ids[1],attention:{type:'waiting'}}]);
+  expect(JSON.stringify(rows)).not.toContain('DO-NOT-FORWARD-THIS-PRIVATE-TEXT');
+  const map=new Map(rows.rows.map(h=>[h.projectKey,h]));
+  expect(projectAttention(first,undefined,map)).toBeUndefined();
+  expect(projectAttention({...first,projectKey:second.projectKey},undefined,map)).toBeUndefined();
+  const ws=emptyWorkspace(second.path);
+  ws.requests=[{id:'need-user',phase:'waiting',created:1,query:{kind:'input',question:'DO-NOT-FORWARD-THIS-PRIVATE-TEXT'},participants:[{agent:'codex',title:'Approval'}]}];
+  const hit=projectAttention(second,ws,map);
+  expect(hit?.attention).toEqual({type:'request',requestId:'need-user'});
+  expect(JSON.stringify(hit)).not.toContain('DO-NOT-FORWARD-THIS-PRIVATE-TEXT');
+  expect(projectAttention(second,{...ws, requests:[]},map)?.id).toBe(ids[1]);
+});
 
 it('searches the correct project, member, message and file without returning drafts or thread metadata',async()=>{
   const one=project('Alpha'),two=project('Beta'),paths=workspacePaths(one.path);

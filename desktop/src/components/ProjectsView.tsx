@@ -1,9 +1,12 @@
 import { tr } from '../i18n/index.js';
+import { useProjectAttention, projectAttention, attentionText } from './projectAttention';
+import type { HubClient } from '../shared/client';
+import type { GlobalSearch } from '../shared/workspaceSearch';
 import { shortSummary } from './assistance/displayState';
 import type { WorkspaceState } from '../shared/types';
 import { PlanReviews } from './PlanReviews';
 import { DeliveryReport } from './DeliveryReport';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronLeft,
@@ -37,7 +40,13 @@ const ACTIVITY_LABEL: Record<Exclude<ProjectActivity, 'idle'>, string> = {
 
 const HISTORY_PAGE_SIZE = 40;
 
+// Retain the list within this window only. Never write queries or paths to storage.
+export interface ProjectListPosition { query:string; pending:boolean; top:number; key?:string; offset?:number }
+
 interface ProjectsViewProps {
+  position?: { current:ProjectListPosition };
+  client?: HubClient;
+  globalSearch?: Pick<GlobalSearch,'open'>;
   projects: ProjectEntry[];
   pins?: ProjectPins;
   currentProject: ProjectEntry | null;
@@ -61,6 +70,7 @@ interface ProjectsViewProps {
 }
 
 export function ProjectsView({
+  client,globalSearch,position,
   projects,
   pins,
   currentProject,
@@ -82,9 +92,43 @@ export function ProjectsView({
   onOpenPath,
   isElectron,
 }: ProjectsViewProps) {
-  const [projectQuery, setProjectQuery] = useState('');
+  const [projectQuery, setProjectQuery] = useState(position?.current.query ?? '');
+  const scroll = useRef<HTMLDivElement>(null);
+  const restoring = useRef(!!position);
   const projectSearchRef = useRef<HTMLInputElement>(null);
-  const filteredProjects = filterProjects(projects, projectQuery);
+  const attention = useProjectAttention(client,globalSearch,projects,!!globalSearch,!!position?.current.pending);
+  const isFiltered = !!globalSearch && attention.enabled;
+  const action = (p:ProjectEntry) => isFiltered ? projectAttention(p,sessions[p.path],attention.index) : undefined;
+  const filteredProjects = filterProjects(projects, projectQuery).filter(p => !isFiltered || action(p));
+
+  useLayoutEffect(() => {
+    if (!position || !scroll.current) return;
+    const node = scroll.current;
+    if (!projects.length || (isFiltered && !attention.ready)) return;
+    if (!restoring.current) return;
+    restoring.current = false;
+    const saved = position.current;
+    if (saved.query !== projectQuery || saved.pending !== isFiltered) return;
+    const anchor = saved.key && Array.from(node.querySelectorAll<HTMLElement>('[data-project-key]'))
+      .find(el => el.dataset.projectKey === saved.key);
+    node.scrollTop = anchor && saved.offset !== undefined
+      ? anchor.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop - saved.offset
+      : saved.top;
+  },[position,projectQuery,isFiltered,attention.ready,projects.length]);
+  useLayoutEffect(() => {
+    if (!position || !scroll.current) return;
+    const node = scroll.current;
+    position.current.query=projectQuery;
+    position.current.pending=isFiltered;
+    return () => {
+      if (restoring.current) return;
+      const edge=node.getBoundingClientRect().top;
+      const anchor=node.scrollTop && Array.from(node.querySelectorAll<HTMLElement>('[data-project-key]'))
+        .find(el => el.getBoundingClientRect().bottom>edge);
+      position.current={query:projectQuery,pending:isFiltered,top:node.scrollTop,
+        ...(anchor ? {key:anchor.dataset.projectKey,offset:anchor.getBoundingClientRect().top-edge} : {})};
+    };
+  },[position,projectQuery,isFiltered]);
 
   const [runFilter, setRunFilter] = useState<'all' | 'current'>('all');
   const [page, setPage] = useState(0);
@@ -140,6 +184,7 @@ export function ProjectsView({
     setRefresh('loading');
     try {
       await onRefresh();
+      attention.refresh.current();
       setRefresh('success');
     } catch {
       setRefresh('failed');
@@ -180,7 +225,7 @@ export function ProjectsView({
   };
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-6">
+    <div ref={scroll} data-project-list="" className="h-full overflow-y-auto px-6 py-6">
       <div className="max-w-[1040px] mx-auto space-y-8">
         {/* Projects section */}
         <section className="space-y-4">
@@ -213,7 +258,8 @@ export function ProjectsView({
             <Loader2 size={14} className="animate-spin" />
             {tr("正在打开 ")}{opening.split(/[\\/]/).filter(Boolean).at(-1)}…
           </p>}
-          <div className="flex items-center gap-2 w-full max-w-sm h-9 pl-3 pr-1 rounded-lg bg-surface border border-line focus-within:border-line-strong">
+          <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2 min-w-[165px] flex-1 max-w-sm h-9 pl-3 pr-1 rounded-lg bg-surface border border-line focus-within:border-line-strong">
             <Search aria-hidden="true" className="w-4 h-4 shrink-0 text-ink-muted" />
             <input
               ref={projectSearchRef}
@@ -240,12 +286,21 @@ export function ProjectsView({
             )}
           </div>
 
+          {globalSearch && <button type="button" aria-pressed={isFiltered}
+            onClick={()=>attention.toggle(!isFiltered)} data-project-attention=""
+            className={`text-[12px] h-8 px-3 rounded-full border cursor-pointer ${isFiltered ?
+              'border-ink-secondary bg-hover text-ink' : 'border-line text-ink-secondary hover:text-ink'}`}>
+            {tr('只看等我处理')}{isFiltered && !attention.loading ? ' · '+filteredProjects.length : ''}
+          </button>}
+          {isFiltered && attention.loading && <Loader2 role="status" aria-label={tr('正在核对项目')} className="animate-spin text-ink-muted" size={14}/>}
+          </div>
+          {isFiltered && attention.warning && <p role="alert" className="text-xs text-warn">{attention.warning}</p>}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {filteredProjects.length === 0 && (
+            {filteredProjects.length === 0 && !(isFiltered && (attention.loading || attention.warning)) && (
               <p role="status" className="col-span-full surface-card rounded-2xl px-5 py-10 text-center text-[13px] text-ink-muted">
                 {projects.length === 0
                   ? tr("暂无项目。打开文件夹或新建项目即可开始。")
-                  : tr("没有匹配的项目。请尝试其他关键词或清空搜索。")}
+                  : isFiltered && !projectQuery ? tr('暂时没有需要你处理的项目。') : tr("没有匹配的项目。请尝试其他关键词或清空搜索。")}
               </p>
             )}
             {filteredProjects.map((proj) => {
@@ -253,7 +308,8 @@ export function ProjectsView({
               const git = active && currentProject.projectKey===proj.projectKey ? currentProject : proj;
               const activity = projectActivities[proj.path] ?? 'idle';
               const isWorking = activity !== 'idle';
-              const requests = shortSummary(sessions[proj.path]?.requests ?? []);
+              const pending = action(proj);
+              const requests = pending ? attentionText(pending) : shortSummary(sessions[proj.path]?.requests ?? []);
               const status = requests || (isWorking ? ACTIVITY_LABEL[activity] : active ? tr("当前项目") : tr("空闲"));
               const folder = proj.path.split(/[\\/]/).filter(Boolean).slice(-2).join('/') || proj.path;
               const details = [
@@ -267,13 +323,13 @@ export function ProjectsView({
               ].filter(Boolean).join(' · ');
               return (
                 <div
-                  key={proj.path}
+                  key={proj.path} data-project-key={proj.projectKey}
                   className={`relative surface-card rounded-2xl ${active ? 'ring-1 ring-ink/25' : ''}`}
                 >
                   <button
                     type="button"
-                    onClick={() => void onOpenProject(proj.path)}
-                    disabled={opening === proj.path}
+                    onClick={() => pending ? void attention.open(pending) : void onOpenProject(proj.path)}
+                    disabled={opening === proj.path || !!(pending && attention.opening)}
                     title={details}
                     aria-current={active || undefined}
                     aria-label={`${active ? tr("重新载入") : tr("打开")}「${proj.name}」 · ${status} · ${folder}`}
@@ -289,8 +345,8 @@ export function ProjectsView({
                       {requests && <span className="text-warn text-[11px] shrink-0">{requests}</span>}
                     </span>
                     <span dir="ltr" className="block mt-1.5 text-[12px] text-ink-muted truncate">{folder}</span>
-                    <span className="block mt-4 text-[11.5px] text-ink-muted tabular-nums">
-                      {proj.lastRunAt ? tr("最近运行 · {0}", formatRelativeTime(proj.lastRunAt)) : tr("暂无运行记录")}
+                    <span className="block truncate mt-4 text-[11.5px] text-ink-muted tabular-nums">
+                      {pending ? [pending.member,pending.title].filter(Boolean).join(' · ') : proj.lastRunAt ? tr("最近运行 · {0}", formatRelativeTime(proj.lastRunAt)) : tr("暂无运行记录")}
                     </span>
                   </button>
                   <div className="absolute top-3 right-3">

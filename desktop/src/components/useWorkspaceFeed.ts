@@ -25,7 +25,7 @@ export function useWorkspaceFeed(client: HubClient, effect: (update: WorkspaceUp
     let active = true;
     const refresh = new Map<string, Pick<WorkspaceUpdate, 'reason'> & { revision: number }>();
     const accept = (update: WorkspaceUpdate) => {
-      if (!active) return;
+      if (!active || (cache.current[update.state.path]?.revision ?? -1) > update.state.revision) return;
       setSessions((prev) => mergeWorkspace(prev, update.state));
       event.current(update);
     };

@@ -66,7 +66,7 @@ export interface HubClient extends GettingStartedClient, PerformanceClient, Refe
   editResult?(runId:string,file:string):Promise<void>;
   resultFolder?(runId:string):Promise<void>;
   testAgent?(agent:AgentId, dir?:string):Promise<AgentSnapshot>;
-  takeNotification?():Promise<import('./notifications.js').NotificationTarget | {action:'new-task'} | undefined>;
+  takeNotification?():Promise<import('./notifications.js').NotificationTarget | {action:'new-task'|'expired'} | undefined>;
   onNotification?(fn:()=>void):()=>void;
   revealFile(runId: string, file: string): Promise<void>;
   getConnections(): Promise<ConnectionSettings>;

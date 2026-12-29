@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterProjects } from '../desktop/src/shared/projectSearch.js';
+import { filterProjects, projectLocationHints } from '../desktop/src/shared/projectSearch.js';
 
 type TestProject = Readonly<{
   id: string;
@@ -120,5 +120,20 @@ describe('filterProjects', () => {
     projects.forEach((project, index) => {
       expect(project).toBe(refs[index]);
     });
+  });
+});
+
+describe('same-name projects', () => {
+  const byPath = (path:string) => ({name:'同名项目',path});
+  it('shows no extra information for unique names and uses the shortest distinguishing parent for twins', () => {
+    expect(projectLocationHints(createProjects()).size).toBe(0);
+    const projects=['/a/x/code','/b/x/code','/c/q/test'].map(byPath);
+    const expected=new Map([['/a/x/code','a/x'],['/b/x/code','b/x'],['/c/q/test','c/q']]);
+    expect(projectLocationHints(projects)).toEqual(expected);
+    expect(projectLocationHints(projects.reverse())).toEqual(expected);
+  });
+  it('uses folders when aliases share a parent, even with mixed Windows separators', () => {
+    const locations=projectLocationHints([{name:'Studio',path:'C:\\work\\design'}, {name:'studio',path:'C:/work/play'}]);
+    expect([...locations.values()]).toEqual(['design','play']);
   });
 });

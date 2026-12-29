@@ -1,3 +1,7 @@
+import { WorkspaceIndex } from '../desktop/electron/workspaceSearch.js';
+import { pointFor, returnNotice, parsePoint } from '../desktop/src/components/consultations/returnPoint.js';
+import { preferences, type Entry } from '../desktop/src/components/consultations/sessions.js';
+import type { ConsultationState } from '../desktop/src/shared/consultations.js';
 import { nextWork } from '../desktop/src/components/workSessions/followUp.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -61,9 +65,24 @@ const save = (text: string, target = id) => work.command(dir, { type: 'draft', i
 it('returns to an accepted version, then starts afresh without forwarding receipts, notes or other drafts', async () => {
   const initial = await phase('Add a theme');
   save(note);
+  const index = new WorkspaceIndex(undefined,async () => [{path:dir,projectKey,name:'Garden',
+    isGit:true,hasLocalConfig:false,hasProjectMd:false,runCount:0,source:'recent' as const}]);
+  const attention=()=>index.search({query:'',attention:true});
+  const entry={key:'work:'+id,page:'work',id} as Entry;
+  const state={projectKey} as ConsultationState;
+  const point=pointFor(entry,state,all());
+  expect(point).toMatchObject({result:initial.id,head:initial.head,phase:'pending'});
+  expect(JSON.stringify(point)).not.toContain(note);
+  const prefs=preferences(JSON.stringify({recent:[entry.key],point}));
+  expect(returnNotice(prefs,entry,state,all())).toBeUndefined();
+  expect(returnNotice(prefs,entry,state,{...all(), members:[]})).toContain('成员');
+  expect(parsePoint({...point,key:'work:../../other'})).toBeUndefined();
+  expect((await attention()).rows).toMatchObject([{id,attention:{type:'review',roundId:initial.id,head:initial.head}}]);
   expect(nextWork(all(), session())).toBeUndefined();
   await projects.decide(dir, initial.id, initial.head!, 'accept');
   await reopen();
+  expect(returnNotice(prefs,entry,state,all())).toContain('采纳');
+  expect((await attention()).total).toBe(0); // Cached session on disk can still say pending.
   const start = nextWork(all(), session())!;
   expect(start).toMatchObject({ source: { phase: 'published', head: initial.head, runId: initial.id } });
   const newest = work.command(dir, start).sessions[0];

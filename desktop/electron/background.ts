@@ -1,13 +1,20 @@
 import { tr } from '../src/i18n/index.js';
 import { basename } from 'node:path';
 import type { QuietTask } from '../src/shared/desktop.js';
-import type { NotificationTarget } from '../src/shared/notifications.js';
+import { requestDestination, requestMatchesTask, type NotificationTarget } from '../src/shared/notifications.js';
 import type { HelpCard, WorkspaceState } from '../src/shared/types.js';
 
 export const quietAfter = 5 * 60_000;
 
 function busyWithHelp(s: WorkspaceState) {
-  return new Set(s.requests?.flatMap((c) => c.participants.map((p) => p.taskId)));
+  const held = new Set<string|undefined>();
+  for (const card of s.requests ?? []) {
+    if (card.repairId || card.phase === 'resuming' || (card.runId && card.runId !== s.runId)) continue;
+    for (const p of card.participants) {
+      if (!p.taskId || requestMatchesTask(s, card.id, p.taskId)) held.add(p.taskId);
+    }
+  }
+  return held;
 }
 export function requestLabel(r: HelpCard) {
   if (r.phase === 'interrupted') return '待恢复';
@@ -24,8 +31,9 @@ export function needsAnswer(c: HelpCard) {
 }
 export function destination(s: WorkspaceState, taskId?: string): NotificationTarget {
   const r = taskId
-    ? s.requests?.find((c) => c.participants.some((p) => p.taskId === taskId))
-    : (s.requests?.find(needsAnswer) ?? s.requests?.[0]);
+    ? s.requests?.find(c => requestMatchesTask(s, c.id, taskId))
+    : (s.requests?.find(needsAnswer) ?? s.requests?.find(request => request.phase !== 'resuming'));
+  if (r && !taskId) return requestDestination(s, r);
   return {
     path: s.path,
     conversationId: s.conversationId,
@@ -39,7 +47,8 @@ export function destination(s: WorkspaceState, taskId?: string): NotificationTar
           !s.liveTasks.length))
         ? 'chat'
         : 'board',
-    ...(r ? { requestId: r.id } : taskId ? { taskId, runId: s.runId ?? undefined } : {}),
+    ...(r ? { requestId: r.id } : {}),
+    ...(taskId ? { taskId, runId: s.runId ?? undefined } : {}),
   };
 }
 
@@ -101,7 +110,7 @@ export function menuProjects(states: WorkspaceState[], quiet: QuietTask[], appro
               tr(requestLabel(r)) +
               ' · ' +
               label(r.participants.map((p) => p.title || p.agent).join('、') || r.query.question),
-            target: { path: s.path, conversationId: s.conversationId, tab: 'chat' as const, requestId: r.id },
+            target: requestDestination(s, r),
           })),
           ...tasks.map((t) => ({
             label:

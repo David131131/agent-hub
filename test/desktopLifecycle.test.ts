@@ -7,6 +7,10 @@ import { SilenceTracker, destination, menuProjects, quietAfter } from '../deskto
 import { getHistoricalRunDetail, readRunLog } from '../desktop/electron/runs.js';
 import { validateIpc } from '../desktop/electron/ipcValidation.js';
 import { applyProgress, transcriptPage } from '../desktop/src/shared/desktop.js';
+import { leadLinkCurrent, resultLinkCurrent, taskNotice } from '../desktop/src/shared/notifications.js';
+import { byTask } from '../desktop/src/components/assistance/displayState.js';
+import type { WorkState } from '../desktop/src/shared/workSessions.js';
+import type { ConsultationState } from '../desktop/src/shared/consultations.js';
 import { emptyWorkspace } from '../desktop/src/shared/workspace.js';
 import type { LiveTaskRecord, WorkspaceState, HelpCard } from '../desktop/src/shared/types.js';
 
@@ -112,6 +116,58 @@ function project(): WorkspaceState {
   };
 }
 describe('background work', () => {
+  it('only links an active request to its actual run, member and task', () => {
+    const ws = project();
+    const link = destination(ws, 'copy');
+    expect(leadLinkCurrent(link,ws)).toBe(true);
+    expect(byTask(ws.requests,ws.runId,ws.liveTasks).get('copy')?.id).toBe('ask');
+    for (const mismatch of [
+      { runId: 'other' }, { repairId: 'different' },
+      { participants: [{ ...card.participants[0], agent:'gemini' as const }] },
+    ]) {
+      const stale = { ...ws, requests: [{ ...card, ...mismatch }] };
+      expect(leadLinkCurrent(link,stale)).toBe(false);
+      expect(byTask(stale.requests,stale.runId,stale.liveTasks).has('copy')).toBe(false);
+      expect(destination(stale, 'copy').requestId).toBeUndefined();
+    }
+    expect(leadLinkCurrent(link, { ...ws, conversationId: 'different' })).toBe(false);
+    expect(leadLinkCurrent({ ...link, requestId:'missing' }, ws)).toBe(false);
+  });
+  it('pins the same assistance request across project, task, menu and notification entry points', () => {
+    const state = project();
+    const actual = destination(state, 'copy');
+    const menu = menuProjects([state], [], new Set())[0];
+    const target = taskNotice({ state, reason: 'assistance' })!.target;
+    expect(menu.items[0].target).toEqual(actual);
+    expect(menu.target).toEqual(actual);
+    expect(target).toEqual(actual);
+    expect(leadLinkCurrent(target, { ...state, runId: 'newer' })).toBe(false);
+    expect(leadLinkCurrent(target, { ...state, requests: [] })).toBe(false);
+    const shared = { ...state, requests: [{ ...card, participants: [
+      ...card.participants, { ...card.participants[0], taskId: 'api' },
+    ] }] };
+    expect(destination(shared).taskId).toBeUndefined();
+    expect(destination(shared).requestId).toBe('ask');
+    const repair = { ...state, requests: [{ ...card, repairId:'different' }] };
+    expect(destination(repair).runId).toBeUndefined();
+    expect(destination(repair).taskId).toBeUndefined();
+    state.requests = [{ ...card, phase: 'resuming' }];
+    expect(taskNotice({ state, reason: 'assistance' })).toBeUndefined();
+    expect(leadLinkCurrent(target, state)).toBe(false);
+  });
+  it('rejects a late result link for the same project path and previous round', () => {
+    const link = { ...destination(project()), projectKey:'p', resultId:'r', workSessionId:'s',
+      head:'h', resultPhase:'pending' };
+    const current = {projectKey:'p', sessions:[{id:'s', rounds:[{id:'r',head:'h',phase:'pending'}]}]} as WorkState;
+    expect(resultLinkCurrent(link,current)).toBe(true);
+    for (const mismatch of [{projectKey:'other'},{resultId:'next'},{head:'old'},{resultPhase:'published'},{workSessionId:'other'}]) {
+      expect(resultLinkCurrent({...link,...mismatch}, current)).toBe(false);
+    }
+    const topic = { ...link, workSessionId:undefined, consultationId:'s', resultPhase:'idle' };
+    const history = {projectKey:'p',topics:[{id:'s',messages:[{id:'r'}],phase:'idle'}]} as ConsultationState;
+    expect(resultLinkCurrent(topic,history)).toBe(true);
+    expect(resultLinkCurrent({...topic, resultId:'old'}, history)).toBe(false);
+  });
   it('keeps project, conversation, request and task identities separate and displays progress', () => {
     const ws = project();
     const [row] = menuProjects([emptyWorkspace('unused'), ws], [], new Set());
@@ -123,6 +179,8 @@ describe('background work', () => {
       path: ws.path,
       conversationId: ws.conversationId,
       requestId: 'ask',
+      taskId: 'copy',
+      runId: 'run',
       tab: 'chat',
     });
     expect(destination(ws, 'api')).toMatchObject({ taskId: 'api', runId: 'run', tab: 'board' });

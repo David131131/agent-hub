@@ -76,7 +76,7 @@ export function attribution(member: ConsultationMember, dir: string) {
 }
 
 export function taskSources(workspace: WorkspaceState) {
-  const requests = byTask(workspace.requests, workspace.runId);
+  const requests = byTask(workspace.requests, workspace.runId, workspace.liveTasks);
   const label = {
     queued: tr("等待调度"), running: tr("执行中"), merging: tr("合并中"), done: tr("已完成"), failed: tr("失败"),
     skipped: tr("已跳过"), 'merge-failed': tr("合并失败"), cancelled: tr("已取消"), held: tr("暂缓交付"),

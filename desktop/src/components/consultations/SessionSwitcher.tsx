@@ -1,3 +1,4 @@
+import { pointFor, returnNotice } from './returnPoint';
 import { ResumeCard } from './ResumeCard';
 import { conversationTitle } from '../../shared/conversations';
 import { language, tr } from '../../i18n/index.js';
@@ -11,7 +12,7 @@ import { SessionSearch } from '../workbench/History';
 import { historyEntry, labels, localMatches } from '../workbench/historyModel';
 import type { ConversationSummary } from '../../shared/types';
 import { createPortal } from 'react-dom';
-import { BriefcaseBusiness, ChevronDown, ChevronRight, History, ListFilter, MessageCircle, Search, Pin, Users } from 'lucide-react';
+import { BriefcaseBusiness, ChevronDown, ChevronRight, History, ListFilter, MessageCircle, Search, Pin, Users, X } from 'lucide-react';
 import type { ConsultationState } from '../../shared/consultations';
 import type { WorkspaceState } from '../../shared/types';
 import type { WorkState } from '../../shared/workSessions';
@@ -54,6 +55,7 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
   },[lead,workspace.conversationId]);
   const key = 'agent-hub:workspace:1:' + state.projectKey;
   const [prefs, set] = useState(() => load(key));
+  const [notice,notify] = useState<{at:string; text:string}>();
   const initialized = useRef(false);
   const [dialog, show] = useState(false);
   const [query, search] = useState('');
@@ -102,6 +104,8 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
     initialized.current = true;
     if (first && !intent.current && shell?.command?.type!=='jump' && shell?.command?.type!=='new') {
       const saved = restore(prefs,entries,workspace.conversationId,work?.projectKey);
+      const text=returnNotice(prefs,saved,state,work);
+      if(text) notify({at:saved?.key ?? current,text});
       if (saved && saved.key !== current) {
         open(saved);
         return;
@@ -115,8 +119,10 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
       const recent=prefs.recent.filter(k=>k.startsWith('lead:') || next.recent.includes(k));
       next.recent=[...new Set(selected ? [current,...recent] : recent)].slice(0,20);
     }
+    next.point=pointFor(selected,state,work);
     save(next);
   }, [ready, entries, current]);
+  useEffect(()=>{if(notice && current!==notice.at)notify(undefined);},[current]);
 
   function choose(entry: Entry, match?:ConversationSummary) {
     const row=match || (entry.page==='lead' && entry.id!==workspace.conversationId ? old.find(r=>r.id===entry.id) : undefined);
@@ -220,6 +226,11 @@ export function SessionSwitcher({dock, pickerActions, waitingForWork, hasWork, w
     cache?.(JSON.parse(snapshot),{total:entries.length,unread:unreadCount,hasPrevious});
   },[snapshot,cache,entries.length,unreadCount,hasPrevious]);
   if (shell) return <>
+    {notice && current===notice.at && <div role="status" data-return-notice=""
+      className="app-no-drag flex items-center justify-between gap-2 mx-3 mt-1 rounded-lg bg-hover pl-3 pr-1 py-1 text-xs text-ink-secondary">
+      <span>{notice.text}</span>
+      <button type="button" className="shrink-0 p-1.5 hover:text-ink" onClick={()=>notify(undefined)} aria-label={tr('收起本次提醒')}><X size={14}/></button>
+    </div>}
     {ready && shell.globalSearch && <ResumeCard {...{entries,prefs,current,workspace,state,work,choose}}/>}
     {dock && createPortal(<div data-session-dock="" data-session-switcher=""
       onPointerEnter={()=>hold(liveOrder.map(e=>e.key))} onPointerLeave={()=>hold([])} className="app-no-drag pl-2 py-1 text-xs">

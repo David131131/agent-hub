@@ -1,5 +1,6 @@
 import { lstat, open, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { deliveryRecord } from '../../src/core/review.js';
 import { projectKey } from '../../src/core/projectIdentity.js';
 import { agentMeta } from '../../src/core/registry.js';
 import { conversationTitle, searchableText } from '../src/shared/conversations.js';
@@ -12,7 +13,7 @@ import { listProjects } from './projects.js';
 
 type Kind = Exclude<WorkspaceHit['kind'],'project'>;
 type Item = { id:string; kind:Kind; title:string; member?:string; status:SearchStatus; updatedAt:number; request?:string };
-type Doc = { item:Item; chunks:{id?:string;text:string;normalized:string}[]; length:number; limited:boolean };
+type Doc = { roundId?:string; attention?:WorkspaceHit['attention']; item:Item; chunks:{id?:string;text:string;normalized:string}[]; length:number; limited:boolean };
 type Entry = {stamp:string; doc:Doc};
 type Scan = {docs:Doc[];incomplete:boolean};
 type Live = (dir:string, item:Item)=>SearchStatus|undefined;
@@ -34,13 +35,24 @@ function extract(raw:string, kind:Kind, key:string, expected?:string):Doc {
     if(text){chunks.push({id,text,normalized:text.toLowerCase()});length+=text.length;}
   }
   let item:Item;
+  let attention:Doc['attention'],roundId:string|undefined;
   if(kind==='lead'){
     const w=parseConversation(raw,expected);
     const agent=w.lead?.activeAgent ?? w.lead?.configuredLead;
     const outcome=w.delivery?.outcome;
+    let plan: (typeof w.messages)[number] | undefined;
+    for(let i=w.messages.length-1;i>=0;i--){
+      const message=w.messages[i];
+      if (message.plan && (!message.planDecision || message.planDecision==='pending')) {plan=message;break;}
+    }
     const status:SearchStatus=w.requests?.length || outcome==='interrupted'?'interrupted':
       outcome==='failed'||outcome==='partial'||w.messages.at(-1)?.isError?'failed':
-      outcome==='pending'||w.messages.some(m=>m.plan && (!m.planDecision||m.planDecision==='pending'))?'review':'idle';
+      outcome==='pending'||plan?'review':'idle';
+    const help=w.requests?.find(r=>!r.repairId && (r.phase==='waiting'||r.phase==='interrupted'));
+    if (help) attention={type:'request', requestId:help.id};
+    else if (plan) attention={type:'plan',roundId:plan.id};
+    else if (outcome==='pending' && w.runId) attention={type:'review',roundId:w.runId,head:w.delivery?.comparison?.head};
+    else if (outcome==='interrupted') attention={type:'interrupted',roundId:w.runId ?? undefined};
     item={id:w.conversationId!,kind,title:conversationTitle(w),member:agent?agentMeta(agent).shortName:undefined,
       updatedAt:Date.parse(w.messages.at(-1)?.timestamp??'')||0,status};
     for(let i=w.messages.length-1;i>=0&&length<1_000_000;i--){
@@ -54,9 +66,13 @@ function extract(raw:string, kind:Kind, key:string, expected?:string):Doc {
     const s=record.session, last=s.rounds.at(-1);
     if(record.projectKey!==key||s.id!==expected)throw Error();
     const phase=last?.phase;
+    roundId=last?.id;
     item={id:s.id,kind,title:s.title,member:agentMeta(s.member.id).shortName,updatedAt:s.updated,
       status:phase==='pending'?(last?.verification==='failed'?'failed':'review'):phase==='failed'?'failed':
         (phase==='interrupted'||(last&&!last.ended && ['confirming','running','waiting','checking','stopping'].includes(phase!)))?'interrupted':'idle'};
+    if (last && phase==='pending' && s.candidateId===last.id && last.head)
+      attention={type:last.verification==='failed'?'failed-check':'review',roundId:last.id,head:last.head};
+    else if (last && item.status==='interrupted') attention={type:'interrupted',roundId:last.id};
     for(const r of [...s.rounds].reverse()){
       add(r.answer); add(r.prompt); add(r.files.join(' '));
       for(const g of r.guidance??[]) if(g.status==='received')add(g.text);
@@ -67,9 +83,10 @@ function extract(raw:string, kind:Kind, key:string, expected?:string):Doc {
     if(record.projectKey!==key||t.id!==expected)throw Error();
     item={id:t.id,kind,title:t.title,member:t.member.name,updatedAt:t.updated,request:t.requestId,
       status:t.phase==='failed'?'failed':t.phase==='interrupted'||t.requestId?'interrupted':'idle'};
+    if (item.status==='interrupted') attention={type:'interrupted',roundId:t.messages.at(-1)?.id};
     for(const m of [...t.messages].reverse()){add(m.text);add(m.files?.join(' '));}
   }
-  return {item,chunks,length,limited};
+  return {item,chunks,length,limited,attention,roundId};
 }
 
 async function regular(file:string){
@@ -165,6 +182,43 @@ export class WorkspaceIndex {
     }
     return {docs,incomplete};
   }
+  // UI filter only. Rank actionable items per project without disclosing any
+  // message text. A historical 'pending' entry is not an approval receipt.
+  private async attention(dir:string,key:string,data:Scan):Promise<WorkspaceHit|undefined> {
+    const ids = new Set<string>();
+    const hits: { hit:WorkspaceHit; rank:number }[] = [];
+    for (const {item,attention,roundId} of data.docs) {
+      const signature = item.kind+item.id;
+      if (ids.has(signature)) continue;
+      ids.add(signature);
+      const live = this.live(dir,item);
+      if (live && !['waiting','interrupted','review'].includes(live)) continue;
+      const action = live==='waiting' ? {type:'waiting' as const,roundId} : attention;
+      if (!action) continue;
+      const review = action.type==='review' || action.type==='failed-check';
+      const status = live ?? (action.type==='plan' ? 'review' : item.status);
+      hits.push({rank:review?2:action.type==='plan'?1:0,
+        hit:{dir,projectKey:key,projectName:'',id:item.id,kind:item.kind,member:item.member,
+          title:item.title,updatedAt:item.updatedAt,status,attention:action,
+          ...(action.type==='plan' && {matchId:action.roundId})}});
+    }
+    hits.sort((a,b)=>a.rank-b.rank || b.hit.updatedAt-a.hit.updatedAt || a.hit.id.localeCompare(b.hit.id));
+    let lookups=0;
+    for (const {hit} of hits) {
+      const pin=hit.attention!;
+      if (pin.type==='review' || pin.type==='failed-check') {
+        if (++lookups>64) { data.incomplete=true; break; }
+        if (lookups%4===0) await new Promise<void>(ok=>setImmediate(ok));
+        try {
+          const {cwd,identity,d}=deliveryRecord(pin.roundId!);
+          if (cwd!==dir || identity!==key || d.outcome!=='pending' || d.published ||
+              (pin.head && d.comparison?.head!==pin.head)) continue;
+        } catch { data.incomplete=true; continue; }
+      }
+      return hit;
+    }
+  }
+
   async search(q:WorkspaceQuery):Promise<WorkspaceResults>{
     const needle=q.query.trim().replace(/\s+/g,' ').toLowerCase();
     const rows:WorkspaceHit[]=[],members=new Set<string>();
@@ -193,6 +247,13 @@ export class WorkspaceIndex {
       const data=loaded[index]!;
       try{if(projectKey(p.path)!==key)throw Error();}catch{incomplete=true;continue;}
       incomplete ||= data.incomplete;
+      if (q.attention) {
+        const attentionScan={...data};
+        const next=await this.attention(p.path,key,attentionScan);
+        incomplete ||= attentionScan.incomplete;
+        if (next) accept({...next,projectName:p.name});
+        continue;
+      }
       const projectMatch=p.name.toLowerCase().includes(needle);
       if(projectMatch)accept({...prefix,kind:'project',id:key,title:p.name,updatedAt:Date.parse(p.lastOpenedAt??'')||0,status:'idle'});
       const ids=new Set<string>();

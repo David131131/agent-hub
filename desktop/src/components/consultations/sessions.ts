@@ -1,4 +1,5 @@
 import { phaseLabelFor } from '../../i18n/phase.js';
+import { parsePoint, type ReturnPoint } from './returnPoint.js';
 import { tr } from '../../i18n/index.js';
 import { pinnedFirst } from '../../shared/pins.js';
 import type { ConsultationState } from '../../shared/consultations.js';
@@ -16,7 +17,7 @@ export type Entry = {
 };
 export type Preferences = {
   pinned: string[]; recent: string[]; seen: Record<string,string>; collapsed: boolean;
-  conversation?: string; workProject?: string;
+  conversation?: string; workProject?: string; point?: ReturnPoint;
 };
 
 export function preferences(raw: string | null): Preferences {
@@ -30,6 +31,7 @@ export function preferences(raw: string | null): Preferences {
       seen: value.seen && typeof value.seen === 'object' ? value.seen : {},
       collapsed: value.collapsed === true,
       conversation: typeof value.conversation === 'string' ? value.conversation : undefined,
+      point: parsePoint(value.point),
       workProject: typeof value.workProject === 'string' ? value.workProject : undefined,
     };
   } catch { return defaults; }

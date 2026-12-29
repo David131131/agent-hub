@@ -1,5 +1,5 @@
 import { tr } from '../i18n/index.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { WorkSessionProps, WorkState } from '../shared/workSessions';
 import { Panel } from './deliverables/Panel';
 import { Button } from './ui/Button';
@@ -14,6 +14,7 @@ export function recipients(state: WorkState, runId: string, owner?:{id:string;he
       throw Error(tr("工作版本已变更，请重新打开对应候选。"));
     const member = state.members.find(m=>m.id===s.member.id && m.fingerprint===s.member.fingerprint);
     return [{id:s.id, head:round.head, projectKey:state.projectKey, runId,
+      member:s.member.id, fingerprint:s.member.fingerprint,
       label:s.member.label+' · '+s.title,
       reason:!member?.images || !s.member.images ? tr("此成员暂不支持截图") : s.blocked || member.blocked}];
   }
@@ -27,12 +28,23 @@ export function recipients(state: WorkState, runId: string, owner?:{id:string;he
     return {
       id,
       head: c.head!,
+      member:s?.member.id, fingerprint:s?.member.fingerprint,
       projectKey: state.projectKey,
       runId,
       label: (index === 0 ? 'A' : 'B') + ' · ' + (s?.member.label ?? tr("已停用")) + ' · ' + (s?.title ?? tr("未找到")),
       reason: !member?.images ? tr("此成员暂不支持截图") : s?.blocked || member.blocked,
     };
   });
+}
+
+export function confirmRecipient(state: WorkState, selection: Evidence, before:ReturnType<typeof recipients>) {
+  const expected=before.find(t=>t.id===selection.id);
+  const current=recipients(state, selection.runId, before.length===1 ? selection : undefined)
+    .find(t=>t.id===selection.id);
+  if (!expected || expected.reason || !current || current.reason || current.projectKey!==selection.projectKey ||
+      expected.projectKey!==selection.projectKey || current.head!==selection.head || expected.head!==selection.head ||
+      expected.runId!==selection.runId || !current.fingerprint || current.fingerprint!==expected.fingerprint ||
+      current.member!==expected.member) throw Error(tr("工作会话或版本已变化，请重新预览。"));
 }
 
 export function WorkScreenshot({
@@ -44,9 +56,21 @@ export function WorkScreenshot({
   file: File;
   targets: ReturnType<typeof recipients>;
   close: () => void;
-  choose: (item: Evidence) => void;
+  choose: (item: Evidence) => void | Promise<void>;
 }) {
   const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error,fail]=useState('');
+  const lock=useRef(false);
+  async function accept(item:Evidence) {
+    if (lock.current) return;
+    lock.current=true;
+    setBusy(true);
+    fail('');
+    try { await choose(item); }
+    catch(err) { fail(err instanceof Error ? err.message : tr("工作会话或版本已变化，请重新预览。")); }
+    finally {lock.current=false;setBusy(false);}
+  }
   useEffect(() => {
     const objectURL = URL.createObjectURL(file);
     setUrl(objectURL);
@@ -58,8 +82,9 @@ export function WorkScreenshot({
       <p className="text-xs text-ink-secondary">
         {targets.length===1?tr("工作版本"):tr("组合版本")} {targets[0].head.slice(0, 10)}{tr(" · 暂存在所选成员的草稿，执行前仍需确认。切换项目或主对话会清除暂存截图。")}
       </p>
-      {targets.map(({ label, reason, ...target }) => (
-        <Button key={target.id} disabled={!!reason} onClick={() => choose({ ...target, file })}>
+      {error && <p role="alert" className="text-sm text-err">{error}</p>}
+      {targets.map(({ label, reason, id, head, projectKey, runId }) => (
+        <Button key={id} disabled={!!reason || busy} onClick={() => void accept({ id, head, projectKey, runId, file })}>
           <span className="truncate">
             {label}
             {reason && ' · ' + reason}

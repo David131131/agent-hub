@@ -98,12 +98,13 @@ export function shortSummary(cards: Card[]) {
   if (count > 1 && priority(first) === 0) return tr("待协助 ") + count;
   return (status.label === tr("等待你处理") ? tr("待协助") : status.label) + (count > 1 ? ' ' + count : '');
 }
-export function byTask(cards: Card[] = [], runId?: string | null) {
+export function byTask(cards: Card[] = [], runId?: string | null, tasks?: LiveTaskRecord[]) {
+  const owners = tasks && new Map(tasks.map(t => [t.task.id, t.agent]));
   const map = new Map<string, Card>();
   for (const card of cards) {
-    if (runId && card.runId && runId !== card.runId) continue;
-    for (const { taskId } of card.participants) {
-      if (!taskId) continue;
+    if (card.repairId || (owners ? card.runId !== runId : runId && card.runId && runId !== card.runId)) continue;
+    for (const { taskId, agent } of card.participants) {
+      if (!taskId || (owners && owners.get(taskId) !== agent)) continue;
       const prev = map.get(taskId);
       if (!prev || priority(card) < priority(prev)) map.set(taskId, card);
     }

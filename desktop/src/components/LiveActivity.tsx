@@ -55,7 +55,7 @@ export function LiveActivity({
   const tasks = execution ? liveTasks : [];
   const done = tasks.filter((t) => t.status === 'done').length;
   const pending = (state.requests ?? []).filter(card => !execution || !state.runId || !card.runId || card.runId === state.runId);
-  const requests = byTask(pending, state.runId);
+  const requests = byTask(pending, state.runId, tasks);
   const groups = taskGroups(tasks, requests);
   const active = [...groups.running, ...groups.merging].filter(t => !isWaiting(t));
   const waiting = tasks.filter(t => !requests.has(t.task.id) && isWaiting(t));

@@ -4,7 +4,8 @@ import { SessionLabel } from './workbench/SessionLabel';
 import { useWorkbench } from './workbench';
 import { Settings, ChevronRight, ChevronDown } from 'lucide-react';
 import { shortcut } from '../shared/platform';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { projectLocationHints } from '../shared/projectSearch';
 import { providerId } from '../shared/types';
 import { preferred, requestSummary, requestStatus, shortSummary, statusColor, toneClass } from './assistance/displayState';
 import { agentMeta } from '../shared/routing';
@@ -477,6 +478,7 @@ export function Sidebar({
     previousIndex.current = index;
     if (projectAnchor && !opening) projectAnchor.current = null;
   }, [projects, selectedPath, opening, projectAnchor, search]);
+  const locations=useMemo(()=>projectLocationHints(projects),[projects]);
   const searchable = projects.length > 6;
   const query = searchable ? search.trim().toLowerCase() : '';
   const visible = projects.filter(
@@ -617,6 +619,7 @@ export function Sidebar({
               {!visible.length && <p className="text-xs p-2 text-ink-muted">{tr("没有找到项目")}</p>}
               {visible.map((proj) => {
                 const isCurrent = currentProject?.path === proj.path;
+                const location = locations.get(proj.path);
                 const activity = projectActivities[proj.path] ?? 'idle';
                 const isWorking = activity !== 'idle';
                 const ws = sessions[proj.path];
@@ -644,7 +647,7 @@ export function Sidebar({
                         : 'text-ink-secondary hover:bg-hover hover:text-ink'
                     }`}
                   >
-                    {shell && <button aria-label={tr("展开项目 ")+proj.name} className="shrink-0 text-ink-muted cursor-pointer"
+                    {shell && <button aria-label={tr("展开项目 ")+proj.name+(location?' · '+location:'')} className="shrink-0 text-ink-muted cursor-pointer"
                       aria-expanded={isCurrent && (activeTab==='chat' || !!shell.quick.length) && !folded} onClick={e=>{
                         if (isCurrent && (activeTab==='chat' || shell.quick.length)) fold(!folded);
                         else if (isCurrent) onSelectTab('chat');
@@ -668,7 +671,10 @@ export function Sidebar({
                         !shell && <Folder className={`w-3.5 h-3.5 shrink-0 ${isCurrent ? 'text-ink' : 'text-ink-muted'}`} />
                       )}
                       {pins?.has(proj) && <Pin aria-label={tr("已置顶")} size={12} className="shrink-0 text-ink-secondary" fill="currentColor"/>}
-                      <span className="truncate flex-1">{proj.name}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{proj.name}</span>
+                        {location && <span data-project-hint="" dir="ltr" className="block text-[10px] truncate font-normal text-ink-muted">{location}</span>}
+                      </span>
                       {hasFileChanges?.(proj.path) && <span role="img" aria-label={tr("文件有未保存的更改")}
                         title={tr("文件有未保存的更改")} className="size-1.5 shrink-0 bg-warn rounded-full"/>}
                       {request && ws.requests ? (

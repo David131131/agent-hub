@@ -73,7 +73,7 @@ import { writeFile } from 'node:fs/promises';
 import { referenceLibrary } from './referenceLibrary/index.js';
 import { referenceCommand } from './referenceCommands.js';
 import { MODES, provider, type MediaRequest } from '../../src/core/mediaTypes.js';
-import { notificationIsCurrent, notificationKey, taskNotice, type NotificationTarget } from '../src/shared/notifications.js';
+import { leadLinkCurrent, notificationIsCurrent, notificationKey, resultLinkCurrent, taskNotice, type NotificationTarget } from '../src/shared/notifications.js';
 import { resolveCommand, system32, windows } from '../../src/core/commands.js';
 import { skillSettings, saveSkills, type SkillPreferences } from '../../src/core/leadSkills/index.js';
 import { onUsageChanged, usageReport, saveUsageSettings, usageSettings, usageModelKeys } from '../../src/core/usageStore.js';
@@ -151,10 +151,12 @@ function activeView() {
 }
 let cancelSetup: (() => void) | undefined;
 let desktop: DesktopShell | undefined;
-let menuTarget: DesktopTarget | undefined;
+let menuTarget: DesktopTarget | {action:'expired'} | undefined;
 function openFromMenu(target: DesktopTarget) {
   if (quitting) return;
-  menuTarget = target;
+  try {
+    menuTarget = 'action' in target ? target : { ...target, projectKey: projectKey(sessions.previewRoot(target.path)) };
+  } catch { menuTarget = {action:'expired'}; }
   notificationTarget = undefined;
   focusWindow();
   activeView()?.send('hub:notification');
@@ -180,7 +182,10 @@ function removeAlert(key: string) {
   const old = alerts.get(key);
   if (!old) return;
   alerts.delete(key);
-  if (notificationTarget && notificationKey(notificationTarget) === key) notificationTarget = undefined;
+  if (notificationTarget === old.target) {
+    notificationTarget = undefined;
+    menuTarget = { action: 'expired' };
+  }
   try {
     old.notification?.close();
   } catch {
@@ -215,10 +220,12 @@ function notifyTask(update: import('../src/shared/types.js').WorkspaceUpdate) {
         r.id===alert.target.requestId && r.repairId===current.entry?.runId)) return;
     }
   }
-  showAlert(alert.target,alert.title);
+  showAlert({ ...alert.target, ...(!alert.target.requestId && {resultId: update.state.messages.at(-1)?.id}) },alert.title);
 }
 function showAlert(target:NotificationTarget, title:string) {
   const {path} = target;
+  try { target = { ...target, projectKey: projectKey(sessions.previewRoot(path)) }; }
+  catch { return; }
   const key = notificationKey(target);
   if (alerts.has(key)) return;
   const entry: { target: NotificationTarget; notification?: Notification } = { target };
@@ -231,9 +238,10 @@ function showAlert(target:NotificationTarget, title:string) {
     body: basename(path) + ' · ' + (target.tab === 'board' ? tr("打开任务看板") : tr("返回对话")),
   }));
   notification.on('click', () => {
-    if (quitting || alerts.get(key) !== entry) return;
-    menuTarget = undefined;
-    notificationTarget = target;
+    if (quitting) return;
+    const current = alerts.get(key) === entry;
+    menuTarget = current ? undefined : { action: 'expired' };
+    notificationTarget = current ? target : undefined;
     focusWindow();
     activeView()?.send('hub:notification');
   });
@@ -486,8 +494,10 @@ work.onChange=(dir,completed)=>{
   if(!completed || attachedWindow()?.isFocused())return;
   const state=sessions.states.find(s=>s.path===dir);
   if(!state || completed.rounds.at(-1)?.phase==='stopped')return;
-  sessions.previewRoot(dir);
-  const target:NotificationTarget={path:dir,conversationId:state.conversationId,tab:'chat',workSessionId:completed.id};
+  const last = completed.rounds.at(-1);
+  if (!last) return;
+  const target:NotificationTarget={path:dir,conversationId:state.conversationId,tab:'chat',workSessionId:completed.id,
+    resultId:last.id, resultPhase:last.phase, head:last.head};
   removeAlert(notificationKey(target));
   showAlert(target,completed.rounds.at(-1)?.phase==='pending'?tr("成员工作已完成，请审阅改动"):tr("成员工作需要检查"));
 };
@@ -505,7 +515,8 @@ sessions.consultations.onChange = (dir, topic) => {
   if (!state) return;
   try {
     sessions.previewRoot(dir);
-    const target:NotificationTarget = {path:dir,conversationId:state.conversationId,tab:'chat',consultationId:topic.id};
+    const target:NotificationTarget = {path:dir,conversationId:state.conversationId,tab:'chat',consultationId:topic.id,
+      resultId:topic.messages.at(-1)?.id,resultPhase:topic.phase};
     removeAlert(notificationKey(target));
     showAlert(target,topic.phase==='idle' ? tr("成员咨询有新回复") : tr("成员咨询需要检查"));
   } catch { /* A notification is optional, including after a project move. */ }
@@ -786,14 +797,22 @@ function registerIpc() {
   handle('hub:takeNotification', () => {
     const menu = menuTarget;
     menuTarget = undefined;
-    if (menu && ('action' in menu || sessions.states.some(s =>
-      s.path === menu.path && s.conversationId === menu.conversationId))) return menu;
-    const target = notificationTarget;
+    const target = menu ?? notificationTarget;
     notificationTarget = undefined;
-    if (target && sessions.states.some((s) => notificationIsCurrent(target,s))) {
-      if (target.workSessionId || target.consultationId) removeAlert(notificationKey(target));
+    if (!target || 'action' in target) return target;
+    const expired = { action: 'expired' } as const;
+    try {
+      if (projectKey(sessions.previewRoot(target.path)) !== target.projectKey) return expired;
+      const workspace = sessions.states.find(s => s.path === target.path);
+      if (!workspace || !(menu ? leadLinkCurrent(target,workspace) : notificationIsCurrent(target,workspace))) return expired;
+      if (target.workSessionId || target.consultationId) {
+        removeAlert(notificationKey(target));
+        const data = target.workSessionId ? work.command(target.path,{type:'list'})
+          : sessions.consultations.command(target.path,{type:'list'});
+        if (!resultLinkCurrent(target,data)) return expired;
+      }
       return target;
-    }
+    } catch { return expired; }
   });
   handle('hub:appUpdate', async (_e, action: UpdateAction) => {
     if (action === 'releases') {

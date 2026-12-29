@@ -178,6 +178,7 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   performanceSettings: [performanceCommand],
   cancelEditorSearch: [z.string().uuid()],
   workspaceSearch: [z.object({
+    attention:z.literal(true).optional(),
     query:z.string().max(512), member:z.string().max(256).optional(), projectKey:z.string().regex(/^[a-f0-9]{64}$/).optional(),
     kind:z.enum(['project','lead','work','consult']).optional(),
     status:z.enum(['waiting','queued','review','interrupted','running','failed','idle']).optional(),

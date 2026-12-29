@@ -72,7 +72,7 @@ export function BoardView({
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [isRunning, runId]);
-  const requestMap = byTask(requests,runId);
+  const requestMap = byTask(requests,runId,tasks);
   const selectTask = (id:string) => {
     const request = requestMap.get(id);
     if (request) onRequest(request.id);
