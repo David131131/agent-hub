@@ -16,6 +16,7 @@
 
 - 打开项目，核对上次的工作、成员和版本。正在执行、等待授权、排队或中断的任务各有提示。点像素工位或待处理提醒可定位对应工作。过期提醒会说明原因。
 - 用「项目管理 → 只看等我处理」查找需要决定的项目，可叠加名称或路径搜索。两个项目同名时看上级目录。刷新失败或只读到部分记录时，请重试，或直接打开项目核对。
+- 在「历史运行记录」里，单成员任务显示实际成员和版本编号。「已有后续版本」的记录仍可查看差异。无法核实为最新版本时，请回到原工作会话。不要把旧版的检查结果当成新版的验收结论。
 - 待审候选仍可在原工作会话内继续。原生续接以成员回执为准。已采纳、已撤销或已放弃时，选「基于当前项目继续」可为原成员新建独立草稿。默认不带备注、附件、旧副本或原生线程。需要那条备注时勾选「一并复制这条备注」。可以接着写「记住主题选择，下次打开沿用」。
 - 成员绑定无法确认时，先核对配置再选人。切换成员不会转移其他人的原生会话。执行中追加、只读权限、工具和协助仍按各家原生能力处理。
 - 开启本机编辑恢复后，可记住上次查看的项目文件，最多保留七天。恢复信息只指向原路径与版本。未保存的正文副本会以明文保留在本机，机密项目建议关闭。清理搜索索引会保留恢复副本。
@@ -24,7 +25,7 @@
 
 **On day one**, create Focus Garden and try the interactive preview. Start its timer and add a task. The sample resets on reload. Open a capable member from the pixel studio, choose to edit a copy, and ask for a theme switch. A discussion works for a second opinion. Use the Lead for a plan involving several members.
 
-Open the candidate from chat. Toggle the theme twice, switch to phone width and check that the timer and task survive. Attach a screenshot to the intended conversation and ask for a larger tap target. You can also select a file excerpt, diff or failed check. Check the recipient, revision and sensitive details before sending. Review the latest changes before adopting them. If a file changed outside the app, keep both copies and compare the changes.
+Open the candidate from chat. Toggle the theme twice, switch to phone width and check that the timer and task survive. Attach a screenshot to the intended conversation and ask for a larger tap target. You can also select a file excerpt, diff or failed check. Check the recipient, revision and sensitive details before sending. In the project history, check the member and revision. An earlier result is still available for comparison. Return to the work session if the current revision cannot be verified. Review the latest changes and their checks before accepting them. If a file changed outside the app, keep both copies and compare the changes.
 
 **On day two**, reopen the project. Check the member and revision in the workbench. Look for **Needs my attention** in project management or open a raised hand in the studio. If a reminder is out of date, use the project history. Pending work can continue on its candidate. Native resume depends on a verified receipt.
 
