@@ -148,7 +148,7 @@ function Center({ props, query, selectRun, only, toggle }: { props: Deliverables
     delivery?.comparison?.head?.slice(0,10) ?? runId,
     collection.agents?.map(agentShortName).join(' / ') || tr("成员未记录"),
     collection.durationMs != null ? formatDuration(collection.durationMs) : tr("耗时未记录"),
-    counts ? counts.files.length + tr(" 个文件") : tr("文件数未记录"),
+    counts ? counts.files.length===1 ? tr("1 个文件") : counts.files.length + tr(" 个文件") : tr("文件数未记录"),
     collection.tokens != null ? collection.tokens.toLocaleString() + ' Token' : tr("Token 未记录"),
   ].filter(Boolean).join(' · ') : '';
   const warnings = [...collection?.warnings ?? []];

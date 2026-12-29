@@ -1,3 +1,4 @@
+import { useTransferBoundary } from '../inspection/useTransferBoundary';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Columns2, ListTree, SquareSplitHorizontal, X } from 'lucide-react';
 import { tr } from '../../i18n';
@@ -81,6 +82,7 @@ export default function Workspace({book,request,projectName,client,hide,leadDraf
   const [cursor,move] = useState<Cursor>();
   const [review,ask] = useState<{text:string; identity:string; tab:BufferTab}>();
   const [quoting,sending]=useState(false);
+  const committed=useTransferBoundary();
   const transfer=useRef<symbol | undefined>(undefined);
   const selectedFor=useRef(identity);
   const activeIdentity=useRef(identity);
@@ -248,6 +250,7 @@ export default function Workspace({book,request,projectName,client,hide,leadDraf
       if (selectedCandidate || tab.origin.live) {
         sending(true);
         const checked = await book.read(tab.path,{candidate:selectedCandidate,live:tab.origin.live});
+        await committed();
         if (transfer.current!==ticket || tab!==book.active) return;
         const selected=surface.current?.selected();
         if (checked.text!==(split ? split.right.text : tab.text) || !selected ||

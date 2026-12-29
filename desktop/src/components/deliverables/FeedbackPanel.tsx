@@ -1,3 +1,4 @@
+import { useTransferBoundary } from '../inspection/useTransferBoundary';
 import { tr } from '../../i18n/index.js';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ImagePlus, X } from 'lucide-react';
@@ -20,6 +21,7 @@ export function FeedbackPanel({ item, agents, busy, error, submit, close, client
   const [attachItem, include] = useState(false);
   const [checking, wait] = useState(false);
   const [stale, fail] = useState('');
+  const committed=useTransferBoundary();
   const ticket=useRef<symbol|undefined>(undefined);
   const original = item.agents?.filter(a => agents.includes(a)) ?? [];
   const agent=agents.find(a=>a===preference);
@@ -42,6 +44,7 @@ export function FeedbackPanel({ item, agents, busy, error, submit, close, client
     try {
       const query={dir:item.dir,runId:item.runId,conversationId};
       const index=await client.listArtifacts?.(query);
+      await committed();
       if (ticket.current!==id) return;
       if (!index || !sameDelivery(index,delivery) ||
           !scopedArtifacts(index,query).some(i=>i.availability==='available' && sameArtifact(i,item)))
@@ -60,7 +63,7 @@ export function FeedbackPanel({ item, agents, busy, error, submit, close, client
       {item.source === 'candidate' && <p className="mt-2 text-warn text-xs">{tr("修改目标是当前项目。可先采纳候选版本，或保留候选并在当前项目修改。")}</p>}
       {['snapshot','before'].includes(item.source) && <p className="mt-2 text-warn text-xs">{tr("历史版本仅供参考，修改目标是当前项目。")}</p>}
     </div>
-    <form className="space-y-3" onSubmit={e=>{e.preventDefault();void add();}}>
+    <form className="space-y-2" onSubmit={e=>{e.preventDefault();void add();}}>
       <p className="text-xs text-ink-secondary">{tr("收件人是当前对话的负责人。成员偏好仅写入草稿。")}</p>
       <label className="flex items-center gap-2">{tr("成员偏好")}
         <select className={selectStyle} name="agent" value={preference} disabled={disabled} onChange={e=>choose(e.currentTarget.value)} aria-label={tr("执行成员")}>
@@ -69,7 +72,7 @@ export function FeedbackPanel({ item, agents, busy, error, submit, close, client
           {[...new Set([...original, ...agents])].map(a => <option key={a} value={a}>{agentShortName(a)}{original.includes(a) && tr(" · 原成员")}</option>)}
         </select>
       </label>
-      <textarea required disabled={disabled} className="w-full p-3 min-h-28 rounded-lg border border-line" maxLength={5000}
+      <textarea required disabled={disabled} className="w-full p-3 min-h-24 rounded-lg border border-line" maxLength={5000}
         value={text} onChange={e => input(e.target.value)} aria-label={tr("修改要求")} placeholder={tr("请描述修改要求")}/>
       <div className="flex items-center gap-2 text-xs text-ink-secondary">
         <label className="flex gap-1 items-center cursor-pointer shrink-0">

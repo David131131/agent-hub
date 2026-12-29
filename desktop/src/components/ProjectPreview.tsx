@@ -1,3 +1,4 @@
+import { useTransferBoundary } from './inspection/useTransferBoundary';
 import { tr } from '../i18n/index.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -38,10 +39,11 @@ type Props = {
   artifacts: Asset[];
   pendingId?: string;
   expectedHead?: string;
+  recipient?: string;
   candidateAttachmentsOnly?: boolean;
   first?: string;
   onFeedback?: DeliverablesProps['onFeedback'];
-  onAttach?: (file: File) => void | Promise<void>;
+  onAttach?: (file: File, stillCurrent?:()=>boolean) => void | Promise<void>;
   close: () => void;
 };
 const shortError = (e: unknown) =>
@@ -218,10 +220,10 @@ function Media({
 export function ProjectPreviewDialog(props: Props) {
   // Switching the inspected record is a new viewing intent even when it has
   // the same path and file name. Do not carry a pinned image or selection over.
-  return <ProjectPreviewContent key={JSON.stringify([props.dir, props.cid, props.pendingId, props.expectedHead, props.first])} {...props}/>;
+  return <ProjectPreviewContent key={JSON.stringify([props.dir, props.cid, props.pendingId, props.expectedHead, props.recipient, props.first])} {...props}/>;
 }
 
-function ProjectPreviewContent({ dir, title, cid, artifacts, first, pendingId, expectedHead, candidateAttachmentsOnly, onAttach, onFeedback, close }: Props) {
+function ProjectPreviewContent({ dir, title, cid, artifacts, first, pendingId, expectedHead, recipient, candidateAttachmentsOnly, onAttach, onFeedback, close }: Props) {
   const modal = useRef<HTMLDialogElement>(null);
   const [sidebar, setSidebar] = useState(true);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
@@ -235,7 +237,8 @@ function ProjectPreviewContent({ dir, title, cid, artifacts, first, pendingId, e
     [reference],
   );
   const pin = (file: Blob, label: string) => {
-    setReference({ url: URL.createObjectURL(file), name: label });
+    const scope=version ? tr("待审阅版本")+' · '+version : tr("当前项目");
+    setReference({ url: URL.createObjectURL(file), name: scope+' · '+label });
     setSidebar(false);
   };
   const [query, setQuery] = useState('');
@@ -295,12 +298,13 @@ function ProjectPreviewContent({ dir, title, cid, artifacts, first, pendingId, e
   const items = [...generated, ...project].filter((i) => i.name.toLowerCase().includes(query.trim().toLowerCase()));
   const dev = index?.dev;
   const dynamic = dev && !query.trim() && (selected === 'dev' || (!selected && (!dev.unavailable || !items.length)));
-  const missing = !!selected && selected !== 'dev' && !!index && !query.trim() && !items.some(i=>i.key===selected);
+  const missing = !!selected && !!index && !query.trim() && (selected==='dev' ? !dev : !items.some(i=>i.key===selected));
   const chosen = dynamic || missing
     ? undefined
     : (items.find((i) => i.key === selected) ??
       (!index && !error ? undefined : (items.find((i) => i.type === 'text/html') ?? items[0])));
   const pos = chosen ? items.indexOf(chosen) : -1;
+  const committed=useTransferBoundary();
   const page = useRef<symbol | undefined>(undefined);
   useLayoutEffect(() => {
     page.current = Symbol();
@@ -309,10 +313,18 @@ function ProjectPreviewContent({ dir, title, cid, artifacts, first, pendingId, e
   const transfer = async <T,>(value:T, apply:(input:T)=>void | Promise<void>, current?:()=>boolean) => {
     const ticket = page.current;
     await verify();
+    await committed();
     if (!ticket || ticket !== page.current || (current && !current())) throw Error(tr("预览已切换。"));
     await apply(value);
   };
-  const attach = onAttach && ((file: File, current:()=>boolean) => transfer(file, onAttach!, current));
+  const attach = onAttach && ((file: File, current:()=>boolean) => {
+    const ticket=page.current;
+    const samePage=()=>!!ticket && ticket===page.current && current();
+    return transfer(file,value=>onAttach!(value,samePage),samePage);
+  });
+  const screenshotTarget = candidateAttachmentsOnly
+    ? (recipient ? tr("截图后核对接收会话 · {0}",recipient) : tr("截图后选择接收的工作会话"))
+    : tr("截图将加入 {0} 的草稿",recipient || tr("负责人"));
   const feedback: Props['onFeedback'] = onFeedback && ((draft) => transfer(draft, onFeedback));
   const move = (step: number) => {
     if (!dynamic && items.length > 1) setSelected(items[(pos + step + items.length) % items.length].key);
@@ -501,7 +513,7 @@ function ProjectPreviewContent({ dir, title, cid, artifacts, first, pendingId, e
                 name={dev.framework}
                 source={{ dir, runId }}
                 electron={!!index?.electron}
-                onAttach={attach}
+                onAttach={attach} screenshotTarget={screenshotTarget}
                 onFeedback={feedback}
                 allowChecks={!reference}
                 onPin={pin}
@@ -512,7 +524,7 @@ function ProjectPreviewContent({ dir, title, cid, artifacts, first, pendingId, e
             <main key={[chosen.key, refresh, runId].join(':')} className="flex-1 min-w-0 flex flex-col">
               {chosen.type === 'text/html' ? (
                 <WebPreview
-                  onAttach={attach}
+                  onAttach={attach} screenshotTarget={screenshotTarget}
                   onFeedback={feedback}
                   allowChecks={!reference}
                   onPin={pin}

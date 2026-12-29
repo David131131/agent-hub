@@ -68,7 +68,7 @@ function Pane({ item, value, label }: {item: Artifact; value: ReturnType<typeof 
       : !value.data ? <LoaderCircle aria-label={tr("读取中")} size={18} className="mx-auto mt-10 motion-safe:animate-spin"/>
       : <>
         {value.data.truncated && <p className="text-warn px-4 py-2">{tr("内容较长，仅显示开头部分。")}</p>}
-        <Content data={value.data} item={item}/>
+        <div data-file-material="" className="contents"><Content data={value.data} item={item}/></div>
       </>}
   </div>;
 }

@@ -2,7 +2,7 @@ import { tr } from '../../i18n/index.js';
 import type { Delivery } from '../../shared/types.js';
 import type { HubClient } from '../../shared/client.js';
 import type { ArtifactRef } from '../../shared/artifacts.js';
-import { sameArtifact } from '../deliverables/highlights.js';
+import { sameArtifact, sameDelivery } from '../deliverables/highlights.js';
 import { confirmedDelivery, type Inspection } from './model.js';
 import { eligibleForReview, sensitiveReviewText } from '../workSessions/recovery.js';
 
@@ -25,16 +25,18 @@ export async function verifyDraftVersion(
     const current = await client.listArtifacts({
       dir:target.dir,runId:target.runId,...(target.kind==='lead' && {conversationId:target.id}),
     });
-    if (!current.items.some(item=>item.availability==='available' && sameArtifact(item,artifact))) throw stale();
+    if (!sameDelivery(current,delivery) || !current.items.some(item=>item.availability==='available' && sameArtifact(item,artifact))) throw stale();
   }
   if (!target.runId) return;
   const d = confirmedDelivery(target, await client.getRunDetail(target.runId));
+  const checks=d?.verification.checks ?? [];
+  const original=delivery?.verification.checks ?? [];
   if (!delivery || !d || d.outcome !== delivery.outcome || d.published !== delivery.published ||
       d.comparison?.head !== delivery.comparison?.head || d.comparison?.base !== delivery.comparison?.base ||
       d.verification.status !== delivery.verification.status ||
-      d.verification.checks.length !== delivery.verification.checks.length ||
-      d.verification.checks.some((item,index) => {
-        const old = delivery.verification.checks[index];
+      checks.length !== original.length ||
+      checks.some((item,index) => {
+        const old = original[index];
         return item.state !== old.state || item.name !== old.name || item.detail !== old.detail;
       })) throw stale();
   if (target.kind !== 'work') return;

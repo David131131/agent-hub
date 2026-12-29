@@ -16,6 +16,7 @@ import { filesForVersion, type Inspection } from './model';
 import { ContinueHere, type DraftDock } from './ContinueHere';
 import type { ActionDock } from './RoundActions';
 import { checkExcerpt } from './draftVersion';
+import { FileReference } from './FileReference';
 
 export interface InspectionProps {
   projectKey?: string;
@@ -43,11 +44,13 @@ export function Changes({
   review,
   ...rest
 }: InspectionProps & { id: string; d: Delivery }) {
+  const region=useRef<HTMLDivElement>(null);
   const editor = useWorkbench()?.editor;
   const [list, set] = useState<ChangeList>();
   const [issue, fail] = useState('');
   const [selected, pick] = useState('');
   const [diff, show] = useState(false);
+  const [mismatch, markMismatch] = useState(false);
   const range = d.comparison;
   const available = range && d.outcome !== 'discarded' && client.changeList;
   useEffect(() => {
@@ -69,7 +72,7 @@ export function Changes({
   }, [id, range, client, available]);
   const file = list?.files.find((f) => f.name === selected);
   return (
-    <div className="flex flex-col min-h-0 flex-1">
+    <div ref={region} className="flex flex-col min-h-0 flex-1">
       <div className="space-y-2 p-4 shrink-0">
         {issue && (
           <p className="text-warn" role="alert">
@@ -79,7 +82,7 @@ export function Changes({
         {list ? (
           <>
             <div className="flex items-center gap-2">
-              <span className="flex-1">{list.files.length}{tr(" 个改动文件")}</span>
+              <span className="flex-1">{list.files.length===1 ? tr("1 个改动文件") : list.files.length+tr(" 个改动文件")}</span>
               {file && range && d.outcome==='pending' && editor && !file.binary && !file.restricted &&
                 <Button size="sm" variant="ghost" onClick={()=>editor.open({
                   path:file.name, candidate:{runId:id,head:range.head},compare:true,deleted:file.status==='D',
@@ -134,14 +137,14 @@ export function Changes({
         ) : (
           <p role="status">{tr("正在读取改动…")}</p>
         )}
-        {file && !file.restricted && (
-          <ContinueHere {...rest} client={client} delivery={d} reference={tr("文件 ") + JSON.stringify(file.name)} />
+        {file && !file.restricted && !mismatch && (
+          <FileReference key={file.name} kind="diff" region={region} {...rest} client={client} delivery={d} reference={tr("文件 ") + JSON.stringify(file.name)} />
         )}
         <button className="text-ink-secondary hover:text-ink cursor-pointer" onClick={() => review(id)}>
           {tr("交付记录")}{d.published || d.undoKey ? tr("与撤销") : ''} →
         </button>
       </div>
-      {file && client.filePatch && <FilePatchView key={file.name} id={id} file={file} client={client} range={range} />}
+      {file && client.filePatch && <FilePatchView key={file.name} id={id} file={file} client={client} range={range} onMismatch={()=>markMismatch(true)} />}
       {diff && list && (
         <ReviewDialog
           id={id}
@@ -163,7 +166,8 @@ export function Checks({ target, d, dock, review, ...rest }: InspectionProps & {
     return () => dock(null);
   }, [target, d, dock]);
   const v = d.verification;
-  const failures=v.checks.filter(c=>c.state==='failed');
+  const checks = v.checks ?? [];
+  const failures=checks.filter(c=>c.state==='failed');
   const [selected,pick]=useState(0);
   const [withOutput,include]=useState(false);
   const chosen=failures[selected];
@@ -171,9 +175,9 @@ export function Checks({ target, d, dock, review, ...rest }: InspectionProps & {
   const labels = { passed: tr("通过"), skipped: tr("已跳过"), failed: tr("失败"), existing: tr("已有问题") };
   return (
     <div className="p-4 space-y-3 overflow-auto">
-      <h3 className="text-[13px] font-medium">{checkEvidence(v.checks, v.status).label}</h3>
-      {!v.checks.length && <p className="text-ink-secondary">{tr("这个版本没有记录检查结果。")}</p>}
-      {v.checks.map((c, i) => (
+      <h3 className="text-[13px] font-medium">{checkEvidence(checks, v.status).label}</h3>
+      {!checks.length && <p className="text-ink-secondary">{tr("这个版本没有记录检查结果。")}</p>}
+      {checks.map((c, i) => (
         <details key={i} className="py-1.5 border-b border-line" open={c.state === 'failed'}>
           <summary className="cursor-pointer break-words">
             <span
@@ -214,13 +218,14 @@ export function Checks({ target, d, dock, review, ...rest }: InspectionProps & {
       </div>}
       <div ref={ref} className="empty:hidden space-y-2" data-inspection-actions="" />
       <Button size="sm" onClick={() => review(target.runId!)}>
-        {tr("查看完整记录")}{v.repairs.length ? tr("与修复过程") : ''}
+        {tr("查看完整记录")}{v.repairs?.length ? tr("与修复过程") : ''}
       </Button>
     </div>
   );
 }
 
 export function Preview({ target, client, d, preview, history, ...rest }: InspectionProps & { d?: Delivery }) {
+  const region=useRef<HTMLDivElement>(null);
   const [items, set] = useState<Artifact[]>();
   const [note, warn] = useState('');
   const [chosen, pick] = useState('');
@@ -255,7 +260,7 @@ export function Preview({ target, client, d, preview, history, ...rest }: Inspec
   }, [target, d, client]);
   const item = items?.find((a) => a.id === chosen) ?? items?.[0];
   return (
-    <div className="flex-1 flex flex-col min-h-0 gap-3 py-3 px-4">
+    <div ref={region} className="flex-1 flex flex-col min-h-0 gap-3 py-3 px-4">
       {note && <p className="text-warn break-words max-h-20 overflow-auto">{note}</p>}
       {item && (
         <select
@@ -283,7 +288,7 @@ export function Preview({ target, client, d, preview, history, ...rest }: Inspec
       )}
       <div className="flex flex-wrap items-center gap-2">
         {item && (
-          <ContinueHere {...rest} client={client} target={target} delivery={d} artifact={item} reference={tr("文件 ") + JSON.stringify(item.name)} />
+          <FileReference key={JSON.stringify([item.id,item.revision])} kind="preview" region={region} {...rest} client={client} target={target} delivery={d} artifact={item} reference={tr("文件 ") + JSON.stringify(item.name)} />
         )}
         {client.projectPreviews && (!id || (candidate && item)) && (
           <Button size="sm" onClick={() => preview(id, item)}>
