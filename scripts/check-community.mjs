@@ -23,7 +23,7 @@ for (const prefix of ['', 'desktop/', 'desktop/windows/']) {
 assert.match(read('LICENSE'), /^MIT License\n/);
 const repo = 'https://github.com/David131131/agent-hub/';
 const pages = ['README.md','README.zh-CN.md','CHANGELOG.md','ROADMAP.md','SECURITY.md','PRIVACY.md',
-  'CODE_OF_CONDUCT.md','CONTRIBUTING.md','docs/BETA_2.md','docs/THIRD_PARTY_NOTICES.md','docs/FIRST_RUN.md',
+  'CODE_OF_CONDUCT.md','CONTRIBUTING.md','docs/BETA_2.md','docs/PILOT.md','docs/THIRD_PARTY_NOTICES.md','docs/FIRST_RUN.md',
   'docs/WINDOWS.md','.github/PULL_REQUEST_TEMPLATE.md','.github/ISSUE_TEMPLATE/bug_report.yml',
   '.github/ISSUE_TEMPLATE/feature_request.yml','.github/ISSUE_TEMPLATE/config.yml'];
 const slug = name => name.toLowerCase().trim().replace(/[^\p{L}\p{M}\p{N} _-]/gu, '').replaceAll(' ', '-');

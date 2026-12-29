@@ -2,7 +2,7 @@
 
 **Local preparation build, not publicly released.** A version in source or a screenshot is not a download announcement. [Stable downloads](https://github.com/David131131/agent-hub/releases/latest) and [all published releases](https://github.com/David131131/agent-hub/releases) are independent of this branch. Public feedback forms and links to these documents become available when the corresponding files are on the public default branch.
 
-[中文与已知问题](#中文与已知问题) · [First run](FIRST_RUN.md) · [Feedback and privacy](../PRIVACY.md) · [Security](../SECURITY.md) · [Changes](../CHANGELOG.md)
+[中文与已知问题](#中文与已知问题) · [Volunteer test card](PILOT.md) · [First run](FIRST_RUN.md) · [Feedback and privacy](../PRIVACY.md) · [Security](../SECURITY.md) · [Changes](../CHANGELOG.md)
 
 ## What to try
 
@@ -62,6 +62,8 @@ Record only volunteered results. Use an anonymous participant code, build, platf
 These are targets, not measured user outcomes. Pause the pilot for any unintended duplicate dispatch, unauthorized modification, lost data, material credential leak or blocking regression. Preserve a redacted reproducer, revert affected participants to verified builds and retest before resuming.
 
 ## 中文与已知问题
+
+[可自行填写的试用记录卡](PILOT.md#试用记录卡) · [安装与首次使用](FIRST_RUN.md#首次使用)
 
 **当前为本机公测准备版，尚未对外发布。** [稳定版下载](https://github.com/David131131/agent-hub/releases/latest)保持原入口。新反馈模板和本说明需要同步到公开默认分支后才能在线使用。
 

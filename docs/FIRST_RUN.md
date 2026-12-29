@@ -1,6 +1,6 @@
 # Agent Hub · First run / 首次使用
 
-[中文说明](#首次使用) · [邀请测试记录](#邀请测试记录)
+[中文说明](#首次使用) · [Volunteer test card](PILOT.md) · [试用记录卡](PILOT.md#试用记录卡) · [邀请测试记录](#邀请测试记录)
 
 The guide shipped in 0.9.19. In the [Beta 2 source build](BETA_2.md) you can also choose **Open existing project** directly in the guide. Canceling the folder picker keeps the guide open. Downloaded builds may have different controls.
 
