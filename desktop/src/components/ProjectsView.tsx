@@ -43,6 +43,21 @@ const HISTORY_PAGE_SIZE = 40;
 // Retain the list within this window only. Never write queries or paths to storage.
 export interface ProjectListPosition { query:string; pending:boolean; top:number; key?:string; offset?:number }
 
+function historyStatus(run: HistoryRow) {
+  if (run.hasSuccessor) return tr(" · 已有后续版本") + (run.verification === 'failed' ? tr(" · 验收失败") : '');
+  switch (run.outcome) {
+    case 'reverted': return tr(" · 已回滚");
+    case 'discarded': return tr(" · 已丢弃");
+    case 'interrupted': return tr(" · 运行中断");
+    case 'cancelled': return tr(" · 已取消");
+    case 'partial': return tr(" · 部分完成");
+  }
+  if (run.verification === 'failed') return tr(" · 验收失败");
+  if (run.outcome === 'pending') return tr(" · 待审阅");
+  if (run.outcome === 'failed') return tr(" · 执行失败");
+  return run.verification === 'unverified' ? tr(" · 未完整验证") : '';
+}
+
 interface ProjectsViewProps {
   position?: { current:ProjectListPosition };
   client?: HubClient;
@@ -437,7 +452,11 @@ export function ProjectsView({
                   onClick={() => void openRun(run.runId)}
                   className="w-full px-4 py-3.5 flex items-center gap-3 text-left hover:bg-hover transition-colors cursor-pointer"
                 >
-                  {run.outcome === 'pending' ||
+                  {run.hasSuccessor ? (
+                    <History className="w-4 h-4 text-ink-muted shrink-0" />
+                  ) : run.verification === 'failed' && run.outcome === 'pending' ? (
+                    <XCircle className="w-4 h-4 text-err shrink-0" />
+                  ) : run.outcome === 'pending' ||
                   run.outcome === 'reverted' ||
                   run.outcome === 'discarded' ||
                   (run.verification === 'unverified' && run.ok) ? (
@@ -452,7 +471,7 @@ export function ProjectsView({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 mb-0.5">
                       <span className="text-[13.5px] font-medium text-ink truncate">
-                        {run.summary || run.goal || run.runId}
+                        {run.singleWork && run.goal ? run.goal : run.summary || run.goal || run.runId}
                       </span>
                       <span className="text-[11px] text-ink-muted bg-hover px-1.5 py-0.5 rounded shrink-0">
                         {run.projectName}
@@ -461,29 +480,12 @@ export function ProjectsView({
                     <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-ink-muted font-mono">
                       <span>{run.runId}</span>
                       <span>·</span>
-                      <span>{run.mode === 'snapshot' ? tr("快照并行") : run.mode === 'worktree' ? tr("worktree 并行") : tr("原目录串行")}</span>
+                      <span>{run.singleWork ? agentMeta(run.singleWork.member).shortName + ' · ' + run.singleWork.head.slice(0, 8) :
+                        run.mode === 'snapshot' ? tr("快照并行") : run.mode === 'worktree' ? tr("worktree 并行") : tr("原目录串行")}</span>
                       <span>·</span>
                       <span className="tabular-nums">
                         {run.doneTasks}/{run.totalTasks}{tr(" 项完成")}
-                        {run.outcome === 'pending'
-                          ? tr(" · 待审阅")
-                          : run.outcome === 'reverted'
-                            ? tr(" · 已回滚")
-                            : run.outcome === 'discarded'
-                              ? tr(" · 已丢弃")
-                              : run.outcome === 'interrupted'
-                                ? tr(" · 运行中断")
-                                : run.outcome === 'cancelled'
-                                  ? tr(" · 已取消")
-                                  : run.outcome === 'partial'
-                                    ? tr(" · 部分完成")
-                                    : run.verification === 'failed'
-                                      ? tr(" · 验收失败")
-                                      : run.outcome === 'failed'
-                                        ? tr(" · 执行失败")
-                                        : run.verification === 'unverified'
-                                          ? tr(" · 未完整验证")
-                                          : ''}
+                        {historyStatus(run)}
                       </span>
                       {run.hasReview ? <span className="text-ok font-sans">{tr("含审查总结")}</span> : null}
                     </div>
@@ -520,7 +522,9 @@ export function ProjectsView({
                       </span>
                     </div>
                     <h3 className="text-[15px] font-semibold text-ink leading-snug">
-                      {detail.plan.summary || detail.plan.goal}
+                      {detail.meta.singleWork
+                        ? agentMeta(detail.meta.singleWork.member).shortName + ' · ' + (detail.plan.goal || detail.meta.runId)
+                        : detail.plan.summary || detail.plan.goal}
                     </h3>
                   </div>
                   <button
@@ -538,6 +542,7 @@ export function ProjectsView({
                     <DeliveryReport
                       key={detail.meta.runId}
                       delivery={detail.result.delivery}
+                      unconfirmedWork={detail.unconfirmedWork}
                       runId={detail.meta.runId}
                       onChanged={() => {
                         void refreshList();

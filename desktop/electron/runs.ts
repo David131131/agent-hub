@@ -6,6 +6,8 @@ import { hubHome, isAgentId, TASK_TYPES, type Plan, type RunResult } from '../..
 import type { HistoricalRunDetail } from '../src/shared/types.js';
 
 import { z } from 'zod';
+import { objectId, reviewRecord } from '../../src/core/review.js';
+import { assertLatestWorkCandidate } from '../../src/core/workSessions/combination.js';
 import { PlanReviewsSchema } from '../../src/core/adaptive.js';
 import { agentIdSchema } from '../../src/core/agentSchema.js';
 import { deliveryFields } from './deliveryFields.js';
@@ -82,6 +84,38 @@ function currentProject(cwd: string, projects: Projects) {
   return projects.get(cwd);
 }
 
+// The list is historical. Link only explicit deliveries of the same session, never
+// infer succession from timestamps, identical task titles or a matching Git SHA.
+const workSource = z.object({
+  workSessionId: z.string().uuid(),
+  workCandidateKey: z.string().regex(/^[0-9a-f]{64}$/),
+  projectKey: z.string().regex(/^[0-9a-f]{64}$/),
+  workInputs: z.undefined().optional(),
+  workSourceOwner: z.string().uuid().optional(),
+  desktopRepairSource: z.object({
+    key: z.string(), runId: z.string().regex(/^\d{8}-\d{6}-[a-f0-9]{4}$/).optional(),
+    candidateKey: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+    head: z.string().regex(objectId),
+  }),
+});
+type WorkLink = { owner: string; key: string; self: string; parent?: string };
+function memberDelivery(source: unknown, result: RunResult | undefined, meta: HistoryRow): WorkLink | undefined {
+  const range = result?.delivery?.comparison;
+  if (!range || range.mode !== 'worktree' || !objectId.test(range.head) || result?.results.length !== 1 ||
+      result.results[0].task.id !== 'work' || !result.results[0].ok || meta.previousProject || meta.unreadable ||
+      !['pending', 'completed', 'discarded', 'reverted'].includes(meta.outcome ?? '')) return;
+  const parsed = workSource.safeParse(source);
+  if (!parsed.success) return;
+  const { projectKey, workSessionId: owner, workCandidateKey: key, desktopRepairSource: from, workSourceOwner } = parsed.data;
+  const member = result.results[0].agent;
+  meta.singleWork = { member, head: range.head };
+  const pin = (run: string, identity: string, head: string) => JSON.stringify([projectKey, owner, member, run, identity, head]);
+  const self = pin(meta.runId, key, range.head);
+  const parent = from.runId && from.runId !== meta.runId && from.candidateKey && projectKey === from.key &&
+    (workSourceOwner ?? owner) === owner ? pin(from.runId, from.candidateKey, from.head) : undefined;
+  return { owner, key, self, parent };
+}
+
 function readRecord(runId: string, projects: Projects, filterCwd?: string) {
   const dir = join(runsRoot(), runId);
   const planFile = join(dir, 'plan.json');
@@ -145,12 +179,13 @@ function readRecord(runId: string, projects: Projects, filterCwd?: string) {
   };
   if (previousProject) meta.previousProject = true;
   if (unreadable) meta.unreadable = unreadable;
-  return { meta, plan, result, recovery };
+  const link = memberDelivery(source, result, meta);
+  return { meta, plan, result, recovery, link };
 }
 
 // Only completed list rows survive between scans. Details, logs, checkpoints,
 // task bodies and oversized summaries are always read on demand.
-type CachedRow = { stamp: string; project: string; meta: HistoryRow };
+type CachedRow = { stamp: string; project: string; meta: HistoryRow; link?: WorkLink };
 const maxCachedRows = 4096;
 let rows = new Map<string, CachedRow>();
 
@@ -183,6 +218,13 @@ export function listHistoricalRuns(filterCwd?: string): HistoryRow[] {
     return [];
   }
   const runs: HistoryRow[] = [];
+  const pending = new Map<string, HistoryRow>();
+  const parents = new Set<string>();
+  function add(meta: HistoryRow, link?: WorkLink) {
+    runs.push(meta);
+    if (link && meta.outcome === 'pending') pending.set(link.self, meta);
+    if (link?.parent) parents.add(link.parent);
+  }
   const projects: Projects = new Map();
   const next = new Map<string, CachedRow>();
   for (const entry of entries) {
@@ -192,20 +234,24 @@ export function listHistoricalRuns(filterCwd?: string): HistoryRow[] {
     const cached = rows.get(dir);
     if (cached && stamp === cached.stamp && currentProject(cached.meta.cwd, projects)?.key === cached.project) {
       next.set(dir, cached);
-      if (!filterCwd || cached.meta.cwd === filterCwd) runs.push({ ...cached.meta });
+      if (!filterCwd || cached.meta.cwd === filterCwd) add({ ...cached.meta }, cached.link);
       continue;
     }
     const record = readRecord(entry.name, projects, filterCwd);
     if (!record) continue;
-    const { meta } = record;
-    runs.push(meta);
+    const { meta, link } = record;
+    add(meta, link);
     const project = projects.get(meta.cwd);
     if (stamp && project && !meta.previousProject && !meta.unreadable && meta.ok !== null &&
         meta.goal.length + meta.summary.length + meta.cwd.length + (meta.startSha?.length ?? 0) <= 2048) {
-      next.set(dir, { stamp, project: project.key, meta: { ...meta } });
+      next.set(dir, { stamp, project: project.key, meta: { ...meta }, link });
     }
   }
   rows = next;
+  for (const parent of parents) {
+    const previous = pending.get(parent);
+    if (previous) previous.hasSuccessor = true;
+  }
   return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
@@ -233,6 +279,18 @@ export function getHistoricalRunDetail(runId: string, lazyLogs = false): Histori
   if (!record?.plan || record.meta.unreadable || record.meta.previousProject) return null;
   const { meta, result, recovery, plan } = record;
   const { cwd, logDir: dir } = meta;
+  // Only the open detail pays for reading a session. A list hint cannot authorize
+  // changes. The existing decision handler rechecks this again on acceptance.
+  let unconfirmedWork: true | undefined;
+  if (record.link && meta.outcome === 'pending') {
+    try {
+      const original = reviewRecord(runId);
+      if (original.range.head !== meta.singleWork?.head) return null;
+      assertLatestWorkCandidate(original, record.link.owner, record.link.key);
+    } catch {
+      unconfirmedWork = true;
+    }
+  }
   let review: string | undefined;
   const reviewPath = join(dir, 'review.md');
   if (existsSync(reviewPath)) {
@@ -260,6 +318,7 @@ export function getHistoricalRunDetail(runId: string, lazyLogs = false): Histori
 
   return {
     meta,
+    unconfirmedWork,
     retryTasks: result && !result.ok && !recovery ? failedRetry(runId, cwd)?.plan.tasks.map(t => t.id) : undefined,
     recoveryPath: recovery && recovery.data.mode !== 'in-place' ? recovery.data.worktreeRoot : recovery ? cwd : undefined,
     plan: result?.effectivePlan ?? plan,

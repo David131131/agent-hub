@@ -126,6 +126,7 @@ interface Props {
   delivery: Delivery;
   initialTask?: string;
   initialFile?: string;
+  unconfirmedWork?: boolean;
   close: () => void;
   onChanged?: () => void;
 }
@@ -134,7 +135,7 @@ export function ReviewDialog(props: Props) {
   return <ReviewContent key={JSON.stringify([id, d.comparison?.base, d.comparison?.head, d.outcome])} {...props} />;
 }
 
-function ReviewContent({ id, delivery: d, initialTask, initialFile, close, onChanged }: Props) {
+function ReviewContent({ id, delivery: d, initialTask, initialFile, unconfirmedWork, close, onChanged }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [task, setTask] = useState(initialTask);
   const [selected, setSelected] = useState(initialFile);
@@ -174,7 +175,8 @@ function ReviewContent({ id, delivery: d, initialTask, initialFile, close, onCha
   }, [task, id, range.head, range.base]);
   const files = list?.files.filter((f) => f.name.toLowerCase().includes(query.trim().toLowerCase())) ?? [];
   const missing = !!(selected && list && !list.files.some((f) => f.name === selected));
-  const blocked=checks.failed || mismatch || missing;
+  const historical = !!unconfirmedWork && pending && !recovery;
+  const blocked=historical || checks.failed || mismatch || missing;
   const current = files.find((f) => f.name === selected) ?? (missing && !query ? undefined : files[0]);
   const position = current ? files.indexOf(current) : -1;
   const activeFile = useRef<HTMLButtonElement>(null);
@@ -373,6 +375,8 @@ function ReviewContent({ id, delivery: d, initialTask, initialFile, close, onCha
               tr("当前只显示这个任务合并时产生的改动。")
             ) : recovery ? (
               <span className="text-warn">{recovery.reason}</span>
+            ) : historical ? (
+              <span className="text-warn">{tr("无法确认这是最新版本。可对照改动，请回到原工作会话核对。")}</span>
             ) : pending ? (
               <>
                 {mismatch && <strong className="text-err mr-2">{tr("版本已变化，请刷新后重新核对。")}</strong>}
@@ -420,7 +424,7 @@ function ReviewContent({ id, delivery: d, initialTask, initialFile, close, onCha
               </Button>
               <Button variant="primary" disabled={busy || !list?.files.length || blocked} onClick={() => void decide('accept')}>
                 <Check size={15} />
-                {busy ? tr("处理中…") : checks.failed ? tr("检查失败，需先修正") : tr("采纳全部改动")}
+                {busy ? tr("处理中…") : historical ? tr("此记录无法采纳") : checks.failed ? tr("检查失败，需先修正") : tr("采纳全部改动")}
               </Button>
             </>
           ) : d.published ? (

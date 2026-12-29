@@ -1,3 +1,4 @@
+import { getHistoricalRunDetail, listHistoricalRuns } from '../desktop/electron/runs.js';
 import { WorkspaceIndex } from '../desktop/electron/workspaceSearch.js';
 import { pointFor, returnNotice, parsePoint } from '../desktop/src/components/consultations/returnPoint.js';
 import { preferences, type Entry } from '../desktop/src/components/consultations/sessions.js';
@@ -39,9 +40,10 @@ beforeEach(async () => {
   home = tempDir();
   vi.stubEnv('AGENT_HUB_HOME', home);
   writeFileSync(join(home, 'config.json'), JSON.stringify({ enabledAgents: ['codex', 'claude'], lead: 'claude', review: false }));
+  const nativeId = randomUUID();
   codex = new MockAdapter('codex', (_, { cwd }) => {
     writeFileSync(join(cwd, 'README.md'), codex.calls.length === 1 ? 'theme\n' : 'theme and mobile\n');
-    return { text: 'done', sessionId: randomUUID() };
+    return { text: 'done', sessionId: nativeId };
   });
   await reopen();
   const state = work.command(dir, { type: 'list' });
@@ -129,4 +131,46 @@ it('pins the original note, status, member and project across an undo and a rest
   expect(all().sessions).toHaveLength(2);
   expect(read(dir)).toBe('# test\n');
   expect(codex.calls).toHaveLength(1);
+}, 60000);
+
+it('links two deliveries by their actual source even with cached history and later acceptance', async () => {
+  const first = await phase('Add theme switching');
+  const row = (runId: string) => listHistoricalRuns(dir).find(r => r.runId === runId)!;
+  const old = row(first.id);
+  expect(old).toMatchObject({ singleWork: { member: 'codex', head: first.head } });
+  expect(old.hasSuccessor).toBeUndefined();
+  expect(getHistoricalRunDetail(first.id)?.unconfirmedWork).toBeUndefined();
+  const second = await phase('Improve the buttons on phones');
+  expect(row(first.id).hasSuccessor).toBe(true);
+  expect(getHistoricalRunDetail(first.id)?.unconfirmedWork).toBe(true);
+  expect(row(second.id).hasSuccessor).toBeUndefined();
+  expect(getHistoricalRunDetail(second.id)?.unconfirmedWork).toBeUndefined();
+  // Rebuilding from cached rows must not leave a permanent "newer" flag,
+  // or let another session's handoff suppress its source candidate.
+  const planPath = join(home, 'runs', second.id, 'plan.json');
+  const original = readFileSync(planPath, 'utf8');
+  const altered = JSON.parse(original);
+  for (const change of [
+    { workSessionId: randomUUID() },
+    { workSourceOwner: randomUUID() },
+    { desktopRepairSource: { ...altered.desktopRepairSource, candidateKey: '0'.repeat(64) } },
+    { desktopRepairSource: { ...altered.desktopRepairSource, head: '0'.repeat(40) } },
+  ]) {
+    writeFileSync(planPath, JSON.stringify({ ...altered, ...change }, null, 2));
+    expect(row(first.id).hasSuccessor).toBeUndefined();
+  }
+  writeFileSync(planPath, original);
+  const resultPath = join(home, 'runs', second.id, 'result.json');
+  const resultText = readFileSync(resultPath, 'utf8');
+  const otherMember = JSON.parse(resultText);
+  otherMember.results[0].agent = 'claude';
+  writeFileSync(resultPath, JSON.stringify(otherMember));
+  expect(row(first.id).hasSuccessor).toBeUndefined();
+  writeFileSync(resultPath, resultText);
+  expect(row(first.id).hasSuccessor).toBe(true);
+  await projects.decide(dir, second.id, second.head!, 'accept');
+  expect(row(first.id).hasSuccessor).toBe(true);
+  expect(row(second.id)).toMatchObject({ outcome: 'completed', singleWork: { head: second.head } });
+  expect(getHistoricalRunDetail(first.id)?.unconfirmedWork).toBe(true);
+  expect(codex.calls).toHaveLength(2);
 }, 60000);

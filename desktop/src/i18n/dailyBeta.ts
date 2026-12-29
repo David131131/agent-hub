@@ -26,5 +26,9 @@ export const dailyBeta: Readonly<Record<string, string>> = {
   "上次的候选已丢弃，记录仍可查看。": "The previous candidate was discarded. Its history is still available.",
   "上次的改动已采纳，可从当前项目继续。": "The last change was accepted. Continue from the current project.",
   "上次工作已中断。请先核对结果，系统不会自动重发。": "The last task was interrupted. Check its results first. It won’t be resent automatically.",
-  "无法核对已保存的草稿，请查看讨论记录。": "The saved draft could not be confirmed. Check the discussion history."
+  "无法核对已保存的草稿，请查看讨论记录。": "The saved draft could not be confirmed. Check the discussion history.",
+  " · 已有后续版本": " · Later version available",
+  "历史工作记录": "Past work",
+  "无法确认这是最新版本。可对照改动，请回到原工作会话核对。": "This version couldn’t be confirmed as current. You can compare changes here. Check the original work session before proceeding.",
+  "此记录无法采纳": "Cannot accept this version"
 };

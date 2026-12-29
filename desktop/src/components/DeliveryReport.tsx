@@ -57,6 +57,7 @@ export function DeliveryReport({
   inline,
   summary,
   onInspect,
+  unconfirmedWork,
 }: {
   delivery: Delivery;
   runId?: string;
@@ -64,6 +65,7 @@ export function DeliveryReport({
   inline?: boolean;
   summary?: ChatMessage;
   onInspect?: Inspect;
+  unconfirmedWork?: boolean;
 }) {
   const review = useContext(CheckFeedback);
   const [hasPreview, setHasPreview] = useState(false);
@@ -104,8 +106,9 @@ export function DeliveryReport({
   const inspect = runId ? onInspect : undefined;
   const preview = !recovery && (pending || applied || d.outcome === 'partial') && (hasPreview || !!v.files.length);
   const disputed = pending && (d.published || !d.comparison?.head);
-  const priority = !!recovery || failed || !!d.reviewTaskIds?.length || disputed;
-  const checkSummary = <CheckSummary evidence={evidence} historical={d.outcome === 'reverted' || d.outcome === 'discarded'} />;
+  const historical = !!unconfirmedWork && pending && !recovery;
+  const priority = historical || !!recovery || failed || !!d.reviewTaskIds?.length || disputed;
+  const checkSummary = <CheckSummary evidence={evidence} historical={historical || d.outcome === 'reverted' || d.outcome === 'discarded'} />;
   const reviewAction =
     d.comparison && runId && d.outcome !== 'discarded' && (inspect || window.agentHub?.changeList) ? (
       <Button
@@ -119,7 +122,7 @@ export function DeliveryReport({
         }}
       >
         <FileDiff size={14} />
-        {pending && !disputed ? tr("审阅改动") : tr("查看改动")}
+        {pending && !disputed && !historical ? tr("审阅改动") : tr("查看改动")}
       </Button>
     ) : null;
   const checksAction =
@@ -140,10 +143,10 @@ export function DeliveryReport({
               ? tr("验收失败")
               : pending && incomplete
                 ? tr("部分完成")
-                : outcome[d.outcome]}
+                : historical ? tr("历史工作记录") : outcome[d.outcome]}
         </b>
         {(d.comparison || pending || d.published) && <VersionStamp head={d.comparison?.head} />}
-        <span className="text-ink-secondary">{deliveryImpact(d, !!recovery)}</span>
+        <span className="text-ink-secondary">{historical ? tr("无法确认这是最新版本。可对照改动，请回到原工作会话核对。") : deliveryImpact(d, !!recovery)}</span>
       </div>
       {recovery && (
         <div role="status" className="text-warn break-words">
@@ -234,6 +237,7 @@ export function DeliveryReport({
       {showDiff && runId && (
         <ReviewDialog
           id={runId}
+          unconfirmedWork={unconfirmedWork}
           delivery={d}
           close={() => {
             setShowDiff(false);

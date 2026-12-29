@@ -242,6 +242,7 @@ export interface UpdateProjectInput {
 }
 
 export interface HistoricalRun {
+  singleWork?: { member: AgentId; head: string };
   conversationId?: string;
   runId: string;
   cwd: string;
@@ -263,6 +264,8 @@ export interface HistoricalRun {
 }
 
 export interface HistoricalRunDetail {
+  /** The stored candidate could not be confirmed as the current single-member result. */
+  unconfirmedWork?: true;
   meta: HistoricalRun;
   plan: Plan;
   result?: RunResult;
