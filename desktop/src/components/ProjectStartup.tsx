@@ -1,5 +1,6 @@
 import { tr } from '../i18n/index.js';
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import type { OpeningInput } from './openingInput';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { OpeningDraft, ProjectChanges, ProjectEntry } from '../shared/types';
 import type { HubClient } from '../shared/client';
 import { Button } from './ui/Button';
@@ -74,12 +75,19 @@ export function useProjectStatus(client:HubClient, project:ProjectEntry|null, se
 
 // This screen has no dispatch or review controls. Only expose a draft for an
 // already identified conversation, after migration and trust decisions.
-export function OpeningProject({project,dir,client,cancel,runtimeReady,value,update}:{
+export function OpeningProject({project,dir,client,cancel,runtimeReady,value,update,openingInput}:{
+  openingInput: OpeningInput;
   project?:ProjectEntry; dir:string; client:HubClient; cancel:()=>void; runtimeReady:boolean;
   value:(cid:string)=>string|undefined; update:(cid:string,text:string)=>void;
 }) {
   const key=project?.projectKey;
   const [preview,show]=useState<OpeningDraft>();
+  const early = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const source = early.current;
+    if (source && key && preview)
+      return () => openingInput.leave(key, preview.conversationId, source);
+  }, [key, preview, openingInput]);
   useEffect(()=>{
     if(!key||!client.openingDraft||!runtimeReady) return;
     let alive=true;
@@ -102,7 +110,8 @@ export function OpeningProject({project,dir,client,cancel,runtimeReady,value,upd
           <p className="text-ink-muted mb-1 text-xs">{row.role==='user'?tr("你"):tr("上次对话")}</p>{row.content}
         </div>)}
       </div>
-      <textarea aria-label={tr("负责人草稿")} rows={3} placeholder={tr("先写给负责人，连接就绪后再发送")}
+      <textarea ref={early} onCompositionStart={openingInput.begin} onCompositionEnd={openingInput.end} onBlur={openingInput.end}
+        aria-label={tr("负责人草稿")} rows={3} placeholder={tr("先写给负责人，连接就绪后再发送")}
         className="rounded-2xl border border-line bg-surface px-4 py-3 outline-none focus:border-line-strong resize-none"
         value={value(preview.conversationId)??preview.text} maxLength={500000}
         onChange={event=>update(preview.conversationId,event.target.value)}/>

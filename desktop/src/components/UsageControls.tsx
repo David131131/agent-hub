@@ -148,10 +148,10 @@ export function UsageProvider({
   useEffect(() => {
     onProgress.current?.();
   }, [revision]);
-  if (!dir || !config) return <>{children}</>;
+  // Keep the same sidebar mounted while the first project finishes opening.
   const settings = report?.settings ?? DEFAULT_USAGE;
   const save = async (patch: Partial<UsageSettings>) => {
-    if (lock.current || !report) return;
+    if (!dir || !config || lock.current || !report) return;
     const next = { ...settings, ...patch };
     if (next.lightAgent && !config.enabledAgents.includes(next.lightAgent)) delete next.lightAgent;
     lock.current = true;
@@ -170,9 +170,9 @@ export function UsageProvider({
     }
   };
   return (
-    <Usage.Provider value={{ report, busy, settings, saving, save, error, show: () => select('today') }}>
+    <Usage.Provider value={dir && config ? { report, busy, settings, saving, save, error, show: () => select('today') } : null}>
       {children}
-      {period && (
+      {dir && config && period && (
         <UsageDialog
           name={name ?? '当前项目'}
           dir={dir}

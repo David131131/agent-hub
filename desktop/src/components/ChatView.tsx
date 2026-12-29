@@ -46,6 +46,7 @@ import { shouldShowMascot, useMascotMode } from './pixel/registry';
 
 interface ChatViewProps {
   draftProjectKey?: string;
+  openingInput?: import('./openingInput').OpeningInput;
   starter?: StarterActions;
   activeCreator?: { member: AgentId; phase: string };
   onRemember?: (text: string) => void;
@@ -132,6 +133,7 @@ function planningError(message:string) {
 
 export function ChatView({
   draftProjectKey,
+  openingInput,
   starter,
   activeCreator,
   onRemember,
@@ -203,6 +205,9 @@ export function ChatView({
   const canExecute = workers.some(id => ready.has(id) &&
     (!config.smartRouting.enabled || (signals?.remaining?.[providerId(id)] ?? signals?.remaining?.[id]) !== 0));
   const composer = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    openingInput?.enter(draftProjectKey, conversation.id, composer.current);
+  }, [openingInput, draftProjectKey, conversation.id]);
   const mascotMode = useMascotMode();
   const latest = messages.at(-1);
   const submittedAt = isThinking && latest?.role === 'user' && latest.demandId ? Date.parse(latest.timestamp) : NaN;

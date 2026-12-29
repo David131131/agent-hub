@@ -10,11 +10,14 @@ import { isolatedDesktop } from './isolatedDesktop.mjs';
 
 const start = performance.now();
 const slowMember=process.argv.includes('--slow-member');
+const ime=slowMember&&process.argv.includes('--ime');
+const movedFocus=slowMember&&process.argv.includes('--move-focus');
+let opened=false;
 const {projectsDir, data, agents} = isolatedDesktop({ profile: process.env.AGENT_HUB_BRIDGE_PROFILE });
 const config = join(data, 'config.json');
 writeFileSync(config, JSON.stringify({...JSON.parse(readFileSync(config,'utf8')),lead:'codex', enabledAgents:['codex']}));
 writeFileSync(agents.codex.bin, '#!/bin/sh\n'+(slowMember?'sleep 1\n':'')+'case "$1" in\n --version) echo "codex-cli 0.179.0";;\n login) echo "Logged in with fixture";;\n *) exit 1;; esac\n', {mode:0o755});
-const folders = ['A-Slow','B-Fast','C-Other'].map(x=>join(projectsDir,x));
+const folders = ['A-Slow','B-Fast','C-Other',...(movedFocus?['D','E','F','G']:[])].map(x=>join(projectsDir,x));
 for(const dir of folders){
   mkdirSync(dir,{recursive:true});
   child.execFileSync('git',['init','-q'],{cwd:dir});
@@ -22,12 +25,13 @@ for(const dir of folders){
 }
 const navigate = process.argv.includes('--navigate');
 let release, pending;
-if (navigate) {
+if (navigate || ime) {
   const handle = ipcMain.handle.bind(ipcMain);
   ipcMain.handle = (channel, handler) => channel !== 'hub:openProject' ? handle(channel, handler) :
     handle(channel, async (event, ...args) => {
       const result = await handler(event, ...args);
-      if (args[0] === folders[1]) {
+      if (args[0] === folders[0]) opened=true;
+      if (navigate && args[0] === folders[1]) {
         pending = true;
         await new Promise(resolve => { release = resolve; });
       }
@@ -48,6 +52,11 @@ syncBuiltinESMExports();
 const timer = setTimeout(()=>app.exit(2),22000);
 app.once('browser-window-created',(_,win)=>{
   win.hide();
+  if (slowMember) {
+    // Simulate focus inside this hidden test window only.
+    win.webContents.debugger.attach('1.3');
+    void win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});
+  }
   const js = x=>win.webContents.executeJavaScript(x);
   const until=async expression=>{
     for(let i=0;i<450;i++){if(await js('Boolean('+expression+')'))return Math.round(performance.now()-start); await wait(30);}
@@ -59,12 +68,39 @@ app.once('browser-window-created',(_,win)=>{
       const input=await until('document.querySelector("textarea:not([disabled])")');
       if (slowMember) {
         await until('!!document.querySelector("textarea[aria-label=负责人草稿]")');
-        await js('(()=>{const el=document.querySelector("textarea[aria-label=负责人草稿]");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(el,"接着上次的工作");el.dispatchEvent(new Event("input",{bubbles:true}))})()');
+        const type = (text,compose=false)=>js(`(()=>{
+          const el=document.querySelector('textarea[aria-label=负责人草稿]');
+          if (!el) return false;
+          el.focus();
+          if (${compose}) el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+          if (${ime&&!compose}) el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'工作'}));
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,${JSON.stringify(text)});
+          el.dispatchEvent(new Event('input',{bubbles:true}));
+          el.setSelectionRange(2,4,'backward');
+          return document.activeElement===el;
+        })()`);
+        assert(await type(ime?'接着上次的gong':'接着上次的工作',ime));
+        if (movedFocus) assert(await js(`(() => {
+          const field=document.querySelector("input[aria-label=搜索项目]");
+          field.focus();
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'Slow');
+          field.dispatchEvent(new Event('input',{bubbles:true}));
+          return document.activeElement === field;
+        })()`));
+        if (ime) {
+          for(let i=0;i<220&&!opened;i++)await wait(35);
+          assert(opened);
+          await wait(200);
+          assert(await js(`document.activeElement.ariaLabel==='负责人草稿'`),'preserve an ongoing composition');
+          assert(await type('接着上次的工作'));
+        }
       }
       const ready=await until('localStorage.getItem("agent-hub-last-project")==='+JSON.stringify(folders[0]));
       if(slowMember) {
         await until('!document.querySelector("textarea[aria-label=负责人草稿]") && [...document.querySelectorAll("textarea")].some(t=>t.value==="接着上次的工作")');
-        console.log('PASS early draft preserved when the member is ready');
+        if (movedFocus) assert.deepEqual(await js('[document.activeElement.ariaLabel,document.activeElement.value]'),['搜索项目','Slow']);
+        else assert.deepEqual(await js('[document.activeElement.ariaLabel,document.activeElement.selectionStart,document.activeElement.selectionEnd,document.activeElement.selectionDirection]'),['消息',2,4,'backward']);
+        console.log('PASS early draft and intended focus preserved when the member is ready', {ime,movedFocus});
       }
       console.log('Startup ms from entry' ,{sidebar,input,ready,calls});
       assert.ok(!calls.some(c=>c[0]==='C-Other'),'never scan unrelated Git roots');
@@ -113,6 +149,11 @@ app.once('browser-window-created',(_,win)=>{
         await until('!document.body.innerText.includes("Git 状态检查超时")');
         assert.ok(await js('!!document.querySelector("textarea[aria-label=消息]")'));
         console.log('PASS timeout can be deferred without losing access to the chat');
+      }
+      if (movedFocus) {
+        assert(!await js('document.body.innerText.includes("B-Fast")'));
+        await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",bubbles:true}))');
+        await until('document.body.innerText.includes("B-Fast")');
       }
       await js('[...document.querySelectorAll("button")].find(b=>b.innerText.includes("B-Fast")).click()');
       if (navigate) {

@@ -4,6 +4,7 @@ import type { GoalNotice } from './shared/goals';
 import { tr } from './i18n/index.js';
 import { ActivityContext } from './components/workSessions/WorkScene';
 import { useProjectPins } from './components/useProjectPins';
+import { createOpeningInput } from './components/openingInput';
 import { OpeningProject, useProjectStatus } from './components/ProjectStartup';
 import { TeamStudio } from './components/workbench/TeamStudio';
 import { WorkbenchProvider, type WorkbenchTarget } from './components/workbench';
@@ -252,6 +253,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [opening, setOpening] = useState('');
+  const openingInput = useMemo(createOpeningInput, []);
   const currentPath = useRef<string | undefined>(undefined);
   const openSequence = useRef(0);
   const listSequence = useRef(0);
@@ -626,6 +628,10 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
             setError(tr("已导入项目，备用负责人未能保存。请在项目团队中确认。"));
           }
         }
+        if (openingInput.pending) {
+          await openingInput.pending;
+          if (request !== openSequence.current) return;
+        }
         if (currentPath.current !== path) setQuotas([]);
         else setQuotaRevision(n => n + 1);
         currentPath.current = path;
@@ -682,7 +688,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
         if (request === openSequence.current) setOpening('');
       }
     },
-    [client, isElectron, refreshProjectsAndRuns, refreshCatalogs, reportError, status.refresh],
+    [client, isElectron, openingInput, refreshProjectsAndRuns, refreshCatalogs, reportError, status.refresh],
   );
 
   // Member replies can arrive without a full project/history refresh.
@@ -1458,7 +1464,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
       <ActivityContext.Provider value={inspector.progress}>
       <ActionContext.Provider value={inspector.slot}>
       <UsageProvider
-        key={path}
+        key={path ?? (opening || undefined)}
         dir={path}
         name={currentProject?.name}
         busy={isRunning || isThinking}
@@ -1612,7 +1618,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
           ?(name,pendingId)=>setPreview({key:draftKey,first:'project/'+name,pendingId}):undefined}>
         <div className="flex-1 min-h-0 flex overflow-hidden relative" data-content-lane="">
         <main className="flex-1 min-w-0 min-h-0 overflow-hidden bg-canvas">
-          {activeTab==='chat' && !path && opening && <OpeningProject key={opening} dir={opening}
+          {activeTab==='chat' && !path && opening && <OpeningProject key={opening} dir={opening} openingInput={openingInput}
             project={projects.find(p=>p.path===opening)} client={client} runtimeReady={!!meta}
             cancel={()=>{++openSequence.current;setOpening('');setInitialized(true);}}
             value={cid=>drafts[opening+'\0'+cid]}
@@ -1659,7 +1665,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
                 openRequest(card.id);
               }
             }:undefined}>
-            <ChatView draftProjectKey={currentProject?.projectKey}
+            <ChatView draftProjectKey={currentProject?.projectKey} openingInput={openingInput}
               starter={sample && currentProject?.projectKey===sample.projectKey ? {
                 isGit:currentProject.gitState ? sample.isGit : currentProject.isGit,
                 suggested:!setupRequired && verifiedAgent && configSnap.effective.lead!==verifiedAgent &&
