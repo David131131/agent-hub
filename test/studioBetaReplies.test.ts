@@ -19,6 +19,13 @@ describe('first-screen validation scope', () => {
     expect(checkEvidence([files,site,layout],'passed').scope).toContain('布局');
     expect(checkEvidence([files,site,layout,theme,search],'passed').scope).toMatch(/主题.*搜索/);
   });
+  it('keeps a focus-only check and a playback signal within their actual scope', () => {
+    const tab = { ...check('页面验收 · 键盘'), detail:'Tab 将可见焦点移到下一个播放器控件，未核实其他快捷键。' };
+    const keys = checkEvidence([tab, check('页面验收 · 播放')], 'passed');
+    expect(keys.scope).toContain('仅 Tab 焦点');
+    expect(keys.scope).toContain('播放暂停信号');
+    expect(keys.scope).not.toContain('键盘');
+  });
   it('does not count a skipped interaction or infer coverage from project command text', () => {
     const skipped = check('页面验收 · 搜索','skipped');
     const evidence = checkEvidence([files,site,layout,theme,skipped],'passed');

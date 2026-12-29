@@ -58,7 +58,7 @@ export const ResultReply = memo(function ResultReply({
 
 export function VersionStamp({ head }: { head?: string }) {
   return head
-    ? <code data-version-stamp="" title={head} className="truncate max-w-[12ch] text-[11px] text-ink-secondary">
+    ? <code data-version-stamp="" title={tr("版本 {0}", head)} className="truncate max-w-[12ch] text-[11px] text-ink-secondary">
         {head.slice(0, 8)}
       </code>
     : <span className="text-ink-muted">{tr("未记录版本")}</span>;
@@ -87,10 +87,10 @@ export function CheckSummary({
         <span className={failed ? 'text-err' : 'text-warn'}>
           {problem.state === 'failed' ? '' : issueNames[problem.state] + ' · '}
           {checkTitle(problem.name)}
-          {other > 0 && tr("，另有 ") + other + tr(" 项需核对")}
+          {other > 0 && (other === 1 ? tr("，另有 1 项需核对") : tr("，另有 ") + other + tr(" 项需核对"))}
         </span>
       )}
-      {!passed && !!n.passed && <span>{tr("通过 ")}{n.passed}{tr(" 项")}</span>}
+      {!passed && !!n.passed && <span>{n.passed === 1 ? tr("1 项检查通过") : tr("通过 ") + n.passed + tr(" 项")}</span>}
       {evidence.scope && <span data-check-scope="">{evidence.scope}</span>}
     </p>
   );

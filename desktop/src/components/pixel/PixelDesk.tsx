@@ -89,7 +89,7 @@ export function PixelDesk({
           ? tr("异常")
           : tr("待轮到"));
 
-  const badge = help && slot.requestCount===1 ? tr("查看请求")
+  const badge = help && (!task || slot.requestCount===1) ? tr("查看请求")
     : !task && statusTag===tr("等待你处理") ? tr("等你处理") : statusTag;
   const bubblePositionClass =
     bubbleAlign === 'left'
@@ -272,7 +272,7 @@ export function PixelDesk({
         <span
           className="w-1.5 h-1.5 rounded-full shrink-0"
           style={{
-            backgroundColor: slot.request ? statusColor(slot.request) : slot.waitLabel || isQuiet ? 'var(--status-warn)' : isRunning
+            backgroundColor: slot.request ? statusColor(slot.request) : interrupted ? 'var(--status-err)' : slot.waitLabel || isQuiet ? 'var(--status-warn)' : isRunning
               ? 'var(--status-active)'
               : isDone
                 ? 'var(--status-ok)'

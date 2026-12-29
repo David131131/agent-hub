@@ -19,9 +19,15 @@ const interaction = /^页面验收 · (?:播放|频道|曲目|音量|静音|搜�
 function verificationScope(checks: Check[]) {
   const passed = new Set(checks.filter(c => c.state === 'passed').map(c => c.name));
   for (const check of checks) if (check.state !== 'passed') passed.delete(check.name);
-  const steps = [...passed].filter(name => interaction.test(name)).map(name => checkTitle(name).split(' · ').at(-1));
-  if (steps.length) return tr("交互已验证 · {0}",steps.join(language() === 'en' ? ', ' : '、'));
-  if (passed.has('页面验收 · 布局')) return tr("已检查页面布局，交互仍需核对。");
+  const steps = [...passed].filter(name => interaction.test(name)).map(name => {
+    if (name === '页面验收 · 键盘') {
+      return checks.some(c => c.name === name && c.detail?.startsWith('Tab ')) ? tr("仅 Tab 焦点") : tr("键盘抽查");
+    }
+    if (name === '页面验收 · 播放') return tr("播放暂停信号");
+    return checkTitle(name).split(' · ').at(-1);
+  });
+  if (steps.length) return tr("交互抽查通过 · {0}", steps.join(language() === 'en' ? ', ' : '、'));
+  if (passed.has('页面验收 · 布局')) return tr("已抽查页面布局，交互仍需核对。");
   if (passed.has('静态入口与本地资源')) return tr("静态资源检查通过，页面交互仍需核对。");
   if (passed.has('文件完整性') && passed.size === 1) return tr("仅文件完整性检查通过，功能仍需核对。");
 }

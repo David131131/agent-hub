@@ -253,12 +253,15 @@ export function PixelBoardStudio({tasks = emptyTasks, requests, waitReason, onSe
   if (!slots.length) return null;
 
   const latestHandoff = slots.find((s) => s.status === 'running' && s.lastHandoff)?.lastHandoff;
+  // A restored interruption needs attention, but isn't a running job or an open approval.
+  const waiting = team?.filter(s => s.activities?.some(row => row.waiting && !row.interrupted)).length;
+  const interrupted = team?.filter(s => s.activities?.some(row => row.interrupted)).length;
   const headerSummary = team
-    ? [team.length === 1 ? tr("1 位成员") : tr("{0} 位成员", team.length), activeWorkersCount && activeWorkersCount + tr(" 位工作中"),
-       team.some(s => s.status === 'queued' || s.activities?.some(row=>row.waiting)) && tr("有成员等待中"),
-       team.some(s => s.status === 'interrupted' || s.request?.phase==='interrupted') && tr("已中断")].filter(Boolean).join(' · ')
+    ? [activeWorkersCount && activeWorkersCount + tr(" 位工作中"), waiting && tr("{0} 位等待中",waiting),
+        interrupted && tr("{0} 位有中断记录",interrupted)].filter(Boolean).join(' · ') ||
+      (team.length === 1 ? tr("1 位成员") : tr("{0} 位成员", team.length))
     : activeWorkersCount
-    ? tr("{0} 位正在工位工作", activeWorkersCount)
+    ? activeWorkersCount === 1 ? tr("1 位正在工位工作") : tr("{0} 位正在工位工作", activeWorkersCount)
     : doneWorkersCount === slots.length
       ? tr("全员已完成")
       : tr("{0}/{1} 位已完成", doneWorkersCount, slots.length);
