@@ -1,3 +1,6 @@
+import { flowBeta } from './flowBeta.js';
+import { studioBeta } from './studioBeta.js';
+import { dailyBeta } from './dailyBeta.js';
 import { scale918 } from './scale918.js';
 import { onboarding919 } from './onboarding919.js';
 import { firstRun919 } from './firstRun919.js';
@@ -26,6 +29,9 @@ import { efficiency96 } from './efficiency96.js';
 import { workspace95 } from './workspace95.js';
 // English UI copy, keyed by the original Simplified Chinese message.
 export const english: Readonly<Record<string, string>> = {
+  ...dailyBeta,
+  ...studioBeta,
+  ...flowBeta,
   ...scale918,
   ...onboarding919,
   ...firstRun919,

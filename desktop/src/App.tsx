@@ -1422,12 +1422,12 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
             choose={target=>{setEvidence(target);chooseScreenshot(undefined);inspector.close();showChat(path,target.id,true);setActiveTab('chat');}}/>}
         {preview?.key===draftKey && path && currentProject &&
           <ProjectPreviewDialog key={draftKey} dir={path} title={currentProject.name} cid={active.conversationId}
-            first={preview.first} pendingId={preview.pendingId} candidateAttachmentsOnly={preview.work} onAttach={attachPreview} onFeedback={checkFeedback}
+            first={preview.first} pendingId={preview.pendingId} expectedHead={preview.owner?.head} candidateAttachmentsOnly={preview.work} onAttach={attachPreview} onFeedback={checkFeedback}
             artifacts={messages.flatMap(m=>m.artifact?[m.artifact]:[])} close={()=>setPreview(undefined)}/>}
         {path && memory?.dir === path && currentProject &&
           <MemoryDialog dir={path} client={client} name={currentProject.name} seed={memory.text}
             busy={isRunning || isThinking} close={() => setMemory(undefined)} />}
-        <TitleBar
+        <TitleBar hasResult={!!(runId && delivery)}
           team={configSnap && path && (activeTab === 'chat' || activeTab === 'board') ?
             <TeamButton lead={configSnap.effective.lead} highlighted={teamHighlighted || teamFreshProjectPath === path}
               onClick={openTeam} /> : undefined}
@@ -1775,7 +1775,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
         </main>
         {files.pane}
         {path && inspection && preview?.key!==draftKey && report?.key!==draftKey &&
-          <Inspector progressDock={inspector.progressDock}
+          <Inspector projectKey={currentProject?.projectKey} progressDock={inspector.progressDock}
             leadProgress={inspection.target.kind==='lead' && (
               <div className="p-4 space-y-3">
                 <strong>{isThinking?tr("负责人正在思考"):isRunning?tr("正在执行任务"):single?tr("成员正在工作"):tr("本次工作已结束")}</strong>

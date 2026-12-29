@@ -406,7 +406,7 @@ export class WorkCenter {
       remaining = dailyBudget(dir).remaining;
       members = targets(this.projects, dir, w.conversationId);
     } catch (error) {
-      if (action.type === 'create' || action.type === 'run') throw error;
+      if (action.type === 'create' || action.type === 'run' || action.type === 'followUp') throw error;
       warning = '暂时无法核对当前成员和预算，仍可查看记录并保存草稿。';
     }
     const state = (fresh = false): WorkState => {
@@ -455,6 +455,39 @@ export class WorkCenter {
       book.save({ projectKey: key, session });
       const result = state();
       result.sessions = [session, ...result.sessions.filter(other => other.id !== session.id)];
+      return result;
+    }
+    if (action.type === 'followUp') {
+      // An accepted/undone/discarded checkout is closed. Start a new local
+      // conversation on the project, with no inherited checkout or CLI receipt.
+      const { source, expectedNote } = action;
+      const row = book.entries.get(source.sessionId);
+      const last = row?.session.rounds.at(-1);
+      if (!row || !last || row.session.candidateId !== source.runId || active(last)) throw stale();
+      const { cwd, identity, d } = deliveryRecord(source.runId);
+      if (identity !== key || cwd !== dir || d.comparison?.head !== source.head ||
+          (source.phase === 'published' ? !d.published : d.published || d.outcome !== source.phase)) throw stale();
+      const original = row.session;
+      const round = original.rounds.find(r => r.id === source.runId);
+      const person = members.find(t => t.member.id === original.member.id &&
+        t.member.fingerprint === original.member.fingerprint && t.member.fingerprint === action.fingerprint);
+      if (!person || person.member.blocked || !round?.ended || round.head !== source.head ||
+          original.member.engine !== person.member.engine) throw stale();
+      if (expectedNote !== undefined && original.draft !== expectedNote) throw Error(draftChanged);
+      const existing = Array.from(book.entries.values()).find(({session:s}) =>
+        s.followUpOf?.sessionId === source.sessionId && s.followUpOf.runId === source.runId &&
+        s.followUpOf.phase === source.phase && s.followUpOf.head === source.head &&
+        s.member.id === person.member.id && s.member.fingerprint === action.fingerprint &&
+        !s.rounds.length && !groupOwner(book)?.group?.ids.includes(s.id));
+      if (existing && expectedNote !== undefined && existing.session.draft !== expectedNote) throw Error(draftChanged);
+      const session = existing?.session ?? {
+        id: randomUUID(), member: person.member, updated: Date.now(), rounds: [],
+        title: sessionTitle(original.title + ' · ' + source.head.slice(0, 7), 80),
+        draft: expectedNote !== undefined ? original.draft : '', followUpOf: { ...source },
+      };
+      if (!existing) book.save({ projectKey: key, session });
+      const result = state();
+      result.sessions = [session, ...result.sessions.filter(s => s.id !== session.id)];
       return result;
     }
     if (action.type === 'create') {

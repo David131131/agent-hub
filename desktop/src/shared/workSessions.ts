@@ -75,12 +75,20 @@ export interface WorkSession {
   id: string;
   member: WorkMember;
   forkedFrom?: { sessionId: string; candidateId: string; head: string };
+  // Navigation only. Never a source of content, authority or native thread IDs.
+  followUpOf?: ResolvedWork;
   title: string;
   draft: string;
   updated: number;
   rounds: WorkRound[]; // oldest first
   candidateId?: string; // latest pending run, preserved on failure
   blocked?: string;
+}
+export interface ResolvedWork {
+  sessionId: string;
+  runId: string;
+  head: string;
+  phase: 'published' | 'discarded' | 'reverted';
 }
 export type WorkPair = [string, string];
 export type WorkVersions = [string | null, string | null]; // candidate run IDs, ordered like ids
@@ -134,6 +142,7 @@ export type WorkCommand =
   | ({ projectKey: string } & (
       | { type: 'create'; member: AgentId; fingerprint: string;
           suggestion?: { topicId: string; messageId: string; text: string } }
+      | { type: 'followUp'; source: ResolvedWork; fingerprint: string; expectedNote?: string }
       | { type: 'recheck'; id: string; candidateId: string; head: string }
       | { type: 'revalidate'; id: string; candidateId: string; head: string }
       | { type: 'pinReview'; id: string; candidateId: string; head: string }

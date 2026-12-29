@@ -21,6 +21,9 @@ const scope = { projectKey: key, id: uuid };
 const versions = z.tuple([runId.nullable(), runId.nullable()]);
 const task = z.string().trim().min(1).max(2000);
 const tasks = z.tuple([task, task]);
+const resolvedWork = z.object({
+  sessionId: uuid, runId, head: hash, phase: z.enum(['published', 'discarded', 'reverted']),
+}).strict();
 const groupScope = { ...scope, versions, groupId: uuid };
 const excerpt = z.string().trim().min(1).max(8000);
 export const workCommand = z.discriminatedUnion('type', [
@@ -39,6 +42,8 @@ export const workCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('recheck'), ...scope, candidateId: runId, head: hash }).strict(),
   z.object({ type: z.literal('revalidate'), ...scope, candidateId: runId, head: hash }).strict(),
   z.object({ type: z.literal('pinReview'), ...scope, candidateId: runId, head: hash }).strict(),
+  z.object({ type: z.literal('followUp'), projectKey:key, source:resolvedWork, fingerprint:key,
+    expectedNote:text.refine(t => !!t.trim() && !t.includes('\0')).optional() }).strict(),
   z.object({ type: z.literal('fork'), ...scope, candidateId: runId, head: hash, fingerprint: key, notes: z.string().max(2400).optional() }).strict(),
   z.object({
     type: z.literal('appendReview'), ...scope, topicId: uuid, messageId: uuid, candidateId: runId,
@@ -189,6 +194,7 @@ const stored = z.object({
     }),
     title,
     draft: text,
+    followUpOf: resolvedWork.optional(),
     forkedFrom: z.object({ sessionId: uuid, candidateId: runId, head: hash }).optional(),
     updated: count,
     rounds: z.array(round).max(100),

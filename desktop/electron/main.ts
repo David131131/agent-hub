@@ -1474,7 +1474,8 @@ function registerIpc() {
     if (!mainWindow || mainWindow.isDestroyed() || quitting) throw new Error('应用正在退出。');
     const { cwd, range, d, run } = decisionFor(id, action);
     if (head !== range.head) throw new Error('版本已经变化，请重新打开审阅。');
-    if (action === 'accept' && d.verification.status === 'failed') throw Error('检查未通过，请先修正再采纳。');
+    if (action === 'accept' && (d.verification.status === 'failed' ||
+        d.verification.checks?.some(c => c.state === 'failed'))) throw Error('检查未通过，请先修正再采纳。');
     sessions.assertFree(cwd);
     const recovery = await reviewRecovery(id);
     if (recovery && !recovery.actions.includes(action)) throw new Error(recovery.reason);

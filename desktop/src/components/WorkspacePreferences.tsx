@@ -110,6 +110,7 @@ export function WorkspacePreferences() {
               {tr('在应用数据目录中以明文保存，最长 7 天。单份上限 512 KiB。排除已识别的敏感内容，机密项目建议关闭。')}
             </p>
             <p className="text-ink-muted">{tr('恢复时由你选择文件，保存前不会写回项目。关闭后不再生成新副本。')}</p>
+            <p className="text-ink-muted">{tr('开启后，编辑器也会记住上次查看的项目文件，最多保留 7 天。')}</p>
           </div>
           <div className="border-t border-line pt-3">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

@@ -1,6 +1,7 @@
 import { needsHelp, queued } from './progress';
 import { tr } from '../../i18n/index.js';
 import { RepeatNotice } from './RepeatNotice';
+import { nextWork, sameFollowUp, type FollowUpRequest } from './followUp';
 import { ForkSession } from './ForkSession';
 import type { forkRequest } from './model';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -25,7 +26,9 @@ export type Actions = {
   pending: string; stopping: boolean;
 };
 
-export function Composer({ headerStop, fork, session, state, channel, drafts, actions, review, assist, evidence, onClearEvidence }: {
+export function Composer({ followUp, go, headerStop, fork, session, state, channel, drafts, actions, review, assist, evidence, onClearEvidence }: {
+  followUp?: (command: FollowUpRequest) => void;
+  go?: (id:string) => void;
   headerStop?: boolean;
   fork:(command:NonNullable<ReturnType<typeof forkRequest>>)=>void;
   session: WorkSession; state: WorkState; channel: Channel; drafts: Drafts; actions: Actions;
@@ -157,6 +160,12 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
 
   const source = candidate?.head || candidateId;
   const closed = !!candidate && ['published','reverted','discarded'].includes(candidate.phase);
+  const [copiedNote, copyNote] = useState<{id: string; text:string}>();
+  const withNote = copiedNote?.id === id && copiedNote.text === text && !!text.trim();
+  const fresh = closed && followUp ? nextWork(state, session, withNote ? text : undefined) : undefined;
+  const next = fresh && state.sessions.find(s => sameFollowUp(s.followUpOf, fresh.source) &&
+    s.member.id === session.member.id && s.member.fingerprint === fresh.fingerprint &&
+    !s.rounds.length && !groupOf(state, s.id));
   const inherited = group && group.ids[1] === id && !candidateId && !session.rounds.length && !group.starting[1] && group.starting[0];
   return <footer className={'shrink-0 px-3 pb-3 pt-1 overflow-auto ' +
     (evidence || hasFiles ? 'max-h-[72%]' : 'max-h-[53%]')}>
@@ -173,7 +182,20 @@ export function Composer({ headerStop, fork, session, state, channel, drafts, ac
       </div>}
       {!working && !closed && !reason && !locked && !error && channel.ready &&
         <RepeatNotice key={state.projectKey + ':' + id + ':' + last?.id} session={session} text={text} hasEvidence={!!evidence || hasFiles}/>}
-      {reason && <p role="status" className="px-1 text-warn break-all">{reason}</p>}
+      {fresh ? <div className="flex items-center gap-2 flex-wrap px-1 text-ink-secondary" data-follow-up="">
+        <span className="flex-1 min-w-32 text-[11.5px] leading-4">
+          {next ? next.title : tr("新建独立工作会话，沿用原成员。不会携带旧对话或自动发送。")}
+        </span>
+        {!next && !!text.trim() && <label className="flex items-center gap-1.5 cursor-pointer">
+          <input type="checkbox" disabled={locked} checked={withNote}
+            onChange={e=>copyNote(e.target.checked?{id,text}:undefined)}/>{tr("一并复制这条备注")}
+        </label>}
+        <Button size="sm" disabled={locked || !channel.ready} onClick={()=>next && go ? go(next.id) : followUp?.(fresh)}>
+          {next ? tr("打开后续会话") : tr("基于当前项目继续")}
+        </Button>
+      </div> : reason && <p role="status" className="px-1 text-warn break-all">
+        {closed && !member ? tr("这项工作的成员配置已更改，请在新会话中重新选人。") : tr(reason)}
+      </p>}
       {error && <div role="alert" className="text-err break-all">{tr("草稿未保存 · ")}{error}
         <Button size="sm" onClick={() => void drafts.flush(id)}>{tr("重新保存")}</Button></div>}
       {available && !closed && !working && <label className="inline-flex items-center gap-1.5 px-1 cursor-pointer text-ink-secondary">

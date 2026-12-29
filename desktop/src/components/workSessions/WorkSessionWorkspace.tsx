@@ -24,7 +24,8 @@ import type { ConsultationMember } from '../../shared/consultations';
 import { Composer, type Actions } from './Composer';
 import { ProjectFiles } from './ProjectFiles';
 import { agentMeta } from '../../shared/routing';
-import { MemberModel } from '../workbench/MemberModel';
+import { WorkIdentity } from '../workbench/WorkIdentity';
+import { nextWork, sameFollowUp, type FollowUpRequest } from './followUp';
 import { DockedScene, WorkScene } from './WorkScene';
 import { CandidateReview } from './CandidateReview';
 import { RecheckResults } from './RecheckResults';
@@ -166,6 +167,31 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
     });
   }
 
+  function followUp(command: FollowUpRequest) {
+    const version = intent.current;
+    const id = command.source.sessionId;
+    act(id, async () => {
+      await drafts.flush(id);
+      if (version !== intent.current) return;
+      if (drafts.error(id)) throw Error(tr("原草稿尚未保存，请先重新保存。"));
+      const current = channel.current.current;
+      const original = current?.sessions.find(s => s.id === id);
+      const check = current && original && nextWork(current, original, command.expectedNote);
+      if (!check || !sameFollowUp(command.source, check.source) || command.projectKey !== check.projectKey ||
+          check.fingerprint !== command.fingerprint || (command.expectedNote !== undefined &&
+            original?.draft !== command.expectedNote)) throw Error(tr("源版本或成员已变化，请刷新后再试。"));
+      const updated = await channel.change(command);
+      if (version !== intent.current) return;
+      const first = updated.sessions[0];
+      if (!first || first.id === id || updated.projectKey !== command.projectKey ||
+          first.rounds.length || first.candidateId || !sameFollowUp(first.followUpOf, command.source) ||
+          first.member.id !== original?.member.id || first.member.fingerprint !== command.fingerprint ||
+          (command.expectedNote !== undefined && first.draft !== command.expectedNote))
+        throw Error(tr("项目或会话切换后未能定位草稿，请从会话列表查看。"));
+      go(first.id);
+    });
+  }
+
   function inspectVersion(id:string, tab:'changes'|'preview') {
     if (!shell?.onInspect || !shell.dir || !session) return false;
     const combo = groupOf(state,session.id)?.combination;
@@ -245,6 +271,12 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
         </TitleSlot>
         <GroupBar key={groupOf(state,session.id)?.id ?? 'solo'} {...{session,state,channel,drafts,go,review,
           reviewers,onConsultDraft,onLeadDraft,onPreview:previewVersion,focus,dock,act,stoppingRound}} actionError={error}/>
+        {session.followUpOf && !session.rounds.length && <div data-previous-work=""
+          className="px-4 py-1.5 flex flex-wrap items-center gap-2 text-ink-secondary bg-hover">
+          <span title={session.followUpOf.head}>{tr("从当前项目新开 · 上次版本 {0}", session.followUpOf.head.slice(0, 10))}</span>
+          {sessions.some(s=>s.id===session.followUpOf?.sessionId) && <Button size="sm" variant="ghost"
+            onClick={()=>go(session.followUpOf!.sessionId)}>{tr("查看上次工作")}</Button>}
+        </div>}
         {session.forkedFrom && <div className="px-4 py-1.5 flex items-center gap-2 text-ink-secondary bg-hover">
           <span className="min-w-0 truncate" title={session.forkedFrom.head}>{tr("从摘要新开 · ")}{session.forkedFrom.candidateId} · {session.forkedFrom.head.slice(0,10)}</span>
           {sessions.some(s=>s.id===session.forkedFrom?.sessionId) && <Button size="sm" variant="ghost"
@@ -265,7 +297,7 @@ function Desk({ visible, selected, select, compact, state, channel, focus, onRev
           recheck={(candidateId,head,exact)=>act(session.id,async()=>{
             await channel.change({type:exact?'revalidate':'recheck',projectKey,id:session.id,candidateId,head});
           })}/>
-        <Composer headerStop={!!shell?.head} fork={fork} session={session} state={state} drafts={drafts} channel={channel} actions={{act,pending,stopping}}
+        <Composer followUp={followUp} go={go} headerStop={!!shell?.head} fork={fork} session={session} state={state} drafts={drafts} channel={channel} actions={{act,pending,stopping}}
           review={review} assist={onAssistance} onClearEvidence={onClearEvidence}
           evidence={evidence?.id===session.id && evidence.projectKey===projectKey ? evidence : undefined}/>
       </div> : <div className="overflow-auto min-h-0 flex-1">
@@ -331,10 +363,7 @@ function SessionHeader({session,disabled,rename,opened,toggle,files,currentMembe
         onClick={()=>{update(session.title);set(true);}}>
         <span className="truncate">{session.title}</span><Pencil size={12} className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"/>
       </button>
-      <span className="bg-hover flex gap-1.5 items-center shrink-0 max-w-[46%] rounded-full px-2.5 py-1.5"
-        title={[member.label,modelLabel(member),member.note].filter(Boolean).join(' · ')}>
-        <AgentDot agent={member.id}/><span className="truncate">{currentMember ? agentMeta(member.id).shortName : member.label}</span>{currentMember && <MemberModel agent={member.id}/>}<span className="shrink-0">{tr("· 修改副本")}</span>
-      </span>
+      <WorkIdentity session={session} currentMember={currentMember}/>
     </> :
     <div className="flex-1 min-w-0">
       <h2 className="truncate text-sm font-semibold" title={session.title}>{session.title}</h2>
@@ -481,7 +510,7 @@ function History({session,review,disabled,recheck,rechecking,single,consult,draf
           <div className="space-y-2 mt-2">{actions}</div>
         </details> : actions}
       </RoundActions>}
-      {last && checks && <WorkDraftAction sessionId={session.id} runId={last.id} head={last.head}
+      {last && checks && <WorkDraftAction member={session.member.label} sessionId={session.id} runId={last.id} head={last.head}
         draft={draft} update={update} disabled={disabled || runningCheck || !!session.blocked}/>}
       {last && checks && <RecheckResults round={last}/>}
 
