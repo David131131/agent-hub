@@ -66,7 +66,7 @@ export function Inspector(props: InspectionProps) {
     };
   }, [drawer]);
   useEffect(() => {
-    if (!id || current || target.live || tab==="progress" || tab==="files") return;
+    if (!id || current || target.live || tab==="progress") return;
     let alive = true;
     client.getRunDetail(id).then(
       (detail) => {
@@ -81,7 +81,7 @@ export function Inspector(props: InspectionProps) {
     return () => {
       alive = false;
     };
-  }, [client, target, id, current, tick, tab==='progress'||tab==='files']);
+  }, [client, target, id, current, tick, tab==='progress']);
   const d = version?.d;
   const reload = () => {
     set(undefined);
@@ -89,6 +89,8 @@ export function Inspector(props: InspectionProps) {
     refresh((x) => x + 1);
   };
   const label = d ? versionName(d) : target.kind === 'work' ? tr("本轮工作") : tr("本次交付");
+  const candidate = !current && id && d?.outcome==='pending' && !d.published && d.comparison?.head
+    ? {runId:id,head:d.comparison.head} : undefined;
   const Container = drawer ? 'dialog' : 'aside';
   return (
     <Container
@@ -127,7 +129,7 @@ export function Inspector(props: InspectionProps) {
             <X size={16} />
           </button>
         </header>
-        {tab!=='files' && !(tab==='progress' && !id) && <div className="flex gap-1 items-center px-4 pb-3">
+        {!(tab==='progress' && !id) && <div className="flex gap-1 items-center px-4 pb-3">
           <select
             aria-label={tr("检查版本")}
             value={current ? 'current' : 'run'}
@@ -171,11 +173,8 @@ export function Inspector(props: InspectionProps) {
               type="button"
               aria-pressed={tab === key}
               onClick={() => {
-                if (key==='files' && files) {
-                  const candidate = !current && id && d?.outcome==='pending' && d.comparison?.head
-                    ? {runId:id,head:d.comparison.head} : undefined;
-                  return files.open({candidate});
-                }
+                if (key==='files' && files && (current || candidate)) return files.open({candidate});
+                if (key==='files' && files && isWork && target.live) return files.open();
                 if(key==='files')visitFiles(true);
                 choose(key);
               }}
@@ -189,8 +188,15 @@ export function Inspector(props: InspectionProps) {
             </button>
           ))}
         </div>
-        {visitedFiles && <div className={tab==='files'?'flex flex-1 min-h-0 flex-col gap-3 p-3':'hidden'}>
+        {visitedFiles && current && <div className={tab==='files'?'flex flex-1 min-h-0 flex-col gap-3 p-3':'hidden'}>
           <ProjectBrowser inline client={client} dir={target.dir} close={close} add={quote} member="" disabled={false}/>
+        </div>}
+        {tab==='files' && !current && <div className="p-4 space-y-3">
+          {candidate && files ? <Button size="sm" onClick={()=>files.open({candidate})}>{tr("打开候选文件")}</Button> :
+            <p role="status">{version?.error || (!d && !target.live ? tr("正在核对工作版本…") :
+              target.live ? tr("本轮仍在进行，完成后可查看结果。") :
+              tr("这里保留的是交付记录。请查看当时的成果，或切换到当前项目再打开编辑器。"))}</p>}
+          {id && !target.live && <Button size="sm" onClick={()=>history(id)}>{tr("查看本次成果")}</Button>}
         </div>}
         {tab==='files' ? null : tab==='progress' ? (
           target.kind==='lead' ? props.leadProgress : <div className="flex-1 min-h-0" ref={slot} data-progress-dock=""/>

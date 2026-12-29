@@ -37,6 +37,7 @@ type Props = {
   cid: string;
   artifacts: Asset[];
   pendingId?: string;
+  expectedHead?: string;
   candidateAttachmentsOnly?: boolean;
   first?: string;
   onFeedback?: DeliverablesProps['onFeedback'];
@@ -214,11 +215,17 @@ function Media({
   );
 }
 
-export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendingId, candidateAttachmentsOnly, onAttach, onFeedback, close }: Props) {
+export function ProjectPreviewDialog(props: Props) {
+  // Switching the inspected record is a new viewing intent even when it has
+  // the same path and file name. Do not carry a pinned image or selection over.
+  return <ProjectPreviewContent key={JSON.stringify([props.dir, props.cid, props.pendingId, props.expectedHead, props.first])} {...props}/>;
+}
+
+function ProjectPreviewContent({ dir, title, cid, artifacts, first, pendingId, expectedHead, candidateAttachmentsOnly, onAttach, onFeedback, close }: Props) {
   const modal = useRef<HTMLDialogElement>(null);
   const [sidebar, setSidebar] = useState(true);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
-  const [pending, setPending] = useState(!!pendingId);
+  const [pending, setPending] = useState(!!pendingId && !artifacts.some(asset=>asset.id===first));
   const [selected, setSelected] = useState(first);
   const [reference, setReference] = useState<{ url: string; name: string }>();
   useEffect(
@@ -236,6 +243,16 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
   const [index, setIndex] = useState<PreviewIndex>();
   const [error, setError] = useState('');
   const runId = pending ? pendingId : undefined;
+  const version = runId && (expectedHead?.slice(0, 10) || runId);
+  const verify = async () => {
+    if (!runId || !expectedHead) return;
+    const detail = await window.agentHub!.getRunDetail(runId);
+    const d = detail?.result?.delivery;
+    if (!detail || detail.meta.runId !== runId || detail.meta.cwd !== dir ||
+        d?.comparison?.head !== expectedHead || d.outcome !== 'pending' || d.published) {
+      throw Error(tr("工作版本已变更，请重新打开对应候选。"));
+    }
+  };
   if (candidateAttachmentsOnly && !runId) onAttach=undefined;
   useLayoutEffect(() => {
     const el = modal.current!;
@@ -246,7 +263,14 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
     let live = true;
     setError('');
     setIndex(undefined);
-    void window.agentHub!.projectPreviews!({ dir, runId })
+    void (async () => {
+      await verify();
+      if (!live) return;
+      const data = await window.agentHub!.projectPreviews!({ dir, runId });
+      if (!live) return;
+      await verify();
+      return data;
+    })()
       .then((data) => {
         if (live) setIndex(data);
       })
@@ -256,8 +280,8 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
     return () => {
       live = false;
     };
-  }, [dir, runId, refresh]);
-  const generated: Item[] = artifacts
+  }, [dir, runId, refresh, expectedHead]);
+  const generated: Item[] = (runId ? [] : artifacts)
     .map((asset) => ({
       name: asset.name,
       size: asset.size,
@@ -271,11 +295,25 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
   const items = [...generated, ...project].filter((i) => i.name.toLowerCase().includes(query.trim().toLowerCase()));
   const dev = index?.dev;
   const dynamic = dev && !query.trim() && (selected === 'dev' || (!selected && (!dev.unavailable || !items.length)));
-  const chosen = dynamic
+  const missing = !!selected && selected !== 'dev' && !!index && !query.trim() && !items.some(i=>i.key===selected);
+  const chosen = dynamic || missing
     ? undefined
     : (items.find((i) => i.key === selected) ??
       (!index && !error ? undefined : (items.find((i) => i.type === 'text/html') ?? items[0])));
   const pos = chosen ? items.indexOf(chosen) : -1;
+  const page = useRef<symbol | undefined>(undefined);
+  useLayoutEffect(() => {
+    page.current = Symbol();
+    return () => { page.current = undefined; };
+  }, [runId, refresh, chosen?.key, dynamic]);
+  const transfer = async <T,>(value:T, apply:(input:T)=>void | Promise<void>, current?:()=>boolean) => {
+    const ticket = page.current;
+    await verify();
+    if (!ticket || ticket !== page.current || (current && !current())) throw Error(tr("预览已切换。"));
+    await apply(value);
+  };
+  const attach = onAttach && ((file: File, current:()=>boolean) => transfer(file, onAttach!, current));
+  const feedback: Props['onFeedback'] = onFeedback && ((draft) => transfer(draft, onFeedback));
   const move = (step: number) => {
     if (!dynamic && items.length > 1) setSelected(items[(pos + step + items.length) % items.length].key);
   };
@@ -327,7 +365,7 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
                 setSelected(undefined);
               }}
             >
-              <option value="pending">{tr("待审阅版本")}</option>
+              <option value="pending">{tr("待审阅版本")} · {version || expectedHead?.slice(0,10) || pendingId}</option>
               <option value="project">{tr("当前项目")}</option>
             </select>
           )}
@@ -463,8 +501,8 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
                 name={dev.framework}
                 source={{ dir, runId }}
                 electron={!!index?.electron}
-                onAttach={onAttach}
-                onFeedback={onFeedback}
+                onAttach={attach}
+                onFeedback={feedback}
                 allowChecks={!reference}
                 onPin={pin}
                 close={close}
@@ -474,8 +512,8 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
             <main key={[chosen.key, refresh, runId].join(':')} className="flex-1 min-w-0 flex flex-col">
               {chosen.type === 'text/html' ? (
                 <WebPreview
-                  onAttach={onAttach}
-                  onFeedback={onFeedback}
+                  onAttach={attach}
+                  onFeedback={feedback}
                   allowChecks={!reference}
                   onPin={pin}
                   name={chosen.name}
@@ -493,6 +531,8 @@ export function ProjectPreviewDialog({ dir, title, cid, artifacts, first, pendin
                 tr("读取项目失败，请刷新。")
               ) : !index ? (
                 tr("正在查找项目成果…")
+              ) : missing ? (
+                <p role="alert">{tr("原文件已不可用。请从列表重新选择，不会打开同名的其他版本。")}</p>
               ) : query ? (
                 tr("没有符合条件的文件")
               ) : (

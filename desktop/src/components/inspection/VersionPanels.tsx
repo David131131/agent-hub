@@ -15,8 +15,10 @@ import type { ChangeList } from '../../../electron/diff';
 import { filesForVersion, type Inspection } from './model';
 import { ContinueHere, type DraftDock } from './ContinueHere';
 import type { ActionDock } from './RoundActions';
+import { checkExcerpt } from './draftVersion';
 
 export interface InspectionProps {
+  projectKey?: string;
   progressDock?: (node:import('../workSessions/WorkScene').ActivityDock|null)=>void;
   leadProgress?: React.ReactNode;
   projectStatus?: import('../../shared/types').ProjectChanges;
@@ -133,13 +135,13 @@ export function Changes({
           <p role="status">{tr("正在读取改动…")}</p>
         )}
         {file && !file.restricted && (
-          <ContinueHere {...rest} delivery={d} reference={tr("文件 ") + JSON.stringify(file.name)} />
+          <ContinueHere {...rest} client={client} delivery={d} reference={tr("文件 ") + JSON.stringify(file.name)} />
         )}
         <button className="text-ink-secondary hover:text-ink cursor-pointer" onClick={() => review(id)}>
           {tr("交付记录")}{d.published || d.undoKey ? tr("与撤销") : ''} →
         </button>
       </div>
-      {file && client.filePatch && <FilePatchView key={file.name} id={id} file={file} client={client} />}
+      {file && client.filePatch && <FilePatchView key={file.name} id={id} file={file} client={client} range={range} />}
       {diff && list && (
         <ReviewDialog
           id={id}
@@ -161,6 +163,11 @@ export function Checks({ target, d, dock, review, ...rest }: InspectionProps & {
     return () => dock(null);
   }, [target, d, dock]);
   const v = d.verification;
+  const failures=v.checks.filter(c=>c.state==='failed');
+  const [selected,pick]=useState(0);
+  const [withOutput,include]=useState(false);
+  const chosen=failures[selected];
+  const excerpt=checkExcerpt(chosen?.detail);
   const labels = { passed: tr("通过"), skipped: tr("已跳过"), failed: tr("失败"), existing: tr("已有问题") };
   return (
     <div className="p-4 space-y-3 overflow-auto">
@@ -184,14 +191,27 @@ export function Checks({ target, d, dock, review, ...rest }: InspectionProps & {
           </pre>
         </details>
       ))}
-      {v.checks.some((c) => c.state === 'failed') && (
+      {chosen && (target.kind==='lead' || (target.kind==='work' && !target.group && target.runId===target.candidateId &&
+        d.outcome==='pending' && d.comparison?.head===target.head)) && <div className="space-y-2">
+        {failures.length>1 && <label className="flex items-center gap-2">
+          <span className="shrink-0">{tr("引用失败项")}</span>
+          <select aria-label={tr("引用失败项")} value={selected}
+            className={selectStyle+' flex-1'} onChange={e=>{pick(+e.target.value);include(false);}}>
+            {failures.map((item,i)=><option key={i} value={i}>{i+1} · {checkTitle(item.name)}</option>)}
+          </select>
+        </label>}
+        {excerpt ? <label className="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" checked={withOutput} onChange={e=>include(e.target.checked)}/>
+          {tr("附上这项检查的输出（最多 1600 字）")}
+        </label> : chosen.detail ? <p className="text-ink-muted">{tr("输出可能含有敏感信息，只能引用检查名称。")}</p> : null}
         <ContinueHere
           {...rest}
           target={target}
           delivery={d}
-          reference={tr("失败的检查 ") + JSON.stringify(v.checks.find((c) => c.state === 'failed')!.name)}
+          reference={tr("失败的检查 ") + JSON.stringify(chosen.name)}
+          excerpt={withOutput ? excerpt : undefined}
         />
-      )}
+      </div>}
       <div ref={ref} className="empty:hidden space-y-2" data-inspection-actions="" />
       <Button size="sm" onClick={() => review(target.runId!)}>
         {tr("查看完整记录")}{v.repairs.length ? tr("与修复过程") : ''}
@@ -257,12 +277,13 @@ export function Preview({ target, client, d, preview, history, ...rest }: Inspec
         </div>
       ) : (
         <p className="text-ink-secondary">
-          {!items ? tr("正在查找可预览的文件…") : !id ? tr("暂无可预览的文件。") : tr("该版本没有可用的预览文件。")}
+          {!items ? tr("正在查找可预览的文件…") : !id ? tr("暂无可预览的文件。") :
+            candidate ? tr("该版本没有可用的预览文件。") : tr("这次交付没有可用的历史快照。切换到当前项目可查看现有文件。")}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
         {item && (
-          <ContinueHere {...rest} target={target} delivery={d} reference={tr("文件 ") + JSON.stringify(item.name)} />
+          <ContinueHere {...rest} client={client} target={target} delivery={d} artifact={item} reference={tr("文件 ") + JSON.stringify(item.name)} />
         )}
         {client.projectPreviews && (!id || (candidate && item)) && (
           <Button size="sm" onClick={() => preview(id, item)}>

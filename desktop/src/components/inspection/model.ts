@@ -2,6 +2,12 @@ import { tr } from '../../i18n/index.js';
 import type { Delivery, HistoricalRunDetail } from '../../shared/types.js';
 import type { ArtifactCollection } from '../../shared/artifacts.js';
 import { previewRank } from '../../shared/previews.js';
+import type { ChangeList, FilePatch } from '../../../electron/diff.js';
+
+export function matchesPatch(range: Pick<ChangeList, 'base' | 'head'> | undefined, patch: FilePatch) {
+  if (!range || (patch.base === undefined && patch.head === undefined)) return true;
+  return patch.head === range.head && patch.base === range.base;
+}
 
 export type Section = 'changes' | 'checks' | 'preview';
 export interface Inspection {
@@ -57,6 +63,8 @@ export function filesForVersion(t: Inspection, d: Delivery | undefined, data: Ar
         !data.delivery ||
         d.outcome !== data.delivery.outcome ||
         d.comparison?.head !== data.delivery.comparison?.head ||
+        d.comparison?.base !== data.delivery.comparison?.base ||
+        (!!t.head && t.head !== d.comparison?.head) ||
         d.published !== data.delivery.published))
   )
     return;

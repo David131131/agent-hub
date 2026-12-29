@@ -20,6 +20,8 @@ import type { Delivery } from '../shared/types';
 import { agentShortName } from '../shared/routing';
 import { diffLines } from '../shared/diffLines';
 import { Button } from './ui/Button';
+import { checkEvidence } from './briefs/result';
+import { matchesPatch } from './inspection/model';
 
 const label = { get A() { return tr("新增"); }, get D() { return tr("删除"); }, get M() { return tr("修改"); }, get T() { return tr("类型"); } };
 function Counts({ files }: { files: ChangeFile[] }) {
@@ -33,26 +35,30 @@ function Counts({ files }: { files: ChangeFile[] }) {
   );
 }
 
-export function FilePatchView({ id, file, task, client=window.agentHub }: {
+export function FilePatchView({ id, file, task, client=window.agentHub, range }: {
   id: string; file: ChangeFile; task?: string;
+  range?: Pick<ChangeList, 'base' | 'head'>;
   client?: Pick<import('../shared/client').HubClient, 'filePatch'>;
 }) {
-  const [patch, setPatch] = useState<FilePatch>();
-  const [error, setError] = useState('');
+  const scope = JSON.stringify([id, task, file.name, range?.base, range?.head]);
+  const [result, set] = useState<{scope: string; patch?: FilePatch; error?: string}>();
+  const patch = result?.scope === scope ? result.patch : undefined;
+  const error = result?.scope === scope ? result.error : undefined;
   useEffect(() => {
     if (file.binary || file.restricted) return;
     let alive = true;
     void client!.filePatch!(id, file.name, task)
       .then((p) => {
-        if (alive) setPatch(p);
+        if (alive) set(matchesPatch(range, p) ? { scope, patch: p } :
+          { scope, error: tr("版本已变化，请刷新后重新核对。") });
       })
       .catch((e) => {
-        if (alive) setError(e.message);
+        if (alive) set({ scope, error: e.message });
       });
     return () => {
       alive = false;
     };
-  }, [id, file.name, task, file.binary, file.restricted, client]);
+  }, [id, file.name, task, file.binary, file.restricted, client, scope]);
   const note = file.restricted
     ? tr("此路径可能含有敏感信息，已隐藏内容。")
     : file.binary
@@ -118,7 +124,12 @@ interface Props {
   close: () => void;
   onChanged?: () => void;
 }
-export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close, onChanged }: Props) {
+export function ReviewDialog(props: Props) {
+  const { id, delivery: d } = props;
+  return <ReviewContent key={JSON.stringify([id, d.comparison?.base, d.comparison?.head, d.outcome])} {...props} />;
+}
+
+function ReviewContent({ id, delivery: d, initialTask, initialFile, close, onChanged }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [task, setTask] = useState(initialTask);
   const [selected, setSelected] = useState(initialFile);
@@ -128,6 +139,8 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const pending = d.outcome === 'pending';
+  const checks = checkEvidence(d.verification.checks, d.verification.status);
+  const deciding = useRef(false);
   const { recovery, recheck } = useReviewRecovery(id, pending || d.published);
   const range = d.comparison!;
   useEffect(() => {
@@ -170,12 +183,13 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
     setTask(value);
   };
   const decide = async (action: ReviewAction) => {
-    if (busy) return;
+    if (busy || deciding.current || (action==='accept' && checks.failed)) return;
+    deciding.current = true;
     setBusy(true);
     setError('');
     try {
       const next = await window.agentHub!.decideReview!(id, range.head, action);
-      if (next) {
+      if (next && dialog.current?.isConnected) {
         onChanged?.();
         close();
       }
@@ -183,6 +197,7 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
       recheck();
       setError((e as Error).message);
     } finally {
+      deciding.current = false;
       setBusy(false);
     }
   };
@@ -325,7 +340,7 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
                     </Button>
                   </div>
                 </div>
-                <FilePatchView key={JSON.stringify([id, task, current.name])} id={id} file={current} task={task} />
+                <FilePatchView key={JSON.stringify([id, task, current.name])} id={id} file={current} task={task} range={list} />
               </>
             ) : (
               <div className="m-auto text-ink-muted">
@@ -353,7 +368,7 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
               <span className="text-warn">{recovery.reason}</span>
             ) : pending ? (
               <>
-                {d.verification.status !== 'passed' && <strong className="text-warn mr-2">{tr("未完整验证")}</strong>}
+                {!checks.passed && <strong className={checks.failed ? 'text-err mr-2' : 'text-warn mr-2'}>{checks.label}</strong>}
                 {range.incomplete ? <strong className="text-warn mr-2">{tr("部分任务未完成")}</strong> : null}
                 {tr("原项目尚未更新。采纳会应用全部改动。")}
               </>
@@ -376,7 +391,7 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
                 <Button
                   key={action}
                   variant={action === 'accept' ? 'primary' : 'secondary'}
-                  disabled={busy}
+                  disabled={busy || (action==='accept' && checks.failed)}
                   onClick={() => void decide(action)}
                 >
                   {action === 'accept'
@@ -395,9 +410,9 @@ export function ReviewDialog({ id, delivery: d, initialTask, initialFile, close,
                 <Trash2 size={14} />
                 {tr("丢弃")}
               </Button>
-              <Button variant="primary" disabled={busy || !list?.files.length || d.verification.status === 'failed'} onClick={() => void decide('accept')}>
+              <Button variant="primary" disabled={busy || !list?.files.length || checks.failed} onClick={() => void decide('accept')}>
                 <Check size={15} />
-                {busy ? tr("处理中…") : d.verification.status === 'failed' ? tr("检查失败，需先修正") : tr("采纳全部改动")}
+                {busy ? tr("处理中…") : checks.failed ? tr("检查失败，需先修正") : tr("采纳全部改动")}
               </Button>
             </>
           ) : d.published ? (

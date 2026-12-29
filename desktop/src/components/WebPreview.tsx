@@ -1,5 +1,5 @@
 import { tr } from '../i18n/index.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -29,7 +29,7 @@ type Props = {
   close: () => void;
   onFeedback?: DeliverablesProps['onFeedback'];
   allowChecks?: boolean;
-  onAttach?: (file: File) => void | Promise<void>;
+  onAttach?: (file: File, stillCurrent: () => boolean) => void | Promise<void>;
   onPin: (file: Blob, name: string) => void;
 };
 
@@ -69,6 +69,14 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
   const checking = canCheck && checks && (!!dev || interactive);
   const waiting = dev && !attempt;
   const busy = !waiting && !ready && !error;
+  // A capture belongs to the exact mounted page and viewport. Even switching
+  // back to the original device must not admit a late screenshot.
+  const generation = useRef(0);
+  const inFlight = useRef<symbol | undefined>(undefined);
+  useLayoutEffect(() => {
+    generation.current++;
+    return () => { generation.current++; };
+  }, [dir, runId, name, ready, device, attempt, interactive, checking]);
 
   useEffect(() => {
     setReady('');
@@ -146,25 +154,33 @@ export function WebPreview({ source, name, dev, electron, close, onAttach, onPin
   }, [api, name, dir, runId, dev, attempt, interactive]);
 
   const capture = async (action: 'save' | 'attach' | 'pin') => {
-    if (!ready || capturing) return;
+    if (!ready || capturing || inFlight.current) return;
+    const request = inFlight.current = Symbol();
+    const page = generation.current;
+    const current = () => generation.current === page && inFlight.current === request;
     setCapturing(true);
     setSaveError('');
     try {
       if (action === 'save') {
-        setSaved(await api.savePage!(ready));
+        const saved = await api.savePage!(ready);
+        if (current()) setSaved(saved);
       } else {
         const bytes = await api.capturePage!(ready);
+        if (!current()) return;
         const file = new File([new Uint8Array(bytes)], 'Agent-Hub-' + Date.now() + '.png', { type: 'image/png' });
         if (action === 'pin') onPin(file, name + ' · ' + sizes[device].name);
         else if (onAttach) {
-          await onAttach(file);
-          quit.current();
+          await onAttach(file, current);
+          if (current()) quit.current();
         }
       }
     } catch (e) {
-      setSaveError(message(e));
+      if (current()) setSaveError(message(e));
     } finally {
-      setCapturing(false);
+      if (inFlight.current === request) {
+        inFlight.current = undefined;
+        setCapturing(false);
+      }
     }
   };
   const canStart = !!dev && !dev.unavailable && !!api.startDevPage;

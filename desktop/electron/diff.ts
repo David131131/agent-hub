@@ -20,6 +20,9 @@ export interface ChangeList {
 export interface FilePatch {
   text: string;
   truncated: boolean;
+  /** The exact range used for this file, including an individual task range. */
+  base?: string;
+  head?: string;
 }
 
 async function diff(record: ReviewRecord, taskId?: string) {
@@ -105,10 +108,11 @@ export async function changeList(record: ReviewRecord, taskId?: string): Promise
 
 export async function filePatch(record: ReviewRecord, name: string, taskId?: string): Promise<FilePatch> {
   assertPreviewName(name);
-  const { query } = await diff(record, taskId);
+  const { query, base, head } = await diff(record, taskId);
   // A Git pathspec can also match a directory. Require an exact, single-file match.
   const files = await query(['--name-only', '-z'], name);
   if (files.truncated || files.text !== name + '\0' || name.includes('\ufffd'))
     throw new Error('请从本次改动清单中选择文件。');
-  return query(['--unified=3', '--no-color', '--src-prefix=a/', '--dst-prefix=b/'], name);
+  const patch = await query(['--unified=3', '--no-color', '--src-prefix=a/', '--dst-prefix=b/'], name);
+  return { ...patch, base, head };
 }
