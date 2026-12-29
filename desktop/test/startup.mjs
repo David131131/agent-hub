@@ -216,6 +216,37 @@ esac
       assert.equal(existsSync(join(root,'unexpected')),false);
     } finally { writeFileSync(config,original); }
   });
+  await check('新手向导只允许当前窗口选定存放位置，拦截重复和过时请求', async () => {
+    const dest=join(root,'first-run-parent');
+    mkdirSync(dest);
+    const original=sender.mainFrame;
+    try {
+      const report=await invoke('setupCheck');
+      assert.equal(report.storage,'ready');
+      assert.doesNotMatch(JSON.stringify(report),/agent-hub-smoke/);
+      await assert.rejects(invoke('setupCheck',dest));
+      await assert.rejects(invoke('createStarter',{dir:dest}));
+      let finish, opened=0;
+      dialog.showOpenDialog=(_win,opt)=>{
+        opened++;
+        assert.ok(opt.properties.includes('openDirectory'));
+        return new Promise(resolve=>{finish=resolve;});
+      };
+      const first=invoke('createStarter');
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(opened,1);
+      assert.deepEqual(await invoke('createStarter'),{ok:false,reason:'busy'});
+      assert.equal(opened,1);
+      sender.mainFrame={isDestroyed:()=>false};
+      finish({canceled:false,filePaths:[dest]});
+      assert.deepEqual(await first,{ok:false,reason:'cancelled'});
+      assert.equal(existsSync(join(dest,'Agent-Hub-Starter')),false);
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[dest,data]});
+      assert.deepEqual(await invoke('createStarter'),{ok:false,reason:'location'});
+      dialog.showOpenDialog=async()=>({canceled:true,filePaths:[]});
+      assert.deepEqual(await invoke('createStarter'),{ok:false,reason:'cancelled'});
+    } finally { sender.mainFrame=original; delete dialog.showOpenDialog; }
+  });
   await check('Git 初始化中断后允许原目录续建一次，保留用户内容与团队', async () => {
     const previousPath = process.env.PATH;
     writeFileSync(join(root, 'git'), '#!/bin/sh\n[ "$1" = "--version" ] || exit 13\necho "git version 2.43.0"\n', {

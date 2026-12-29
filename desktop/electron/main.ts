@@ -1,4 +1,7 @@
-import { tr } from '../src/i18n/index.js';
+import { language, tr } from '../src/i18n/index.js';
+import { gitHelpURL, passiveGit, setupInspector } from './setupCheck.js';
+import { createStarter, StarterError } from './starter/index.js';
+import type { StarterReply } from '../src/shared/gettingStarted.js';
 import { hasNewReply } from '../src/shared/workspace.js';
 import { createGoalInbox } from './goalNotifications/index.js';
 import type { GoalInboxAction } from '../src/shared/goals.js';
@@ -24,7 +27,7 @@ import { verifyEngine } from '../../src/core/engine/verification.js';
 import { createTurn } from '../../src/core/engine/dispatch.js';
 import { cancelConnections, changeApi, localAction, useSystemVault } from './connections.js';
 import { connectionSummary } from '../../src/core/connections.js';
-import { gitAvailable, ProjectSetupError } from '../../src/core/projectSetup.js';
+import { ProjectSetupError } from '../../src/core/projectSetup.js';
 import { KimiAdapter } from '../../src/core/adapters/kimi.js';
 import { supportsRole, isProvider, HUB_TURN_LIMIT, canHostHub, isApiProvider, isLocalAgent } from '../../src/core/registry.js';
 import { CompatibleAdapter } from '../../src/core/adapters/compatible.js';
@@ -756,13 +759,13 @@ function registerIpc() {
       // Probes, login and workers all need the same PATH, including during first launch.
       if (!runtime.current && !['hub:appUpdate', 'hub:desktop', 'hub:projectIndex', 'hub:getConfig',
         'hub:getOpenWorkspaces', 'hub:workspaceSearch', 'hub:projectOverview', 'hub:editorDirty',
-        'hub:editorRecovery','hub:performanceSettings'].includes(channel)) {
+        'hub:editorRecovery','hub:performanceSettings','hub:createStarter','hub:gitInstructions','hub:setupCheck'].includes(channel)) {
         await runtime.ensure();
         checkSender();
       }
       if (updates.installing && channel !== 'hub:appUpdate') throw new Error('正在安装新版本，请稍候。');
       if (
-        /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|references|recoverImagePlan|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|leadSkills|saveUsage|saveAsset|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
+        /^hub:(connectionAction|launchInstall|launchLogin|coordinate|workSessions|consultations|leadDraft|references|recoverImagePlan|chat|respond|direct|setPermissionMode|controlTask|executePlan|decideReview|saveConfig|saveTeam|setHubEngine|changeMemory|cleanStorage|saveApi|localAction|leadSkills|saveUsage|saveAsset|createStarter|createProject|updateProject|deleteProject|startDevPage|savePage|startRuntime|stopRuntime|startDesktopCheck|controlDesktopCheck|desktopCases|desktopCheckPlan|startDesktopRepair|controlDesktopRepair|replayDesktopRepair|browserReplay|startBrowserCheck|controlBrowserCheck|exportArtifacts|manageSnapshot)$/.test(
           channel,
         )
       ) {
@@ -811,6 +814,14 @@ function registerIpc() {
     };
   };
   handle('hub:getMeta', getMeta);
+  const inspectInstallation = setupInspector();
+  const checkInstallation = () => inspectInstallation(app.isPackaged, hubHome());
+  handle('hub:setupCheck', checkInstallation);
+  handle('hub:gitInstructions', async () => {
+    const win = attachedWindow();
+    if (!win || quitting || !win.isVisible()) throw Error(tr("请在主窗口中打开安装说明。"));
+    await shell.openExternal(gitHelpURL(process.platform));
+  });
   handle('hub:windowsGit', async (_event, action: 'status' | 'install') => {
     if (!windows) throw new Error('仅 Windows 需要此安装步骤。');
     try {
@@ -937,7 +948,10 @@ function registerIpc() {
   });
   handle('hub:workspaceSearch', (_e, query:import('../src/shared/workspaceSearch.js').WorkspaceQuery)=>library.search(query));
   handle('hub:projectIndex', () => listProjects([], 'index'));
-  handle('hub:projectStatus', (_e, dir:string, key:string) => {
+  const canReadGit=passiveGit();
+  handle('hub:projectStatus', async (_e, dir:string, key:string) => {
+    sessions.previewRoot(dir);
+    if (!await canReadGit()) return {kind:'unavailable',missingGit:true};
     sessions.previewRoot(dir);
     return projectStatus.read(dir,key);
   });
@@ -982,7 +996,51 @@ function registerIpc() {
     return res.filePaths[0]!;
   });
 
-  handle('hub:gitAvailable', gitAvailable);
+  handle('hub:gitAvailable', async () => (await checkInstallation()).git.state === 'ready');
+
+  // No renderer paths, template source, commands, account or configuration
+  // overrides. Grant access only to the newly created child, never its parent.
+  handle('hub:createStarter', async (event):Promise<StarterReply> => {
+    const win = attachedWindow();
+    if (quitting || choosingFolder || !win) return {ok:false,reason:'busy'};
+    const frame = event.senderFrame;
+    const current = () => !quitting && !updates.installing && win === attachedWindow() &&
+      event.sender === activeView() && frame && !frame.isDestroyed() && frame === event.sender.mainFrame;
+    choosingFolder = true;
+    let writing = false;
+    try {
+      const selection = await dialog.showOpenDialog(win,{
+        title:tr("选择示例项目的存放位置"),
+        buttonLabel:tr("在此新建示例"),
+        message:tr("将在所选位置新建独立的专注花园文件夹。如果 Git 可用，将为示例创建初始提交。"),
+        properties:['openDirectory','createDirectory','dontAddToRecent'],
+      });
+      if (!current() || selection.canceled) return {ok:false,reason:'cancelled'};
+      if (selection.filePaths.length !== 1) return {ok:false,reason:'location'};
+      const {git} = await checkInstallation();
+      if (!current()) return {ok:false,reason:'cancelled'};
+      const locale = language() === 'en' ? 'en' : 'zh';
+      // Let the user cancel the picker freely. Once the first write is possible,
+      // use the editor's quit guard until the sample has been registered.
+      writing = true;
+      savingFiles++;
+      const result = await createStarter(selection.filePaths[0], locale, git.state === 'ready');
+      try {
+        if (!current() || projectKey(result.dir)!==result.projectKey) return {ok:false,reason:'register'};
+        sessions.assertFree(result.dir);
+        const suffix = /^Agent-Hub-Starter-(\d+)$/.exec(basename(result.dir))?.[1];
+        recordRecentProject(result.dir, (locale === 'en' ? 'Focus Garden' : '专注花园') + (suffix ? ' ' + suffix : ''));
+        const project = await inspectProject(result.dir,'recent',new Date().toISOString(),undefined,undefined,'metadata');
+        if (project.projectKey!==result.projectKey) return {ok:false,reason:'register'};
+        return {ok:true,project,isGit:result.isGit};
+      } catch { return {ok:false,reason:'register'}; }
+    } catch (error) {
+      return {ok:false,reason:error instanceof StarterError ? error.code : 'create'};
+    } finally {
+      if (writing) savingFiles--;
+      choosingFolder = false;
+    }
+  });
   const unfinished = new Map<string, string>();
   const folderKey = (dir: string) => {
     const stat = statSync(dir, { bigint: true });

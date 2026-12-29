@@ -41,10 +41,12 @@ import { WorkReply } from './briefs/Brief';
 import { RichText } from './ui/RichText';
 import { AgentSprite } from './pixel/AgentSprite';
 import { PixelWelcomeRow } from './pixel/PixelStage';
+import { FirstTask, type StarterActions } from './gettingStarted/FirstTask';
 import { shouldShowMascot, useMascotMode } from './pixel/registry';
 
 interface ChatViewProps {
   draftProjectKey?: string;
+  starter?: StarterActions;
   activeCreator?: { member: AgentId; phase: string };
   onRemember?: (text: string) => void;
   assistance?: React.ReactNode;
@@ -130,6 +132,7 @@ function planningError(message:string) {
 
 export function ChatView({
   draftProjectKey,
+  starter,
   activeCreator,
   onRemember,
   assistance,
@@ -269,6 +272,7 @@ export function ChatView({
   const progressTarget=leadHost && mode==='chat' && !files.length &&
     progressQuery(input)
     ? [...messages].reverse().find(m=>m.coordinationId)?.id : undefined;
+  const firstTask = !messages.length && mode === 'chat' && !assistance ? starter : undefined;
   const localPreview=!!onPreview && mode==='chat' && !files.length && previewCommand(input);
   const disabled = sending || !!usage?.saving || (!progressTarget && !localPreview && (isThinking || isRunning || (mode === 'chat' && !leadReady)));
   const [choosing,setChoosing]=useState(false);
@@ -423,7 +427,7 @@ export function ChatView({
               </Button>
             </div>
           )}
-          {!leadReady && mode === 'chat' && checkingTeam && !setupRequired && !leadDisabled ? (
+          {firstTask ? null : !leadReady && mode === 'chat' && checkingTeam && !setupRequired && !leadDisabled ? (
             <p role="status" className="flex items-center gap-2 py-2 text-[13px] text-ink-secondary">
               <Loader2 size={14} className="motion-safe:animate-spin" />
               {tr("团队已保存，正在核对 ")}{agentMeta(config.lead).shortName}{tr(" 的连接…")}
@@ -497,7 +501,7 @@ export function ChatView({
                   <div className={pillClass}>{pillContent}</div>
                 );
               })()}
-              {showTeamHint && !setupRequired && !isRunning && !isThinking && onOpenTeam ? (
+              {!firstTask && showTeamHint && !setupRequired && !isRunning && !isThinking && onOpenTeam ? (
                 <div
                   role="note"
                   className="mb-5 flex justify-center"
@@ -538,6 +542,15 @@ export function ChatView({
                   </div>
                 </div>
               ) : null}
+              {firstTask ? <FirstTask starter={localOnly ? {...firstTask,suggested:undefined} : firstTask}
+                write={canExecute || !!setupRequired}
+                connect={setupRequired ? onOpenAccounts : undefined}
+                team={(!leadReady || !ready.has(config.lead)) && !setupRequired ? onOpenTeam : undefined}
+                disabled={!!(isThinking || isRunning || sending || checkingTeam)}
+                fill={prompt => {
+                  if (!input.endsWith(prompt)) setInput(input.trim() ? input + '\n' + prompt : prompt);
+                  composer.current?.focus();
+                }}/> : <>
               <h2 className="text-[24px] font-semibold tracking-[-0.025em] text-ink mb-2">{tr("描述任务或提出问题")}</h2>
               <p className="text-[14px] text-ink-muted max-w-[460px] mx-auto leading-relaxed mb-5">
                 {leadDisabled && !setupRequired && !localOnly
@@ -570,6 +583,7 @@ export function ChatView({
                   </div>
                 </div>
               )}
+              </>}
             </div>
           ) : (
             visible.map((msg) => {

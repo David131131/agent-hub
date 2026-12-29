@@ -33,7 +33,7 @@ import { type DesktopStatus } from './shared/desktop';
 import { useSyncExternalStore } from 'react';
 import { language, subscribeLanguage } from './i18n';
 import { DesktopBanner, DesktopProvider, NewTaskDialog } from './components/DesktopPreferences';
-import { DEFAULT_REVIEWER, isProvider, isLocalAgent, memberStatuses, modelSettings, providerId, agentMeta, canWork } from './shared/types';
+import { DEFAULT_REVIEWER, isProvider, isLocalAgent, memberStatuses, modelSettings, providerId, agentMeta, canWork, supportsRole } from './shared/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBlocker } from './shared/updates';
 import { HubLogo } from './components/ui/Icons';
@@ -60,7 +60,11 @@ import type {
 } from './shared/types';
 import { OpenResultPage } from './components/ResultsGallery';
 import { SetupGuide } from './components/SetupGuide';
-import { verifiedTarget, needsSetup, QUOTA_PROVIDERS_KEY, readQuotaProviders } from './shared/setup';
+import { FirstProject } from './components/gettingStarted/FirstProject';
+import { SetupReadiness } from './components/gettingStarted/SetupReadiness';
+import { initialIntro, initialSample, rememberIntro, rememberSample, setupDeadline, StarterError, type IntroState } from './components/gettingStarted/state';
+import { nativeIds } from './components/accountControls/model';
+import { needsSetup, QUOTA_PROVIDERS_KEY, readQuotaProviders } from './shared/setup';
 import { AccountsView, type ConnectionTab } from './components/AccountsView';
 import { BoardView } from './components/BoardView';
 import type { RoutingSignals } from './shared/routing';
@@ -122,6 +126,12 @@ function SearchShortcuts({actions}:{actions:{current:Record<'newSession'|'usage'
   return null;
 }
 
+function GuidedSetup(props: React.ComponentProps<typeof SetupGuide>) {
+  const usage=useUsage();
+  const localOnly=usage?.settings.mode==='local-only' || props.config?.workMode==='local-only';
+  return <SetupGuide {...props} localOnly={localOnly}/>;
+}
+
 function ChatWithMembers({client, ...props}: Omit<import('./shared/consultations').ConsultationProps,'client'> &
   {client?:ConsultationClient;work?:WorkSessionProps}) {
   return client ? <ConsultationWorkspace {...props} client={client} /> : <>{props.children}</>;
@@ -154,6 +164,15 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
   const [setupRequired,setSetupRequired]=useState(false);
   const [verifiedAgent, setVerifiedAgent] = useState<AgentId>();
   const detection = useRef(0);
+  const [intro, setIntro] = useState(initialIntro);
+  const [sample, setSample] = useState(initialSample);
+  const [scanning,setScanning] = useState(false);
+  const [probeFailed,setProbeFailed] = useState(false);
+  const starterBusy = useRef(false);
+  const saveIntro = (next?:IntroState) => {
+    setIntro(next ?? {});
+    rememberIntro(next);
+  };
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('agent-hub-theme');
     if (saved === 'light' || saved === 'dark') return saved;
@@ -541,6 +560,8 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
         else setQuotaRevision(n => n + 1);
         currentPath.current = path;
         ++detection.current;
+        setScanning(false);
+        setProbeFailed(false);
         setVerifiedAgent(undefined);
         // The workspace snapshot already records the selected conversation atomically.
         if (isElectron) localStorage.setItem('agent-hub-last-project',path);
@@ -580,7 +601,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
             setRuns(previous => previous.filter(row => row.cwd !== path));
           void refreshProjectsAndRuns().catch(reportError);
         }
-        refreshCatalogs(path);
+        if (!isElectron || localStorage.getItem('agent-hub-setup') !== 'pending') refreshCatalogs(path);
         return res.workspace;
       } catch (err) {
         if (request === openSequence.current) reportError(err);
@@ -618,9 +639,14 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
       setConfigSnap(cfg);
       setSessions((prev) => open.reduce(mergeWorkspace, prev));
       const first=isElectron&&!!client.testAgent&&needsSetup(localStorage.getItem('agent-hub-setup'),projs.length>0);
-      if(first){
+      const deferred = first && localStorage.getItem('agent-hub-setup')==='pending' && initialIntro().deferred;
+      if (first) {
         localStorage.setItem('agent-hub-setup','pending');
         setSetupRequired(true);
+        if (!projs.length) {
+          setScanning(true);
+          if (!deferred) setGuide(true);
+        }
       }
       setIndexReady(true);
       const recent = isElectron && localStorage.getItem('agent-hub-last-project');
@@ -633,21 +659,30 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
             if (!listSequence.current) void refreshProjectsAndRuns().catch(reportError);
           });
         }
-        await opening;
+        const restored = await opening;
+        if (first && !deferred && (restored || !currentPath.current)) setGuide(true);
       } else {
         if (fast) void refreshProjectsAndRuns().catch(reportError);
-        const m = await metaPromise;
-        // A slow local model service shouldn't hold up the initial account screen.
-        refreshCatalogs();
-        const detected = await client.detectAgents(false);
-        if (!currentPath.current) {
-          setStatuses(detected);
-          if (m?.nodeRuntime && (m.nodeRuntime.source==='unavailable' || !detected.some(s=>s.installed && s.auth!=='missing')))
-            setActiveTab(tab=>tab==='chat'?'accounts':tab);
-        }
+        const generation = ++detection.current;
+        if (!first) refreshCatalogs();
+        try {
+          const detected = await setupDeadline(client.detectAgents(false));
+          if (!currentPath.current && generation===detection.current) {
+            setStatuses(detected);
+            if (!first) {
+              const m = await metaPromise;
+              if (!currentPath.current && generation===detection.current && m?.nodeRuntime &&
+                  (m.nodeRuntime.source==='unavailable' || !detected.some(s=>s.installed && s.auth!=='missing')))
+                setActiveTab(tab=>tab==='chat'?'accounts':tab);
+            }
+          }
+        } catch (err) {
+          if (!currentPath.current && generation===detection.current) {
+            if (first) setProbeFailed(true);
+            else reportError(err);
+          }
+        } finally { setScanning(false); }
       }
-      await metaPromise;
-      if(first)setGuide(true);
     })().catch(reportError).finally(()=>setInitialized(true));
   }, [client, isElectron, openProjectDir, refreshCatalogs, refreshProjectsAndRuns, reportError]);
 
@@ -987,26 +1022,26 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
     if (setupRequired) setQuotaProviders(cli ? [providerId(agent)] : []);
     else if (cli) setQuotaProviders((ids) => ids && [...new Set([...ids, providerId(agent)])]);
     localStorage.setItem('agent-hub-setup', 'done');
+    saveIntro();
     setSetupRequired(false);
-  }, [setupRequired]);
+    if (setupRequired && currentPath.current) refreshCatalogs(currentPath.current);
+  }, [setupRequired,refreshCatalogs]);
 
   const handleDetectAgents = useCallback(
     async (ping: boolean, login?: AgentId) => {
       const dir = currentPath.current;
       const request = ++detection.current;
       if (ping) setVerifiedAgent(undefined);
-      const next = await client.detectAgents(ping, dir);
+      setProbeFailed(false);
+      // Passive refreshes never verify a member. Only the selected account's
+      // explicit test callback may complete setup.
+      const next = await (ping ? client.detectAgents(true,dir) : setupDeadline(client.detectAgents(false,dir)))
+        .catch(err=>{
+          if (request===detection.current && currentPath.current===dir) setProbeFailed(true);
+          throw err;
+        });
       if (currentPath.current !== dir || request !== detection.current) return;
-      if (ping && setupRequired) {
-        const passed = next.filter(s => verifiedTarget(s, s.id) && !agentMeta(s.id).connection);
-        const selected = passed.find(s => s.id === (login ?? configSnap?.effective.lead)) ?? passed[0];
-        if (selected) {
-          finishSetup(selected.id);
-          if (!dir) setNewProjectOpen(true);
-        }
-      } else {
-        setVerifiedAgent(id => next.some(s => s.id === id && s.installed && s.auth !== 'missing') ? id : undefined);
-      }
+      setVerifiedAgent(id => next.some(s => s.id === id && s.installed && s.auth !== 'missing') ? id : undefined);
       // Refreshing all accounts must not bind an unrelated CLI already logged in on this machine.
       if (login && !setupRequired && next.some((s) => s.id === providerId(login) && s.installed && s.auth === 'ok')) {
         setQuotaProviders((ids) => ids && [...new Set([...ids, providerId(login)])]);
@@ -1014,13 +1049,65 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
       setStatuses(next);
       // Logging into a different account can leave the same set of providers visible.
       setQuotaRevision(n => n + 1);
-      refreshCatalogs(dir);
+      if (!setupRequired) refreshCatalogs(dir);
       const lead = next.find(s => s.id === configSnap?.effective.lead);
       setLeadReady(next.some(s=>configSnap?.effective.enabledAgents.includes(s.id) && s.installed && s.auth!=='missing'));
       setLeadError(!lead?.installed?tr("请先安装所选负责人，或切换项目团队。"):lead.auth==='missing'?tr("负责人尚未登录，请前往账号页登录或切换项目团队。"):undefined);
     },
-    [client, configSnap, setupRequired, finishSetup, refreshCatalogs],
+    [client, configSnap, setupRequired, refreshCatalogs],
   );
+
+  const retryRuntime = async () => {
+    if (!client.retryNode) return;
+    const next=await client.retryNode();
+    setMeta(next);
+    await handleDetectAgents(false);
+  };
+  const deferSetup = () => {
+    setGuide(false);
+    if (setupRequired) saveIntro({...intro,deferred:true});
+  };
+  const setupSnapshot = useRef({statuses,configSnap});
+  setupSnapshot.current = {statuses,configSnap};
+  const openSample = async (verified?:AgentId) => {
+    if (!client.createStarter || starterBusy.current) return;
+    const request=openSequence.current;
+    const generation=detection.current;
+    starterBusy.current=true;
+    try {
+      const result=await client.createStarter();
+      if (!result.ok) {
+        if (result.reason==='cancelled') return;
+        throw new StarterError(result.reason);
+      }
+      const {path:dir,projectKey}=result.project;
+      if (!projectKey) throw new StarterError('register');
+      if (request!==openSequence.current || path!==currentPath.current) {
+        await refreshProjectsAndRuns();
+        return;
+      }
+      const starter={projectKey,isGit:result.isGit};
+      setSample(starter);
+      rememberSample(starter);
+      // An external sign-in or a project change while the directory picker is
+      // open invalidates the previous test. Never infer a test from detection.
+      const tested=verified && generation===detection.current && statuses===setupSnapshot.current.statuses &&
+          configSnap===setupSnapshot.current.configSnap ? verified : undefined;
+      if (tested && (setupRequired || guide)) {
+        finishSetup(tested);
+        setGuide(false);
+      } else deferSetup();
+      setNewProjectOpen(false);
+      const opened=await openProjectDir(dir,'chat',undefined,undefined,false,projectKey);
+      if (opened && tested && request+1===openSequence.current && detection.current===generation+1) {
+        setVerifiedAgent(tested);
+      }
+      if (!opened && request+1===openSequence.current) {
+        await refreshProjectsAndRuns();
+        setError(new StarterError('register').message);
+      }
+    } finally { starterBusy.current=false; }
+  };
 
   const handleSaveConfig = useCallback(
     async (scope: 'global' | 'project', data: Record<string, unknown>) => {
@@ -1216,7 +1303,17 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
   const groups = taskGroups(liveTasks, byTask(active.requests, runId));
   const runningCount = activity === 'running' ? groups.running.length + groups.merging.length : 0;
 
-  if (isElectron && !indexReady && !error) return (
+  if (isElectron && !indexReady && error) return (
+    <main className="app-drag h-screen flex flex-col items-center justify-center bg-canvas text-ink gap-3">
+      <HubLogo className="w-12 h-12" />
+      <h1 className="text-lg font-semibold">{tr("暂时无法载入工作台")}</h1>
+      <p className="text-[13px] text-ink-secondary">{tr("请检查本机数据目录的权限和可用空间，然后重试。")}</p>
+      <button type="button" className="app-no-drag px-4 py-2 bg-accent text-accent-ink rounded-xl cursor-pointer"
+        onClick={()=>window.location.reload()}>{tr("重试")}</button>
+      <details className="app-no-drag max-w-md text-xs text-ink-secondary break-all"><summary>{tr("查看详情")}</summary>{error}</details>
+    </main>
+  );
+  if (isElectron && !indexReady) return (
     <main className="app-drag h-screen flex flex-col items-center justify-center bg-canvas text-ink gap-3" role="status">
       <HubLogo className="w-12 h-12" />
       <h1 className="text-lg font-semibold">{tr("正在准备 Agent Hub")}</h1>
@@ -1409,15 +1506,9 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
               setDrafts(prev=>({...prev,[key]:text}));
             }}/> }
           {activeTab === 'chat' && configSnap && !path && !opening && (
-            <div className="h-full flex flex-col justify-center items-center gap-4 text-sm text-ink-secondary">
-              <span>{tr("选择项目开始对话")}</span>
-              <button
-                className="px-4 py-2 bg-accent text-accent-ink rounded-xl cursor-pointer"
-                onClick={() => setNewProjectOpen(true)}
-              >
-                {tr("新建或导入项目")}
-              </button>
-            </div>
+            <FirstProject agents={configSnap.effective.enabledAgents} create={()=>setNewProjectOpen(true)}
+              connect={setupRequired ? ()=>setGuide(true) : undefined}
+              sample={client.createStarter && !guide && !newProjectOpen ? ()=>openSample() : undefined}/>
           )}
           {activeTab === 'chat' && configSnap && path ? (
             <InlineContext.Provider value={{dir:path, inspecting:inspection?.target.runId, conversationId:active.conversationId, client, agents:availableAgents,
@@ -1452,6 +1543,20 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
               }
             }:undefined}>
             <ChatView draftProjectKey={currentProject?.projectKey}
+              starter={sample && currentProject?.projectKey===sample.projectKey ? {
+                isGit:currentProject.gitState ? sample.isGit : currentProject.isGit,
+                suggested:!setupRequired && verifiedAgent && configSnap.effective.lead!==verifiedAgent &&
+                  supportsRole(verifiedAgent,'lead') && !configSnap.team && !configSnap.projectRaw &&
+                  configSnap.effective.enabledAgents.includes(verifiedAgent) &&
+                  statuses.some(s=>s.id===verifiedAgent && !s.disabled && s.installed && s.auth!=='missing') ?
+                  {name:agentMeta(verifiedAgent).shortName,choose:async()=>{
+                    try { await saveTeam({...projectSettings(configSnap),lead:verifiedAgent}); }
+                    catch(err){reportError(err);}
+                  }} : undefined,
+                preview:client.projectPreviews ? ()=>setPreview({key:draftKey,first:'project/index.html'}) : undefined,
+                edit:files.controls ? ()=>files.controls?.open({path:'styles.css'}) : undefined,
+                dismiss:()=>{setSample(undefined);rememberSample();},
+              } : undefined}
               activeCreator={active.activity === 'thinking' && active.activeAgent && active.phase && !active.messages.at(-1)?.direct
                 ? { member: active.activeAgent, phase: active.phase } : undefined}
               onInspect={client.listArtifacts ? inspectLead : undefined}
@@ -1652,14 +1757,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
               meta={meta}
               onGuide={client.testAgent?()=>setGuide(true):undefined}
               onDetect={handleDetectAgents}
-              onRetryNode={async () => {
-                if(!client.retryNode)return;
-                try{
-                  const next=await client.retryNode();
-                  setMeta(next);
-                  if(next.nodeRuntime?.source!=='unavailable') await handleDetectAgents(false);
-                }catch(err){ reportError(err); }
-              }}
+              onRetryNode={retryRuntime}
               onInstall={(a: AgentId) => client.launchInstall(a, path)}
               onLogin={(a: AgentId) => client.launchLogin(a, path)}
             />
@@ -1709,6 +1807,31 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
         </OpenDeliverables.Provider>
         </CheckFeedback.Provider>
       </div>
+      {guide && configSnap && <GuidedSetup key={path} client={client} meta={meta ?? undefined} dir={path}
+        firstRun={setupRequired} scanning={scanning} config={configSnap.effective}
+        environment={<SetupReadiness client={client} node={meta?.nodeRuntime} scanning={scanning}
+          probeFailed={probeFailed} retry={retryRuntime}/>}
+        initialAgent={setupRequired ? intro.selection : undefined}
+        onSelectAgent={id=>{if(setupRequired && isProvider(id)) saveIntro({...intro,selection:id});}}
+        onSample={!path && client.createStarter ? openSample : undefined}
+        connections={(tab) => {
+          deferSetup();
+          setConnectionTab(tab);
+          setActiveTab('accounts');
+        }}
+        enabled={path && sample?.projectKey!==currentProject?.projectKey
+          ? configSnap.effective.enabledAgents.filter(id=>!agentMeta(id).connection)
+          : [...new Set<AgentId>([...configSnap.effective.enabledAgents.filter(id=>!agentMeta(id).connection),...nativeIds])]}
+        preferred={verifiedAgent ?? configSnap.effective.lead} statuses={statuses}
+        refresh={handleDetectAgents}
+        dismiss={()=>{deferSetup(); if(setupRequired)setActiveTab('accounts');}}
+        finish={(agent) => {
+          finishSetup(agent);
+          setGuide(false);
+          if(path)setActiveTab('chat');
+          else{setActiveTab('projects');setNewProjectOpen(true);}
+        }}
+      />}
       </UsageProvider>
       </ActionContext.Provider>
       </ActivityContext.Provider>
@@ -1716,24 +1839,6 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
       </WorkbenchProvider>
       </ReferenceProvider>
       </SourceDraftProvider>
-      {guide && meta && configSnap && <SetupGuide key={path} client={client} meta={meta} dir={path}
-        connections={(tab) => {
-          setConnectionTab(tab);
-          setGuide(false);
-          setActiveTab('accounts');
-        }}
-        enabled={path ? configSnap.effective.enabledAgents.filter(id=>!agentMeta(id).connection) :
-          [...new Set<AgentId>([...configSnap.effective.enabledAgents.filter(id=>!agentMeta(id).connection),'dsh','kimi'])]}
-        preferred={verifiedAgent ?? configSnap.effective.lead} statuses={statuses}
-        refresh={handleDetectAgents}
-        dismiss={()=>{setGuide(false);if(setupRequired)setActiveTab('accounts')}}
-        finish={(agent) => {
-          finishSetup(agent);
-          setGuide(false);
-          if(path)setActiveTab('chat');
-          else{setActiveTab('projects');setNewProjectOpen(true)}
-        }}
-      />}
       {newTaskOpen && <NewTaskDialog projects={projects} sessions={sessions} close={()=>setNewTaskOpen(false)}
         create={()=>{setNewTaskOpen(false);setNewProjectOpen(true);}}
         pick={async dir=>{
@@ -1749,6 +1854,8 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
         statuses={newAccounts}
         defaults={configSnap?.globalEffective}
         verifiedAgent={verifiedAgent}
+        firstProject={!path && !projects.length}
+        onSample={client.createStarter ? openSample : undefined}
         gitAvailable={projectGit}
         onManageAgents={() => { setNewProjectOpen(false); setActiveTab('accounts'); }}
         defaultProjectsDir={meta?.projectsDir}

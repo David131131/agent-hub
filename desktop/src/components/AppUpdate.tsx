@@ -131,7 +131,7 @@ export function AppUpdate({ blocker }: { blocker: string }) {
           <dialog
             ref={dialog}
             aria-labelledby="updateTitle"
-            className="app-no-drag fixed m-auto p-0 w-[448px] rounded-2xl bg-surface text-ink border border-line shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
+            className="app-no-drag fixed m-auto p-0 w-[448px] max-h-[90vh] overflow-y-auto rounded-2xl bg-surface text-ink border border-line shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
             onKeyDown={(e) => e.stopPropagation()}
             onCancel={(e) => {
               e.preventDefault();
@@ -204,6 +204,19 @@ export function AppUpdate({ blocker }: { blocker: string }) {
                 </p>
               )}
               {manual && <p className="text-xs text-ink-secondary">{manual}</p>}
+              <details data-install-help="" className="text-xs text-ink-secondary leading-5">
+                <summary className="cursor-pointer text-ink font-medium">{tr("安装、更新与卸载")}</summary>
+                <div className="mt-2 grid gap-2 select-text">
+                  <p>{isWindows
+                    ? tr("使用当前用户安装程序。便携版请将整个 ZIP 解压到独立的本地文件夹，不要把项目保存在应用目录内。")
+                    : tr("将 Agent Hub 拖入「应用程序」，推出安装磁盘，然后从「应用程序」启动。")}</p>
+                  <p>{tr("升级前保存编辑并结束运行中的任务。若更新中断，请退出应用并从发布页下载完整安装包。")}</p>
+                  <p>{isWindows
+                    ? tr("卸载前先关闭登录启动并退出。在 Windows 设置的「应用」中卸载。便携版请先移出个人文件，再移除应用目录。")
+                    : tr("卸载前先关闭登录启动并退出。将「应用程序」中的 Agent Hub 移至废纸篓，另行移除桌面快捷方式。")}</p>
+                  <p>{tr("卸载会保留独立项目、对话、设置和服务商登录。如需移交这台电脑，请先注销各服务。")}</p>
+                </div>
+              </details>
               <div className="pt-3 border-t border-line flex flex-col gap-2">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input

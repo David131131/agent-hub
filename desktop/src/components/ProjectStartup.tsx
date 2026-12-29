@@ -55,13 +55,15 @@ export function useProjectStatus(client:HubClient, project:ProjectEntry|null, se
     return ()=>{active=false;};
   },[dir,key,tick,client,setProject]);
   const changes=snapshot && snapshot.dir===dir && snapshot.key===key && snapshot.tick===tick ? snapshot.value : undefined;
-  const explanation=mismatch ? tr("请重新核对原项目文件夹。") :
+  const gitMissing=changes?.kind==='unavailable' && changes.missingGit;
+  const explanation=gitMissing ? tr("Git 未就绪。预览和编辑仍可使用，安装说明见「模型与连接」。") :
+    mismatch ? tr("请重新核对原项目文件夹。") :
     changes?.kind==='timeout' ? tr("{0} 的 Git 状态检查超时，尚未核实改动，仍可查看对话。",project?.name)
                              : tr("{0} 的 Git 状态暂时无法读取，尚未核实改动，仍可查看对话。",project?.name);
   const notice=!hidden && (changes?.kind==='timeout'||changes?.kind==='unavailable') && (
     <div role="status" className="flex items-center gap-2 px-4 py-1 text-xs bg-warn-soft text-warn">
       <span className="min-w-0 flex-1 break-words line-clamp-2" title={explanation}>{explanation}</span>
-      {client.confirmProjectFolder && <Button size="sm" variant="secondary" disabled={selecting} onClick={reselect}
+      {!gitMissing && client.confirmProjectFolder && <Button size="sm" variant="secondary" disabled={selecting} onClick={reselect}
         title={tr("通过系统选择器确认当前项目文件夹后重新检查，不切换项目。")}>{tr("重新选择文件夹")}</Button>}
       <Button size="sm" variant="ghost" disabled={selecting} onClick={refresh}>{tr("重新检查")}</Button>
       <Button size="sm" variant="ghost" disabled={selecting} onClick={()=>hide(true)}>{tr("稍后检查")}</Button>

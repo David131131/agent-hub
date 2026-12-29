@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { projectKey } from '../../../src/core/projectIdentity.js';
 import { runCommand } from '../../../src/core/exec.js';
 import { metadata } from '../../../src/core/hubTools/git.js';
-import { executable } from '../../../src/core/hubTools/process.js';
+import { gitProgram } from '../setupCheck.js';
 import { saveEditorFile } from '../editor/index.js';
 import { snapshot } from '../editor/content.js';
 import { directory, identity, stamp, target } from '../editor/paths.js';
@@ -50,12 +50,8 @@ function claim(parent: string) {
 // Prepare the initial commit privately. Missing or broken Git leaves a working
 // HTML project, never a half-initialized .git picked up by the project switcher.
 async function baseline(dir: string, names: string[], guard: (extra?: string) => void) {
-  let exe: string;
-  try {
-    exe = executable(dirname(dir), 'git');
-  } catch {
-    return false;
-  }
+  const exe = await gitProgram(process.env.PATH ?? '', dirname(dir));
+  if (!exe) return false;
   if (process.platform === 'darwin' && exe === '/usr/bin/git') {
     // Apple's shim can show an installation prompt on a fresh Mac.
     const check = await runCommand('/usr/bin/xcode-select', ['-p'], { timeoutMs: 3000 });

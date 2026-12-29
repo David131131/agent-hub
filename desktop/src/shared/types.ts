@@ -209,7 +209,8 @@ export interface OpeningDraft {
 
 export type ProjectChanges =
   | { kind: 'repository'; files: {name: string; status: string}[]; clean: boolean; limited: boolean }
-  | { kind: 'folder' | 'unavailable' | 'timeout' };
+  | { kind: 'unavailable'; missingGit?: boolean }
+  | { kind: 'folder' | 'timeout' };
 
 export interface ProjectEntry {
   name: string;
@@ -286,7 +287,7 @@ export interface ConfigSnapshot {
 
 export type NodeInfo =
   | {source: 'managed' | 'system'; node: string; npm: string}
-  | {source: 'unavailable'; message: string};
+  | {source: 'unavailable'; message: string; issue?: 'development' | 'space' | 'permissions' | 'archive' | 'setup'};
 
 export interface DesktopMeta {
   nodeRuntime?: NodeInfo;

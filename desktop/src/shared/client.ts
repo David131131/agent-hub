@@ -1,3 +1,4 @@
+import type { GettingStartedClient } from './gettingStarted.js';
 import type { PerformanceClient } from './scale.js';
 import type { ApiForm, ConnectionSettings, LocalAction, LocalReply } from './connections.js';
 import type { MemoryBook, MemoryChange } from '../../../src/core/memory.js';
@@ -37,7 +38,7 @@ import type { EditorClient } from './editor.js';
 
 import type { ReferenceClient } from './references.js';
 
-export interface HubClient extends PerformanceClient, ReferenceClient, EditorClient, DeveloperClient, Partial<import('./goals.js').GoalInboxClient>, DevPreviewClient, ArtifactClient, Partial<import('./workSessions.js').WorkClient>, Partial<import('./consultations.js').ConsultationClient> {
+export interface HubClient extends GettingStartedClient, PerformanceClient, ReferenceClient, EditorClient, DeveloperClient, Partial<import('./goals.js').GoalInboxClient>, DevPreviewClient, ArtifactClient, Partial<import('./workSessions.js').WorkClient>, Partial<import('./consultations.js').ConsultationClient> {
   coordinate?:import('./coordination.js').CoordinationClient['coordinate'];
   leadDraft?(dir:string, cid:string, value?:string):Promise<string>;
   artifactSnapshots?(dir:string):Promise<SnapshotSummary[]>;

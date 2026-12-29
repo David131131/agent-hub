@@ -166,7 +166,7 @@ export async function prepareNode(opts: RuntimeOptions): Promise<Runtime> {
   if (found) return { info: { source: 'system', ...found }, path, tools };
   if (!opts.archive)
     return {
-      info: { source: 'unavailable', message: '开发模式需要安装 Node.js 20 或更高版本以及 npm。' },
+      info: { source: 'unavailable', issue:'development', message: '开发模式需要安装 Node.js 20 或更高版本以及 npm。' },
       path,
       tools,
     };
@@ -178,11 +178,15 @@ export async function prepareNode(opts: RuntimeOptions): Promise<Runtime> {
     const bin = windows ? dir : join(dir, 'bin');
     return { info: { source: 'managed', ...managed }, path: bin + delimiter + path, tools, bin };
   } catch (e) {
-    const message =
-      (e as NodeJS.ErrnoException).code === 'ENOSPC'
-        ? '磁盘空间不足，请腾出空间后重试。'
-        : '未能安装内置的 Node.js 和 npm。请重试，或重新安装完整的 Agent Hub。';
-    return { info: { source: 'unavailable', message }, path, tools };
+    const code = (e as NodeJS.ErrnoException).code;
+    const issue = code === 'ENOSPC' || code === 'EDQUOT' ? 'space'
+      : ['EACCES','EPERM','EROFS'].includes(code ?? '') ? 'permissions'
+      : code === 'ENOENT' || (e instanceof Error && /^runtime (?:digest|archive)$/.test(e.message)) ? 'archive'
+      : 'setup';
+    const message = issue === 'space' ? '磁盘空间不足，请腾出空间后重试。'
+      : issue === 'permissions' ? '无法写入应用的本机运行环境，请检查目录权限。'
+      : '未能安装内置的 Node.js 和 npm。请重试，或重新安装完整的 Agent Hub。';
+    return { info: { source: 'unavailable', message, issue }, path, tools };
   }
 }
 

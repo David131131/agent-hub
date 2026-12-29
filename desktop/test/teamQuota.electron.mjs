@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 
-const { data, projectsDir, agents } = isolatedDesktop();
+const { data, projectsDir, agents } = isolatedDesktop({ profile: process.env.AGENT_HUB_BRIDGE_PROFILE });
 const config = JSON.parse(fs.readFileSync(join(data, 'config.json'), 'utf8'));
 fs.writeFileSync(join(data, 'config.json'), JSON.stringify({
   ...config, lead: 'codex', reviewer: 'codex', enabledAgents: ['codex', 'claude'],

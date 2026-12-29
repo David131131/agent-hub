@@ -157,6 +157,9 @@ const schemas: Record<string, z.ZodTypeAny[]> = {
   pickFolder: [],
   getOpenWorkspaces: [optionalDir],
   gitAvailable: [],
+  setupCheck: [],
+  gitInstructions: [],
+  createStarter: [],
   createProject: [
     z.union([id, z.object({ name: id, existingDir: optionalDir, context, initGit: z.boolean().optional() }).strict()]),
     z.object({ enabledAgents: z.array(agent).min(1).max(48), lead: agent }).strict()

@@ -2,9 +2,10 @@ import { tr } from '../i18n/index.js';
 import { WindowsGit } from './WindowsGit';
 import { isWindows } from '../shared/platform';
 import { useEffect, useRef, useState } from 'react';
-import { FolderOpen, FolderPlus, Loader2, X } from 'lucide-react';
+import { FolderOpen, FolderPlus, Loader2, Sprout, X } from 'lucide-react';
+import { starterMessage } from './gettingStarted/state';
 import { importLeads, type ImportChoice } from '../shared/importLead';
-import { agentMeta, type AgentId, type AgentSnapshot, type CreateProjectInput, type HubConfig } from '../shared/types';
+import { agentMeta, supportsRole, type AgentId, type AgentSnapshot, type CreateProjectInput, type HubConfig } from '../shared/types';
 import { Button } from './ui/Button';
 import { ProjectTeamChoice, projectMembers, selectedTeam, type TeamChoice, type ProjectTeam } from './ProjectTeamChoice';
 
@@ -18,6 +19,8 @@ interface NewProjectModalProps {
   statuses?: AgentSnapshot[];
   defaults?: HubConfig;
   verifiedAgent?: AgentId;
+  firstProject?: boolean;
+  onSample?: (verified?: AgentId) => Promise<void>;
   onManageAgents?: () => void;
   open: boolean;
   defaultProjectsDir?: string;
@@ -33,12 +36,15 @@ export function NewProjectModal({
   statuses,
   defaults,
   verifiedAgent,
+  firstProject,
+  onSample,
   onManageAgents,
   onClose,
   onPickFolder,
   onSubmit,
 }: NewProjectModalProps) {
   const [choice, setChoice] = useState<TeamChoice>();
+  const chosen = useRef(false);
   const options = projectMembers(statuses ?? [], verifiedAgent);
   const [customName, setName] = useState<string>();
   const [preference, setPreference] = useState<AgentId | ''>();
@@ -56,6 +62,7 @@ export function NewProjectModal({
 
   useEffect(() => {
     if (!open) {
+      chosen.current = false;
       setChoice(undefined);
       setWindowsGit(undefined);
       setPreference(undefined);
@@ -70,7 +77,28 @@ export function NewProjectModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
+  useEffect(() => {
+    const id = options.verified;
+    if (!open || !firstProject || !id || chosen.current || existingDir || !supportsRole(id, 'lead')) return;
+    chosen.current = true;
+    setChoice({source:'verified',members:[id],lead:id});
+  }, [firstProject, open, existingDir, options.verified]);
+
   if (!open) return null;
+
+  const sample = async () => {
+    if (inFlight.current || !onSample) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setError('');
+    try {
+      // Carry only the selected first-project suggestion. Applying it is a
+      // separate action on the sample, never a change to the global team.
+      await onSample(firstProject && choice?.source === 'verified' ? team?.lead : undefined);
+    }
+    catch (err) { setError(starterMessage(err)); }
+    finally { inFlight.current=false; setSubmitting(false); }
+  };
 
   const dismiss = () => {
     if (!inFlight.current) onClose();
@@ -182,6 +210,13 @@ export function NewProjectModal({
           </div>
         ) : (
           <fieldset disabled={submitting} className="min-h-0 min-w-0 overflow-y-auto px-5 py-4 space-y-3">
+            {onSample && !importing && !name && !context && <div className="flex gap-3 items-center bg-hover px-3 py-2.5 rounded-xl">
+              <Sprout size={17} aria-hidden="true" className="text-ok shrink-0"/>
+              <p className="text-xs text-ink-secondary leading-5 flex-1">{tr("还没有项目？在自选位置新建一份专注花园，使用默认团队，可离线体验。")}</p>
+              <Button type="button" size="sm" data-new-project-sample="" onClick={()=>void sample()}>
+                {tr("创建示例项目")}
+              </Button>
+            </div>}
             {/* Project Name */}
             <label className="block space-y-1.5">
               <span className="text-[12.5px] font-medium text-ink">
@@ -254,7 +289,7 @@ export function NewProjectModal({
                 </label>}
               </div>
             ) : statuses && (
-              <ProjectTeamChoice options={options} choice={choice} onChange={setChoice} onManageAgents={onManageAgents} />
+              <ProjectTeamChoice options={options} choice={choice} onChange={next=>{chosen.current=true;setChoice(next);}} onManageAgents={onManageAgents} />
             )}
 
             <WindowsGit onStatus={setWindowsGit} />

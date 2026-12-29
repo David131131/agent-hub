@@ -7,7 +7,7 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
-const { data, projectsDir } = isolatedDesktop();
+const { data, projectsDir } = isolatedDesktop({ profile: process.env.AGENT_HUB_BRIDGE_PROFILE });
 
 const project = join(projectsDir, 'sample');
 const history = join(data, 'runs');

@@ -19,11 +19,14 @@ export const screen = Object.assign(new EventEmitter(), {
   getAllDisplays: () => [display],
 });
 export const sender = Object.assign(new EventEmitter(), {
-  mainFrame: {},
+  mainFrame: { isDestroyed: () => false },
   isCrashed: () => false,
   isDestroyed: () => false,
   send() {},
   setWindowOpenHandler() {},
+  throttling: true,
+  getBackgroundThrottling() {return this.throttling;},
+  setBackgroundThrottling(value) {this.throttling=value;},
 });
 export class BrowserWindow extends EventEmitter {
   webContents = sender;
@@ -33,6 +36,12 @@ export class BrowserWindow extends EventEmitter {
   }
   isFullScreen() {
     return false;
+  }
+  isVisible() {
+    return true;
+  }
+  isFocused() {
+    return true;
   }
   isMinimized() {
     return false;

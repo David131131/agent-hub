@@ -4,6 +4,7 @@ import { ConnectionsPanel } from './ConnectionsPanel';
 import { DesktopPreferences } from './DesktopPreferences';
 import { isProvider, providerId } from '../shared/types';
 import { WindowsGit } from './WindowsGit';
+import { SetupReadiness } from './gettingStarted/SetupReadiness';
 import { isWindows } from '../shared/platform';
 import { ConnectionRow } from './accountControls/ConnectionRow';
 import { connectionState, nativeIds } from './accountControls/model';
@@ -203,8 +204,14 @@ export function AccountsView({
             <ShieldCheck className="shrink-0 mt-0.5" size={15}/>
             {tr("关闭后停止所有项目的新调用和额度刷新，保留官方登录、会话记录和团队分工。")}
           </p>
-          <WindowsGit />
-          {runtime?.source === 'unavailable' &&
+          {client.setupCheck ? (
+            <SetupReadiness client={client} node={runtime} locked={!!checking} retry={async()=>{
+              setChecking('runtime');
+              try { await onRetryNode(); }
+              finally { setChecking(null); }
+            }}/>
+          ) : <WindowsGit />}
+          {!client.setupCheck && runtime?.source === 'unavailable' &&
             <div className="flex gap-3 items-center rounded-xl bg-warn-soft p-3 text-xs text-ink">
               <span className="flex-1">{tr("部分成员的运行环境未就绪，请重新准备。")}</span>
               <Button size="sm" disabled={!!checking} onClick={async () => {

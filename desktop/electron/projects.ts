@@ -107,7 +107,7 @@ export function registerProject(dir: string): string | undefined {
   return state.recent.find(row => row.path === normalized)?.lastOpenedAt;
 }
 
-export function recordRecentProject(dir: string): void {
+export function recordRecentProject(dir: string, sampleName?: string): void {
   const normalized = resolve(expandHome(dir));
   const state = readState();
   const nextRecent = [
@@ -116,6 +116,13 @@ export function recordRecentProject(dir: string): void {
   ].slice(0, 20);
   const nextHidden = state.hidden.filter((h) => h !== normalized);
   if (!state.imported.includes(normalized)) state.imported.push(normalized);
+  if (sampleName) {
+    const id = folderId(normalized);
+    if (id) {
+      state.labels[normalized] = sampleName;
+      state.labelIds[normalized] = id;
+    }
+  }
   writeState({ ...state, recent: nextRecent, hidden: nextHidden });
 }
 
