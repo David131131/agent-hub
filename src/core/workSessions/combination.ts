@@ -37,22 +37,56 @@ export async function verifyInputs(
   }
 }
 
+// Both single-member and combined decisions can arrive from history or the CLI,
+// without an open desktop workspace. Read the same bounded, project-scoped file.
+function readMember(identity: string, id: string) {
+  const folder = join(hubHome(), 'workspaces', identity + '.work-sessions');
+  if (!z.string().uuid().safeParse(id).success || !lstatSync(folder).isDirectory()) throw stale();
+  const file = join(folder, id + '.json');
+  const stat = lstatSync(file);
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 8 * 1024 * 1024) throw stale();
+  const row = JSON.parse(readFileSync(file, 'utf8'));
+  if (row.projectKey !== identity || row.session?.id !== id) throw stale();
+  return row;
+}
+
+// Historical copies remain readable and individually discardable. A successful
+// newer delivery supersedes the previous approval even if it has the same SHA.
+export function assertLatestWorkCandidate(record: ReviewRecord, owner: string, candidateKey: string) {
+  const changed = () => Error('工作会话已更新或无法核对，请回到原会话查看最新候选。旧版仍可对照或单独丢弃。');
+  let row;
+  try {
+    row = readMember(record.identity, owner);
+  } catch {
+    throw changed();
+  }
+  const { session } = row;
+  const { run, range } = record;
+  if (!Array.isArray(session.rounds) || row.base !== range.base || row.ref !== run.ref ||
+      session.member?.id !== run.results[0]?.agent) throw changed();
+  const last = session.rounds.at(-1);
+  if (last && !last.ended && ['confirming', 'running', 'waiting', 'checking', 'stopping'].includes(last.phase)) {
+    // WorkBook can recover a durable result after interruption before it has
+    // saved the updated session. Only that exact final receipt may qualify.
+    if (last.id !== run.runId || (last.head && last.head !== range.head)) throw changed();
+    return;
+  }
+  const current = session.rounds.findLast((r: { head?: string }) => !!r?.head);
+  if (session.candidateId !== run.runId || row.candidateKey !== candidateKey ||
+      current?.id !== run.runId || current.head !== range.head || !current.ended || current.phase !== 'pending' ||
+      (current.verification && current.verification !== record.d.verification.status))
+    throw changed();
+}
+
 // Review may be invoked via history or after a restart. A newer combination,
 // a disbanded pair or a newer member version invalidates earlier approvals.
 export async function validateCombination(record: ReviewRecord, groupId: string, raw: unknown) {
   const inputs = z.tuple([input, input]).parse(raw);
   if (!record.identity || inputs[0].id === inputs[1].id || inputs[0].runId === inputs[1].runId) throw stale();
-  const folder = join(hubHome(), 'workspaces', record.identity + '.work-sessions');
   function latest() {
-    if (!lstatSync(folder).isDirectory()) throw stale();
     for (const [index, item] of inputs.entries()) {
-      const file = join(folder, item.id + '.json');
-      const stat = lstatSync(file);
-      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 8 * 1024 * 1024) throw stale();
-      const row = JSON.parse(readFileSync(file, 'utf8'));
+      const row = readMember(record.identity, item.id);
       if (
-        row.projectKey !== record.identity ||
-        row.session?.id !== item.id ||
         row.session.candidateId !== item.runId ||
         row.candidateKey !== item.key ||
         !row.session.rounds?.at(-1)?.ended
