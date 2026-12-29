@@ -1,5 +1,5 @@
 // Production main + preload + renderer. Slow down only the fixture projects' Git.
-import { app, dialog } from 'electron';
+import { app, dialog, ipcMain } from 'electron';
 import assert from 'node:assert/strict';
 import child from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
@@ -19,6 +19,20 @@ for(const dir of folders){
   mkdirSync(dir,{recursive:true});
   child.execFileSync('git',['init','-q'],{cwd:dir});
   writeFileSync(join(dir,'note.txt'),'fixture');
+}
+const navigate = process.argv.includes('--navigate');
+let release, pending;
+if (navigate) {
+  const handle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (channel, handler) => channel !== 'hub:openProject' ? handle(channel, handler) :
+    handle(channel, async (event, ...args) => {
+      const result = await handler(event, ...args);
+      if (args[0] === folders[1]) {
+        pending = true;
+        await new Promise(resolve => { release = resolve; });
+      }
+      return result;
+    });
 }
 const spawn=child.spawn;
 const calls=[];
@@ -101,6 +115,20 @@ app.once('browser-window-created',(_,win)=>{
         console.log('PASS timeout can be deferred without losing access to the chat');
       }
       await js('[...document.querySelectorAll("button")].find(b=>b.innerText.includes("B-Fast")).click()');
+      if (navigate) {
+        for (let i = 0; i < 300 && !pending; i++) await wait(35);
+        assert(pending);
+        await js('document.querySelector("button[title=项目管理]").click()');
+        await until('document.querySelector("[data-project-list]")');
+        release();
+        await wait(600);
+        assert.equal(await js('localStorage.getItem("agent-hub-last-project")'), folders[0]);
+        assert(await js('!!document.querySelector("[data-project-list]")'));
+        console.log('PASS late open did not replace an explicit navigation');
+        clearTimeout(timer);
+        app.exit(0);
+        return;
+      }
       await until('localStorage.getItem("agent-hub-last-project")==='+JSON.stringify(folders[1]));
       await wait(3200);
       await until("!!document.querySelector('button[aria-label=检查]')");
