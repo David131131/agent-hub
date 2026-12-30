@@ -19,6 +19,34 @@ function owner(folder: string) {
   return key(fs.lstatSync(folder, {bigint: true}));
 }
 
+function revision(s: original.BigIntStats) {
+  return [s.dev, s.ino, s.ctimeNs, s.mtimeNs, s.birthtimeNs, s.mode, s.nlink, s.size, s.uid].join(':');
+}
+
+// Same-size edits can leave timestamps unchanged on Windows. Hash the bytes of
+// each verified file locally. Never offer a partial or unreadable copy.
+async function digest(file: string, info: original.BigIntStats, chunk: Buffer, deadline: number) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+  const handle = await fs.promises.open(file, flags);
+  try {
+    const before = revision(info);
+    if (revision(await handle.stat({bigint: true})) !== before) throw changed();
+    const hash = createHash('sha256');
+    for (let remaining = Number(info.size); remaining > 0;) {
+      if (performance.now() >= deadline) throw changed();
+      const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, remaining), null);
+      if (!bytesRead) throw changed();
+      hash.update(chunk.subarray(0, bytesRead));
+      remaining -= bytesRead;
+    }
+    if (revision(await handle.stat({bigint: true})) !== before ||
+        revision(await lstat(file, {bigint: true})) !== before) throw changed();
+    return hash.digest('hex');
+  } finally {
+    await handle.close();
+  }
+}
+
 // No tmpdir glob or persisted permission to delete. Only an actual failed
 // teardown in this process can create a receipt. Don't follow generated links.
 async function snapshot(folder: string, identity: string, deadline: number) {
@@ -26,14 +54,15 @@ async function snapshot(folder: string, identity: string, deadline: number) {
       owner(folder) !== identity) throw changed();
   const root = await lstat(folder, {bigint: true});
   const items: string[] = [];
+  const chunk = Buffer.alloc(64 * 1024);
   let bytes = 0;
   async function walk(file: string, depth: number) {
     if (depth > 32 || items.length >= 16000 || performance.now() >= deadline) throw changed();
     const info = await lstat(file, {bigint: true});
     if (info.dev !== root.dev || info.uid !== root.uid || info.isSymbolicLink()) throw changed();
-    items.push(JSON.stringify([relative(folder, file), [info.dev, info.ino, info.ctimeNs, info.mtimeNs,
-      info.birthtimeNs, info.mode, info.nlink, info.size].join(':')]));
+    const name = relative(folder, file);
     if (info.isDirectory()) {
+      items.push(JSON.stringify([name, revision(info)]));
       if ((await realpath(file)) !== file) throw changed();
       for await (const entry of await opendir(file)) {
         // Unexpected top-level files or an initialized repo are no longer disposable.
@@ -41,13 +70,14 @@ async function snapshot(folder: string, identity: string, deadline: number) {
         await walk(join(file, entry.name), depth + 1);
       }
     } else {
-      if (!info.isFile() || info.nlink !== 1n || depth <= 1) throw changed();
+      if (!info.isFile() || !info.ino || info.nlink !== 1n || depth <= 1) throw changed();
       bytes += Number(info.size);
-      if (!Number.isSafeInteger(bytes)) throw changed();
+      if (!Number.isSafeInteger(bytes) || bytes > 1024 ** 3) throw changed();
+      items.push(JSON.stringify([name, revision(info), await digest(file, info, chunk, deadline)]));
     }
   }
   await walk(folder, 0);
-  if (owner(folder) !== identity) throw changed();
+  if (performance.now() >= deadline || owner(folder) !== identity) throw changed();
   return {folder, identity, bytes, hash: createHash('sha256').update(items.sort().join('\n')).digest('hex')};
 }
 

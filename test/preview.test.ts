@@ -1,6 +1,7 @@
 import { expect, it, afterEach, vi } from 'vitest';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { canonicalPath } from '../src/core/windowsPaths.js';
 import { deliveryFile, previewFile } from '../desktop/electron/preview.js';
 import { git, makeRepo, tempDir } from './helpers.js';
 afterEach(() => vi.unstubAllEnvs());
@@ -34,7 +35,7 @@ it('previews actual delivered pages with local CSS and images but no remote or e
   git(cwd, 'add', '-A');
   git(cwd, 'commit', '-m', 'delivery');
   manifest(base, git(cwd, 'rev-parse', 'HEAD'));
-  expect((await deliveryFile(id, 'index.html')).path).toBe(join(cwd, 'index.html'));
+  expect((await deliveryFile(id, 'index.html')).path).toBe(canonicalPath(join(cwd, 'index.html')));
   writeFileSync(join(cwd, 'index.html'), '<p>edited later</p>');
   writeFileSync(join(cwd, 'style.css'), 'body{color:red}');
   writeFileSync(join(cwd, 'photo.png'), 'replaced');

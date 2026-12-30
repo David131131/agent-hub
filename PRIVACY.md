@@ -35,7 +35,7 @@ This describes the **1.0.0-beta.2 source build**. Agent Hub has no automatic pro
 | OS temporary storage, provider folders and chosen export destinations | Temporary previews, provider history, provider-managed credentials, saved reports and files. Removing the desktop app alone will not clear them. |
 
 1. In **Settings → Routing & settings → Privacy & data**, request a local inventory. It is a bounded estimate covering recognized locations. Large folders, links, shared files, unsupported layouts, original projects and unverified items may be missing. Counts use logical file sizes.
-2. Review one category at a time. A short-lived preview and a system confirmation are required. Only verified, rebuildable name indexes and unchanged copies from failed cleanup of finished previews in this app session qualify. Eligible previews move to Trash. A new launch cannot claim abandoned temporary folders. Active work and unsaved edits block cleanup. This action leaves project files, conversations, attachments, candidates and editor recovery intact.
+2. Review one category at a time. A short-lived preview and a system confirmation are required. Only verified, rebuildable name indexes and unchanged copies from failed cleanup of finished previews in this app session qualify. For these copies, the app compares local file contents using in-memory checksums. If it cannot read or verify a file, the copy stays in place. Eligible previews move to Trash. A new launch cannot claim abandoned temporary folders. Active work and unsaved edits block cleanup. This action leaves project files, conversations, attachments, candidates and editor recovery intact.
 3. Save or discard edits in the editor. Review pending work and release linked worktrees through the app before removing data. Close the app before backing up or removing its local profile. Back up project files and both data locations separately, then verify your backups. Moving a Git worktree out of its repository's control can break recovery.
 4. Remove unused API connections, revoke credentials and sign out of each provider separately. Provider-side history, cloud copies, exports and backups have their own deletion procedures. For a shared device review those locations as well.
 
@@ -56,7 +56,7 @@ This describes the **1.0.0-beta.2 source build**. Agent Hub has no automatic pro
 ### 查看及移除
 
 1. 在「设置 → 路由与配置 → 隐私与数据」主动统计。只统计可识别目录，结果按文件逻辑大小估算。大目录、链接、共享文件、原项目及归属不明的文件可能未计入。
-2. 核对数量和大小，再在系统窗口确认。可清理已核验的文件名索引，也能将本次启动后自动清理失败、未变化且确已结束的试运行副本移至回收站。重新启动后不会凭目录名称认领旧副本。有活动工作或未保存编辑时暂停清理。此入口保留原项目、对话、附件、待审候选和编辑恢复副本。
+2. 核对数量和大小，再在系统窗口确认。可清理已核验的文件名索引，也能将本次启动后自动清理失败、未变化且确已结束的试运行副本移至回收站。应用在本地读取这些副本并在内存中比对文件校验值。无法读取或核对时会保留副本。重新启动后不会凭目录名称认领旧副本。有活动工作或未保存编辑时暂停清理。此入口保留原项目、对话、附件、待审候选和编辑恢复副本。
 3. 项目目录及 Git 元数据、`~/.agent-hub`（Windows 默认 `%USERPROFILE%\.agent-hub`，可由 `AGENT_HUB_HOME` 更改）以及桌面应用数据目录需要分别备份。安装版通常使用 `~/Library/Application Support/Agent Hub` 或 `%APPDATA%\Agent Hub`。对话、日志、素材、项目记忆、用量、工作副本和可选的编辑恢复内容都应按私人文件保管，其中可能有明文。
 4. 先保存或放弃编辑，处理待审工作及关联的 Git 工作树，退出应用后再备份或移除本机数据。卸载应用可能留下资料。请分别移除 API 连接、在服务商处撤销密钥并退出登录，另行处理临时文件、导出、云端历史和备份。
 

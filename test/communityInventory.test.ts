@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, linkSync, rmSync, renameSync, realpathSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, linkSync, rmSync, renameSync, promises as fs, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { canonicalPath } from '../src/core/windowsPaths.js';
 import { inventory } from '../desktop/electron/communityInventory.js';
 import { createTrialDirectory, trialResidue } from '../desktop/electron/trialResidue.js';
 import type { CommunityStorage } from '../desktop/src/shared/community.js';
@@ -9,7 +10,7 @@ import type { CommunityStorage } from '../desktop/src/shared/community.js';
 const paths: string[] = [];
 let base: string;
 beforeEach(() => {
-  base = mkdtempSync(join(realpathSync(tmpdir()), 'ah-b2-fixture-'));
+  base = mkdtempSync(join(canonicalPath(tmpdir()), 'ah-b2-fixture-'));
   paths.push(base);
 });
 afterEach(() => {
@@ -87,7 +88,7 @@ async function receipt(options: {disable?:boolean}={}) {
 }
 describe('ended preview receipts', () => {
   it('neither scans tmpdir nor accepts names from clients, one confirmation per receipt', async () => {
-    const unrelated=mkdtempSync(join(realpathSync(tmpdir()), 'agent-hub-trial-'));
+    const unrelated=mkdtempSync(join(canonicalPath(tmpdir()), 'agent-hub-trial-'));
     paths.push(unrelated);
     put(join(unrelated, 'project', 'PRIVATE.txt'));
     const {cleanup, trash, folder, inspect, token, group}=await receipt();
@@ -121,6 +122,30 @@ describe('ended preview receipts', () => {
     if (scenario!=='locked') expect(trash).not.toHaveBeenCalled();
     expect(existsSync(data)).toBe(true);
     await expect(cleanup.clean(token, async()=>true)).rejects.toThrow();
+  });
+  it('checks the bytes even when the filesystem reports the same size and file times', async () => {
+    const {cleanup, data, token, trash} = await receipt();
+    // Simulate a write hidden by coarse filesystem timestamps. The path, file
+    // size and stat results stay identical, but the handle reads new bytes.
+    const original = await fs.lstat(data, {bigint:true});
+    const other = await fs.open(put(join(base, 'other'), 'UPDATED'), 'r');
+    try {
+      vi.spyOn(other, 'stat').mockResolvedValue(original);
+      vi.spyOn(fs, 'open').mockResolvedValueOnce(other);
+      const result = await cleanup.clean(token, async () => true);
+      expect(result).toEqual({group:'trials',removed:0,skipped:1,bytes:0});
+      expect(trash).not.toHaveBeenCalled();
+    } finally {
+      await other.close();
+    }
+  });
+  it('keeps the copy if the final read fails', async () => {
+    const {cleanup, data, token, trash} = await receipt();
+    vi.spyOn(fs, 'open').mockRejectedValueOnce(Error('file locked'));
+    expect(await cleanup.clean(token, async () => true))
+      .toEqual({group:'trials',removed:0,skipped:1,bytes:0});
+    expect(trash).not.toHaveBeenCalled();
+    expect(existsSync(data)).toBe(true);
   });
   it('leaves a replacement alone even at ordinary teardown', async()=>{
     const {folder,data,copy,remove,inspect}=await receipt({disable:true});
