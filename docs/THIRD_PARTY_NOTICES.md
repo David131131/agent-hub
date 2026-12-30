@@ -26,6 +26,7 @@ These references trace the files in this repository. Commit history alone does n
 | Kimi, Ollama, LM Studio and compatible endpoint | `010cabb` | Check the four original character sources. |
 | Qwen, MiniMax, GLM and Grok | `d624e4c` and merge `84516c3` | Confirm the contribution and reuse terms. Doubao uses a text label. |
 | Focus Garden | `a93cb56`, [template](../desktop/electron/starter/template.ts) and [artwork](../desktop/electron/starter/visuals.ts) | Recheck any replacements in the bundled sample. |
+| [Social preview](images/showcase/social-preview.png) | Agent Hub icon and a staged pixel studio session with fictional tasks | Review the depicted characters and icon with the app. |
 | [Bilingual product images](images/showcase/) | Beta 2 local recordings of the [studio and first-run fixture](../desktop/test/communityBetaUI.fixture.jsx) and the [offline sample](../desktop/test/firstRun919.electron.mjs) | Fictional projects and simulated agent status. Do not substitute private project screenshots. Review the depicted artwork with the app. |
 
 The [mascot folder](../desktop/public/mascots/) contains 12 sets with six PNG poses per set. Before making a public test artifact, the maintainer should record the origin, creator, applicable license or grant and any attribution requirements for each set, icon and external contribution. Resolve missing evidence or replace the affected item before public distribution.

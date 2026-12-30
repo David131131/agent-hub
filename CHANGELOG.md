@@ -2,7 +2,7 @@
 
 [Published packages and release notes](https://github.com/David131131/agent-hub/releases) · [Roadmap](ROADMAP.md)
 
-## 1.0.0-beta.2 · Unreleased / 未发布
+## [1.0.0-beta.2](https://github.com/David131131/agent-hub/releases/tag/v1.0.0-beta.2) · Pre-release / 预发布
 
 - Start in the connection guide, open a trusted folder or try Focus Garden offline. The pixel studio keeps task shortcuts, reduced motion and native member identities. Updated English counts and small-window layouts.
 - Prepare a local, editable issue summary. Copy or export only after reviewing it. GitHub links carry no report data.

@@ -2,11 +2,11 @@
 
 [中文说明](#首次使用) · [Volunteer test card](PILOT.md) · [试用记录卡](PILOT.md#试用记录卡) · [邀请测试记录](#邀请测试记录)
 
-The guide shipped in 0.9.19. In the [Beta 2 source build](BETA_2.md) you can also choose **Open existing project** directly in the guide. Canceling the folder picker keeps the guide open. Downloaded builds may have different controls.
+The guide first appeared in the 0.9.19 source tree. In [Beta 2](BETA_2.md) you can also choose **Open existing project** directly in the guide. Canceling the folder picker keeps the guide open. Downloaded builds may have different controls.
 
 ## Install
 
-- **Apple silicon Mac**. Open the DMG and drag **Agent Hub** into **Applications**. For a ZIP, extract the app first. Eject the disk image and open the copy in Applications. The local build uses an ad hoc signature. If macOS blocks it, verify the package source and checksum before proceeding.
+- **Apple silicon Mac**. Open the DMG and drag **Agent Hub** into **Applications**. For a ZIP, extract the app first. Eject the disk image and open the copy in Applications. The Mac package uses an ad hoc signature. If macOS blocks it, verify the package source and checksum before proceeding.
 - **Windows 11 x64**. Run the per-user installer or fully extract the portable ZIP to its own writable local folder. Keep projects separate. See the [Windows guide](WINDOWS.md) for verification and upgrade steps. Windows test builds may show an unknown publisher warning.
 - Check for a matching release and checksum before installing a downloaded build. Stop if they disagree. Avoid running different copies together. The packaged app includes a fallback Node.js and npm runtime. The tools needed by individual projects can differ.
 
@@ -26,7 +26,7 @@ Save edits, stop tasks and quit before replacing the app. To uninstall, disable 
 
 ## 首次使用
 
-引导从 0.9.19 开始提供。[Beta 2 源码版](BETA_2.md)还可在引导中直接选择「打开已有项目」，取消选择会留在引导页。公开下载的旧版本可能没有这些入口。下载后先核对版本、来源和对应的校验值，校验不符请停止安装。
+引导从 0.9.19 源码版开始提供。[Beta 2](BETA_2.md)还可在引导中直接选择「打开已有项目」，取消选择会留在引导页。公开下载的旧版本可能没有这些入口。下载后先核对版本、来源和对应的校验值，校验不符请停止安装。
 
 - **Apple 芯片 Mac**。打开 DMG，把 Agent Hub 拖到「应用程序」。使用 ZIP 时先解压。推出磁盘映像后，再从「应用程序」启动。本地构建使用临时签名，遇到系统拦截请先确认来源。
 - **Windows 11 x64**。使用当前用户安装程序，或将便携包完整解压到独立的本机可写目录。测试包可能提示发布者未知。项目放在应用目录之外。详见 [Windows 指南](WINDOWS.md)。

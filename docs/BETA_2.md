@@ -1,6 +1,6 @@
 # Agent Hub 1.0.0-beta.2 · Community test notes
 
-**Local preparation build, not publicly released.** A version in source or a screenshot is not a download announcement. [Stable downloads](https://github.com/David131131/agent-hub/releases/latest) and [all published releases](https://github.com/David131131/agent-hub/releases) are independent of this branch. Public feedback forms and links to these documents become available when the corresponding files are on the public default branch.
+**Community pre-release.** [Download Beta 2 and its checksums](https://github.com/David131131/agent-hub/releases/tag/v1.0.0-beta.2) or [stay on the stable release](https://github.com/David131131/agent-hub/releases/latest). Try the offline sample first. Save your work and back up local data before switching versions.
 
 [中文与已知问题](#中文与已知问题) · [Volunteer test card](PILOT.md) · [First run](FIRST_RUN.md) · [Feedback and privacy](../PRIVACY.md) · [Security](../SECURITY.md) · [Changes](../CHANGELOG.md)
 
@@ -14,7 +14,7 @@
 
 ## Known limitations and recovery
 
-- **Apple silicon Mac** is the first verification target. The local artifact is ad hoc signed. Developer ID signing, Apple notarization and a first launch on a separate Mac from a downloaded, quarantined artifact are outstanding. A local code signature check cannot verify publisher identity. If the OS blocks a package or the checksum differs, stop and verify the release. [Apple distribution guidance](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+- **Apple silicon Mac** is the first verification target. The Mac package uses an ad hoc signature. Developer ID signing, Apple notarization and a first launch on a separate Mac from a downloaded, quarantined artifact are outstanding. A local code signature check cannot verify publisher identity. If the OS blocks a package or the checksum differs, stop and verify the release. [Apple distribution guidance](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
 - **Windows 11 x64 is experimental.** An automated packaging script and [manual test checklist](WINDOWS.md) are available. Actual Windows installation, rollback, uninstall, notification delivery, tray, shortcuts and display scaling require a Windows run. Hidden renderer tests at simulated zoom do not establish OS compatibility. Intel Mac, Linux and Windows on Arm packages are outside this pilot.
 - **Update channels** are in the lower-left update window. Stable is the default even for a manually installed preview. Beta opts into published Beta, RC and final builds. It looks at up to 30 entries from the [GitHub releases API](https://docs.github.com/en/rest/releases/releases). Drafts and unsupported tags are excluded. One-click updates require a matching ZIP and digest. Changing channels cancels the previous check and invalidates a staged download. Returning to Stable never forces a downgrade.
 - **Back up first.** Save changes, stop tasks and previews, then quit the app. Keep a verified copy of the previous build, the project and both [local data locations](../PRIVACY.md#storage-and-removal). If an upgrade fails to start, verify which build reopened. If needed, quit and reinstall the previous verified build. Preserve newer data separately before restoring a matching backup. Avoid opening the same project from two versions at once.
@@ -37,12 +37,12 @@ Local check on 2026-12-29 · macOS arm64 · Electron 36.9.5. Versions below are 
 
 A failed native login never grants Hub tools. An unsupported live-input path can leave a draft for the next turn. Check the [model matrix](MODELS.md) and [validation limits](NATIVE_VALIDATION.md) before assigning work.
 
-## Before inviting anyone
+## Before expanding the pilot
 
 - [ ] Verify art and external contribution permissions against the [asset inventory](THIRD_PARTY_NOTICES.md). Keep third-party notices with the artifacts.
 - [ ] Confirm that both language guides, known issues, the two issue forms and the private vulnerability channel work on the public repository. Test with a non-maintainer view. Do not send example submissions.
 - [ ] Check a clean install, upgrade and recovery **per platform**, including a clean profile with no Node, Git, agent CLI or account. On Mac, check the downloaded disk image, publisher identity and notarization. On Windows, check paths containing spaces and Chinese characters, 125% and 150% scaling, notifications and uninstall retention.
-- [ ] Verify each package's full build number, checksum, release notes and fallback download. Verify Stable never selects a prerelease and Beta never installs a lower version. Only after approval, publish a GitHub **Pre-release**, keeping the stable download intact.
+- [ ] Verify each package's full build number, checksum, release notes and fallback download. Verify Stable never selects a prerelease and Beta never installs a lower version. Check that Beta 2 is marked **Pre-release** and the stable download is unchanged.
 - [ ] Confirm drafts, approvals, selected provider, old projects and pending work survive the upgrade. For failures, try cancel and restart. Check that nothing is silently sent twice. Resolve blocking problems before wider testing.
 
 ## Pilot design
@@ -65,7 +65,7 @@ These are targets, not measured user outcomes. Pause the pilot for any unintende
 
 [可自行填写的试用记录卡](PILOT.md#试用记录卡) · [安装与首次使用](FIRST_RUN.md#首次使用)
 
-**当前为本机公测准备版，尚未对外发布。** [稳定版下载](https://github.com/David131131/agent-hub/releases/latest)保持原入口。新反馈模板和本说明需要同步到公开默认分支后才能在线使用。
+**社区预发布版。** 可[下载 Beta 2 及校验值](https://github.com/David131131/agent-hub/releases/tag/v1.0.0-beta.2)，也可[继续使用稳定版](https://github.com/David131131/agent-hub/releases/latest)。建议先试用离线示例。切换版本前请保存工作并备份本机数据。
 
 1. 在可信目录里选择「创建示例项目」，无账号即可体验「专注花园」。也可从向导直接「打开已有项目」，取消选择会回到向导。
 2. 愿意使用服务商额度时，选择一名成员，核对接收方后测试连接。让成员在副本里增加一个深色开关，保持计时器和任务列表的状态。
@@ -87,8 +87,8 @@ These are targets, not measured user outcomes. Pause the pilot for any unintende
 
 各厂商原生入口继续使用原有工具、会话和审批。Kimi 仍限文字只读。仅符合条件的独立模型能在逐项目授权后使用 Hub 工具。Claude 剩余订阅额度请到官方客户端查看。原生任务仍保留客户端实际报告的用量。
 
-### 公测前的决定
+### 扩大试用范围前
 
-先核对[素材与许可](THIRD_PARTY_NOTICES.md)、公开文档与私密报告入口、分平台安装和回退、新旧项目及未完成任务的恢复，再单独决定是否发布预发布包。首轮拟邀请 8–12 人试用 3–5 天。通过后再考虑 30–50 人的一周测试。没有后台行为追踪。
+先核对[素材与许可](THIRD_PARTY_NOTICES.md)、公开文档与私密报告入口、分平台安装和回退、新旧项目及未完成任务的恢复，确认稳定版下载入口不受影响。首轮拟邀请 8–12 人试用 3–5 天。通过后再考虑 30–50 人的一周测试。没有后台行为追踪。
 
 按平台、首次环境和既有环境分别统计，保留成功、失败、未完成和失访人数。目标为独立安装至少 90%，五分钟内发出首次开发需求、独立审阅采纳、次日 30 秒找回任务分别至少 80%，无账号体验示例至少 95%。这些是验收目标，尚无真实用户样本。意外重复派发、未授权写入、数据丢失、严重凭证泄漏或阻塞故障出现一次就暂停，完成回退和复验后再决定是否继续。

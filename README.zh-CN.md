@@ -1,15 +1,17 @@
 <h1 align="center">Agent Hub</h1>
 
 <p align="center">
-  <strong>让你的编程 Agent 在同一个桌面工作台里协作。</strong><br>
-  保留各家的原生工具和权限，在像素工作室看进度，预览改动后再决定是否采纳。
+  <strong>在同一个桌面工作台里使用 Codex、Claude Code、Gemini 和 DeepSeek。</strong><br>
+  保留各家的原生工具和权限。在像素工作室看分工，在副本里预览改动，满意再采纳。
 </p>
 
 <p align="center">
   <a href="README.md">English</a> · <strong>简体中文</strong> ·
-  <a href="https://github.com/David131131/agent-hub/releases/latest"><strong>下载稳定版</strong></a> ·
-  <a href="#第一次使用">快速上手</a> · <a href="#接入自己的-agent">接入自己的 Agent</a> ·
-  <a href="CONTRIBUTING.md">参与贡献</a>
+  <a href="https://github.com/David131131/agent-hub/releases/tag/v1.0.0-beta.2"><strong>下载 Beta 2</strong></a> ·
+  <a href="https://github.com/David131131/agent-hub/releases/latest">稳定版</a> ·
+  <a href="#第一次使用">快速上手</a> ·
+  <a href="#接入自己的-agent">支持的 Agent</a> ·
+  <a href="LICENSE">MIT</a>
 </p>
 
 <picture>
@@ -17,32 +19,34 @@
   <img src="docs/images/showcase/studio-zh.png" width="980" alt="松间电台的像素工作室，Claude 和 Gemini 完成了布局与搜索，Codex 和 DSH 正在接入播放控制和测试快捷键。">
 </picture>
 
-*动图来自开发版的离线演示，项目、任务和文件均为虚构。* [查看静态图](docs/images/showcase/studio-zh.png)
+*像素工作室录屏，使用虚构的电台项目和模拟任务。* [查看静态图](docs/images/showcase/studio-zh.png)
 
-**一个账号就能开始。** 直接选一位成员做事，或让**负责人**先出计划，核对分工、权限和写入位置。在**像素工作室**点成员名字，查看任务、跟踪进度或处理协助请求。也可以给同一家的 Agent [设置两个角色](docs/GUIDE.md#在一个项目里设置多个成员)，分别写功能和测试，共用账号额度。
+想给电台加一个播放按钮？可以让 Codex 实现，再把选中的改动交给 Gemini 复核。整个过程都在一个项目里完成。
+
+- **自己选人，或交给负责人。** 可以直接找一位成员开发，也可以让 [Lead 先提分工](docs/GUIDE.md#交给-lead-协调)。批准前核对成员、权限和预算。只有一个账号也能[设置多个角色](docs/GUIDE.md#在一个项目里设置多个成员)。
+- **看清谁在等你。** 点像素工位就能回到对应任务，查看进度、响应审批或继续同一会话。
+- **先试用改动。** 选择「修改副本」，运行候选版本、看差异和检查结果，决定采纳还是继续改。原目录执行和手动保存会直接修改项目。
 
 ## 下载安装
 
-打开[稳定版下载页](https://github.com/David131131/agent-hub/releases/latest)，在 **Assets** 里下载对应安装包，安装后即可打开。桌面版自带运行环境，无需克隆仓库、编译源码或另装 Node.js。
+[Beta 2 发布说明与校验值](https://github.com/David131131/agent-hub/releases/tag/v1.0.0-beta.2) · [稳定版下载](https://github.com/David131131/agent-hub/releases/latest) · [已知问题与回退](docs/BETA_2.md#中文与已知问题)
 
-| 电脑 | 安装方法 |
+| Beta 2 平台 | 安装方式 |
 | --- | --- |
-| Mac（Apple 芯片） | 打开以 `-mac-arm64.dmg` 结尾的文件，将 **Agent Hub** 拖入「应用程序」，再从那里启动。 |
-| Windows 11 x64（实验性支持） | 运行 `-win-x64-Setup.exe`，或完整解压 `-win-x64.zip` 后打开 `Agent Hub.exe`。[Windows 指南](docs/WINDOWS.md) |
+| Apple 芯片 Mac | [下载 DMG](https://github.com/David131131/agent-hub/releases/download/v1.0.0-beta.2/Agent-Hub-1.0.0-beta.2-mac-arm64.dmg)，将 **Agent Hub** 拖到「应用程序」后打开。也提供 [ZIP](https://github.com/David131131/agent-hub/releases/download/v1.0.0-beta.2/Agent-Hub-1.0.0-beta.2-mac-arm64.zip)。 |
+| Windows 11 x64（实验性支持） | [运行安装程序](https://github.com/David131131/agent-hub/releases/download/v1.0.0-beta.2/Agent-Hub-1.0.0-beta.2-win-x64-Setup.exe)，或将[便携包](https://github.com/David131131/agent-hub/releases/download/v1.0.0-beta.2/Agent-Hub-1.0.0-beta.2-win-x64.zip)完整解压后打开 `Agent Hub.exe`。[Windows 指南](docs/WINDOWS.md) |
 
-请在同一发布页核对包名、签名说明和校验值。校验不一致时停止安装。可下载的平台和实际功能以对应版本的发布说明为准。
-
-**测试版** · [Beta 2 说明与已知问题](docs/BETA_2.md)介绍开发中的功能。公测包开放后，可到[全部版本](https://github.com/David131131/agent-hub/releases)查找标有 **Pre-release** 的版本。切换前先备份项目和设置。想体验开发中的改动，可以[从源码运行](#从源码运行)。
+**Beta 2 是预发布版。** 桌面包自带运行环境，无需单独安装 Node.js。Mac 包使用本机临时签名，尚未公证。Windows 可能提示未知发布者。请先备份并核对 [SHA256SUMS](https://github.com/David131131/agent-hub/releases/download/v1.0.0-beta.2/SHA256SUMS)。如遇系统阻止或校验不符，请停止安装。稳定版的功能以发布说明为准。
 
 ## 第一次使用
 
-1. **先离线试用。** 在提供首次引导的版本中，点「创建示例项目」，选择已有仓库之外的位置。打开「专注花园」的预览，启用交互，试着启动计时器。体验示例无需账号，也不调用模型。也可以点「打开已有项目」，选择可信的文件夹。
+1. **先离线试用。** 在 Beta 2 引导中点「创建示例项目」，选择已有仓库之外的位置。打开「专注花园」的预览，启用交互，试着启动计时器。体验示例无需账号，也不调用模型。也可以点「打开已有项目」，选择可信的文件夹。
 2. **连接一位成员。** 在引导或「账号」里启用 Codex 或 Claude Code，按提示安装和登录，再测试连接。确认测试会发送一条简短请求，可能消耗额度。到项目「团队」中勾选刚连接的成员并保存。
 3. **让成员修改副本。** 选中成员和「修改副本」，在「专注花园」里试试这条需求。
 
    > 增加深色主题开关。切换主题时，计时器要继续运行，任务列表也要保留。请检查手机宽度下的布局。
 
-4. **预览和审阅。** 打开候选版本，切换两次主题，再核对文件差异。可以在原会话里继续改，也可以采纳。原目录模式和手动保存项目文件会直接改动原件，请先备份。
+4. **预览和审阅。** 打开候选版本，切换两次主题，再核对文件差异。可以在原会话里继续改，也可以采纳。
 
 [首次使用指南](docs/FIRST_RUN.md) · [第二天继续工作](docs/BETA_1.md#第二天接着做) · [审阅与回滚](docs/GUIDE.md#审阅改动与回滚)
 
@@ -78,9 +82,11 @@
 
 ## 帮助与隐私
 
-在提供「设置 → 路由与配置 → 帮助与反馈」的版本中，可以在本机预览和编辑反馈摘要，按需复制或另存文本。打开 GitHub 不会附带摘要，请只粘贴你愿意公开的内容。在「隐私与数据」里可以查看本机存储和允许清理的范围。
+在「设置 → 路由与配置 → 帮助与反馈」中，可以在本机预览和编辑反馈摘要，按需复制或另存文本。打开 GitHub 不会附带摘要，请只粘贴你愿意公开的内容。在「隐私与数据」里可以查看本机存储和允许清理的范围。
 
 [报告故障](https://github.com/David131131/agent-hub/issues/new?template=bug_report.yml) · [建议新功能](https://github.com/David131131/agent-hub/issues/new?template=feature_request.yml) · [私下报告安全问题](SECURITY.md) · [隐私说明](PRIVACY.md)
+
+[填写试用记录卡](docs/PILOT.md#试用记录卡) · [分享封面](docs/images/showcase/social-preview.png)
 
 ## 从源码运行
 
