@@ -1,10 +1,9 @@
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, realpath, stat } from 'node:fs/promises';
-import { devNull } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { system32, windows } from '../../src/core/commands.js';
+import { isolatedGitEnv, system32, windows } from '../../src/core/commands.js';
 import type { GitProbe, SetupCheck } from '../src/shared/gettingStarted.js';
 
 const exec = promisify(execFile);
@@ -46,7 +45,7 @@ export async function checkGit(path = process.env.PATH ?? ''): Promise<GitProbe>
     env:{
       ...(windows && {SystemRoot:process.env.SystemRoot}),
       PATH:dirname(git)+delimiter+(windows ? system32 : '/usr/bin:/bin'),
-      LC_ALL:'C', GIT_CONFIG_NOSYSTEM:'1', GIT_CONFIG_GLOBAL:devNull, GIT_TERMINAL_PROMPT:'0',
+      LC_ALL:'C', ...isolatedGitEnv,
     },
   };
   if (process.platform === 'darwin' && git === '/usr/bin/git') {

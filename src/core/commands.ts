@@ -1,8 +1,18 @@
 import { statSync } from 'node:fs';
+import { devNull } from 'node:os';
 import { join, win32 } from 'node:path';
 
 export const windows = process.platform === 'win32';
 export const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+
+// Git for Windows can reject Node's \\.\nul as a config file even for
+// --version. Use the DOS device name and keep user/system config disabled.
+export const isolatedGitEnv = {
+  GIT_CONFIG_GLOBAL: windows ? 'NUL' : devNull,
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_TERMINAL_PROMPT: '0',
+} as const;
+
 type Command = { cmd: string; args: string[] };
 
 const entrypoints: Record<string, string> = {

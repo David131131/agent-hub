@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writ
 import { devNull, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isolatedGitEnv } from '../src/core/commands.js';
 import { inspectStageTests, stageWarningText } from '../desktop/electron/workSessions/validation99/index.js';
 
 let dir: string;
@@ -10,7 +11,7 @@ function git(...args: string[]) {
   return execFileSync('git', ['-c', 'core.hooksPath=' + devNull, ...args], {
     cwd: dir,
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull },
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...isolatedGitEnv },
   }).trim();
 }
 function file(name: string, body: string | Buffer) {

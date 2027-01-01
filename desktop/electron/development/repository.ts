@@ -9,7 +9,7 @@ import { metadata } from '../../../src/core/hubTools/git.js';
 import { executable } from '../../../src/core/hubTools/process.js';
 import { masked, sensitive } from '../../../src/core/hubTools/safety.js';
 import { assertProject } from '../../../src/core/projectIdentity.js';
-import { windows, system32 } from '../../../src/core/commands.js';
+import { isolatedGitEnv, windows, system32 } from '../../../src/core/commands.js';
 import type {
   ProjectScope,
   Repository,
@@ -120,9 +120,7 @@ function repository(root: string, validate: () => void, hot?: StatusCache) {
     PATH: dirname(exe) + delimiter + (windows ? system32 : '/usr/bin:/bin'),
     HOME: homedir(),
     LC_ALL: 'C',
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: devNull,
-    GIT_TERMINAL_PROMPT: '0',
+    ...isolatedGitEnv,
     GIT_ATTR_NOSYSTEM: '1',
     GIT_OPTIONAL_LOCKS: '0',
     GIT_ALLOW_PROTOCOL: '',

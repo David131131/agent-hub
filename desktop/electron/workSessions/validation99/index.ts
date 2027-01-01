@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { devNull } from 'node:os';
 import { dirname } from 'node:path';
 import { promisify } from 'node:util';
+import { isolatedGitEnv } from '../../../../src/core/commands.js';
 import { executable } from '../../../../src/core/hubTools/process.js';
 import { safePart } from '../../../../src/core/hubTools/safety.js';
 import { canonicalPath } from '../../../../src/core/windowsPaths.js';
@@ -30,8 +31,7 @@ function gitReader(dir: string) {
       cwd, timeout, killSignal: 'SIGKILL', windowsHide: true, encoding: 'buffer', maxBuffer,
       env: {
         PATH: dirname(git), SystemRoot: process.env.SystemRoot,
-        GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_OPTIONAL_LOCKS: '0',
-        GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_TERMINAL_PROMPT: '0',
+        ...isolatedGitEnv, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '',
       },
     });
     // Git may exit early on a missing object. Its exit code and the complete

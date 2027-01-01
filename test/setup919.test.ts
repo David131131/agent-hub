@@ -2,7 +2,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
 import { tmpdir } from 'node:os';
+import { git } from './helpers.js';
 import { validateIpc } from '../desktop/electron/ipcValidation.js';
+import { createStarter } from '../desktop/electron/starter/index.js';
 import { checkGit, fromDiskImage, gitHelpURL, gitProgram, gitVersion, passiveGit, setupInspector } from '../desktop/electron/setupCheck.js';
 import { prepareNode } from '../desktop/electron/nodeRuntime.js';
 import { initialIntro, initialSample, rememberIntro, rememberSample, setupDeadline, starterMessage, StarterError } from '../desktop/src/components/gettingStarted/state.js';
@@ -44,6 +46,25 @@ describe('onboarding IPC',()=>{
 });
 
 describe('local readiness',()=>{
+  // Exercise both paths independently with the runner's Git, including Git for Windows.
+  function brokenGlobalConfig(parent:string) {
+    const config=join(parent,'broken.gitconfig');
+    writeFileSync(config,'[invalid section\n');
+    vi.stubEnv('GIT_CONFIG_GLOBAL',config);
+  }
+  it('detects installed Git even when the inherited global configuration is invalid',async()=>{
+    brokenGlobalConfig(temp());
+    expect(await checkGit()).toMatchObject({state:'ready'});
+  });
+  it('creates a clean first commit for the offline sample independently of the probe',async()=>{
+    const parent=temp();
+    brokenGlobalConfig(parent);
+    const sample=await createStarter(parent,'en');
+    vi.unstubAllEnvs();
+    expect(sample.isGit).toBe(true);
+    expect(git(sample.dir,'rev-list','--count','HEAD')).toBe('1');
+    expect(git(sample.dir,'status','--porcelain')).toBe('');
+  });
   it.each([
     ['git version 2.52.0.windows.1','2.52.0'],
     ['git version 2.50.1 (Apple Git-155)','2.50.1'],

@@ -1,7 +1,8 @@
 import { constants, accessSync, statSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { devNull, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { isolatedGitEnv } from '../commands.js';
 import { runCommand } from '../exec.js';
 import { canonicalPath } from '../windowsPaths.js';
 import { ToolError } from './safety.js';
@@ -47,9 +48,7 @@ function privateEnvironment(exe: string, home: string): NodeJS.ProcessEnv {
     npm_config_offline: 'true',
     npm_config_ignore_scripts: 'true',
     npm_config_update_notifier: 'false',
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: devNull,
-    GIT_TERMINAL_PROMPT: '0',
+    ...isolatedGitEnv,
     GIT_OPTIONAL_LOCKS: '0',
     GIT_ALLOW_PROTOCOL: '',
     GIT_NO_LAZY_FETCH: '1',

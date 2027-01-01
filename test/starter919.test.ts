@@ -74,7 +74,7 @@ it('makes a clean, portable initial commit with no global config, author or sign
   for (const [file, args, options] of run.mock.calls) {
     if (file.endsWith('xcode-select')) continue;
     expect(args).toContain('core.hooksPath=' + devNull);
-    expect(options?.env?.GIT_CONFIG_GLOBAL).toBe(devNull);
+    expect(options?.env?.GIT_CONFIG_GLOBAL).toBe(process.platform === 'win32' ? 'NUL' : devNull);
     expect(options?.env?.GIT_TEMPLATE_DIR).toBeUndefined();
     expect(options?.env?.GIT_DIR).toBeUndefined();
   }

@@ -1,6 +1,7 @@
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { isolatedGitEnv } from '../../../src/core/commands.js';
 import { projectKey } from '../../../src/core/projectIdentity.js';
 import { runCommand } from '../../../src/core/exec.js';
 import { metadata } from '../../../src/core/hubTools/git.js';
@@ -89,8 +90,7 @@ async function baseline(dir: string, names: string[], guard: (extra?: string) =>
       cwd: init ? temp : dir, timeoutMs: 5000, maxOutputChars: 2048,
       env: {
         PATH: dirname(exe), SystemRoot: process.env.SystemRoot, HOME: temp,
-        GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1',
-        GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1',
+        ...isolatedGitEnv, GIT_ATTR_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1',
       },
     });
     return result.exitCode === 0 && !result.timedOut && !result.aborted;
