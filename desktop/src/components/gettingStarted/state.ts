@@ -5,7 +5,7 @@ import type { StarterReply } from '../../shared/gettingStarted.js';
 const introKey = 'agent-hub-setup-view';
 const sampleKey = 'agent-hub-starter';
 export type IntroState = { deferred?:boolean; selection?:ProviderId };
-export type SampleState = { projectKey:string; isGit:boolean };
+export type SampleState = { projectKey:string; isGit:boolean; gitTimedOut?:true };
 
 function read(key:string):unknown {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null'); }
@@ -28,12 +28,14 @@ export function rememberIntro(state?:IntroState) {
 export function initialSample():SampleState|undefined {
   const saved = read(sampleKey) as Partial<SampleState>|null;
   if (typeof saved?.projectKey!=='string' || !/^[a-f0-9]{64}$/.test(saved.projectKey) || typeof saved.isGit!=='boolean') return;
-  return {projectKey:saved.projectKey,isGit:saved.isGit};
+  return {projectKey:saved.projectKey,isGit:saved.isGit,
+    ...(!saved.isGit && saved.gitTimedOut===true && {gitTimedOut:true as const})};
 }
 
 export function rememberSample(state?:SampleState) {
   try {
-    if (state) localStorage.setItem(sampleKey,JSON.stringify({projectKey:state.projectKey,isGit:state.isGit}));
+    if (state) localStorage.setItem(sampleKey,JSON.stringify({projectKey:state.projectKey,isGit:state.isGit,
+      gitTimedOut:!state.isGit && state.gitTimedOut===true ? true : undefined}));
     else localStorage.removeItem(sampleKey);
   } catch { /* The project can still be used in this window. */ }
 }

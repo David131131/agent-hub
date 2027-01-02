@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, CircleCheck, CircleHelp, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 import { tr } from '../../i18n';
-import type { SetupCheck } from '../../shared/gettingStarted';
+import { setupTimeouts, type SetupCheck } from '../../shared/gettingStarted';
+import { isWindows } from '../../shared/platform';
 import type { HubClient } from '../../shared/client';
 import type { NodeInfo } from '../../shared/types';
 import { Button } from '../ui/Button';
@@ -20,8 +21,9 @@ function runtimeLabel(info:NodeInfo | undefined) {
   }
 }
 
-export function SetupReadiness({client,node,retry,scanning,probeFailed,locked}:{
+export function SetupReadiness({client,node,retry,scanning,probeFailed,locked,revision}:{
   client:HubClient; node?:NodeInfo; retry:()=>Promise<void>; scanning?:boolean; probeFailed?:boolean; locked?:boolean;
+  revision?:number;
 }) {
   const [status, setStatus] = useState<SetupCheck>();
   const [notice, setNotice] = useState('');
@@ -29,6 +31,7 @@ export function SetupReadiness({client,node,retry,scanning,probeFailed,locked}:{
   const [pending, setPending] = useState(true);
   const [action, setAction] = useState(false);
   const [tick, setTick] = useState(0);
+  const recheck = () => setTick(t=>t+1);
   const lock = useRef(false);
   const available = !!client.setupCheck;
   useEffect(()=>{
@@ -36,12 +39,15 @@ export function SetupReadiness({client,node,retry,scanning,probeFailed,locked}:{
     let active = true;
     let timer:number|undefined;
     setPending(true);
+    setStatus(undefined);
     setNotice('');
     const check = async () => {
       try {
         const next = await Promise.race([
           client.setupCheck!(),
-          new Promise<never>((_,reject)=> {timer=window.setTimeout(()=>reject(Error()),6000);}),
+          new Promise<never>((_,reject)=> {
+            timer=window.setTimeout(()=>reject(Error()),setupTimeouts(isWindows).environmentMs);
+          }),
         ]);
         if (active) setStatus(next);
       } catch {
@@ -53,7 +59,7 @@ export function SetupReadiness({client,node,retry,scanning,probeFailed,locked}:{
     };
     void check();
     return ()=>{ active=false; window.clearTimeout(timer); };
-  },[client,tick,available]);
+  },[client,tick,available,revision]);
   if (!available) return <WindowsGit />;
   const run = async (fn:()=>Promise<void>) => {
     if (lock.current) return;
@@ -65,12 +71,14 @@ export function SetupReadiness({client,node,retry,scanning,probeFailed,locked}:{
     finally { setAction(false);lock.current=false; }
   };
   const gitIssue = !!status && status.git.state!=='ready';
+  const gitTimeout = status?.git.state==='timeout';
   const needsNode = node?.source==='unavailable';
   const restricted = status?.storage==='restricted';
   const unknown = status?.storage==='unknown';
   const attention = gitIssue || needsNode || unknown || restricted || status?.moveToApplications || probeFailed || notice;
   const label = pending ? tr("正在检查这台电脑…") : !status ? tr("暂时无法确认环境") :
     restricted ? tr("本机数据目录受限") : status.moveToApplications ? tr("请先将应用移至「应用程序」") :
+    gitTimeout ? tr("Git 检测超时，请重新检测") :
     needsNode ? tr("部分成员需要运行环境") : gitIssue ? tr("Git 未就绪，仍可预览和编辑") :
     unknown ? tr("尚未确认数据目录权限") : probeFailed ? tr("请重新检测成员") :
     !node || scanning ? tr("正在准备连接…") : tr("开发环境已就绪");
@@ -88,21 +96,22 @@ export function SetupReadiness({client,node,retry,scanning,probeFailed,locked}:{
       {status?.moveToApplications && <p className="text-warn">{tr("退出后将 Agent Hub 拖入「应用程序」，再从那里打开以便更新。")}</p>}
       {restricted && <p className="text-warn">{tr("请检查当前用户对 Agent Hub 数据目录的读取与写入权限。")}</p>}
       <p>{runtimeLabel(node)}</p>
-      {gitIssue && !locked && <WindowsGit/>}
+      {status?.git.state==='missing' && !locked && <WindowsGit onRecheck={recheck}/>}
       {status && <p>{status.git.state==='ready'
         ? tr("Git {0} · 可使用独立开发副本",status.git.version)
         : status.git.state==='tools' ? tr("请安装 Apple 命令行工具以使用 Git，完成后重新检查。")
         : status.git.state==='missing' ? tr("未找到 Git。可以使用编辑器和预览，独立开发副本需要 Git。")
+        : gitTimeout ? tr("Git 首次启动可能较慢。请稍后重新检测，仍可预览和编辑。")
         : tr("Git 未返回有效版本，请检查安装后重试。")}</p>}
       {notice && <p role="alert" className="text-warn">{notice}</p>}
       <div className="flex flex-wrap gap-2 items-center">
         <Button size="sm" disabled={locked||action||pending||scanning} onClick={()=>void run(async()=>{
-          setTick(t=>t+1);
+          recheck();
           if (needsNode || !node || probeFailed) await retry();
         })}>
           <RefreshCw size={13}/>{needsNode ? tr("重新准备环境") : tr("检查环境")}
         </Button>
-        {gitIssue && client.gitInstructions && <Button size="sm" variant="ghost"
+        {gitIssue && !gitTimeout && client.gitInstructions && <Button size="sm" variant="ghost"
           disabled={locked||action} onClick={()=>void run(()=>client.gitInstructions!())}>
           <ExternalLink size={13}/>{tr("Git 官方安装说明")}
         </Button>}

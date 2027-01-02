@@ -28,7 +28,7 @@ interface Props {
   firstRun?: boolean;
   onOpenExisting?: () => Promise<void>;
   onSample?: (verified?: AgentId) => Promise<void>;
-  environment?: ReactNode;
+  environment?: (revision: number) => ReactNode;
   initialAgent?: AgentId;
   onSelectAgent?: (id: AgentId) => void;
   localOnly?: boolean;
@@ -46,6 +46,7 @@ export function SetupGuide({
   const selected = choice && enabled.includes(choice) ? choice : initialSelection(enabled, statuses, preferred);
   const [busyAgent, setBusyAgent] = useState<AgentId>();
   const [pending, setPending] = useState<'check' | 'sample' | 'existing'>();
+  const [environmentRevision, setEnvironmentRevision] = useState(0);
   const [error, setError] = useState<string>();
   const lock = useRef(false);
   const busy = !!pending || (!!busyAgent && busyAgent === selected);
@@ -91,6 +92,7 @@ export function SetupGuide({
       else if (action === 'sample') await onSample?.(ready ? selected : undefined);
       else {
         setProbe(undefined);
+        setEnvironmentRevision(n => n + 1);
         await refresh(false);
       }
     } catch (reason) {
@@ -146,7 +148,7 @@ export function SetupGuide({
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => connections('local')}>{tr("本地模型")}</Button>
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => connections('api')}>{tr("自定义 API")}</Button>
         </div>
-        {environment ?? <WindowsGit />}
+        {environment?.(environmentRevision) ?? <WindowsGit />}
         {offerSample && <div data-onboarding-example="" className="flex flex-wrap gap-2.5 items-center rounded-xl bg-hover p-3">
           <FolderOpen size={19} aria-hidden="true" className="shrink-0 text-ink-secondary"/>
           <div className="min-w-0 flex-1 basis-48">

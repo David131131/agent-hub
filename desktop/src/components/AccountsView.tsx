@@ -103,6 +103,7 @@ export function AccountsView({
   onLogin,
 }: AccountsViewProps) {
   const [checking, setChecking] = useState<'detect' | 'runtime' | null>(null);
+  const [environmentRevision, setEnvironmentRevision] = useState(0);
   const runtime = meta?.nodeRuntime;
   const [detectError, setDetectError] = useState('');
   const [probes, setProbes] = useState<AgentSnapshot[]>([]);
@@ -134,6 +135,7 @@ export function AccountsView({
   };
   const runCheck = async () => {
     setChecking('detect');
+    setEnvironmentRevision(n => n + 1);
     try {
       setDetectError('');
       await onDetect(false);
@@ -205,7 +207,7 @@ export function AccountsView({
             {tr("关闭后停止所有项目的新调用和额度刷新，保留官方登录、会话记录和团队分工。")}
           </p>
           {client.setupCheck ? (
-            <SetupReadiness client={client} node={runtime} locked={!!checking} retry={async()=>{
+            <SetupReadiness revision={environmentRevision} client={client} node={runtime} locked={!!checking} retry={async()=>{
               setChecking('runtime');
               try { await onRetryNode(); }
               finally { setChecking(null); }

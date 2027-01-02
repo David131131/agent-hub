@@ -5,6 +5,7 @@ import { Button } from '../ui/Button';
 
 export interface StarterActions {
   isGit: boolean;
+  gitTimedOut?: true;
   preview?: () => void;
   edit?: () => void;
   dismiss: () => void;
@@ -41,7 +42,9 @@ export function FirstTask({starter, write, connect, team, fill, disabled}:{
       </header>
       <p className="mt-1 mb-3 text-xs text-ink-secondary leading-5">
         {tr("这是你的独立副本。预览后可开启交互，试试计时器和任务列表。")}
-        {!starter.isGit && <> {tr("此示例未启用 Git，可直接预览和编辑。")}</>}
+        {!starter.isGit && <> {starter.gitTimedOut
+          ? tr("Git 超时，示例已保存，未创建初始提交。仍可预览和编辑。")
+          : tr("此示例未启用 Git，可直接预览和编辑。")}</>}
       </p>
       <div className="flex flex-wrap gap-2">
         {starter.preview && <Button type="button" size="sm" variant="primary" data-sample-preview="" onClick={starter.preview}>

@@ -1208,7 +1208,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
         await refreshProjectsAndRuns();
         return;
       }
-      const starter={projectKey,isGit:result.isGit};
+      const starter={projectKey,isGit:result.isGit,gitTimedOut:result.gitTimedOut};
       setSample(starter);
       rememberSample(starter);
       // An external sign-in or a project change while the directory picker is
@@ -1665,6 +1665,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
             <ChatView draftProjectKey={currentProject?.projectKey} openingInput={openingInput}
               starter={sample && currentProject?.projectKey===sample.projectKey ? {
                 isGit:currentProject.gitState ? sample.isGit : currentProject.isGit,
+                gitTimedOut:sample.gitTimedOut,
                 suggested:!setupRequired && verifiedAgent && configSnap.effective.lead!==verifiedAgent &&
                   supportsRole(verifiedAgent,'lead') && !configSnap.team && !configSnap.projectRaw &&
                   configSnap.effective.enabledAgents.includes(verifiedAgent) &&
@@ -1933,7 +1934,7 @@ export function App({ desktopStatus }: { desktopStatus?: DesktopStatus } = {}) {
       </div>
       {guide && configSnap && <GuidedSetup key={path} client={client} meta={meta ?? undefined} dir={path}
         firstRun={setupRequired} scanning={scanning} config={configSnap.effective}
-        environment={<SetupReadiness client={client} node={meta?.nodeRuntime} scanning={scanning}
+        environment={revision=><SetupReadiness revision={revision} client={client} node={meta?.nodeRuntime} scanning={scanning}
           probeFailed={probeFailed} retry={retryRuntime}/>}
         initialAgent={setupRequired ? intro.selection : undefined}
         onSelectAgent={id=>{if(setupRequired && isProvider(id)) saveIntro({...intro,selection:id});}}

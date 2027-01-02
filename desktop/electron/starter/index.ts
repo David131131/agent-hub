@@ -1,7 +1,8 @@
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { isolatedGitEnv } from '../../../src/core/commands.js';
+import { isolatedGitEnv, windows } from '../../../src/core/commands.js';
+import { setupTimeouts } from '../../src/shared/gettingStarted.js';
 import { projectKey } from '../../../src/core/projectIdentity.js';
 import { runCommand } from '../../../src/core/exec.js';
 import { metadata } from '../../../src/core/hubTools/git.js';
@@ -50,13 +51,14 @@ function claim(parent: string) {
 
 // Prepare the initial commit privately. Missing or broken Git leaves a working
 // HTML project, never a half-initialized .git picked up by the project switcher.
-async function baseline(dir: string, names: string[], guard: (extra?: string) => void) {
+async function baseline(dir: string, names: string[], guard: (extra?: string) => void):
+  Promise<{repoId?:string; gitTimedOut?:true}> {
   const exe = await gitProgram(process.env.PATH ?? '', dirname(dir));
-  if (!exe) return false;
+  if (!exe) return {};
   if (process.platform === 'darwin' && exe === '/usr/bin/git') {
     // Apple's shim can show an installation prompt on a fresh Mac.
     const check = await runCommand('/usr/bin/xcode-select', ['-p'], { timeoutMs: 3000 });
-    if (check.exitCode !== 0 || check.timedOut) return false;
+    if (check.exitCode !== 0 || check.timedOut) return {};
   }
   guard();
   const dirKey = directory(dir, '').key;
@@ -80,29 +82,36 @@ async function baseline(dir: string, names: string[], guard: (extra?: string) =>
     if (config && config !== current) throw new StarterError('create');
     config = current;
   };
+  const { starterStepMs } = setupTimeouts(windows);
   const git = async (args: string[], init = false) => {
     check(init);
-    const result = await runCommand(exe, [
+    return runCommand(exe, [
       '--git-dir=' + (init ? '.git' : marker), '--work-tree=.',
       '-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false',
       '-c', 'user.name=Agent Hub', '-c', 'user.email=agent-hub@localhost', ...args,
     ], {
-      cwd: init ? temp : dir, timeoutMs: 5000, maxOutputChars: 2048,
+      cwd: init ? temp : dir, timeoutMs: starterStepMs, maxOutputChars: 2048,
       env: {
         PATH: dirname(exe), SystemRoot: process.env.SystemRoot, HOME: temp,
         ...isolatedGitEnv, GIT_ATTR_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1',
       },
     });
-    return result.exitCode === 0 && !result.timedOut && !result.aborted;
   };
   try {
-    if (!await git(['init', '--template=', '-q', '-b', 'main'], true) ||
-        !await git(['add', '--', ...names]) ||
-        !await git(['commit', '--no-gpg-sign', '-qm', 'Start Focus Garden', '--only', '--', ...names])) return false;
+    // Never retry a write after a timeout. Only publish a fully verified repository.
+    for (const args of [
+      ['init', '--template=', '-q', '-b', 'main'],
+      ['add', '--', ...names],
+      ['commit', '--no-gpg-sign', '-qm', 'Start Focus Garden', '--only', '--', ...names],
+    ]) {
+      const result = await git(args, args[0] === 'init');
+      if (result.timedOut) return {gitTimedOut:true};
+      if (result.exitCode !== 0 || result.aborted) return {};
+    }
     check();
-    if (!present(join(marker, 'refs/heads/main'))) return false;
+    if (!present(join(marker, 'refs/heads/main'))) return {};
     renameSync(marker, join(dir, '.git'));
-    return repoId;
+    return {repoId};
   } finally {
     // Never remove an unrelated file or a replacement scratch directory.
     if (present(dir) && directory(dir, '').key === dirKey && present(temp) && directory(temp, '').key === key &&
@@ -144,11 +153,11 @@ export async function createStarter(parent: string, language: 'en' | 'zh', gitEn
       if (!readdirSync(dir).length) rmdirSync(dir);
       throw error;
     }
-    const repoId = gitEnabled === true && await baseline(dir, Object.keys(files), validate);
+    const {repoId, gitTimedOut} = gitEnabled === true ? await baseline(dir, Object.keys(files), validate) : {};
     validate(repoId ? '.git' : undefined);
     if (location(parent).key !== root.key || projectKey(dir) !== id ||
       (repoId && identity(directory(join(dir, '.git'), '').stats) !== repoId)) throw new StarterError('location');
-    return { dir, isGit: !!repoId, projectKey: id };
+    return { dir, isGit: !!repoId, projectKey: id, ...(gitTimedOut && {gitTimedOut}) };
   } catch (error) {
     if (error instanceof StarterError) throw error;
     throw new StarterError('create');

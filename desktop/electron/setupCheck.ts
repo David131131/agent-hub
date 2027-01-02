@@ -4,7 +4,7 @@ import { access, realpath, stat } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { isolatedGitEnv, system32, windows } from '../../src/core/commands.js';
-import type { GitProbe, SetupCheck } from '../src/shared/gettingStarted.js';
+import { setupTimeouts, type GitProbe, type SetupCheck } from '../src/shared/gettingStarted.js';
 
 const exec = promisify(execFile);
 
@@ -39,9 +39,10 @@ export function gitVersion(stdout:string): GitProbe {
 export async function checkGit(path = process.env.PATH ?? ''): Promise<GitProbe> {
   const git = await gitProgram(path);
   if (!git) return {state:'missing'};
+  const { versionMs } = setupTimeouts(windows);
   const options = {
     cwd:windows ? system32 : '/',
-    windowsHide:true, timeout:3200, maxBuffer:4096, encoding:'utf8' as const,
+    windowsHide:true, maxBuffer:4096, encoding:'utf8' as const,
     env:{
       ...(windows && {SystemRoot:process.env.SystemRoot}),
       PATH:dirname(git)+delimiter+(windows ? system32 : '/usr/bin:/bin'),
@@ -50,13 +51,14 @@ export async function checkGit(path = process.env.PATH ?? ''): Promise<GitProbe>
   };
   if (process.platform === 'darwin' && git === '/usr/bin/git') {
     try {
-      const result = await exec('/usr/bin/xcode-select',['--print-path'],options);
+      const result = await exec('/usr/bin/xcode-select',['--print-path'],{...options,timeout:versionMs});
       if (!isAbsolute(result.stdout.trim())) return {state:'tools'};
     } catch { return {state:'tools'}; }
   }
+  const signal = AbortSignal.timeout(versionMs);
   try {
-    return gitVersion((await exec(git,['--version'],options)).stdout);
-  } catch { return {state:'failed'}; }
+    return gitVersion((await exec(git,['--version'],{...options,signal})).stdout);
+  } catch { return {state:signal.aborted ? 'timeout' : 'failed'}; }
 }
 
 // Finder launches on a fresh Mac may only have Apple's Git installer stub.

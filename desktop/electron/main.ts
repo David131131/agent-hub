@@ -1155,7 +1155,8 @@ function registerIpc() {
         recordRecentProject(result.dir, (locale === 'en' ? 'Focus Garden' : '专注花园') + (suffix ? ' ' + suffix : ''));
         const project = await inspectProject(result.dir,'recent',new Date().toISOString(),undefined,undefined,'metadata');
         if (project.projectKey!==result.projectKey) return {ok:false,reason:'register'};
-        return {ok:true,project,isGit:result.isGit};
+        return {ok:true,project,isGit:result.isGit,
+          ...(git.state === 'timeout' || result.gitTimedOut ? {gitTimedOut:true as const} : {})};
       } catch { return {ok:false,reason:'register'}; }
     } catch (error) {
       return {ok:false,reason:error instanceof StarterError ? error.code : 'create'};

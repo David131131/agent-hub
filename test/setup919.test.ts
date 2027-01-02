@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { git } from './helpers.js';
 import { validateIpc } from '../desktop/electron/ipcValidation.js';
@@ -9,8 +11,12 @@ import { checkGit, fromDiskImage, gitHelpURL, gitProgram, gitVersion, passiveGit
 import { prepareNode } from '../desktop/electron/nodeRuntime.js';
 import { initialIntro, initialSample, rememberIntro, rememberSample, setupDeadline, starterMessage, StarterError } from '../desktop/src/components/gettingStarted/state.js';
 import { needsSetup } from '../desktop/src/shared/setup.js';
+import * as setup from '../desktop/src/shared/gettingStarted.js';
+import * as commands from '../src/core/exec.js';
 
 const folders:string[]=[];
+const windows = process.platform === 'win32';
+const compiler = join(process.env.SystemRoot ?? 'C:\\Windows','Microsoft.NET','Framework64','v4.0.30319','csc.exe');
 function temp() {
   const folder=realpathSync(mkdtempSync(join(tmpdir(),'环境 hub 919-')));
   folders.push(folder);
@@ -18,6 +24,7 @@ function temp() {
 }
 
 afterEach(()=>{
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -46,6 +53,75 @@ describe('onboarding IPC',()=>{
 });
 
 describe('local readiness',()=>{
+  it('allows a cold Windows Git launch to finish before the guide times out',()=>{
+    const win = setup.setupTimeouts(true);
+    expect(win.versionMs).toBeGreaterThan(4100);
+    expect(win.environmentMs).toBeGreaterThan(win.versionMs);
+    expect(win.starterStepMs).toBeGreaterThan(6700);
+    expect(win.starterStepMs).toBeLessThanOrEqual(15000);
+    const other = setup.setupTimeouts(false);
+    expect(other.environmentMs).toBeGreaterThan(other.versionMs * 2);
+    expect(other).toMatchObject({versionMs:3200,starterStepMs:5000});
+  });
+  it.skipIf(windows && !existsSync(compiler))('finishes a delayed version probe and first commit with the Windows limits', async()=>{
+    const tools = temp();
+    const parent = temp();
+    const exe = await gitProgram(process.env.PATH ?? '');
+    if (!exe) throw Error('Git missing on test host');
+    if (windows) {
+      // Use the same .NET compiler as the desktop packager. The probe only accepts git.exe.
+      writeFileSync(join(tools,'git.path'),exe);
+      execFileSync(compiler, ['/nologo','/target:exe','/out:'+join(tools,'git.exe'),
+        fileURLToPath(new URL('./fixtures/slowGit.cs',import.meta.url))]);
+    } else {
+      // Keep the host platform and config isolation. Only use the Windows time budgets.
+      const limits = setup.setupTimeouts(true);
+      vi.spyOn(setup,'setupTimeouts').mockReturnValue(limits);
+      writeFileSync(join(tools,'git'), `#!/bin/sh
+case " $* " in
+  *" --version "*) /bin/sleep 4.3 ;;
+  *" commit "*) /bin/sleep 6.9 ;;
+esac
+exec '${exe.replaceAll("'", "'\\''")}' "$@"
+`, {mode:0o700});
+    }
+    vi.stubEnv('PATH',tools);
+    const start=performance.now();
+    expect((await checkGit()).state).toBe('ready');
+    expect(performance.now()-start).toBeGreaterThan(4100);
+    const sampleStart=performance.now();
+    const sample = await createStarter(parent,'en');
+    vi.unstubAllEnvs();
+    expect(sample.isGit).toBe(true);
+    expect(performance.now()-sampleStart).toBeGreaterThan(6700);
+    expect(git(sample.dir,'rev-list','--count','HEAD')).toBe('1');
+    expect(git(sample.dir,'status','--porcelain')).toBe('');
+  });
+  it.skipIf(process.platform==='win32')('reports a timeout separately and probes again after a slow start', async()=>{
+    const tools = temp();
+    const check = setupInspector();
+    const program = join(tools,'git');
+    writeFileSync(program, '#!/bin/sh\nexec /bin/sleep 2\n',{mode:0o700});
+    vi.stubEnv('PATH',tools);
+    const limits = setup.setupTimeouts(false);
+    vi.spyOn(setup,'setupTimeouts').mockReturnValueOnce({...limits,versionMs:100});
+    expect((await check(false,tools)).git).toEqual({state:'timeout'});
+    writeFileSync(program, '#!/bin/sh\necho "git version 2.53.0.windows.1"\n');
+    expect((await check(false,tools)).git).toEqual({state:'ready',version:'2.53.0'});
+  });
+  it.each(['init','add','commit'])('keeps the offline files and never repeats a timed out %s',async step=>{
+    const original=commands.runCommand;
+    const run=vi.spyOn(commands,'runCommand').mockImplementation(async (exe,args,opts)=>
+      args.includes(step) ? {exitCode:0,timedOut:true,aborted:false,stdout:'',stderr:'',durationMs:15000}
+        : original(exe,args,opts));
+    const result=await createStarter(temp(),'en');
+    expect(result).toMatchObject({isGit:false,gitTimedOut:true});
+    const calls=run.mock.calls.filter(([exe])=>!exe.endsWith('xcode-select'));
+    expect(calls.filter(([,args])=>args.includes(step))).toHaveLength(1);
+    expect(calls.at(-1)?.[1]).toContain(step);
+    for (const [,,opts] of calls) expect(opts?.timeoutMs).toBe(setup.setupTimeouts(process.platform==='win32').starterStepMs);
+    expect(readdirSync(result.dir).sort()).toEqual(['README.md','app.js','index.html','styles.css']);
+  });
   // Exercise both paths independently with the runner's Git, including Git for Windows.
   function brokenGlobalConfig(parent:string) {
     const config=join(parent,'broken.gitconfig');
@@ -142,6 +218,10 @@ describe('first-run preferences',()=>{
     rememberSample({projectKey,isGit:false});
     expect(initialIntro()).toEqual({selection:'codex',deferred:true});
     expect(initialSample()).toEqual({projectKey,isGit:false});
+    rememberSample({projectKey,isGit:false,gitTimedOut:true});
+    expect(initialSample()).toEqual({projectKey,isGit:false,gitTimedOut:true});
+    rememberSample({projectKey,isGit:true,gitTimedOut:true});
+    expect(initialSample()).toEqual({projectKey,isGit:true});
     expect(state.has('agent-hub-setup')).toBe(false);
     expect(needsSetup('pending',true)).toBe(true);
     expect(needsSetup(null,true)).toBe(false);

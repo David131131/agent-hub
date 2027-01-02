@@ -4,7 +4,7 @@ import { GitBranch } from 'lucide-react';
 import { Button } from './ui/Button';
 import { isWindows } from '../shared/platform';
 
-export function WindowsGit({ onStatus }: { onStatus?: (available: boolean) => void }) {
+export function WindowsGit({ onStatus, onRecheck }: { onStatus?: (available: boolean) => void; onRecheck?:()=>void }) {
   const [available, setAvailable] = useState<boolean>();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -38,6 +38,7 @@ export function WindowsGit({ onStatus }: { onStatus?: (available: boolean) => vo
       const status = await git(action);
       setAvailable(status.available);
       onStatus?.(status.available);
+      if (action === 'status' || status.available) onRecheck?.();
       setMessage(status.message ?? tr("仍未检测到 Git，请完成安装后重试。"));
     } catch {
       setMessage(tr("无法操作，请安装 Git for Windows 后重试。"));

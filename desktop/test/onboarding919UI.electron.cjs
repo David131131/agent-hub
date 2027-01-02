@@ -198,6 +198,33 @@ app.whenReady().then(async () => {
   await shot('off-en-dark');
   await click('Set up later');
   await check('all("dismiss").length===1 && !all("test").length');
+  // A guide refresh must probe Git, even when Node is already available.
+  await step('start({locale:"en",git:{state:"timeout"}})');
+  await until('has("Git check timed out")');
+  await step('el("[data-setup-check] > button").click()');
+  await check('has("Git can take longer") && !has("Official Git installation guide")');
+  await step('patch({git:{state:"ready",version:"2.53.0"}})');
+  await click('Check again');
+  await until('has("Git 2.53.0")');
+  await check('all("environment").length===2 && all("refresh").length===1 && !all("test").length && !all("runtime").length');
+  // An older check must not replace a later successful retry.
+  await step('start({hold:"environment",git:{state:"failed"}})');
+  await until('all("environment").length===1');
+  await step('patch({hold:"",git:{state:"ready",version:"2.53.0"}})');
+  await click('重新检测');
+  await until('has("开发环境已就绪")');
+  await step('settle()');
+  await check('has("开发环境已就绪") && !has("Git 未就绪") && !all("test").length');
+  await step('el("[data-setup-check] > button").click();patch({git:{state:"missing"}})');
+  await click('检查环境');
+  await until('has("未找到 Git")');
+  await step('patch({git:{state:"failed"}})');
+  await click('检查环境');
+  await until('has("Git 未返回有效版本")');
+  await step('patch({git:{state:"timeout"}})');
+  await click('检查环境');
+  await until('has("Git 检测超时")');
+  await check('!has("Git 官方安装说明") && !all("test").length && !all("runtime").length');
   assert.deepEqual(errors,[]);
   console.log('PASS hidden onboarding for detection, privacy, consent, alias, stale tests, local-only, sample, keyboard and both languages');
   win.destroy(); clearTimeout(timeout); app.quit();

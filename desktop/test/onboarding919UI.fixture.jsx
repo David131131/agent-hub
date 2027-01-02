@@ -2,6 +2,7 @@
 import { StrictMode, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { SetupGuide } from '../src/components/SetupGuide';
+import { SetupReadiness } from '../src/components/gettingStarted/SetupReadiness';
 import { MascotModeContext } from '../src/components/pixel/registry';
 import { language, setLanguage, subscribeLanguage } from '../src/i18n';
 import { english } from '../src/i18n/strings';
@@ -23,6 +24,13 @@ const defaults = () => [
   state('kimi', { auth:'unknown' }),
 ];
 const client = {
+  async setupCheck() {
+    const git = opts.git;
+    mark('environment', git.state);
+    if (opts.hold==='environment') await new Promise(r=>{resolve=r});
+    return { git, moveToApplications:false, storage:'ready' };
+  },
+  async gitInstructions() { mark('instructions'); },
   async testAgent(id) {
     mark('test', id);
     const reply = state(id,{pingTarget:id, pingPassed:true, ...opts.test});
@@ -59,7 +67,10 @@ function Example() {
       client={client} refresh={refresh} onSample={opts.hideSample?undefined:onSample}
       connections={tab=>mark('connections',tab)} dismiss={()=>mark('dismiss')} finish={id=>mark('finish',id)}
       onSelectAgent={id=>mark('choice',id)}
-      environment={<details data-diagnostics="" className="text-xs border-y border-line text-ink-secondary py-2">
+      environment={revision=>opts.git
+        ? <SetupReadiness revision={revision} client={client} node={{source:'managed',node:'24',npm:'11'}}
+            retry={async()=>mark('runtime')}/>
+        : <details data-diagnostics="" className="text-xs border-y border-line text-ink-secondary py-2">
         <summary>{locale === 'en' ? 'Environment · Ready' : '本机环境 · 已就绪'}</summary>
         <div className="py-2">Node.js · Git</div>
       </details>}/>
